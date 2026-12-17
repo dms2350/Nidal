@@ -28,10 +28,17 @@ En las pruebas, la VM acepta SSH entre 7 y 10 s después del `create`.
 
 ## Requisitos
 
-- Linux x86_64 con KVM (`/dev/kvm`) y systemd. También funciona en **WSL2** con Ubuntu 24.04.
-- `qemu-system-x86`, `qemu-utils`, `ovmf`, `xorriso`, `nftables`.
-- Rust estable (edición 2024).
+- Linux x86_64 con KVM (`/dev/kvm`) y systemd. Probado en **Debian 13** y en **WSL2** con Ubuntu 24.04.
 - Ejecutar `nidal-server` como **root**: gestiona bridges, NAT y procesos de QEMU.
+
+En Debian o Ubuntu:
+
+```bash
+sudo apt install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential git curl
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust estable (edición 2024)
+```
+
+`build-essential` es necesario: Rust usa el compilador de C del sistema para enlazar.
 
 Si el host tiene **Docker**, este deja la política `FORWARD` del cortafuegos en `DROP` y las VMs se quedan sin Internet. Nidal todavía no lo gestiona solo; permite el tráfico del bridge con:
 
@@ -43,13 +50,14 @@ sudo iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED 
 `scripts/check-env.sh` comprueba todo lo anterior:
 
 ```bash
-sudo bash scripts/check-env.sh
+sudo bash scripts/check-env.sh /var/lib/nidal
 ```
 
 ## Inicio rápido
 
 ```bash
-# 1. Compilar
+# 1. Descargar y compilar
+git clone https://github.com/dms2350/Nidal.git && cd Nidal
 cargo build --release
 
 # 2. Descargar y verificar la imagen de Debian 13

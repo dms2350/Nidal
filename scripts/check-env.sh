@@ -41,6 +41,7 @@ for cmd in qemu-system-x86_64 qemu-img xorriso; do
   case "$cmd" in xorriso) v="-version" ;; *) v="--version" ;; esac
   if command -v "$cmd" >/dev/null 2>&1; then ok "$cmd: $("$cmd" $v 2>&1 | head -n1)"; else bad "falta $cmd" "apt install qemu-system-x86 qemu-utils xorriso"; fi
 done
+if command -v cc >/dev/null 2>&1; then ok "compilador de C: $(cc --version | head -n1)"; else bad "falta un compilador de C (Rust lo usa para enlazar)" "apt install build-essential"; fi
 for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd; do
   if [ -f "$f" ]; then ok "$f"; else bad "falta $f" "apt install ovmf"; fi
 done

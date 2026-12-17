@@ -23,7 +23,9 @@ if [ -f "$DEST" ] && echo "$expected  $DEST" | sha512sum -c --status; then
 fi
 
 echo "descargando $FILE ..."
-curl -fL --retry 3 -o "$tmp/$FILE" "$BASE_URL/$FILE"
+# Barra de progreso solo en una terminal; en logs (CI, ssh sin tty) ensucia la salida.
+if [ -t 2 ]; then progress=--progress-bar; else progress=-sS; fi
+curl -fL "$progress" --retry 3 -o "$tmp/$FILE" "$BASE_URL/$FILE"
 (cd "$tmp" && grep -F "  $FILE" SHA512SUMS | sha512sum -c -)
 chmod 0644 "$tmp/$FILE"
 mv "$tmp/$FILE" "$DEST"
