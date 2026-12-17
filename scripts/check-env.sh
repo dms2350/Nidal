@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# T00: comprueba que el host soporta lo que necesita Nidal (Fase 1).
+# Ejecutar como root: sudo bash scripts/check-env.sh [data-dir] [run-dir]
+set -u
+
+DATA_DIR="${1:-/var/lib/nidal-dev}"
+RUN_DIR="${2:-/run/nidal}"
+fail=0
+
+ok() { printf '  [ok]    %s\n' "$1"; }
+bad() { printf '  [FALLO] %s\n         -> %s\n' "$1" "$2"; fail=1; }
+warn() { printf '  [aviso] %s\n' "$1"; }
+
+[ "$(id -u)" -eq 0 ] || { echo "Ejecutar como root (sudo bash $0)"; exit 2; }
+
+echo "1. systemd"
+if [ "$(ps -p 1 -o comm= 2>/dev/null)" = systemd ]; then
+  state="$(systemctl is-system-running 2>/dev/null || true)"
+  case "$state" in
+    running | degraded) ok "systemd es PID 1 (estado: $state)" ;;
+    *) bad "systemd es PID 1 pero el estado es '$state'" "esperar al arranque o revisar 'systemctl --failed'" ;;
+  esac
+else
+  bad "PID 1 no es systemd" "en WSL: añadir '[boot]\\nsystemd=true' a /etc/wsl.conf y ejecutar 'wsl --shutdown'; si no es posible, tarea T09b"
+fi
+
+echo "2. KVM"
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then ok "/dev/kvm legible y escribible"; else bad "/dev/kvm no accesible" "activar virtualización anidada o añadir el usuario al grupo kvm"; fi
+
+echo "3. bridge"
+if ip link add nidalchk0 type bridge 2>/dev/null; then ip link del nidalchk0; ok "se pueden crear bridges"; else bad "no se puede crear un bridge" "falta el módulo bridge en el kernel o CAP_NET_ADMIN"; fi
+
+echo "4. tun/tap"
+if ip tuntap add mode tap nidalchk1 2>/dev/null; then ip link del nidalchk1; ok "se pueden crear taps"; else bad "no se puede crear un tap" "falta el módulo tun (/dev/net/tun)"; fi
+
+echo "5. nftables"
+if command -v nft >/dev/null 2>&1 && nft list ruleset >/dev/null 2>&1; then ok "nft instalado y nf_tables disponible"; else bad "nft no funciona" "instalar el paquete nftables y comprobar nf_tables en el kernel"; fi
+
+echo "6. binarios y firmware"
+for cmd in qemu-system-x86_64 qemu-img xorriso; do
+  case "$cmd" in xorriso) v="-version" ;; *) v="--version" ;; esac
+  if command -v "$cmd" >/dev/null 2>&1; then ok "$cmd: $("$cmd" $v 2>&1 | head -n1)"; else bad "falta $cmd" "apt install qemu-system-x86 qemu-utils xorriso"; fi
+done
+for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd; do
+  if [ -f "$f" ]; then ok "$f"; else bad "falta $f" "apt install ovmf"; fi
+done
+
+echo "7. sistema de archivos de data-dir y run-dir"
+for d in "$DATA_DIR" "$RUN_DIR"; do
+  p="$d"
+  while [ ! -e "$p" ]; do p="$(dirname "$p")"; done
+  t="$(stat -f -c %T "$p")"
+  case "$t" in
+    v9fs | 9p | drvfs | fuseblk) bad "$d está en un sistema de archivos '$t'" "usar ext4 o tmpfs (nada bajo /mnt/c): fallan sockets Unix y SQLite" ;;
+    *) ok "$d en '$t'" ;;
+  esac
+done
+
+echo "8. modo de red de WSL"
+if command -v wslinfo >/dev/null 2>&1 && [ "$(wslinfo --networking-mode 2>/dev/null)" = mirrored ]; then
+  warn "networking-mode=mirrored: bridge + NAT no está probado"
+else
+  ok "networking-mode no es mirrored"
+fi
+
+echo "9. política FORWARD"
+if nft list ruleset 2>/dev/null | grep -Eq 'hook forward.*policy drop'; then
+  warn "política FORWARD DROP en nft (típico de Docker): puede cortar la salida de las VMs"
+elif command -v iptables >/dev/null 2>&1 && iptables -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP'; then
+  warn "iptables FORWARD DROP (típico de Docker): puede cortar la salida de las VMs"
+else
+  ok "sin política FORWARD DROP"
+fi
+
+echo
+if [ "$fail" -eq 0 ]; then echo "Entorno OK"; else echo "Entorno con fallos"; fi
+exit "$fail"

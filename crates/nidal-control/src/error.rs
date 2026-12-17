@@ -1,0 +1,52 @@
+//! Errores de la API: cuerpo JSON `{"error": ..., "fields": [...]}`.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use nidal_common::FieldError;
+use serde_json::json;
+use tracing::error;
+
+#[derive(Debug)]
+pub enum ApiError {
+    Unauthorized,
+    NotFound(String),
+    Validation(Vec<FieldError>),
+    Conflict(String),
+    Internal(String),
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, body) = match self {
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, json!({"error": "no autorizado"})),
+            ApiError::NotFound(m) => (StatusCode::NOT_FOUND, json!({"error": m})),
+            ApiError::Conflict(m) => (StatusCode::CONFLICT, json!({"error": m})),
+            ApiError::Validation(f) => (
+                StatusCode::BAD_REQUEST,
+                json!({"error": "datos no válidos", "fields": f}),
+            ),
+            ApiError::Internal(m) => {
+                // El detalle va al log, no al cliente.
+                error!("error interno: {m}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": "error interno"}),
+                )
+            }
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+impl From<sqlx::Error> for ApiError {
+    fn from(e: sqlx::Error) -> Self {
+        ApiError::Internal(e.to_string())
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> Self {
+        ApiError::Internal(format!("{e:#}"))
+    }
+}

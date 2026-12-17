@@ -1,0 +1,120 @@
+//! QEMU como servicio transitorio de systemd: sobrevive a la caída del agente y vive en su cgroup.
+
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use nidal_common::unit_name;
+use tokio::process::Command;
+use uuid::Uuid;
+
+pub const QEMU_BIN: &str = "/usr/bin/qemu-system-x86_64";
+
+async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .await
+        .with_context(|| format!("no se pudo ejecutar {program}"))?;
+    if !out.status.success() {
+        bail!(
+            "{program} falló ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Lanza `qemu-system-x86_64 <args>` como `nidal-vm-<id>.service`.
+pub async fn start_unit(id: Uuid, description: &str, qemu_args: &[String]) -> anyhow::Result<()> {
+    let unit = unit_name(id);
+    let mut args = vec![
+        format!("--unit={unit}"),
+        "--collect".into(),
+        "--quiet".into(),
+        format!("--description={description}"),
+        "--".into(),
+        QEMU_BIN.into(),
+    ];
+    args.extend(qemu_args.iter().cloned());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run("systemd-run", &args).await?;
+    Ok(())
+}
+
+pub async fn is_active(id: Uuid) -> anyhow::Result<bool> {
+    let svc = format!("{}.service", unit_name(id));
+    let out = run("systemctl", &["show", &svc, "-p", "ActiveState", "--value"]).await?;
+    Ok(out.trim() == "active")
+}
+
+/// Para la unidad; si no existe (ya terminó) no es un error.
+pub async fn stop_unit(id: Uuid) -> anyhow::Result<()> {
+    let svc = format!("{}.service", unit_name(id));
+    let _ = Command::new("systemctl")
+        .args(["stop", &svc])
+        .output()
+        .await?;
+    Ok(())
+}
+
+/// Espera a que la unidad deje de estar activa; `false` si se agota el tiempo.
+pub async fn wait_inactive(id: Uuid, timeout: Duration) -> anyhow::Result<bool> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if !is_active(id).await? {
+            return Ok(true);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+pub async fn list_active() -> anyhow::Result<Vec<Uuid>> {
+    let out = run(
+        "systemctl",
+        &[
+            "list-units",
+            "--type=service",
+            "--all",
+            "--plain",
+            "--no-legend",
+            "nidal-vm-*",
+        ],
+    )
+    .await?;
+    Ok(parse_live(&out))
+}
+
+/// Líneas `UNIT LOAD ACTIVE SUB DESCRIPTION`; se quedan las unidades `active` con UUID válido.
+fn parse_live(out: &str) -> Vec<Uuid> {
+    out.lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let (unit, _load, active) = (f.next()?, f.next()?, f.next()?);
+            let id = unit.strip_prefix("nidal-vm-")?.strip_suffix(".service")?;
+            (active == "active")
+                .then(|| Uuid::parse_str(id).ok())
+                .flatten()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_list_units() {
+        let out = "nidal-vm-11111111-2222-3333-4444-555555555555.service loaded active running Nidal VM a\n\
+                   nidal-vm-66666666-2222-3333-4444-555555555555.service loaded failed failed Nidal VM b\n\
+                   nidal-vm-nope.service loaded active running x\n";
+        let ids = parse_live(out);
+        assert_eq!(
+            ids,
+            vec![Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap()]
+        );
+    }
+}

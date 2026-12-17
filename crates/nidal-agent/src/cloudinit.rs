@@ -1,0 +1,182 @@
+//! cloud-init NoCloud: render de meta-data, user-data y network-config, y la ISO `cidata`.
+//!
+//! JSON es YAML válido, así que se genera con `serde_json`: el escapado es correcto por
+//! construcción y no hay riesgo de inyección de YAML.
+
+use std::path::Path;
+
+use nidal_common::InstanceSpec;
+use serde_json::{Value, json};
+use tokio::process::Command;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CloudInitError {
+    #[error("E/S: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("xorriso falló ({status}): {stderr}")]
+    Xorriso {
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
+}
+
+pub struct Rendered {
+    pub meta_data: String,
+    pub user_data: String,
+    pub network_config: String,
+}
+
+pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
+    let meta: Value = json!({ "instance-id": spec.id, "local-hostname": spec.name });
+    let user: Value = json!({
+        "users": [{
+            "name": spec.user,
+            "sudo": "ALL=(ALL) NOPASSWD:ALL",
+            "shell": "/bin/bash",
+            "ssh_authorized_keys": spec.ssh_keys,
+        }],
+        "ssh_pwauth": false,
+        "package_update": false,
+    });
+    let net: Value = json!({
+        "version": 2,
+        "ethernets": { "nic0": {
+            "match": { "macaddress": spec.nic.mac },
+            "set-name": "eth0",
+            "addresses": [spec.nic.ip_cidr],
+            "routes": [{ "to": "default", "via": spec.nic.gateway }],
+            "nameservers": { "addresses": spec.nic.dns },
+        }},
+    });
+    Ok(Rendered {
+        meta_data: serde_json::to_string_pretty(&meta)?,
+        user_data: format!("#cloud-config\n{}", serde_json::to_string_pretty(&user)?),
+        network_config: serde_json::to_string_pretty(&net)?,
+    })
+}
+
+/// Escribe los tres archivos en `<out>.d` y genera la ISO con etiqueta `cidata` en `out`.
+pub async fn build_seed(spec: &InstanceSpec, out: &Path) -> Result<(), CloudInitError> {
+    let r = render(spec)?;
+    let mut stage = out.as_os_str().to_owned();
+    stage.push(".d");
+    let stage = std::path::PathBuf::from(stage);
+    tokio::fs::create_dir_all(&stage).await?;
+    for (name, body) in [
+        ("meta-data", &r.meta_data),
+        ("user-data", &r.user_data),
+        ("network-config", &r.network_config),
+    ] {
+        tokio::fs::write(stage.join(name), body).await?;
+    }
+    let _ = tokio::fs::remove_file(out).await;
+    let result = Command::new("xorriso")
+        .args(["-as", "mkisofs", "-o"])
+        .arg(out)
+        .args(["-V", "cidata", "-J", "-r"])
+        .arg(&stage)
+        .output()
+        .await;
+    tokio::fs::remove_dir_all(&stage).await?;
+    let output = result?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(CloudInitError::Xorriso {
+            status: output.status,
+            stderr,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nidal_common::{Firmware, NicSpec};
+    use uuid::Uuid;
+
+    fn spec(key: &str) -> InstanceSpec {
+        InstanceSpec {
+            id: Uuid::nil(),
+            name: "web-1".into(),
+            vcpus: 2,
+            memory_mb: 2048,
+            firmware: Firmware::Bios,
+            image: "debian-13".into(),
+            disk_gb: 10,
+            nic: NicSpec {
+                mac: "52:54:00:aa:bb:cc".into(),
+                ip_cidr: "10.77.0.2/24".into(),
+                gateway: "10.77.0.1".into(),
+                dns: vec!["1.1.1.1".into(), "9.9.9.9".into()],
+                bridge: "nidalbr0".into(),
+            },
+            user: "nidal".into(),
+            ssh_keys: vec![key.into()],
+        }
+    }
+
+    #[test]
+    fn render_outputs_parse_as_json() {
+        let r = render(&spec("ssh-ed25519 AAAA t@h")).unwrap();
+        let meta: Value = serde_json::from_str(&r.meta_data).unwrap();
+        assert_eq!(meta["local-hostname"], "web-1");
+        let body = r.user_data.strip_prefix("#cloud-config\n").unwrap();
+        let user: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(user["users"][0]["name"], "nidal");
+        assert_eq!(user["ssh_pwauth"], false);
+        let net: Value = serde_json::from_str(&r.network_config).unwrap();
+        let nic = &net["ethernets"]["nic0"];
+        assert_eq!(nic["addresses"][0], "10.77.0.2/24");
+        assert_eq!(nic["routes"][0]["via"], "10.77.0.1");
+        assert_eq!(nic["nameservers"]["addresses"][1], "9.9.9.9");
+    }
+
+    #[test]
+    fn hostile_key_stays_escaped() {
+        let evil = "ssh-ed25519 AAAA \"x\"\nruncmd: [rm, -rf, /]";
+        let r = render(&spec(evil)).unwrap();
+        let body = r.user_data.strip_prefix("#cloud-config\n").unwrap();
+        let user: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(user["users"][0]["ssh_authorized_keys"][0], evil);
+        assert!(!body.contains("\nruncmd"));
+        assert!(user.get("runcmd").is_none());
+    }
+
+    #[tokio::test]
+    async fn seed_iso_has_label_and_files() {
+        if std::process::Command::new("xorriso")
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("xorriso no está instalado: test omitido");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let iso = tmp.path().join("seed.iso");
+        build_seed(&spec("ssh-ed25519 AAAA t@h"), &iso)
+            .await
+            .unwrap();
+        assert!(!tmp.path().join("seed.iso.d").exists());
+
+        let ls = std::process::Command::new("xorriso")
+            .arg("-indev")
+            .arg(&iso)
+            .args(["-ls"])
+            .output()
+            .unwrap();
+        let ls = String::from_utf8_lossy(&ls.stdout);
+        for f in ["meta-data", "user-data", "network-config"] {
+            assert!(ls.contains(f), "falta {f} en {ls}");
+        }
+        // Etiqueta de volumen: campo de 32 bytes en el offset 0x8028 del descriptor primario.
+        let bytes = std::fs::read(&iso).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&bytes[0x8028..0x8028 + 6]).unwrap(),
+            "cidata"
+        );
+    }
+}

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!\", cidr AS \"cidr!\", gateway AS \"gateway!\" FROM networks WHERE project_id = ? AND name = 'default'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "cidr!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "cidr"
+          }
+        }
+      },
+      {
+        "name": "gateway!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "gateway"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1d66bf8ee833aa224aa5aad2a7a2ddc52d2558c3a459590de6537633241e970e"
+}

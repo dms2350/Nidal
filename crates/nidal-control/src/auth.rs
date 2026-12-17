@@ -1,0 +1,549 @@
+//! Autenticación: argon2id, sesiones por cookie y tokens de API opacos.
+
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use argon2::Argon2;
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::header::{AUTHORIZATION, SET_COOKIE};
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, StatusCode};
+use axum::{Json, response::IntoResponse};
+use axum_extra::extract::CookieJar;
+use nidal_common::{DEFAULT_PROJECT_ID, FieldError};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+use tracing::warn;
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::error::ApiError;
+
+pub const SESSION_COOKIE: &str = "nidal_session";
+const SESSION_SECS: i64 = 43_200;
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+pub fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes())?
+        .to_string())
+}
+
+pub fn verify_password(hash: &str, password: &str) -> bool {
+    PasswordHash::new(hash).is_ok_and(|h| {
+        Argon2::default()
+            .verify_password(password.as_bytes(), &h)
+            .is_ok()
+    })
+}
+
+/// Hash de un usuario inexistente, para que el login tarde igual exista o no el usuario.
+fn dummy_hash() -> &'static str {
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    DUMMY.get_or_init(|| hash_password("nidal-dummy").unwrap_or_default())
+}
+
+pub fn sha256_hex(s: &str) -> String {
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn random_hex(bytes: usize) -> Result<String, ApiError> {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Si no hay usuarios, crea `admin`. Sin contraseña dada, genera una y la registra una sola vez.
+pub async fn bootstrap_admin(pool: &SqlitePool, password: Option<String>) -> anyhow::Result<()> {
+    let n = sqlx::query_scalar!(r#"SELECT count(*) AS "n!: i64" FROM users"#)
+        .fetch_one(pool)
+        .await?;
+    if n > 0 {
+        return Ok(());
+    }
+    let password = match password.filter(|p| !p.is_empty()) {
+        Some(p) => p,
+        None => {
+            let p = random_hex(12).map_err(|_| anyhow::anyhow!("sin entropía"))?;
+            warn!("usuario admin creado con contraseña aleatoria (se muestra una sola vez): {p}");
+            p
+        }
+    };
+    let hash = hash_password(&password).map_err(|e| anyhow::anyhow!("argon2: {e}"))?;
+    let (id, created) = (Uuid::new_v4().to_string(), now());
+    sqlx::query!(
+        "INSERT INTO users (id, username, password_hash, created_at) VALUES (?, 'admin', ?, ?)",
+        id,
+        hash,
+        created
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Usuario autenticado por `Authorization: Bearer` o por la cookie de sesión.
+pub struct AuthUser {
+    pub user_id: String,
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let pool = &state.pool;
+        if let Some(h) = parts.headers.get(AUTHORIZATION) {
+            let token = h
+                .to_str()
+                .ok()
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .ok_or(ApiError::Unauthorized)?;
+            let hash = sha256_hex(token);
+            let row = sqlx::query!(
+                "SELECT id, user_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+                hash
+            )
+            .fetch_optional(pool)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+            let t = now();
+            sqlx::query!(
+                "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
+                t,
+                row.id
+            )
+            .execute(pool)
+            .await?;
+            return Ok(AuthUser {
+                user_id: row.user_id,
+            });
+        }
+        let jar = CookieJar::from_headers(&parts.headers);
+        let cookie = jar.get(SESSION_COOKIE).ok_or(ApiError::Unauthorized)?;
+        let hash = sha256_hex(cookie.value());
+        let t = now();
+        let row = sqlx::query!(
+            "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+            hash,
+            t
+        )
+        .fetch_optional(pool)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+        Ok(AuthUser {
+            user_id: row.user_id,
+        })
+    }
+}
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(login))
+        .routes(routes!(logout))
+        .routes(routes!(me))
+        .routes(routes!(list_tokens, create_token))
+        .routes(routes!(revoke_token))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct LoginRequest {
+    username: String,
+    password: String,
+}
+
+/// Inicia sesión; la sesión viaja en la cookie `nidal_session`.
+#[utoipa::path(post, path = "/api/auth/login", request_body = LoginRequest, responses(
+    (status = 204, description = "Sesión iniciada (Set-Cookie)"),
+    (status = 401, description = "Credenciales incorrectas"),
+))]
+async fn login(
+    State(s): State<AppState>,
+    Json(req): Json<LoginRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let row = sqlx::query!(
+        "SELECT id, password_hash FROM users WHERE username = ?",
+        req.username
+    )
+    .fetch_optional(&s.pool)
+    .await?;
+    let hash = row
+        .as_ref()
+        .map_or_else(|| dummy_hash().to_owned(), |r| r.password_hash.clone());
+    let password = req.password;
+    let valid = tokio::task::spawn_blocking(move || verify_password(&hash, &password))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let user = row.filter(|_| valid).ok_or(ApiError::Unauthorized)?;
+
+    let token = random_hex(32)?;
+    let (hash, expires) = (sha256_hex(&token), now() + SESSION_SECS);
+    sqlx::query!(
+        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+        hash,
+        user.id,
+        expires
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(SET_COOKIE, session_cookie(&token, SESSION_SECS))],
+    ))
+}
+
+fn session_cookie(value: &str, max_age: i64) -> HeaderValue {
+    let c = format!(
+        "{SESSION_COOKIE}={value}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={max_age}"
+    );
+    HeaderValue::from_str(&c).unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+#[utoipa::path(post, path = "/api/auth/logout", responses(
+    (status = 204, description = "Sesión cerrada"),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn logout(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    jar: CookieJar,
+) -> Result<impl IntoResponse, ApiError> {
+    if let Some(c) = jar.get(SESSION_COOKIE) {
+        let hash = sha256_hex(c.value());
+        sqlx::query!("DELETE FROM sessions WHERE token_hash = ?", hash)
+            .execute(&s.pool)
+            .await?;
+    }
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(SET_COOKIE, session_cookie("", 0))],
+    ))
+}
+
+#[derive(Serialize, ToSchema)]
+struct Me {
+    id: String,
+    username: String,
+}
+
+#[utoipa::path(get, path = "/api/auth/me", responses(
+    (status = 200, body = Me),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn me(State(s): State<AppState>, u: AuthUser) -> Result<Json<Me>, ApiError> {
+    let r = sqlx::query!("SELECT id, username FROM users WHERE id = ?", u.user_id)
+        .fetch_one(&s.pool)
+        .await?;
+    Ok(Json(Me {
+        id: r.id,
+        username: r.username,
+    }))
+}
+
+#[derive(Serialize, ToSchema)]
+struct TokenInfo {
+    id: String,
+    name: String,
+    created_at: i64,
+    last_used_at: Option<i64>,
+    revoked_at: Option<i64>,
+}
+
+#[utoipa::path(get, path = "/api/tokens", responses(
+    (status = 200, body = Vec<TokenInfo>),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn list_tokens(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<TokenInfo>>, ApiError> {
+    let rows = sqlx::query_as!(
+        TokenInfo,
+        "SELECT id, name, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at, id",
+        u.user_id
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CreateToken {
+    name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct TokenCreated {
+    id: String,
+    name: String,
+    /// Solo se muestra en esta respuesta.
+    token: String,
+}
+
+#[utoipa::path(post, path = "/api/tokens", request_body = CreateToken, responses(
+    (status = 201, body = TokenCreated),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn create_token(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(req): Json<CreateToken>,
+) -> Result<(StatusCode, Json<TokenCreated>), ApiError> {
+    if req.name.is_empty() || req.name.len() > 64 || req.name.chars().any(char::is_control) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: "debe tener de 1 a 64 caracteres sin control".into(),
+        }]));
+    }
+    let token = format!("nidal_{}", random_hex(32)?);
+    let (id, hash, t, project) = (
+        Uuid::new_v4().to_string(),
+        sha256_hex(&token),
+        now(),
+        DEFAULT_PROJECT_ID.to_string(),
+    );
+    sqlx::query!(
+        "INSERT INTO api_tokens (id, project_id, user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        id,
+        project,
+        u.user_id,
+        req.name,
+        hash,
+        t
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(TokenCreated {
+            id,
+            name: req.name,
+            token,
+        }),
+    ))
+}
+
+#[utoipa::path(delete, path = "/api/tokens/{id}", params(("id" = String, Path, description = "ID del token")), responses(
+    (status = 204, description = "Revocado"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn revoke_token(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let t = now();
+    let done = sqlx::query!(
+        "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ?",
+        t,
+        id,
+        u.user_id
+    )
+    .execute(&s.pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound("token no encontrado".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::http::{HeaderMap, Request};
+    use serde_json::{Value, json};
+    use sqlx::sqlite::SqlitePoolOptions;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn app() -> (Router, SqlitePool) {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::db::migrate(&pool).await.unwrap();
+        bootstrap_admin(&pool, Some("secreto".into()))
+            .await
+            .unwrap();
+        (
+            crate::testutil::TestApp::bare(pool.clone()).await.router,
+            pool,
+        )
+    }
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        auth: Option<(&str, &str)>,
+        body: Option<Value>,
+    ) -> (StatusCode, HeaderMap, Value) {
+        let mut b = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some((k, v)) = auth {
+            b = b.header(k, v);
+        }
+        let req = b
+            .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (
+            status,
+            headers,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn login_ok(app: &Router) -> String {
+        let (st, h, _) = call(
+            app,
+            "POST",
+            "/api/auth/login",
+            None,
+            Some(json!({"username":"admin","password":"secreto"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let c = h.get(SET_COOKIE).unwrap().to_str().unwrap().to_owned();
+        for flag in ["HttpOnly", "Secure", "SameSite=Strict"] {
+            assert!(c.contains(flag), "{c}");
+        }
+        c.split(';').next().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn login_sets_secure_cookie_and_grants_access() {
+        let (app, _) = app().await;
+        let cookie = login_ok(&app).await;
+        let (st, _, body) =
+            call(&app, "GET", "/api/auth/me", Some(("cookie", &cookie)), None).await;
+        assert_eq!(
+            (st, body["username"].as_str()),
+            (StatusCode::OK, Some("admin"))
+        );
+    }
+
+    #[tokio::test]
+    async fn wrong_password_and_unknown_user_are_401() {
+        let (app, _) = app().await;
+        for (u, p) in [("admin", "mala"), ("nadie", "secreto")] {
+            let (st, _, _) = call(
+                &app,
+                "POST",
+                "/api/auth/login",
+                None,
+                Some(json!({"username":u,"password":p})),
+            )
+            .await;
+            assert_eq!(st, StatusCode::UNAUTHORIZED);
+        }
+        let (st, ..) = call(&app, "GET", "/api/auth/me", None, None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn token_works_until_revoked() {
+        let (app, _) = app().await;
+        let cookie = login_ok(&app).await;
+        let (st, _, t) = call(
+            &app,
+            "POST",
+            "/api/tokens",
+            Some(("cookie", &cookie)),
+            Some(json!({"name":"cli"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (token, id) = (
+            t["token"].as_str().unwrap().to_owned(),
+            t["id"].as_str().unwrap().to_owned(),
+        );
+        assert!(token.starts_with("nidal_"));
+        let bearer = format!("Bearer {token}");
+        let (st, ..) = call(
+            &app,
+            "GET",
+            "/api/auth/me",
+            Some(("authorization", &bearer)),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, ..) = call(
+            &app,
+            "DELETE",
+            &format!("/api/tokens/{id}"),
+            Some(("authorization", &bearer)),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, ..) = call(
+            &app,
+            "GET",
+            "/api/auth/me",
+            Some(("authorization", &bearer)),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn expired_session_is_401() {
+        let (app, pool) = app().await;
+        let cookie = login_ok(&app).await;
+        sqlx::query("UPDATE sessions SET expires_at = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (st, ..) = call(&app, "GET", "/api/auth/me", Some(("cookie", &cookie)), None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn secrets_are_not_stored_in_clear() {
+        let (app, pool) = app().await;
+        let cookie = login_ok(&app).await;
+        let session = cookie.split('=').nth(1).unwrap().to_owned();
+        let (_, _, t) = call(
+            &app,
+            "POST",
+            "/api/tokens",
+            Some(("cookie", &cookie)),
+            Some(json!({"name":"cli"})),
+        )
+        .await;
+        let token = t["token"].as_str().unwrap();
+        for (q, secret) in [
+            ("SELECT token_hash FROM sessions", &session),
+            ("SELECT token_hash FROM api_tokens", &token.to_owned()),
+        ] {
+            let hashes: Vec<String> = sqlx::query_scalar(q).fetch_all(&pool).await.unwrap();
+            assert_eq!(hashes, vec![sha256_hex(secret)]);
+            assert_ne!(&hashes[0], secret);
+        }
+    }
+}

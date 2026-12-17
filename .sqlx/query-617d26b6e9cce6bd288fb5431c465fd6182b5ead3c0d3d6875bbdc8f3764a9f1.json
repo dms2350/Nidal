@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", i.disk_gb AS \"disk_gb!: u32\",\n                  i.cloud_user AS \"cloud_user!\", i.ssh_keys AS \"ssh_keys!\",\n                  n.mac AS \"mac!\", n.ip AS \"ip!\", net.cidr AS \"cidr!\", net.gateway AS \"gateway!\", net.bridge AS \"bridge!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "vcpus!: u32",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "vcpus"
+          }
+        }
+      },
+      {
+        "name": "memory_mb!: u32",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "memory_mb"
+          }
+        }
+      },
+      {
+        "name": "firmware!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "firmware"
+          }
+        }
+      },
+      {
+        "name": "image!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "disk_gb!: u32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "disk_gb"
+          }
+        }
+      },
+      {
+        "name": "cloud_user!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "cloud_user"
+          }
+        }
+      },
+      {
+        "name": "ssh_keys!",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "ssh_keys"
+          }
+        }
+      },
+      {
+        "name": "mac!",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "mac"
+          }
+        }
+      },
+      {
+        "name": "ip!",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "ip"
+          }
+        }
+      },
+      {
+        "name": "cidr!",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "cidr"
+          }
+        }
+      },
+      {
+        "name": "gateway!",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "gateway"
+          }
+        }
+      },
+      {
+        "name": "bridge!",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "bridge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "617d26b6e9cce6bd288fb5431c465fd6182b5ead3c0d3d6875bbdc8f3764a9f1"
+}

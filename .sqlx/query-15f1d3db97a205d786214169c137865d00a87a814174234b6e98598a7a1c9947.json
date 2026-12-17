@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", n.ip AS \"ip!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           JOIN nics n ON n.instance_id = i.id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "vcpus!: u32",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "vcpus"
+          }
+        }
+      },
+      {
+        "name": "memory_mb!: u32",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "memory_mb"
+          }
+        }
+      },
+      {
+        "name": "firmware!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "firmware"
+          }
+        }
+      },
+      {
+        "name": "image!",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "ip!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "ip"
+          }
+        }
+      },
+      {
+        "name": "desired!",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "desired_state"
+          }
+        }
+      },
+      {
+        "name": "observed!",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "observed_state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "15f1d3db97a205d786214169c137865d00a87a814174234b6e98598a7a1c9947"
+}

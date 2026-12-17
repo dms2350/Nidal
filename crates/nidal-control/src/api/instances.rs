@@ -1,0 +1,478 @@
+//! API de instancias: alta con IPAM, ciclo de vida y borrado.
+
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use nidal_common::{
+    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, Firmware, Instance, InstanceSpec,
+    NicSpec, ObservedState, ShutdownTimeout, validate,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::auth::{AuthUser, now};
+use crate::error::ApiError;
+
+const DEFAULT_DISK_GB: u32 = 10;
+const DEFAULT_USER: &str = "nidal";
+const STOP_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_instances, create_instance))
+        .routes(routes!(get_instance, delete_instance))
+        .routes(routes!(start_instance))
+        .routes(routes!(stop_instance))
+        .routes(routes!(pause_instance))
+        .routes(routes!(resume_instance))
+}
+
+fn project() -> String {
+    DEFAULT_PROJECT_ID.to_string()
+}
+
+fn to_db<T: Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+pub fn from_db<T: DeserializeOwned>(s: &str) -> Result<T, ApiError> {
+    serde_json::from_value(serde_json::Value::String(s.into()))
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
+    let (ip, prefix) = cidr.split_once('/')?;
+    let prefix: u8 = prefix.parse().ok().filter(|p| *p <= 30)?;
+    Some((ip.parse().ok()?, prefix))
+}
+
+/// Primera IP libre desde `.2`, sin el gateway ni el broadcast.
+fn pick_ip(cidr: &str, gateway: &str, used: &[String]) -> Option<Ipv4Addr> {
+    let (base, prefix) = parse_cidr(cidr)?;
+    let mask = u32::MAX << (32 - u32::from(prefix));
+    let (network, broadcast) = (u32::from(base) & mask, u32::from(base) | !mask);
+    (network + 1..broadcast)
+        .map(Ipv4Addr::from)
+        .find(|ip| ip.to_string() != gateway && !used.contains(&ip.to_string()))
+}
+
+fn random_mac() -> Result<String, ApiError> {
+    let mut b = [0u8; 3];
+    getrandom::fill(&mut b).map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(format!("52:54:00:{:02x}:{:02x}:{:02x}", b[0], b[1], b[2]))
+}
+
+async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
+    let p = project();
+    let found = match Uuid::parse_str(key) {
+        Ok(u) => {
+            let u = u.to_string();
+            sqlx::query_scalar!(
+                r#"SELECT id AS "id!" FROM instances WHERE id = ? AND project_id = ?"#,
+                u,
+                p
+            )
+            .fetch_optional(&s.pool)
+            .await?
+        }
+        Err(_) => {
+            sqlx::query_scalar!(
+                r#"SELECT id AS "id!" FROM instances WHERE name = ? AND project_id = ?"#,
+                key,
+                p
+            )
+            .fetch_optional(&s.pool)
+            .await?
+        }
+    };
+    let id = found.ok_or_else(|| ApiError::NotFound(format!("instancia {key} no encontrada")))?;
+    Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
+    let p = project();
+    let rows = sqlx::query!(
+        r#"SELECT i.id AS "id!", i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
+                  i.firmware AS "firmware!", img.name AS "image!", n.ip AS "ip!",
+                  i.desired_state AS "desired!", i.observed_state AS "observed!"
+           FROM instances i
+           JOIN images img ON img.id = i.image_id
+           JOIN nics n ON n.instance_id = i.id
+           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)
+           ORDER BY i.created_at, i.name"#,
+        p,
+        only,
+        only
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            Ok(Instance {
+                id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
+                name: r.name,
+                vcpus: r.vcpus,
+                memory_mb: r.memory_mb,
+                firmware: from_db(&r.firmware)?,
+                image: r.image,
+                ip: r.ip,
+                desired_state: from_db(&r.desired)?,
+                observed_state: from_db(&r.observed)?,
+            })
+        })
+        .collect()
+}
+
+async fn fetch_instance(s: &AppState, id: Uuid) -> Result<Instance, ApiError> {
+    fetch_instances(s, Some(id.to_string()))
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::NotFound(format!("instancia {id} no encontrada")))
+}
+
+/// Especificación completa para el agente, reconstruida desde la DB.
+pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError> {
+    let sid = id.to_string();
+    let r = sqlx::query!(
+        r#"SELECT i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
+                  i.firmware AS "firmware!", img.name AS "image!", i.disk_gb AS "disk_gb!: u32",
+                  i.cloud_user AS "cloud_user!", i.ssh_keys AS "ssh_keys!",
+                  n.mac AS "mac!", n.ip AS "ip!", net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
+           FROM instances i
+           JOIN images img ON img.id = i.image_id
+           JOIN nics n ON n.instance_id = i.id
+           JOIN networks net ON net.id = n.network_id
+           WHERE i.id = ?"#,
+        sid
+    )
+    .fetch_one(&s.pool)
+    .await?;
+    let prefix = r.cidr.split_once('/').map_or("24", |(_, p)| p);
+    Ok(InstanceSpec {
+        id,
+        name: r.name,
+        vcpus: r.vcpus,
+        memory_mb: r.memory_mb,
+        firmware: from_db(&r.firmware)?,
+        image: r.image,
+        disk_gb: r.disk_gb,
+        nic: NicSpec {
+            mac: r.mac,
+            ip_cidr: format!("{}/{prefix}", r.ip),
+            gateway: r.gateway,
+            dns: s.vm_dns.clone(),
+            bridge: r.bridge,
+        },
+        user: r.cloud_user,
+        ssh_keys: serde_json::from_str(&r.ssh_keys)
+            .map_err(|e| ApiError::Internal(e.to_string()))?,
+    })
+}
+
+/// Guarda el estado observado (y, si se indica, el deseado).
+pub async fn refresh(
+    s: &AppState,
+    id: Uuid,
+    desired: Option<DesiredState>,
+) -> Result<(), ApiError> {
+    let observed = to_db(&s.node.observe(id).await?);
+    let (sid, desired) = (id.to_string(), desired.map(|d| to_db(&d)));
+    sqlx::query!(
+        "UPDATE instances SET observed_state = ?, desired_state = COALESCE(?, desired_state) WHERE id = ?",
+        observed,
+        desired,
+        sid
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok(())
+}
+
+#[utoipa::path(get, path = "/api/instances", responses(
+    (status = 200, body = Vec<Instance>),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn list_instances(
+    State(s): State<AppState>,
+    _u: AuthUser,
+) -> Result<Json<Vec<Instance>>, ApiError> {
+    Ok(Json(fetch_instances(&s, None).await?))
+}
+
+#[utoipa::path(get, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = Instance),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn get_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<Instance>, ApiError> {
+    Ok(Json(fetch_instance(&s, resolve(&s, &key).await?).await?))
+}
+
+#[utoipa::path(post, path = "/api/instances", request_body = CreateInstanceRequest, responses(
+    (status = 201, body = Instance),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "La imagen no existe"),
+    (status = 409, description = "Nombre en uso o sin IPs libres"),
+))]
+async fn create_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Json(req): Json<CreateInstanceRequest>,
+) -> Result<(StatusCode, Json<Instance>), ApiError> {
+    validate(&req).map_err(ApiError::Validation)?;
+    let project = project();
+    let image_id = sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM images WHERE project_id = ? AND name = ?"#,
+        project,
+        req.image
+    )
+    .fetch_optional(&s.pool)
+    .await?
+    .ok_or_else(|| ApiError::NotFound(format!("imagen {} no encontrada", req.image)))?;
+
+    let id = Uuid::new_v4();
+    let sid = id.to_string();
+    let name = req
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("vm-{}", &id.simple().to_string()[..6]));
+    let disk_gb = req.disk_gb.unwrap_or(DEFAULT_DISK_GB);
+    let user = req.user.clone().unwrap_or_else(|| DEFAULT_USER.into());
+    let firmware = to_db(&req.firmware.unwrap_or(Firmware::Bios));
+    let ssh_keys =
+        serde_json::to_string(&req.ssh_keys).map_err(|e| ApiError::Internal(e.to_string()))?;
+    let created = now();
+
+    // El candado global serializa las altas: IPAM lee y luego escribe.
+    {
+        let _creating = s.locks.lock(Uuid::nil()).await;
+        let mut tx = s.pool.begin().await?;
+        if sqlx::query_scalar!(
+            "SELECT 1 AS \"x!: i64\" FROM instances WHERE project_id = ? AND name = ?",
+            project,
+            name
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some()
+        {
+            return Err(ApiError::Conflict(format!(
+                "ya existe una instancia llamada {name}"
+            )));
+        }
+        let net = sqlx::query!(
+            r#"SELECT id AS "id!", cidr AS "cidr!", gateway AS "gateway!" FROM networks WHERE project_id = ? AND name = 'default'"#,
+            project
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let used = sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
+            .fetch_all(&mut *tx)
+            .await?;
+        let ip = pick_ip(&net.cidr, &net.gateway, &used)
+            .ok_or_else(|| ApiError::Conflict("no quedan IPs libres en la red default".into()))?
+            .to_string();
+        let mut mac = random_mac()?;
+        while sqlx::query_scalar!("SELECT 1 AS \"x!: i64\" FROM nics WHERE mac = ?", mac)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some()
+        {
+            mac = random_mac()?;
+        }
+
+        sqlx::query!(
+            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, desired_state, observed_state, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?)",
+            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, created
+        )
+        .execute(&mut *tx)
+        .await?;
+        let (vol_id, nic_id) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let (vol_path, vol_size) = (
+            format!("instances/{sid}/disk0.qcow2"),
+            i64::from(disk_gb) << 30,
+        );
+        sqlx::query!(
+            "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, backing_image_id) VALUES (?, ?, ?, ?, ?, ?)",
+            vol_id, project, sid, vol_path, vol_size, image_id
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip) VALUES (?, ?, ?, ?, ?, ?)",
+            nic_id, project, sid, net.id, mac, ip
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+
+    let _guard = s.locks.lock(id).await;
+    let started = async {
+        let spec = load_spec(&s, id).await?;
+        s.node.create_instance(&spec).await?;
+        s.node.start(&spec).await?;
+        refresh(&s, id, Some(DesiredState::Running)).await
+    }
+    .await;
+    if let Err(e) = started {
+        // Compensación: nada de lo creado debe quedar a medias.
+        let _ = s.node.delete_instance(id).await;
+        sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
+            .execute(&s.pool)
+            .await?;
+        return Err(e);
+    }
+    Ok((StatusCode::CREATED, Json(fetch_instance(&s, id).await?)))
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/start", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = Instance),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Ya está en ejecución"),
+))]
+async fn start_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<Instance>, ApiError> {
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    if s.node.observe(id).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "la instancia ya está en ejecución".into(),
+        ));
+    }
+    s.node.start(&load_spec(&s, id).await?).await?;
+    refresh(&s, id, Some(DesiredState::Running)).await?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+struct StopRequest {
+    /// Apagado inmediato (como cortar la corriente) en vez de ACPI.
+    #[serde(default)]
+    force: bool,
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/stop", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = Option<StopRequest>, responses(
+    (status = 200, body = Instance),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "El invitado no se apagó en 30 s; usar force"),
+))]
+async fn stop_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+    body: Option<Json<StopRequest>>,
+) -> Result<Json<Instance>, ApiError> {
+    let force = body.is_some_and(|Json(b)| b.force);
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    if force {
+        s.node.destroy(id).await?;
+    } else if let Err(e) = s.node.shutdown(id, STOP_TIMEOUT).await {
+        return Err(if e.downcast_ref::<ShutdownTimeout>().is_some() {
+            ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
+        } else {
+            e.into()
+        });
+    }
+    refresh(&s, id, Some(DesiredState::Stopped)).await?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/pause", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = Instance),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn pause_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<Instance>, ApiError> {
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    s.node.pause(id).await?;
+    refresh(&s, id, None).await?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/resume", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = Instance),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn resume_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<Instance>, ApiError> {
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    s.node.resume(id).await?;
+    refresh(&s, id, None).await?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[utoipa::path(delete, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 204, description = "Borrada"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn delete_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    s.node.delete_instance(id).await?;
+    let sid = id.to_string();
+    sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ipam_skips_gateway_and_used() {
+        let used = vec!["10.77.0.2".to_owned(), "10.77.0.3".to_owned()];
+        assert_eq!(
+            pick_ip("10.77.0.0/24", "10.77.0.1", &[]),
+            Some(Ipv4Addr::new(10, 77, 0, 2))
+        );
+        assert_eq!(
+            pick_ip("10.77.0.0/24", "10.77.0.1", &used),
+            Some(Ipv4Addr::new(10, 77, 0, 4))
+        );
+        // /29: hosts .1 (gateway) a .6; broadcast .7
+        let all: Vec<String> = (2..=6).map(|i| format!("10.0.0.{i}")).collect();
+        assert_eq!(pick_ip("10.0.0.0/29", "10.0.0.1", &all), None);
+    }
+}

@@ -1,0 +1,335 @@
+//! Agente de nodo: QEMU/QMP, netlink, almacenamiento, métricas y reconciliación.
+//!
+//! El agente no tiene estado propio: recibe la especificación completa en cada llamada y observa
+//! el host (systemd, QMP, sistema de archivos).
+
+pub mod cloudinit;
+pub mod net;
+pub mod qemu;
+pub mod qmp;
+pub mod storage;
+pub mod systemd;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use nidal_common::{
+    Firmware, ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, ShutdownTimeout,
+};
+use qemu::{FirmwareCfg, QemuConfig};
+use qmp::Qmp;
+use serde_json::Value;
+use tokio::net::UnixStream;
+use uuid::Uuid;
+
+pub struct Agent {
+    data_dir: PathBuf,
+    run_dir: PathBuf,
+}
+
+impl Agent {
+    pub fn new(data_dir: PathBuf, run_dir: PathBuf) -> Self {
+        Agent { data_dir, run_dir }
+    }
+
+    fn vm_run_dir(&self, id: Uuid) -> PathBuf {
+        self.run_dir.join(id.to_string())
+    }
+
+    async fn qmp(&self, id: Uuid) -> anyhow::Result<Qmp<UnixStream>> {
+        Ok(Qmp::connect_unix(&self.vm_run_dir(id).join("qmp.sock")).await?)
+    }
+
+    async fn qmp_cmd(&self, id: Uuid, cmd: &str) -> anyhow::Result<Value> {
+        Ok(self.qmp(id).await?.execute(cmd, None).await?)
+    }
+
+    async fn remove_run_dir(&self, id: Uuid) {
+        let _ = tokio::fs::remove_dir_all(self.vm_run_dir(id)).await;
+    }
+
+    async fn do_start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        let id = spec.id;
+        let (idir, rdir) = (
+            storage::instance_dir(&self.data_dir, id),
+            self.vm_run_dir(id),
+        );
+        self.remove_run_dir(id).await;
+        tokio::fs::create_dir_all(&rdir).await?;
+        let firmware = match spec.firmware {
+            Firmware::Bios => FirmwareCfg::Bios,
+            Firmware::Uefi => FirmwareCfg::Uefi {
+                code: storage::OVMF_CODE.into(),
+                vars: idir.join("OVMF_VARS.fd"),
+            },
+        };
+        let args = qemu::qemu_args(&QemuConfig {
+            name: spec.name.clone(),
+            vcpus: spec.vcpus,
+            memory_mb: spec.memory_mb,
+            firmware,
+            disk: idir.join("disk0.qcow2"),
+            seed: idir.join("seed.iso"),
+            tap: spec.tap_name(),
+            mac: spec.nic.mac.clone(),
+            qmp_sock: rdir.join("qmp.sock"),
+            serial_sock: rdir.join("serial.sock"),
+        })?;
+        systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
+        wait_for_socket(&rdir.join("qmp.sock")).await?;
+        net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?;
+        self.qmp_cmd(id, "cont").await?;
+        Ok(())
+    }
+}
+
+async fn wait_for_socket(path: &Path) -> anyhow::Result<()> {
+    for _ in 0..100 {
+        if tokio::fs::try_exists(path).await.unwrap_or(false) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    bail!("QEMU no creó {} en 5 s", path.display())
+}
+
+#[async_trait::async_trait]
+impl NodeApi for Agent {
+    async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()> {
+        Ok(net::ensure_bridge(net).await?)
+    }
+
+    async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {
+        Ok(storage::list_images(&self.data_dir).await?)
+    }
+
+    async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        // El nombre acaba en una ruta: el control ya lo valida, pero el agente corre como root.
+        if spec.image.is_empty() || spec.image.starts_with('.') || spec.image.contains('/') {
+            bail!("nombre de imagen no válido: {:?}", spec.image);
+        }
+        let base = self
+            .data_dir
+            .join("images")
+            .join(format!("{}.qcow2", spec.image));
+        if !tokio::fs::try_exists(&base).await? {
+            bail!("la imagen {} no existe", spec.image);
+        }
+        let dir = storage::instance_dir(&self.data_dir, spec.id);
+        let result = async {
+            tokio::fs::create_dir_all(&dir).await?;
+            storage::create_disk(&base, &dir.join("disk0.qcow2"), spec.disk_gb).await?;
+            cloudinit::build_seed(spec, &dir.join("seed.iso")).await?;
+            if spec.firmware == Firmware::Uefi {
+                storage::copy_ovmf_vars(&dir.join("OVMF_VARS.fd")).await?;
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        if result.is_err() {
+            let _ = storage::remove_instance_dir(&self.data_dir, spec.id).await;
+        }
+        result
+    }
+
+    async fn start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        if systemd::is_active(spec.id).await? {
+            bail!("la instancia {} ya está en ejecución", spec.id);
+        }
+        if let Err(e) = self.do_start(spec).await {
+            let _ = systemd::stop_unit(spec.id).await;
+            return Err(e.context("no se pudo arrancar la instancia"));
+        }
+        Ok(())
+    }
+
+    async fn shutdown(&self, id: Uuid, timeout: Duration) -> anyhow::Result<()> {
+        if !systemd::is_active(id).await? {
+            return Ok(());
+        }
+        self.qmp_cmd(id, "system_powerdown").await?;
+        if !systemd::wait_inactive(id, timeout).await? {
+            return Err(ShutdownTimeout.into());
+        }
+        self.remove_run_dir(id).await;
+        Ok(())
+    }
+
+    async fn destroy(&self, id: Uuid) -> anyhow::Result<()> {
+        if systemd::is_active(id).await? {
+            let _ = self.qmp_cmd(id, "quit").await;
+            if !systemd::wait_inactive(id, Duration::from_secs(2)).await? {
+                systemd::stop_unit(id).await?;
+            }
+        }
+        self.remove_run_dir(id).await;
+        Ok(())
+    }
+
+    async fn pause(&self, id: Uuid) -> anyhow::Result<()> {
+        self.qmp_cmd(id, "stop").await.context("pause")?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: Uuid) -> anyhow::Result<()> {
+        self.qmp_cmd(id, "cont").await.context("resume")?;
+        Ok(())
+    }
+
+    async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
+        self.destroy(id).await?;
+        Ok(storage::remove_instance_dir(&self.data_dir, id).await?)
+    }
+
+    async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
+        if !systemd::is_active(id).await? {
+            return Ok(ObservedState::Stopped);
+        }
+        let status = match self.qmp_cmd(id, "query-status").await {
+            Ok(v) => v.get("status").and_then(Value::as_str).map(str::to_owned),
+            Err(_) => None,
+        };
+        Ok(match status.as_deref() {
+            Some("running") => ObservedState::Running,
+            Some("paused") => ObservedState::Paused,
+            _ => ObservedState::Error,
+        })
+    }
+
+    async fn list_live(&self) -> anyhow::Result<Vec<Uuid>> {
+        systemd::list_active().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+    use std::time::Instant;
+
+    use nidal_common::NicSpec;
+
+    use super::*;
+
+    struct StopOnDrop(Uuid);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            let _ = Command::new("systemctl")
+                .args(["stop", &format!("nidal-vm-{}.service", self.0)])
+                .output();
+        }
+    }
+
+    fn sh(cmd: &str) -> String {
+        let o = Command::new("sh").args(["-c", cmd]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    }
+
+    async fn wait_ssh_port(ip: &str) {
+        for _ in 0..120 {
+            if tokio::time::timeout(
+                Duration::from_secs(1),
+                tokio::net::TcpStream::connect((ip, 22)),
+            )
+            .await
+            .is_ok_and(|r| r.is_ok())
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        panic!("la VM no abrió el puerto 22 en 60 s");
+    }
+
+    /// Necesita root, KVM, systemd y la imagen en `NIDAL_TEST_IMAGE`.
+    #[tokio::test]
+    #[ignore = "requiere root, KVM y NIDAL_TEST_IMAGE"]
+    async fn lifecycle() {
+        let image = std::env::var("NIDAL_TEST_IMAGE").expect("NIDAL_TEST_IMAGE");
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, run) = (tmp.path().join("data"), tmp.path().join("run"));
+        std::fs::create_dir_all(data.join("images")).unwrap();
+        std::os::unix::fs::symlink(&image, data.join("images/debian-13.qcow2")).unwrap();
+        let agent = Agent::new(data.clone(), run.clone());
+
+        agent
+            .ensure_network(&NetworkSpec {
+                bridge: "nidalbr0".into(),
+                gateway_cidr: "10.77.0.1/24".into(),
+                cidr: "10.77.0.0/24".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(agent.list_images().await.unwrap()[0].name, "debian-13");
+
+        let id = Uuid::new_v4();
+        let _guard = StopOnDrop(id);
+        let spec = InstanceSpec {
+            id,
+            name: "agent-test".into(),
+            vcpus: 1,
+            memory_mb: 512,
+            firmware: Firmware::Bios,
+            image: "debian-13".into(),
+            disk_gb: 10,
+            nic: NicSpec {
+                mac: "52:54:00:aa:bb:01".into(),
+                ip_cidr: "10.77.0.50/24".into(),
+                gateway: "10.77.0.1".into(),
+                dns: vec!["1.1.1.1".into()],
+                bridge: "nidalbr0".into(),
+            },
+            user: "nidal".into(),
+            ssh_keys: vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFrZXRlc3Q test@nidal".into()],
+        };
+
+        // (a)
+        agent.create_instance(&spec).await.unwrap();
+        agent.start(&spec).await.unwrap();
+        if let Ok(log) = std::env::var("NIDAL_TEST_SERIAL_LOG") {
+            // Diagnóstico opcional: vuelca la consola serie del primer arranque.
+            let sock = run.join(id.to_string()).join("serial.sock");
+            let _ = Command::new("sh")
+                .args(["-c", &format!("nc -U {} > {log} &", sock.display())])
+                .spawn();
+        }
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+        assert_eq!(sh(&format!("systemctl is-active nidal-vm-{id}")), "active");
+        assert!(agent.list_live().await.unwrap().contains(&id));
+        let pid = sh(&format!(
+            "systemctl show nidal-vm-{id}.service -p MainPID --value"
+        ));
+        let cgroup = sh(&format!("ps -o cgroup= -p {pid}"));
+        assert!(
+            cgroup.contains(&format!("nidal-vm-{id}.service")),
+            "{cgroup}"
+        );
+
+        // (b)
+        agent.pause(id).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Paused);
+        agent.resume(id).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+
+        // (c) el invitado debe haber arrancado para atender ACPI
+        wait_ssh_port("10.77.0.50").await;
+        agent.shutdown(id, Duration::from_secs(60)).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);
+        assert_ne!(sh(&format!("systemctl is-active nidal-vm-{id}")), "active");
+
+        // (d)
+        agent.start(&spec).await.unwrap();
+        let t = Instant::now();
+        agent.destroy(id).await.unwrap();
+        assert!(
+            t.elapsed() < Duration::from_secs(2),
+            "destroy tardó {:?}",
+            t.elapsed()
+        );
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);
+
+        // (e)
+        agent.delete_instance(id).await.unwrap();
+        assert!(!storage::instance_dir(&data, id).exists());
+    }
+}

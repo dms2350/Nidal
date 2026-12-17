@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT bridge, cidr, gateway FROM networks WHERE name = 'default' AND project_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "bridge",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "bridge"
+          }
+        }
+      },
+      {
+        "name": "cidr",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "cidr"
+          }
+        }
+      },
+      {
+        "name": "gateway",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "gateway"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "703efbb431d05946474449786a86db6d293b52326b3fd6664818139f8ec920fb"
+}

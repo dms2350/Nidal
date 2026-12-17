@@ -1,0 +1,18 @@
+[package]
+name = "nidal-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nidal-agent.workspace = true
+nidal-control.workspace = true
+anyhow.workspace = true
+axum-server.workspace = true
+clap.workspace = true
+rcgen.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

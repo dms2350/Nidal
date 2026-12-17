@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qemu-utils xorriso build-essential
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: La caché .sqlx está al día
+        run: |
+          cargo install sqlx-cli --version '^0.9' --no-default-features --features sqlite --locked
+          export DATABASE_URL=sqlite://$RUNNER_TEMP/check.db
+          sqlx database create
+          sqlx migrate run --source migrations
+          SQLX_OFFLINE=false cargo sqlx prepare --workspace --check -- --all-targets
+
+  e2e:
+    runs-on: ubuntu-24.04
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential bc openssh-client
+      - name: Activar KVM para todos
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Hash de la imagen (clave de caché)
+        id: sums
+        run: echo "hash=$(curl -fsSL https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - run: sudo mkdir -p /var/lib/nidal-ci/images && sudo chown -R "$USER" /var/lib/nidal-ci
+      - uses: actions/cache@v4
+        with:
+          path: /var/lib/nidal-ci/images
+          key: debian-13-${{ steps.sums.outputs.hash }}
+      - run: sudo bash scripts/fetch-image.sh /var/lib/nidal-ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+      - name: E2E (umbral holgado en CI; ver D8)
+        run: sudo -E MAX_SECS=60 IMAGES_DIR=/var/lib/nidal-ci/images E2E_LOG_DIR=$PWD/e2e-logs bash tests/e2e-fase1.sh
+      - name: Logs
+        if: always()
+        run: |
+          mkdir -p e2e-logs
+          sudo journalctl -u 'nidal-vm-*' --no-pager > e2e-logs/vm-units.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-logs
+          path: e2e-logs
