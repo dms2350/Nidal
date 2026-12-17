@@ -95,3 +95,7 @@ SQLX_OFFLINE=true cargo test --workspace
 - **Fase 3** — LVM-thin, snapshots, backups, varios proyectos con RBAC y cuotas, firewall por VM.
 - **Fase 4** — Multinodo.
 - **ISO instalable** desde USB, en paralelo a partir de la Fase 2.
+
+## Licencia
+
+Nidal se distribuye bajo la [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Puedes usarlo, modificarlo y redistribuirlo; si ofreces una versión modificada a otros a través de la red, debes publicar su código fuente bajo la misma licencia.
