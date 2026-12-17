@@ -48,7 +48,7 @@ jobs:
         id: sums
         run: echo "hash=$(curl -fsSL https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - run: sudo mkdir -p /var/lib/nidal-ci/images && sudo chown -R "$USER" /var/lib/nidal-ci
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: /var/lib/nidal-ci/images
           key: debian-13-${{ steps.sums.outputs.hash }}
@@ -67,7 +67,7 @@ jobs:
         run: |
           mkdir -p e2e-logs
           sudo journalctl -u 'nidal-vm-*' --no-pager > e2e-logs/vm-units.log || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-logs
