@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM images WHERE id = ? AND id NOT IN (SELECT image_id FROM instances)\n               AND id NOT IN (SELECT cdrom0_image_id FROM instances WHERE cdrom0_image_id IS NOT NULL)\n               AND id NOT IN (SELECT cdrom1_image_id FROM instances WHERE cdrom1_image_id IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "47af4050be5f6d8953686ea48f39d418ec348181db1ba48ed411ec1cc7b13a42"
+}

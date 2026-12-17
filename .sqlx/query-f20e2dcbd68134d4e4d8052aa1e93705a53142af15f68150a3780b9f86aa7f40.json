@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tasks (id, project_id, kind, target_id, status, user_id, created_at, started_at)\n         VALUES (?, ?, ?, ?, 'running', ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "f20e2dcbd68134d4e4d8052aa1e93705a53142af15f68150a3780b9f86aa7f40"
+}

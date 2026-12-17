@@ -1,12 +1,13 @@
 //! Almacenamiento en directorio: imágenes base, overlays qcow2 y VARS de OVMF.
 //!
-//! Disposición bajo `data_dir`: `images/<nombre>.qcow2` e `instances/<uuid>/...`.
+//! Disposición bajo `data_dir`: `images/<nombre>.qcow2`, `images/<nombre>.iso` e `instances/<uuid>/...`.
 //! Los binarios del host se lanzan con argumentos separados, nunca a través de una shell.
 
 use std::path::{Path, PathBuf};
 
-use nidal_common::ImageInfo;
+use nidal_common::{ImageError, ImageFormat, ImageInfo, is_image_name, is_iso_name};
 use serde::Deserialize;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use uuid::Uuid;
 
@@ -24,6 +25,8 @@ pub enum StorageError {
         status: std::process::ExitStatus,
         stderr: String,
     },
+    #[error(transparent)]
+    Image(#[from] ImageError),
     #[error("salida de qemu-img no válida: {0}")]
     Json(#[from] serde_json::Error),
     #[error(
@@ -55,7 +58,8 @@ async fn virtual_size(path: &Path) -> Result<u64, StorageError> {
     Ok(serde_json::from_slice::<ImgInfo>(&out)?.virtual_size)
 }
 
-/// Lista `images/*.qcow2`; el tamaño es el virtual.
+/// Lista `images/`: las qcow2 (`<nombre>.qcow2`, tamaño virtual) y las ISO (`<nombre>.iso`,
+/// tamaño del fichero). Se ignoran los parciales (empiezan por `.`) y las qcow2 con nombre `.iso`.
 pub async fn list_images(data_dir: &Path) -> Result<Vec<ImageInfo>, StorageError> {
     let mut dir = match tokio::fs::read_dir(data_dir.join("images")).await {
         Ok(d) => d,
@@ -65,16 +69,30 @@ pub async fn list_images(data_dir: &Path) -> Result<Vec<ImageInfo>, StorageError
     let mut images = vec![];
     while let Some(entry) = dir.next_entry().await? {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "qcow2")
-            && let Some(name) = path.file_stem().and_then(|s| s.to_str())
-        {
-            let size_bytes = virtual_size(&path).await?;
-            images.push(ImageInfo {
-                name: name.to_owned(),
-                path,
-                size_bytes,
-            });
+        let Some(file) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if file.starts_with('.') {
+            continue;
         }
+        let info = if is_iso_name(file) {
+            let size_bytes = entry.metadata().await?.len();
+            (file.to_owned(), size_bytes, ImageFormat::Iso)
+        } else if let Some(name) = file.strip_suffix(".qcow2").filter(|n| !n.ends_with(".iso")) {
+            (
+                name.to_owned(),
+                virtual_size(&path).await?,
+                ImageFormat::Qcow2,
+            )
+        } else {
+            continue;
+        };
+        images.push(ImageInfo {
+            name: info.0,
+            path,
+            size_bytes: info.1,
+            format: info.2,
+        });
     }
     images.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(images)
@@ -120,6 +138,122 @@ pub async fn remove_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), Storag
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
+}
+
+/// Fichero temporal de `images/` que se borra al soltarlo (error, cancelación o éxito tras el
+/// `hard_link`). Los parciales empiezan por `.` y contienen `.part-`.
+pub(crate) struct Partial(pub PathBuf);
+
+impl Partial {
+    pub fn new(data_dir: &Path, name: &str) -> Self {
+        Partial(
+            data_dir
+                .join("images")
+                .join(format!(".{name}.part-{}", Uuid::new_v4())),
+        )
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Firmas de la zona de descriptores de volumen (sector 16): ISO 9660 o UDF.
+pub(crate) fn check_iso_signature(path: &Path) -> Result<(), StorageError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let mut sig = [0u8; 5];
+    let ok = f.seek(SeekFrom::Start(0x8001)).is_ok() && f.read_exact(&mut sig).is_ok();
+    if ok && [b"CD001", b"BEA01", b"NSR02", b"NSR03"].contains(&&sig) {
+        Ok(())
+    } else {
+        Err(ImageError::NotAnIso.into())
+    }
+}
+
+/// Publica el parcial como `images/<name>` sin pisar nada: `hard_link` falla si ya existe.
+pub(crate) async fn publish(
+    data_dir: &Path,
+    part: &Partial,
+    name: &str,
+) -> Result<(), StorageError> {
+    let p = part.0.clone();
+    tokio::task::spawn_blocking(move || check_iso_signature(&p))
+        .await
+        .map_err(std::io::Error::other)??;
+    match tokio::fs::hard_link(&part.0, data_dir.join("images").join(name)).await {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(ImageError::AlreadyExists.into())
+        }
+        r => Ok(r?),
+    }
+}
+
+/// Guarda una ISO: valida el nombre (el agente corre como root), limita el tamaño, comprueba la
+/// firma y la publica de forma atómica. Devuelve los bytes escritos.
+pub async fn store_iso<R: AsyncRead + Unpin>(
+    data_dir: &Path,
+    name: &str,
+    reader: R,
+    max: u64,
+) -> Result<u64, StorageError> {
+    if !is_iso_name(name) {
+        return Err(ImageError::InvalidName.into());
+    }
+    let images = data_dir.join("images");
+    tokio::fs::create_dir_all(&images).await?;
+    if tokio::fs::try_exists(images.join(name)).await? {
+        return Err(ImageError::AlreadyExists.into());
+    }
+    let part = Partial::new(data_dir, name);
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part.0)
+        .await?;
+    let n = tokio::io::copy(&mut reader.take(max.saturating_add(1)), &mut file).await?;
+    if n > max {
+        return Err(ImageError::TooLarge.into());
+    }
+    file.sync_all().await?;
+    drop(file);
+    publish(data_dir, &part, name).await?;
+    Ok(n)
+}
+
+/// Borra una imagen (`images/<nombre>` si es ISO, `images/<nombre>.qcow2` si no). Idempotente.
+pub async fn delete_image(data_dir: &Path, name: &str) -> Result<(), StorageError> {
+    if !is_image_name(name) {
+        return Err(ImageError::InvalidName.into());
+    }
+    let file = if is_iso_name(name) {
+        name.to_owned()
+    } else {
+        format!("{name}.qcow2")
+    };
+    match tokio::fs::remove_file(data_dir.join("images").join(file)).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Borra los parciales que dejó un reinicio a mitad de una subida o descarga.
+pub async fn cleanup_partials(data_dir: &Path) -> Result<(), StorageError> {
+    let mut dir = match tokio::fs::read_dir(data_dir.join("images")).await {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    while let Some(entry) = dir.next_entry().await? {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') && name.contains(".part-") {
+            tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -223,5 +357,128 @@ mod tests {
         remove_instance_dir(tmp.path(), id).await.unwrap();
         assert!(!dir.exists());
         remove_instance_dir(tmp.path(), id).await.unwrap();
+    }
+
+    /// ISO sintética: 40 KiB con la firma `CD001` en 0x8001.
+    fn fake_iso() -> Vec<u8> {
+        let mut v = vec![0u8; 40 * 1024];
+        v[0x8001..0x8006].copy_from_slice(b"CD001");
+        v
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .map(|d| {
+                d.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    #[tokio::test]
+    async fn store_iso_saves_and_lists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let iso = fake_iso();
+        let n = store_iso(tmp.path(), "alpine.iso", &iso[..], 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(n, iso.len() as u64);
+        let list = list_images(tmp.path()).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].name.as_str(), list[0].format, list[0].size_bytes),
+            ("alpine.iso", ImageFormat::Iso, n)
+        );
+        assert_eq!(files(&tmp.path().join("images")), ["alpine.iso"]);
+    }
+
+    #[tokio::test]
+    async fn store_iso_rejects_big_unsigned_bad_names_and_duplicates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let images = tmp.path().join("images");
+        let iso = fake_iso();
+        let err = |r: Result<u64, StorageError>| match r {
+            Err(StorageError::Image(e)) => e,
+            other => panic!("se esperaba un ImageError, hay {other:?}"),
+        };
+
+        // (b) demasiado grande: sin ficheros
+        let r = store_iso(tmp.path(), "a.iso", &iso[..], 1000).await;
+        assert_eq!(err(r), ImageError::TooLarge);
+        assert!(files(&images).is_empty());
+        // (c) sin firma
+        let r = store_iso(tmp.path(), "a.iso", &b"hola"[..], 1 << 20).await;
+        assert_eq!(err(r), ImageError::NotAnIso);
+        assert!(files(&images).is_empty());
+        // (d) nombres
+        for bad in ["../x.iso", ".x.iso", "x.qcow2", "a/b.iso"] {
+            let r = store_iso(tmp.path(), bad, &iso[..], 1 << 20).await;
+            assert_eq!(err(r), ImageError::InvalidName, "{bad}");
+        }
+        // (e) duplicado
+        store_iso(tmp.path(), "a.iso", &iso[..], 1 << 20)
+            .await
+            .unwrap();
+        let r = store_iso(tmp.path(), "a.iso", &iso[..], 1 << 20).await;
+        assert_eq!(err(r), ImageError::AlreadyExists);
+        assert_eq!(files(&images), ["a.iso"]);
+    }
+
+    #[tokio::test]
+    async fn udf_signatures_are_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (i, sig) in [b"BEA01", b"NSR02", b"NSR03"].into_iter().enumerate() {
+            let mut iso = fake_iso();
+            iso[0x8001..0x8006].copy_from_slice(sig);
+            store_iso(tmp.path(), &format!("w{i}.iso"), &iso[..], 1 << 20)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_image_and_cleanup_partials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let images = tmp.path().join("images");
+        store_iso(tmp.path(), "a.iso", &fake_iso()[..], 1 << 20)
+            .await
+            .unwrap();
+        std::fs::write(images.join("b.qcow2"), b"x").unwrap();
+        std::fs::write(images.join(".a.iso.part-1"), b"x").unwrap();
+        std::fs::write(images.join(".b.qcow2.part-2"), b"x").unwrap();
+        std::fs::write(images.join(".oculto"), b"x").unwrap();
+
+        // (f) solo los parciales
+        cleanup_partials(tmp.path()).await.unwrap();
+        assert_eq!(files(&images), [".oculto", "a.iso", "b.qcow2"]);
+        // los parciales no se listan
+        std::fs::write(images.join(".c.iso.part-3"), fake_iso()).unwrap();
+        assert!(
+            list_images(tmp.path())
+                .await
+                .unwrap()
+                .iter()
+                .all(|i| i.name != ".c.iso.part-3")
+        );
+
+        delete_image(tmp.path(), "a.iso").await.unwrap();
+        delete_image(tmp.path(), "a.iso").await.unwrap(); // idempotente
+        delete_image(tmp.path(), "b").await.unwrap();
+        assert!(!images.join("a.iso").exists() && !images.join("b.qcow2").exists());
+        for bad in ["../x", ".oculto", ""] {
+            assert!(delete_image(tmp.path(), bad).await.is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn qcow2_named_iso_is_not_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let images = tmp.path().join("images");
+        std::fs::create_dir(&images).unwrap();
+        std::fs::write(images.join("x.iso.qcow2"), b"no es qcow2").unwrap();
+        assert!(list_images(tmp.path()).await.unwrap().is_empty());
     }
 }

@@ -1,10 +1,10 @@
 //! Persistencia: SQLite con migraciones embebidas.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nidal_common::NetworkSpec;
-use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::{Row, SqlitePool};
 
 /// Abre (o crea) la base en `path` y aplica las migraciones pendientes.
 pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -13,9 +13,49 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
+    let existed = path.exists();
     let pool = SqlitePoolOptions::new().connect_with(opts).await?;
+    if existed {
+        let dir = path.parent().unwrap_or(Path::new(".")).join("backups");
+        if let Some(b) = backup_if_pending(&pool, &dir).await? {
+            tracing::info!("copia de seguridad antes de migrar: {}", b.display());
+        }
+    }
     migrate(&pool).await?;
     Ok(pool)
+}
+
+/// Si la base ya existía y hay migraciones sin aplicar, la copia con `VACUUM INTO` a
+/// `<dir>/nidal-<unix>-pre-v<N>.db` (N = primera migración pendiente). Una base nueva (sin la
+/// tabla `_sqlx_migrations`) no necesita copia.
+pub async fn backup_if_pending(
+    pool: &SqlitePool,
+    dir: &Path,
+) -> Result<Option<PathBuf>, sqlx::Error> {
+    let applied: Vec<i64> = match sqlx::query("SELECT version FROM _sqlx_migrations WHERE success")
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows.iter().map(|r| r.get(0)).collect(),
+        Err(sqlx::Error::Database(e)) if e.message().contains("no such table") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some(first) = sqlx::migrate!("../../migrations")
+        .iter()
+        .filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version))
+        .map(|m| m.version)
+        .min()
+    else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(dir)?;
+    let secs = crate::auth::now();
+    let file = dir.join(format!("nidal-{secs}-pre-v{first}.db"));
+    sqlx::query("VACUUM INTO ?")
+        .bind(file.to_string_lossy().into_owned())
+        .execute(pool)
+        .await?;
+    Ok(Some(file))
 }
 
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -103,6 +143,37 @@ mod tests {
             checked >= 7,
             "se esperaban las tablas de recursos, hay {checked}"
         );
+    }
+
+    #[tokio::test]
+    async fn backup_is_made_only_when_migrations_are_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backups");
+        // (c) base nueva: sin tabla de migraciones, sin copia
+        let fresh = memory_pool().await;
+        assert!(backup_if_pending(&fresh, &backups).await.unwrap().is_none());
+        // `VACUUM INTO` no hace nada con una base en memoria: se usa un fichero.
+        let pool = connect(&dir.path().join("nidal.db")).await.unwrap();
+        // todo aplicado: sin copia
+        assert!(backup_if_pending(&pool, &backups).await.unwrap().is_none());
+        assert!(!backups.exists());
+        // (b) la versión 2 queda pendiente
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 2")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let file = backup_if_pending(&pool, &backups).await.unwrap().unwrap();
+        assert!(file.to_string_lossy().ends_with("-pre-v2.db"), "{file:?}");
+        assert!(file.metadata().unwrap().len() > 0);
+    }
+
+    #[tokio::test]
+    async fn connect_makes_no_backup_for_new_or_up_to_date_dbs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nidal.db");
+        drop(connect(&path).await.unwrap());
+        drop(connect(&path).await.unwrap());
+        assert!(!dir.path().join("backups").exists());
     }
 
     #[tokio::test]

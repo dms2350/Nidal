@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", i.disk_gb AS \"disk_gb!: u32\",\n                  i.cloud_user AS \"cloud_user!\", i.ssh_keys AS \"ssh_keys!\",\n                  n.mac AS \"mac!\", n.ip AS \"ip!\", net.cidr AS \"cidr!\", net.gateway AS \"gateway!\", net.bridge AS \"bridge!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.id = ?",
+  "query": "SELECT i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", i.disk_gb AS \"disk_gb!: u32\",\n                  i.cloud_user AS \"cloud_user!\", i.ssh_keys AS \"ssh_keys!\",\n                  n.mac AS \"mac!\", n.ip AS \"ip!\", net.cidr AS \"cidr!\", net.gateway AS \"gateway!\", net.bridge AS \"bridge!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.id = ?",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,41 @@
         }
       },
       {
-        "name": "disk_gb!: u32",
+        "name": "image_format!",
         "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "name": "cdrom0?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "cdrom1?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "disk_gb!: u32",
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +104,7 @@
       },
       {
         "name": "cloud_user!",
-        "ordinal": 6,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +115,7 @@
       },
       {
         "name": "ssh_keys!",
-        "ordinal": 7,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +126,7 @@
       },
       {
         "name": "mac!",
-        "ordinal": 8,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +137,7 @@
       },
       {
         "name": "ip!",
-        "ordinal": 9,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +148,7 @@
       },
       {
         "name": "cidr!",
-        "ordinal": 10,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +159,7 @@
       },
       {
         "name": "gateway!",
-        "ordinal": 11,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +170,7 @@
       },
       {
         "name": "bridge!",
-        "ordinal": 12,
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -157,6 +190,9 @@
       false,
       false,
       false,
+      true,
+      true,
+      false,
       false,
       false,
       false,
@@ -166,5 +202,5 @@
       false
     ]
   },
-  "hash": "617d26b6e9cce6bd288fb5431c465fd6182b5ead3c0d3d6875bbdc8f3764a9f1"
+  "hash": "2a68d9de3bcc4d7820b2e9113d28ccaf27c787c22959f7a60660269d6ccbdae8"
 }

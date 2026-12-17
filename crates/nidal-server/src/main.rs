@@ -1,6 +1,7 @@
 //! Binario single-node: plano de control + agente (+ Web UI embebida en la Fase 2).
 
 mod tls;
+mod web;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -61,6 +62,8 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     let node = Arc::new(Agent::new(cfg.data_dir.clone(), cfg.run_dir.clone()));
+    // Un reinicio corta las subidas y descargas: se borran sus parciales antes de reconciliar.
+    node.cleanup_partials().await?;
     let dns = cfg.vm_dns.iter().map(ToString::to_string).collect();
     let state = AppState::new(pool, node, dns);
 
@@ -87,7 +90,11 @@ async fn main() -> anyhow::Result<()> {
     info!("nidal-server escuchando en https://{}", cfg.listen);
     axum_server::bind_rustls(cfg.listen, tls)
         .handle(handle)
-        .serve(nidal_control::router(state).into_make_service())
+        .serve(
+            nidal_control::router(state)
+                .fallback(web::serve)
+                .into_make_service(),
+        )
         .await?;
     Ok(())
 }

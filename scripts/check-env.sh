@@ -68,10 +68,23 @@ echo "9. política FORWARD"
 if nft list ruleset 2>/dev/null | grep -Eq 'hook forward.*policy drop'; then
   warn "política FORWARD DROP en nft (típico de Docker): puede cortar la salida de las VMs"
 elif command -v iptables >/dev/null 2>&1 && iptables -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP'; then
-  warn "iptables FORWARD DROP (típico de Docker): puede cortar la salida de las VMs. Solución: iptables -I FORWARD -i nidalbr0 -j ACCEPT; iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+  warn "iptables FORWARD DROP (típico de Docker): Nidal añade las reglas del bridge solo (necesita iptables)"
 else
   ok "sin política FORWARD DROP"
 fi
+
+echo "10. herramientas de desarrollo (solo avisos)"
+# Node solo hace falta para compilar la UI (web/); con nvm no está en el PATH de root.
+node_v="$(command -v node >/dev/null 2>&1 && node -v || { [ -n "${SUDO_USER:-}" ] && sudo -u "$SUDO_USER" bash -c '. "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 && node -v' 2>/dev/null; } || true)"
+if [ -n "$node_v" ] && [ "$(printf '%s\n' "22.17" "${node_v#v}" | sort -V | head -n1)" = "22.17" ]; then
+  ok "node $node_v (>= 22.17)"
+else
+  warn "node >= 22.17 no encontrado (solo para compilar la UI): nvm install 24"
+fi
+if command -v npm >/dev/null 2>&1 || { [ -n "${SUDO_USER:-}" ] && sudo -u "$SUDO_USER" bash -c '. "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 && npm -v' >/dev/null 2>&1; }; then ok "npm"; else warn "falta npm (con Node vía nvm)"; fi
+if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -Eq -- '-[A-Za-z0-9]*U'; then ok "nc con soporte de sockets Unix (-U)"; else warn "falta nc con -U (apt install netcat-openbsd); lo usan los e2e"; fi
+if command -v jq >/dev/null 2>&1; then ok "jq"; else warn "falta jq (apt install jq); lo usan los e2e"; fi
+if command -v iptables >/dev/null 2>&1; then ok "iptables"; else warn "falta iptables: sin él Nidal no puede arreglar un FORWARD DROP de Docker"; fi
 
 echo
 if [ "$fail" -eq 0 ]; then echo "Entorno OK"; else echo "Entorno con fallos"; fi

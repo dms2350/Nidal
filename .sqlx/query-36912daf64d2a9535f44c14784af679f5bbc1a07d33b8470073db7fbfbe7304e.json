@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tasks SET progress = COALESCE(?, progress), log = ? WHERE id = ? AND status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "36912daf64d2a9535f44c14784af679f5bbc1a07d33b8470073db7fbfbe7304e"
+}

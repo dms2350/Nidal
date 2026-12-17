@@ -1,0 +1,17 @@
+[Unit]
+Description=Nidal (plano de control y agente)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/default/nidal
+ExecStart=/usr/bin/nidal-server
+Restart=on-failure
+RestartSec=2
+StateDirectory=nidal
+StateDirectoryMode=0700
+# Sin RuntimeDirectory: systemd borraría /run/nidal al parar el servicio y las VMs
+# (que siguen vivas en sus propias unidades) perderían sus sockets QMP/VNC/serie.
+
+[Install]
+WantedBy=multi-user.target

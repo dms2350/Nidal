@@ -4,6 +4,8 @@
 //! el host (systemd, QMP, sistema de archivos).
 
 pub mod cloudinit;
+pub mod download;
+pub mod metrics;
 pub mod net;
 pub mod qemu;
 pub mod qmp;
@@ -15,12 +17,16 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
-    Firmware, ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, ShutdownTimeout,
+    ConsoleKind, ConsoleStream, DownloadSpec, Firmware, HostCounters, HostInfo, ImageFormat,
+    ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress, ShutdownTimeout,
+    VmCounters, is_iso_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
 use serde_json::Value;
+use tokio::io::AsyncRead;
 use tokio::net::UnixStream;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 pub struct Agent {
@@ -45,6 +51,11 @@ impl Agent {
         Ok(self.qmp(id).await?.execute(cmd, None).await?)
     }
 
+    /// Borra los parciales de subidas y descargas que cortó un reinicio. Se llama antes de `reconcile`.
+    pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
+        Ok(storage::cleanup_partials(&self.data_dir).await?)
+    }
+
     async fn remove_run_dir(&self, id: Uuid) {
         let _ = tokio::fs::remove_dir_all(self.vm_run_dir(id)).await;
     }
@@ -64,23 +75,43 @@ impl Agent {
                 vars: idir.join("OVMF_VARS.fd"),
             },
         };
+        let images = self.data_dir.join("images");
+        let cdrom = |n: &Option<String>| -> anyhow::Result<Option<PathBuf>> {
+            match n {
+                None => Ok(None),
+                // El agente corre como root: el nombre acaba en una ruta.
+                Some(n) if is_iso_name(n) => Ok(Some(images.join(n))),
+                Some(n) => bail!("nombre de ISO no válido: {n:?}"),
+            }
+        };
+        let cdroms = [cdrom(&spec.cdroms[0])?, cdrom(&spec.cdroms[1])?];
         let args = qemu::qemu_args(&QemuConfig {
             name: spec.name.clone(),
             vcpus: spec.vcpus,
             memory_mb: spec.memory_mb,
             firmware,
             disk: idir.join("disk0.qcow2"),
-            seed: idir.join("seed.iso"),
+            seed: (spec.image_format == ImageFormat::Qcow2).then(|| idir.join("seed.iso")),
+            cdroms,
             tap: spec.tap_name(),
             mac: spec.nic.mac.clone(),
             qmp_sock: rdir.join("qmp.sock"),
             serial_sock: rdir.join("serial.sock"),
+            vnc_sock: rdir.join("vnc.sock"),
         })?;
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
         wait_for_socket(&rdir.join("qmp.sock")).await?;
         net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?;
         self.qmp_cmd(id, "cont").await?;
         Ok(())
+    }
+}
+
+/// Los errores de imagen esperables viajan como `ImageError` para que el control los traduzca a HTTP.
+fn image_err(e: storage::StorageError) -> anyhow::Error {
+    match e {
+        storage::StorageError::Image(i) => i.into(),
+        e => e.into(),
     }
 }
 
@@ -105,6 +136,9 @@ impl NodeApi for Agent {
     }
 
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        if spec.image_format == ImageFormat::Iso {
+            bail!("no implementado: VM desde ISO");
+        }
         // El nombre acaba en una ruta: el control ya lo valida, pero el agente corre como root.
         if spec.image.is_empty() || spec.image.starts_with('.') || spec.image.contains('/') {
             bail!("nombre de imagen no válido: {:?}", spec.image);
@@ -200,6 +234,81 @@ impl NodeApi for Agent {
     async fn list_live(&self) -> anyhow::Result<Vec<Uuid>> {
         systemd::list_active().await
     }
+
+    async fn host_info(&self) -> anyhow::Result<HostInfo> {
+        metrics::host_info().await
+    }
+
+    async fn host_sample(&self) -> anyhow::Result<HostCounters> {
+        metrics::host_counters(&self.data_dir).await
+    }
+
+    async fn sample(&self, id: Uuid) -> anyhow::Result<VmCounters> {
+        let stats =
+            tokio::time::timeout(metrics::QMP_TIMEOUT, self.qmp_cmd(id, "query-blockstats"))
+                .await
+                .context("QMP no respondió a query-blockstats")??;
+        metrics::vm_counters(id, &stats).await
+    }
+
+    async fn open_console(
+        &self,
+        id: Uuid,
+        kind: ConsoleKind,
+    ) -> anyhow::Result<Box<dyn ConsoleStream>> {
+        let sock = self.vm_run_dir(id).join(match kind {
+            ConsoleKind::Serial => "serial.sock",
+            ConsoleKind::Vnc => "vnc.sock",
+        });
+        if !tokio::fs::try_exists(&sock).await.unwrap_or(false) {
+            bail!("la VM no está en ejecución");
+        }
+        let stream = tokio::time::timeout(Duration::from_secs(2), UnixStream::connect(&sock))
+            .await
+            .context("la consola no respondió en 2 s")??;
+        Ok(Box::new(stream))
+    }
+
+    async fn change_cdrom(&self, _id: Uuid, _slot: u8, _iso: Option<&str>) -> anyhow::Result<()> {
+        bail!("no implementado")
+    }
+
+    async fn store_iso(
+        &self,
+        name: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64> {
+        storage::store_iso(&self.data_dir, name, data, max_bytes)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn download_iso(
+        &self,
+        spec: &DownloadSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        download::download(&self.data_dir, spec, progress)
+            .await
+            .map_err(|e| match e {
+                download::DownloadError::Storage(s) => image_err(s),
+                e => e.into(),
+            })
+    }
+
+    async fn delete_image(&self, name: &str) -> anyhow::Result<()> {
+        Ok(storage::delete_image(&self.data_dir, name).await?)
+    }
+
+    async fn clone_disk(
+        &self,
+        _id: Uuid,
+        _image: &str,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        bail!("no implementado")
+    }
 }
 
 #[cfg(test)]
@@ -271,6 +380,8 @@ mod tests {
             memory_mb: 512,
             firmware: Firmware::Bios,
             image: "debian-13".into(),
+            image_format: ImageFormat::Qcow2,
+            cdroms: [None, None],
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -295,6 +406,24 @@ mod tests {
         }
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
         assert_eq!(sh(&format!("systemctl is-active nidal-vm-{id}")), "active");
+
+        // T29: contadores del cgroup y de QMP
+        let first = agent.sample(id).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let second = agent.sample(id).await.unwrap();
+        assert!(second.cpu_usec > first.cpu_usec, "{first:?} -> {second:?}");
+        assert!(second.mem_bytes > 0);
+        assert!(agent.host_sample().await.unwrap().mem_total > 0);
+        assert!(!agent.host_info().await.unwrap().kernel.is_empty());
+
+        // T30: el VNC por socket Unix habla RFB
+        let mut vnc = agent.open_console(id, ConsoleKind::Vnc).await.unwrap();
+        let mut banner = [0u8; 12];
+        tokio::io::AsyncReadExt::read_exact(&mut vnc, &mut banner)
+            .await
+            .unwrap();
+        assert_eq!(&banner, b"RFB 003.008\n");
+        drop(vnc);
         assert!(agent.list_live().await.unwrap().contains(&id));
         let pid = sh(&format!(
             "systemctl show nidal-vm-{id}.service -p MainPID --value"

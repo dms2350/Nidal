@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO images (id, project_id, name, format, path, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)\n             ON CONFLICT (project_id, name) DO UPDATE SET path = excluded.path, size_bytes = excluded.size_bytes",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "a9c40937046f21e53c3aba1188eac20377fe541b161ae2543521ce83419a12ab"
+}

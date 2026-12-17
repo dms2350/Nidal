@@ -94,7 +94,7 @@ pub async fn build_seed(spec: &InstanceSpec, out: &Path) -> Result<(), CloudInit
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nidal_common::{Firmware, NicSpec};
+    use nidal_common::{Firmware, ImageFormat, NicSpec};
     use uuid::Uuid;
 
     fn spec(key: &str) -> InstanceSpec {
@@ -105,6 +105,8 @@ mod tests {
             memory_mb: 2048,
             firmware: Firmware::Bios,
             image: "debian-13".into(),
+            image_format: ImageFormat::Qcow2,
+            cdroms: [None, None],
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

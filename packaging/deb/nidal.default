@@ -1,0 +1,15 @@
+# Configuración de nidal-server (la lee systemd con EnvironmentFile). Descomenta lo que cambies
+# y aplica con: sudo systemctl restart nidal-server
+
+# Dirección de escucha (HTTPS).
+#NIDAL_LISTEN=0.0.0.0:8443
+
+# SAN adicionales del certificado TLS, separados por comas (nombre DNS o IP con la que se accede).
+#NIDAL_TLS_SAN=nidal.example.com,192.168.1.10
+
+# Servidores DNS que reciben las VMs, separados por comas.
+#NIDAL_VM_DNS=1.1.1.1,9.9.9.9
+
+# Contraseña inicial del usuario admin; solo se usa al crear la base de datos.
+# Si no se define, la contraseña de admin aparece una vez en: journalctl -u nidal-server
+#NIDAL_ADMIN_PASSWORD=

@@ -33,9 +33,32 @@ jobs:
           sqlx migrate run --source migrations
           SQLX_OFFLINE=false cargo sqlx prepare --workspace --check -- --all-targets
 
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      # La comprobación de deriva de tipos (npm run gen:api + git diff) llega con T43.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: web/build
+          if-no-files-found: error
+
   e2e:
     runs-on: ubuntu-24.04
-    needs: check
+    needs: [check, web]
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential bc openssh-client
@@ -55,11 +78,12 @@ jobs:
       - run: sudo bash scripts/fetch-image.sh /var/lib/nidal-ci
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: UI compilada (se embebe en nidal-server)
+        uses: actions/download-artifact@v8
+        with:
+          name: web-build
+          path: web/build
       - run: cargo build
-      - name: Permitir el reenvío de nidalbr0 (Docker deja FORWARD en DROP en los runners)
-        run: |
-          sudo iptables -I FORWARD -i nidalbr0 -j ACCEPT
-          sudo iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
       - name: E2E (umbral holgado en CI; ver D8)
         run: sudo -E MAX_SECS=60 IMAGES_DIR=/var/lib/nidal-ci/images E2E_LOG_DIR=$PWD/e2e-logs bash tests/e2e-fase1.sh
       - name: Logs

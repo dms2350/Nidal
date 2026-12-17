@@ -2,13 +2,16 @@
 
 pub mod images;
 pub mod instances;
+pub mod tasks;
 
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::AppState;
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    instances::routes().merge(images::routes())
+    instances::routes()
+        .merge(images::routes())
+        .merge(tasks::routes())
 }
 
 #[cfg(test)]
@@ -62,6 +65,13 @@ mod tests {
         let (st, body) = app.call("POST", "/api/instances", Some(bad)).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         assert_eq!(body["fields"][0]["field"], "vcpus");
+
+        // una imagen cloud sin claves SSH no tiene acceso posible
+        let mut no_keys = create_body(None);
+        no_keys["ssh_keys"] = json!([]);
+        let (st, body) = app.call("POST", "/api/instances", Some(no_keys)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(body["fields"][0]["field"], "ssh_keys");
 
         let mut missing = create_body(None);
         missing["image"] = json!("no-existe");

@@ -1,6 +1,9 @@
 //! Validación de entradas de la API (frontera de confianza: el agente corre como root).
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
 use serde::Serialize;
+use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::CreateInstanceRequest;
@@ -36,13 +39,95 @@ fn is_unix_user(s: &str) -> bool {
 }
 
 /// Nombre de imagen: acaba en `images/<nombre>.qcow2`, así que sin separadores ni puntos iniciales.
-fn is_image_name(s: &str) -> bool {
+pub fn is_image_name(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
         && b.len() <= 64
         && b[0].is_ascii_alphanumeric()
         && b.iter()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+/// Nombre de una ISO: nombre de imagen que acaba en `.iso` (en minúsculas).
+pub fn is_iso_name(s: &str) -> bool {
+    is_image_name(s) && s.ends_with(".iso")
+}
+
+fn public_v4(v: Ipv4Addr) -> bool {
+    let o = v.octets();
+    !(o[0] == 0
+        || o[0] == 10
+        || (o[0] == 100 && o[1] & 0xc0 == 64)
+        || o[0] == 127
+        || (o[0] == 169 && o[1] == 254)
+        || (o[0] == 172 && o[1] & 0xf0 == 16)
+        || o[..3] == [192, 0, 0]
+        || o[..3] == [192, 0, 2]
+        || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 198 && o[1] & 0xfe == 18)
+        || o[..3] == [198, 51, 100]
+        || o[..3] == [203, 0, 113]
+        || o[0] >= 224)
+}
+
+/// IPv4 embebida en `::/96`, `::ffff:0:0/96`, `64:ff9b::/96` o `2002::/16`.
+fn embedded_v4(v: &Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = v.segments();
+    let from = |a: u16, b: u16| Ipv4Addr::new((a >> 8) as u8, a as u8, (b >> 8) as u8, b as u8);
+    if s[..6] == [0; 6] || s[..6] == [0, 0, 0, 0, 0, 0xffff] || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+    {
+        Some(from(s[6], s[7]))
+    } else if s[0] == 0x2002 {
+        Some(from(s[1], s[2]))
+    } else {
+        None
+    }
+}
+
+/// `true` si la dirección es de Internet público. La usan el control y el agente (anti-SSRF).
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => public_v4(v),
+        IpAddr::V6(v) => match embedded_v4(&v) {
+            Some(v4) => public_v4(v4),
+            None => {
+                let s = v.segments();
+                !(s[0] & 0xfe00 == 0xfc00
+                    || s[0] & 0xffc0 == 0xfe80
+                    || s[0] & 0xff00 == 0xff00
+                    || (s[0] == 0x2001 && s[1] == 0x0db8))
+            }
+        },
+    }
+}
+
+/// Valida la URL de una descarga: http(s), con host, sin credenciales y, si el host es una IP
+/// literal, pública. Los nombres de host los comprueba el resolver del agente.
+pub fn validate_download_url(s: &str) -> Result<Url, FieldError> {
+    let bad = |m: &str| FieldError {
+        field: "url",
+        message: m.into(),
+    };
+    if s.len() > 2048 {
+        return Err(bad("URL demasiado larga"));
+    }
+    let url = Url::parse(s).map_err(|_| bad("URL no válida"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(bad("solo se admiten URLs http o https"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(bad("la URL no puede llevar usuario ni contraseña"));
+    }
+    let public = match url.host() {
+        None => return Err(bad("la URL no tiene host")),
+        Some(Host::Ipv4(ip)) => is_public_ip(IpAddr::V4(ip)),
+        Some(Host::Ipv6(ip)) => is_public_ip(IpAddr::V6(ip)),
+        Some(Host::Domain(_)) => true,
+    };
+    if !public {
+        return Err(bad("la URL apunta a una dirección no pública"));
+    }
+    Ok(url)
 }
 
 fn is_ssh_key(s: &str) -> bool {
@@ -85,9 +170,11 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     {
         err("user", "usuario de Unix no válido (y distinto de root)");
     }
-    if req.ssh_keys.is_empty() {
-        err("ssh_keys", "se necesita al menos una clave SSH");
-    } else if !req.ssh_keys.iter().all(|k| is_ssh_key(k)) {
+    // Con imagen cloud hacen falta claves; lo decide el control, que conoce el formato.
+    if req.extra_iso.as_deref().is_some_and(|n| !is_iso_name(n)) {
+        err("extra_iso", "nombre de ISO no válido");
+    }
+    if !req.ssh_keys.iter().all(|k| is_ssh_key(k)) {
         err(
             "ssh_keys",
             "clave SSH no válida: una sola línea que empiece por ssh-ed25519, ssh-rsa, ecdsa-sha2- o sk-",
@@ -111,6 +198,7 @@ mod tests {
             firmware: None,
             user: Some("nidal".into()),
             ssh_keys: vec!["ssh-ed25519 AAAAC3 test@host".into()],
+            extra_iso: None,
         }
     }
 
@@ -149,7 +237,7 @@ mod tests {
             ("disk_gb", |r| r.disk_gb = Some(2049)),
             ("user", |r| r.user = Some("root".into())),
             ("user", |r| r.user = Some("1abc".into())),
-            ("ssh_keys", |r| r.ssh_keys.clear()),
+            ("extra_iso", |r| r.extra_iso = Some("virtio.qcow2".into())),
             ("ssh_keys", |r| {
                 r.ssh_keys = vec!["ssh-ed25519 AAAA\nssh-rsa BBBB".into()]
             }),
@@ -159,6 +247,97 @@ mod tests {
             let mut r = ok_req();
             mutate(&mut r);
             assert_eq!(fields(&r), vec![field], "caso de {field}");
+        }
+    }
+
+    #[test]
+    fn iso_names() {
+        for ok in ["alpine-virt-3.25.1-x86_64.iso", "a.iso", "virtio-win.iso"] {
+            assert!(is_iso_name(ok), "{ok}");
+        }
+        let too_long = format!("{}.iso", "a".repeat(61));
+        for bad in [
+            "x.qcow2", ".x.iso", "../x.iso", "a/b.iso", "x.ISO", "iso", &too_long,
+        ] {
+            assert!(!is_iso_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn public_ip_table() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for private in [
+            "0.1.2.3",
+            "10.1.2.3",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.0.0.1",
+            "192.0.2.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "198.19.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd12::1",
+            "fe80::1",
+            "ff02::1",
+            "2001:db8::1",
+            "::ffff:10.0.0.1",
+            "::ffff:127.0.0.1",
+            "64:ff9b::a00:1",
+            "2002:7f00:1::1",
+            "2002:c0a8:101::1",
+        ] {
+            assert!(!is_public_ip(ip(private)), "{private}");
+        }
+        for public in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "100.63.255.255",
+            "100.128.0.1",
+            "172.15.0.1",
+            "172.32.0.1",
+            "198.17.0.1",
+            "198.20.0.1",
+            "223.255.255.255",
+            "2606:4700::1111",
+            "::ffff:1.1.1.1",
+            "2002:0101:0101::1",
+        ] {
+            assert!(is_public_ip(ip(public)), "{public}");
+        }
+    }
+
+    #[test]
+    fn download_urls() {
+        for bad in [
+            "file:///etc/passwd",
+            "ftp://x/a.iso",
+            "http://u:p@h/x.iso",
+            "http://127.0.0.1/",
+            "http://[::1]/",
+            "http://169.254.169.254/",
+            "http://[::ffff:10.0.0.1]/",
+            "http://2130706433/",
+            "no es una url",
+        ] {
+            assert!(validate_download_url(bad).is_err(), "{bad}");
+        }
+        for ok in [
+            "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/alpine-virt-3.25.1-x86_64.iso",
+            "http://1.1.1.1/",
+            "http://localhost:1/x.iso",
+        ] {
+            assert!(validate_download_url(ok).is_ok(), "{ok}");
         }
     }
 

@@ -33,6 +33,14 @@ pub enum ObservedState {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFormat {
+    #[default]
+    Qcow2,
+    Iso,
+}
+
 /// Cuerpo de `POST /api/instances`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CreateInstanceRequest {
@@ -46,7 +54,12 @@ pub struct CreateInstanceRequest {
     pub firmware: Option<Firmware>,
     /// Usuario de la VM; por defecto `nidal`.
     pub user: Option<String>,
+    /// Con una imagen cloud deben venir claves; con una ISO se ignoran.
+    #[serde(default)]
     pub ssh_keys: Vec<String>,
+    /// ISO opcional para la segunda unidad de CD (p. ej. virtio-win).
+    #[serde(default)]
+    pub extra_iso: Option<String>,
 }
 
 /// Instancia tal como la devuelve la API.
@@ -58,6 +71,9 @@ pub struct Instance {
     pub memory_mb: u32,
     pub firmware: Firmware,
     pub image: String,
+    pub image_format: ImageFormat,
+    /// Dos ranuras de CD (nombres de ISO); `null` si está vacía.
+    pub cdroms: Vec<Option<String>>,
     pub ip: String,
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
@@ -82,10 +98,13 @@ pub struct InstanceSpec {
     pub memory_mb: u32,
     pub firmware: Firmware,
     pub image: String,
+    pub image_format: ImageFormat,
     pub disk_gb: u32,
     pub nic: NicSpec,
     pub user: String,
     pub ssh_keys: Vec<String>,
+    /// Nombres de ISO en las dos unidades de CD.
+    pub cdroms: [Option<String>; 2],
 }
 
 impl InstanceSpec {
@@ -122,6 +141,65 @@ pub struct ImageInfo {
     #[schema(value_type = String)]
     pub path: PathBuf,
     pub size_bytes: u64,
+    pub format: ImageFormat,
+}
+
+/// Tipo de consola de una VM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ConsoleKind {
+    Serial,
+    Vnc,
+}
+
+/// Contadores acumulados de una VM (las tasas las calcula el control).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct VmCounters {
+    pub cpu_usec: u64,
+    pub mem_bytes: u64,
+    pub disk_rd_bytes: u64,
+    pub disk_wr_bytes: u64,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct HostCounters {
+    pub cpu_busy_ticks: u64,
+    pub cpu_total_ticks: u64,
+    pub mem_total: u64,
+    pub mem_available: u64,
+    pub disk_total: u64,
+    pub disk_available: u64,
+    pub load1: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostInfo {
+    pub hostname: String,
+    pub cpus: u32,
+    pub kernel: String,
+    pub qemu_version: String,
+    pub agent_version: String,
+}
+
+/// Descarga de una ISO por URL (la valida el control y la vuelve a comprobar el agente).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadSpec {
+    pub url: String,
+    pub name: String,
+    pub sha256: Option<String>,
+    pub max_bytes: u64,
+    /// Permite destinos en redes privadas (`--allow-private-downloads`).
+    pub allow_private: bool,
+}
+
+/// Avance de una operación larga.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    Percent(u8),
+    Bytes(u64),
+    Log(String),
 }
 
 #[cfg(test)]

@@ -40,12 +40,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust estable 
 
 `build-essential` es necesario: Rust usa el compilador de C del sistema para enlazar.
 
-Si el host tiene **Docker**, este deja la política `FORWARD` del cortafuegos en `DROP` y las VMs se quedan sin Internet. Nidal todavía no lo gestiona solo; permite el tráfico del bridge con:
-
-```bash
-sudo iptables -I FORWARD -i nidalbr0 -j ACCEPT
-sudo iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-```
+Si el host tiene **Docker**, este deja la política `FORWARD` del cortafuegos en `DROP`. Nidal lo detecta y añade solo (y de forma idempotente) las dos reglas de `iptables` que dejan salir a las VMs; no hay que configurar nada. Las políticas `DROP` de nftables nativo (p. ej. firewalld) no se gestionan.
 
 `scripts/check-env.sh` comprueba todo lo anterior:
 

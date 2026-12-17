@@ -2,14 +2,36 @@
 
 use std::time::Duration;
 
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::{ImageInfo, InstanceSpec, NetworkSpec, ObservedState};
+use crate::{
+    ConsoleKind, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec, NetworkSpec,
+    ObservedState, Progress, VmCounters,
+};
 
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
 #[derive(Debug, thiserror::Error)]
 #[error("el invitado no se apagó dentro del plazo")]
 pub struct ShutdownTimeout;
+
+/// Errores de imagen que el control traduce a códigos HTTP (se recuperan con `downcast_ref`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ImageError {
+    #[error("nombre de imagen no válido")]
+    InvalidName,
+    #[error("la imagen ya existe")]
+    AlreadyExists,
+    #[error("la imagen supera el tamaño máximo")]
+    TooLarge,
+    #[error("el contenido no es una ISO (ISO 9660 o UDF)")]
+    NotAnIso,
+}
+
+/// Flujo bidireccional hacia el socket serie o VNC de una VM.
+pub trait ConsoleStream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> ConsoleStream for T {}
 
 #[async_trait::async_trait]
 pub trait NodeApi: Send + Sync {
@@ -27,4 +49,36 @@ pub trait NodeApi: Send + Sync {
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()>;
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState>;
     async fn list_live(&self) -> anyhow::Result<Vec<Uuid>>;
+
+    async fn host_info(&self) -> anyhow::Result<HostInfo>;
+    async fn host_sample(&self) -> anyhow::Result<HostCounters>;
+    async fn sample(&self, id: Uuid) -> anyhow::Result<VmCounters>;
+    async fn open_console(
+        &self,
+        id: Uuid,
+        kind: ConsoleKind,
+    ) -> anyhow::Result<Box<dyn ConsoleStream>>;
+    /// Si la VM no está viva, no hace nada (se aplica en el próximo start).
+    async fn change_cdrom(&self, id: Uuid, slot: u8, iso: Option<&str>) -> anyhow::Result<()>;
+    /// Guarda una ISO; los errores esperables son `ImageError`.
+    async fn store_iso(
+        &self,
+        name: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64>;
+    async fn download_iso(
+        &self,
+        spec: &DownloadSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64>;
+    /// Borra la imagen; si no existe no es un error.
+    async fn delete_image(&self, name: &str) -> anyhow::Result<()>;
+    /// Guarda el disco de una VM parada como imagen qcow2 plana.
+    async fn clone_disk(
+        &self,
+        id: Uuid,
+        image: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
 }

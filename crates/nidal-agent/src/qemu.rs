@@ -18,11 +18,16 @@ pub struct QemuConfig {
     pub memory_mb: u32,
     pub firmware: FirmwareCfg,
     pub disk: PathBuf,
-    pub seed: PathBuf,
+    /// Disco `cidata` de cloud-init; solo con imágenes cloud.
+    pub seed: Option<PathBuf>,
+    /// ISO de cada unidad de CD (`None` = vacía).
+    pub cdroms: [Option<PathBuf>; 2],
     pub tap: String,
     pub mac: String,
     pub qmp_sock: PathBuf,
     pub serial_sock: PathBuf,
+    /// VNC sin contraseña, solo por socket Unix: la autenticación la hace el proxy del control.
+    pub vnc_sock: PathBuf,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -72,10 +77,22 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             value: cfg.mac.clone(),
         });
     }
-    let (disk, seed) = (path("disk", &cfg.disk)?, path("seed", &cfg.seed)?);
-    let (qmp, serial) = (
+    let disk = path("disk", &cfg.disk)?;
+    let seed = cfg.seed.as_deref().map(|p| path("seed", p)).transpose()?;
+    let cdroms = [
+        cfg.cdroms[0]
+            .as_deref()
+            .map(|p| path("cdrom0", p))
+            .transpose()?,
+        cfg.cdroms[1]
+            .as_deref()
+            .map(|p| path("cdrom1", p))
+            .transpose()?,
+    ];
+    let (qmp, serial, vnc) = (
         path("qmp_sock", &cfg.qmp_sock)?,
         path("serial_sock", &cfg.serial_sock)?,
+        path("vnc_sock", &cfg.vnc_sock)?,
     );
 
     let mut a: Vec<String> = [
@@ -95,6 +112,15 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-display".into(),
         "none".into(),
         "-S".into(),
+        "-vnc".into(),
+        format!("unix:{vnc}"),
+        // Con -nodefaults no hay tarjeta gráfica; el puntero absoluto es para noVNC.
+        "-device".into(),
+        "VGA".into(),
+        "-device".into(),
+        "qemu-xhci".into(),
+        "-device".into(),
+        "usb-tablet".into(),
         "-qmp".into(),
         format!("unix:{qmp},server=on,wait=off"),
         "-chardev".into(),
@@ -105,10 +131,6 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         format!("file={disk},if=none,id=disk0,format=qcow2"),
         "-device".into(),
         "virtio-blk-pci,drive=disk0,bootindex=1".into(),
-        "-drive".into(),
-        format!("file={seed},if=none,id=seed0,format=raw,readonly=on"),
-        "-device".into(),
-        "virtio-blk-pci,drive=seed0".into(),
         "-netdev".into(),
         format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
         "-device".into(),
@@ -117,6 +139,27 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "virtio-rng-pci".into(),
     ]
     .into();
+
+    if let Some(seed) = seed {
+        a.extend([
+            "-drive".into(),
+            format!("file={seed},if=none,id=seed0,format=raw,readonly=on"),
+            "-device".into(),
+            "virtio-blk-pci,drive=seed0".into(),
+        ]);
+    }
+    // Dos unidades de CD, vacías o con medio. `format=raw` explícito: QEMU no debe adivinar el
+    // formato de un fichero subido por un usuario. El disco (bootindex=1) arranca antes que el CD.
+    for (n, iso) in cdroms.iter().enumerate() {
+        let media = iso.map_or(String::new(), |p| format!(",file={p},format=raw"));
+        let boot = if n == 0 { ",bootindex=2" } else { "" };
+        a.extend([
+            "-drive".into(),
+            format!("if=none,id=cd{n},media=cdrom,readonly=on{media}"),
+            "-device".into(),
+            format!("ide-cd,drive=cd{n},id=cdrom{n},bus=ide.{n}{boot}"),
+        ]);
+    }
 
     if let FirmwareCfg::Uefi { code, vars } = &cfg.firmware {
         a.extend([
@@ -146,12 +189,30 @@ mod tests {
             memory_mb: 2048,
             firmware,
             disk: "/var/lib/nidal/instances/X/disk0.qcow2".into(),
-            seed: "/var/lib/nidal/instances/X/seed.iso".into(),
+            seed: Some("/var/lib/nidal/instances/X/seed.iso".into()),
+            cdroms: [None, None],
             tap: "nv123456789abc".into(),
             mac: "52:54:00:12:34:56".into(),
             qmp_sock: "/run/nidal/X/qmp.sock".into(),
             serial_sock: "/run/nidal/X/serial.sock".into(),
+            vnc_sock: "/run/nidal/X/vnc.sock".into(),
         }
+    }
+
+    #[test]
+    fn iso() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.seed = None;
+        c.cdroms[0] = Some("/var/lib/nidal/images/alpine-virt.iso".into());
+        insta::assert_snapshot!(qemu_args(&c).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn vnc_is_only_a_unix_socket() {
+        let args = qemu_args(&cfg(FirmwareCfg::Bios)).unwrap();
+        let i = args.iter().position(|a| a == "-vnc").unwrap();
+        assert_eq!(args[i + 1], "unix:/run/nidal/X/vnc.sock");
+        assert_eq!(args.iter().filter(|a| *a == "-vnc").count(), 1);
     }
 
     #[test]
@@ -178,7 +239,21 @@ mod tests {
         ));
 
         let mut c = cfg(FirmwareCfg::Bios);
-        c.seed = "relativa.iso".into();
+        c.seed = Some("relativa.iso".into());
+        assert!(qemu_args(&c).is_err());
+
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.cdroms[1] = Some("/images/a,b.iso".into());
+        assert!(matches!(
+            qemu_args(&c),
+            Err(QemuError::InvalidValue {
+                field: "cdrom1",
+                ..
+            })
+        ));
+
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.vnc_sock = "vnc.sock".into();
         assert!(qemu_args(&c).is_err());
 
         let mut c = cfg(FirmwareCfg::Bios);

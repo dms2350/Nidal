@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tasks SET status = 'failed', error = 'interrumpida por reinicio del servidor', finished_at = ? WHERE status IN ('queued', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1410a7f0e9ceefc7b8d4d00d773995277addc43e5a493fbb9553979fa0ab779b"
+}

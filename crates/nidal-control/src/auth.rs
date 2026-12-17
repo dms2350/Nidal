@@ -7,9 +7,9 @@ use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use axum::extract::{FromRequestParts, Path, State};
-use axum::http::header::{AUTHORIZATION, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, HOST, ORIGIN, SET_COOKIE};
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::{Json, response::IntoResponse};
 use axum_extra::extract::CookieJar;
 use nidal_common::{DEFAULT_PROJECT_ID, FieldError};
@@ -96,9 +96,34 @@ pub async fn bootstrap_admin(pool: &SqlitePool, password: Option<String>) -> any
     Ok(())
 }
 
+/// `true` si la petición es del mismo origen. Sin `Origin` (CLI, curl) se permite; con `Origin`
+/// debe ser `https://<Host>`. `Origin: null` y cualquier otro esquema se rechazan. Con HTTP/2 no
+/// hay cabecera `Host`: se usa la autoridad de la URI.
+pub fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
+    let Some(origin) = headers.get(ORIGIN) else {
+        return true;
+    };
+    let host = headers
+        .get(HOST)
+        .and_then(|h| h.to_str().ok())
+        .or_else(|| uri.authority().map(|a| a.as_str()));
+    match (
+        origin
+            .to_str()
+            .ok()
+            .and_then(|o| o.strip_prefix("https://")),
+        host,
+    ) {
+        (Some(o), Some(h)) => o.eq_ignore_ascii_case(h),
+        _ => false,
+    }
+}
+
 /// Usuario autenticado por `Authorization: Bearer` o por la cookie de sesión.
 pub struct AuthUser {
     pub user_id: String,
+    /// Caducidad de la sesión (segundos Unix); `None` con un token de API.
+    pub expires_at: Option<i64>,
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -130,14 +155,20 @@ impl FromRequestParts<AppState> for AuthUser {
             .await?;
             return Ok(AuthUser {
                 user_id: row.user_id,
+                expires_at: None,
             });
         }
         let jar = CookieJar::from_headers(&parts.headers);
         let cookie = jar.get(SESSION_COOKIE).ok_or(ApiError::Unauthorized)?;
+        // CSRF: el navegador adjunta la cookie solo; el Bearer, no.
+        let safe = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
+        if !safe && !same_origin(&parts.headers, &parts.uri) {
+            return Err(ApiError::Forbidden("origen no permitido".into()));
+        }
         let hash = sha256_hex(cookie.value());
         let t = now();
         let row = sqlx::query!(
-            "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+            "SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?",
             hash,
             t
         )
@@ -146,6 +177,7 @@ impl FromRequestParts<AppState> for AuthUser {
         .ok_or(ApiError::Unauthorized)?;
         Ok(AuthUser {
             user_id: row.user_id,
+            expires_at: Some(row.expires_at),
         })
     }
 }
@@ -545,5 +577,116 @@ mod tests {
             assert_eq!(hashes, vec![sha256_hex(secret)]);
             assert_ne!(&hashes[0], secret);
         }
+    }
+
+    async fn call_h(app: &Router, method: &str, uri: &str, headers: &[(&str, &str)]) -> StatusCode {
+        let mut b = Request::builder().method(method).uri(uri);
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        app.clone()
+            .oneshot(b.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn origin_is_checked_for_cookie_mutations_only() {
+        let (app, _) = app().await;
+        let cookie = login_ok(&app).await;
+        let url = "/api/instances/x/start";
+        let host = ("host", "nidal.test:8443");
+        let c = ("cookie", cookie.as_str());
+        let origin = |o| ("origin", o);
+
+        // (a) origen ajeno con cookie
+        let st = call_h(
+            &app,
+            "POST",
+            url,
+            &[host, c, origin("https://evil.example")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        // (e) Origin: null, y esquema http
+        for o in ["null", "http://nidal.test:8443"] {
+            assert_eq!(
+                call_h(&app, "POST", url, &[host, c, origin(o)]).await,
+                StatusCode::FORBIDDEN,
+                "{o}"
+            );
+        }
+        // (b) mismo origen (sin distinguir mayúsculas)
+        for o in ["https://nidal.test:8443", "https://NIDAL.test:8443"] {
+            let st = call_h(&app, "POST", url, &[host, c, origin(o)]).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "{o}");
+        }
+        // (d) sin Origin
+        assert_eq!(
+            call_h(&app, "POST", url, &[host, c]).await,
+            StatusCode::NOT_FOUND
+        );
+        // las lecturas no se comprueban
+        let st = call_h(
+            &app,
+            "GET",
+            "/api/instances",
+            &[host, c, origin("https://evil.example")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        // el puerto cuenta
+        let st = call_h(&app, "POST", url, &[host, c, origin("https://nidal.test")]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // (c) con Bearer el Origin no importa
+        let (_, _, t) = call(
+            &app,
+            "POST",
+            "/api/tokens",
+            Some(("cookie", &cookie)),
+            Some(json!({"name":"cli"})),
+        )
+        .await;
+        let bearer = format!("Bearer {}", t["token"].as_str().unwrap());
+        let b = ("authorization", bearer.as_str());
+        let st = call_h(
+            &app,
+            "POST",
+            url,
+            &[host, b, origin("https://evil.example")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn same_origin_falls_back_to_the_uri_authority_without_host() {
+        let uri: Uri = "https://nidal.test:8443/api/x".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(ORIGIN, HeaderValue::from_static("https://nidal.test:8443"));
+        assert!(same_origin(&h, &uri));
+        h.insert(ORIGIN, HeaderValue::from_static("https://otro.test:8443"));
+        assert!(!same_origin(&h, &uri));
+        assert!(!same_origin(&h, &Uri::from_static("/solo-ruta")));
+    }
+
+    #[tokio::test]
+    async fn auth_user_carries_the_session_expiry() {
+        let (app, pool) = app().await;
+        let cookie = login_ok(&app).await;
+        let node = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        let state = AppState::new(pool, node, vec![]);
+        let mut parts = Request::builder()
+            .header("cookie", cookie)
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0;
+        let u = AuthUser::from_request_parts(&mut parts, &state)
+            .await
+            .unwrap();
+        assert!(u.expires_at.is_some_and(|e| e > now()));
     }
 }

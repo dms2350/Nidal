@@ -251,6 +251,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         firmware: args.firmware,
         user: args.user,
         ssh_keys,
+        extra_iso: None,
     })
 }
 

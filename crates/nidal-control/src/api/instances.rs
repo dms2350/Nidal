@@ -7,8 +7,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, Firmware, Instance, InstanceSpec,
-    NicSpec, ObservedState, ShutdownTimeout, validate,
+    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
+    Instance, InstanceSpec, NicSpec, ObservedState, ShutdownTimeout, validate,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,7 @@ fn project() -> String {
     DEFAULT_PROJECT_ID.to_string()
 }
 
-fn to_db<T: Serialize>(v: &T) -> String {
+pub fn to_db<T: Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
@@ -104,10 +104,13 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let p = project();
     let rows = sqlx::query!(
         r#"SELECT i.id AS "id!", i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
-                  i.firmware AS "firmware!", img.name AS "image!", n.ip AS "ip!",
+                  i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
+                  c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.ip AS "ip!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
+           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
+           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id
            JOIN nics n ON n.instance_id = i.id
            WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)
            ORDER BY i.created_at, i.name"#,
@@ -126,6 +129,8 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 memory_mb: r.memory_mb,
                 firmware: from_db(&r.firmware)?,
                 image: r.image,
+                image_format: from_db(&r.image_format)?,
+                cdroms: vec![r.cdrom0, r.cdrom1],
                 ip: r.ip,
                 desired_state: from_db(&r.desired)?,
                 observed_state: from_db(&r.observed)?,
@@ -146,11 +151,14 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
     let sid = id.to_string();
     let r = sqlx::query!(
         r#"SELECT i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
-                  i.firmware AS "firmware!", img.name AS "image!", i.disk_gb AS "disk_gb!: u32",
+                  i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
+                  c0.name AS "cdrom0?", c1.name AS "cdrom1?", i.disk_gb AS "disk_gb!: u32",
                   i.cloud_user AS "cloud_user!", i.ssh_keys AS "ssh_keys!",
                   n.mac AS "mac!", n.ip AS "ip!", net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
+           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
+           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id
            JOIN nics n ON n.instance_id = i.id
            JOIN networks net ON net.id = n.network_id
            WHERE i.id = ?"#,
@@ -166,6 +174,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         memory_mb: r.memory_mb,
         firmware: from_db(&r.firmware)?,
         image: r.image,
+        image_format: from_db(&r.image_format)?,
+        cdroms: [r.cdrom0, r.cdrom1],
         disk_gb: r.disk_gb,
         nic: NicSpec {
             mac: r.mac,
@@ -237,14 +247,22 @@ async fn create_instance(
 ) -> Result<(StatusCode, Json<Instance>), ApiError> {
     validate(&req).map_err(ApiError::Validation)?;
     let project = project();
-    let image_id = sqlx::query_scalar!(
-        r#"SELECT id AS "id!" FROM images WHERE project_id = ? AND name = ?"#,
+    let img = sqlx::query!(
+        r#"SELECT id AS "id!", format AS "format!" FROM images WHERE project_id = ? AND name = ?"#,
         project,
         req.image
     )
     .fetch_optional(&s.pool)
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("imagen {} no encontrada", req.image)))?;
+    let image_id = img.id;
+    // Una imagen cloud no tiene otro acceso que las claves SSH.
+    if from_db::<ImageFormat>(&img.format)? == ImageFormat::Qcow2 && req.ssh_keys.is_empty() {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "ssh_keys",
+            message: "se necesita al menos una clave SSH".into(),
+        }]));
+    }
 
     let id = Uuid::new_v4();
     let sid = id.to_string();

@@ -5,6 +5,7 @@ pub mod auth;
 pub mod db;
 pub mod error;
 pub mod reconcile;
+pub mod tasks;
 #[cfg(test)]
 pub mod testutil;
 
@@ -43,6 +44,7 @@ pub struct AppState {
     pub locks: Arc<Locks>,
     /// DNS que reciben las VMs.
     pub vm_dns: Vec<String>,
+    pub tasks: Arc<tasks::TaskRegistry>,
 }
 
 impl AppState {
@@ -52,6 +54,7 @@ impl AppState {
             node,
             locks: Arc::default(),
             vm_dns,
+            tasks: Arc::default(),
         }
     }
 }

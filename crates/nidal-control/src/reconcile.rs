@@ -11,7 +11,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::api::instances::{from_db, load_spec, refresh};
+use crate::api::instances::{from_db, load_spec, refresh, to_db};
 use crate::auth::now;
 use crate::db;
 use crate::error::ApiError;
@@ -20,6 +20,12 @@ const PERIOD: Duration = Duration::from_secs(30);
 
 /// Un ciclo completo. Un fallo en una instancia o imagen no corta el ciclo; un fallo de red sí.
 pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
+    if boot {
+        let n = crate::tasks::fail_interrupted(&s.pool).await?;
+        if n > 0 {
+            warn!("{n} tareas interrumpidas por el reinicio");
+        }
+    }
     let net = db::default_network(&s.pool).await?;
     s.node.ensure_network(&net).await?;
 
@@ -95,10 +101,11 @@ async fn sync_images(s: &AppState) -> Result<(), ApiError> {
             img.path.to_string_lossy().into_owned(),
             img.size_bytes as i64,
         );
+        let format = to_db(&img.format);
         sqlx::query!(
-            "INSERT INTO images (id, project_id, name, format, path, size_bytes, created_at) VALUES (?, ?, ?, 'qcow2', ?, ?, ?)
+            "INSERT INTO images (id, project_id, name, format, path, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (project_id, name) DO UPDATE SET path = excluded.path, size_bytes = excluded.size_bytes",
-            id, project, img.name, path, size, t
+            id, project, img.name, format, path, size, t
         )
         .execute(&s.pool)
         .await?;
@@ -115,7 +122,9 @@ async fn sync_images(s: &AppState) -> Result<(), ApiError> {
         .filter(|r| !names.contains(r.name.as_str()))
     {
         sqlx::query!(
-            "DELETE FROM images WHERE id = ? AND id NOT IN (SELECT image_id FROM instances)",
+            "DELETE FROM images WHERE id = ? AND id NOT IN (SELECT image_id FROM instances)
+               AND id NOT IN (SELECT cdrom0_image_id FROM instances WHERE cdrom0_image_id IS NOT NULL)
+               AND id NOT IN (SELECT cdrom1_image_id FROM instances WHERE cdrom1_image_id IS NOT NULL)",
             r.id
         )
         .execute(&s.pool)
@@ -217,6 +226,7 @@ mod tests {
             name: "ubuntu-24".into(),
             path: PathBuf::from("/x/ubuntu-24.qcow2"),
             size_bytes: 5,
+            format: nidal_common::ImageFormat::Qcow2,
         });
         reconcile(&app.state, true).await.unwrap();
         let (_, v) = app.call("GET", "/api/images", None).await;

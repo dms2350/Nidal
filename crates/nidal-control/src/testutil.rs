@@ -1,17 +1,23 @@
 //! Utilidades de test: un nodo falso programable y una app completa sobre SQLite en memoria.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use nidal_common::{ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, ShutdownTimeout};
+use nidal_common::{
+    ConsoleKind, ConsoleStream, DownloadSpec, HostCounters, HostInfo, ImageError, ImageFormat,
+    ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress, ShutdownTimeout,
+    VmCounters,
+};
 use serde_json::Value;
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqlitePoolOptions;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::{Notify, mpsc};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -29,6 +35,12 @@ pub struct FakeNode {
     pub calls: Mutex<Vec<String>>,
     pub fail_start: AtomicBool,
     pub shutdown_times_out: AtomicBool,
+    /// `download_iso` y `clone_disk` fallan.
+    pub fail_download: AtomicBool,
+    /// `download_iso` y `clone_disk` esperan a `release` (para probar cancelaciones).
+    pub slow_download: AtomicBool,
+    pub release: Notify,
+    ticks: AtomicU64,
 }
 
 impl FakeNode {
@@ -49,6 +61,29 @@ impl FakeNode {
 
     fn record(&self, call: &str) {
         guard(&self.calls).push(call.to_owned());
+    }
+
+    fn add_image(&self, name: &str, format: ImageFormat, size_bytes: u64) {
+        let path = format!("/images/{name}").into();
+        guard(&self.images).push(ImageInfo {
+            name: name.to_owned(),
+            path,
+            size_bytes,
+            format,
+        });
+    }
+
+    async fn long_job(&self, progress: &mpsc::Sender<Progress>) -> anyhow::Result<()> {
+        if self.slow_download.load(Ordering::SeqCst) {
+            self.release.notified().await;
+        }
+        if self.fail_download.load(Ordering::SeqCst) {
+            anyhow::bail!("fallo programado");
+        }
+        let _ = progress.send(Progress::Log("empieza".into())).await;
+        let _ = progress.send(Progress::Percent(50)).await;
+        let _ = progress.send(Progress::Percent(100)).await;
+        Ok(())
     }
 }
 
@@ -124,6 +159,110 @@ impl NodeApi for FakeNode {
             .filter(|(_, st)| matches!(st, ObservedState::Running | ObservedState::Paused))
             .map(|(id, _)| *id)
             .collect())
+    }
+
+    async fn host_info(&self) -> anyhow::Result<HostInfo> {
+        Ok(HostInfo {
+            hostname: "fake".into(),
+            cpus: 4,
+            kernel: "6.0-fake".into(),
+            qemu_version: "QEMU emulator version 0.0.0".into(),
+            agent_version: "test".into(),
+        })
+    }
+
+    async fn host_sample(&self) -> anyhow::Result<HostCounters> {
+        let n = self.ticks.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(HostCounters {
+            cpu_busy_ticks: 50 * n,
+            cpu_total_ticks: 100 * n,
+            mem_total: 8 << 30,
+            mem_available: 4 << 30,
+            disk_total: 100 << 30,
+            disk_available: 60 << 30,
+            load1: 0.5,
+        })
+    }
+
+    async fn sample(&self, _id: Uuid) -> anyhow::Result<VmCounters> {
+        // Crecen en cada llamada.
+        let n = self.ticks.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(VmCounters {
+            cpu_usec: 1_000_000 * n,
+            mem_bytes: 512 << 20,
+            disk_rd_bytes: 4096 * n,
+            disk_wr_bytes: 8192 * n,
+            net_rx_bytes: 1000 * n,
+            net_tx_bytes: 2000 * n,
+        })
+    }
+
+    /// El extremo remoto hace eco de lo que recibe.
+    async fn open_console(
+        &self,
+        _id: Uuid,
+        _kind: ConsoleKind,
+    ) -> anyhow::Result<Box<dyn ConsoleStream>> {
+        self.record("open_console");
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let (mut r, mut w) = tokio::io::split(server);
+            let _ = tokio::io::copy(&mut r, &mut w).await;
+        });
+        Ok(Box::new(client))
+    }
+
+    async fn change_cdrom(&self, _id: Uuid, _slot: u8, _iso: Option<&str>) -> anyhow::Result<()> {
+        self.record("change_cdrom");
+        Ok(())
+    }
+
+    async fn store_iso(
+        &self,
+        name: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64> {
+        self.record("store_iso");
+        if guard(&self.images).iter().any(|i| i.name == name) {
+            return Err(ImageError::AlreadyExists.into());
+        }
+        let mut buf = vec![];
+        data.take(max_bytes + 1).read_to_end(&mut buf).await?;
+        if buf.len() as u64 > max_bytes {
+            return Err(ImageError::TooLarge.into());
+        }
+        self.add_image(name, ImageFormat::Iso, buf.len() as u64);
+        Ok(buf.len() as u64)
+    }
+
+    async fn download_iso(
+        &self,
+        spec: &DownloadSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        self.record("download_iso");
+        self.long_job(&progress).await?;
+        self.add_image(&spec.name, ImageFormat::Iso, 1024);
+        Ok(1024)
+    }
+
+    async fn delete_image(&self, name: &str) -> anyhow::Result<()> {
+        self.record("delete_image");
+        guard(&self.images).retain(|i| i.name != name);
+        Ok(())
+    }
+
+    async fn clone_disk(
+        &self,
+        _id: Uuid,
+        image: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record("clone_disk");
+        self.long_job(&progress).await?;
+        self.add_image(image, ImageFormat::Qcow2, 1024);
+        Ok(())
     }
 }
 

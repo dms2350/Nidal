@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", n.ip AS \"ip!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           JOIN nics n ON n.instance_id = i.id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
+  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.ip AS \"ip!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
   "describe": {
     "columns": [
       {
@@ -70,8 +70,41 @@
         }
       },
       {
-        "name": "ip!",
+        "name": "image_format!",
         "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "name": "cdrom0?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "cdrom1?",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "ip!",
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +115,7 @@
       },
       {
         "name": "desired!",
-        "ordinal": 7,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +126,7 @@
       },
       {
         "name": "observed!",
-        "ordinal": 8,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -114,9 +147,12 @@
       false,
       false,
       false,
+      true,
+      true,
+      false,
       false,
       false
     ]
   },
-  "hash": "15f1d3db97a205d786214169c137865d00a87a814174234b6e98598a7a1c9947"
+  "hash": "a83fc2b84848f2494fbb9198fd1800d2b6ff4a3f729c956032e290af3c6893dd"
 }

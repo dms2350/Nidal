@@ -5,8 +5,10 @@ mod node;
 mod validate;
 
 pub use model::*;
-pub use node::{NodeApi, ShutdownTimeout};
-pub use validate::{FieldError, validate};
+pub use node::{ConsoleStream, ImageError, NodeApi, ShutdownTimeout};
+pub use validate::{
+    FieldError, is_image_name, is_iso_name, is_public_ip, validate, validate_download_url,
+};
 
 use serde::{Deserialize, Serialize};
 

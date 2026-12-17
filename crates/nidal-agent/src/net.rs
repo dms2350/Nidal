@@ -12,6 +12,7 @@ use nidal_common::NetworkSpec;
 use rtnetlink::{Handle, LinkBridge, LinkUnspec};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+use tracing::info;
 
 const EEXIST: i32 = 17;
 const ENODEV: i32 = 19;
@@ -27,6 +28,11 @@ pub enum NetError {
     Invalid(String),
     #[error("nft falló ({status}): {stderr}")]
     Nft {
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
+    #[error("iptables falló ({status}): {stderr}")]
+    Iptables {
         status: std::process::ExitStatus,
         stderr: String,
     },
@@ -127,7 +133,73 @@ pub async fn ensure_bridge(net: &NetworkSpec) -> Result<(), NetError> {
         .await?;
 
     tokio::fs::write("/proc/sys/net/ipv4/ip_forward", "1").await?;
-    apply_nat(&cidr).await
+    apply_nat(&cidr).await?;
+    ensure_forward_accept(&net.bridge).await
+}
+
+/// Reglas de `FORWARD` que dejan pasar el tráfico del bridge (argumentos separados, sin shell).
+fn forward_rules(bridge: &str) -> [Vec<String>; 2] {
+    let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect();
+    [
+        v(&["-i", bridge, "-j", "ACCEPT"]),
+        v(&[
+            "-o",
+            bridge,
+            "-m",
+            "conntrack",
+            "--ctstate",
+            "RELATED,ESTABLISHED",
+            "-j",
+            "ACCEPT",
+        ]),
+    ]
+}
+
+async fn iptables(args: &[String]) -> Result<std::process::Output, std::io::Error> {
+    Command::new("iptables").args(args).output().await
+}
+
+/// Docker (o ufw) deja la política de `FORWARD` en DROP y las VMs se quedan sin Internet. Si
+/// `iptables` existe y la política es DROP, inserta de forma idempotente las reglas del bridge.
+/// Corre en cada reconciliación, así que se reponen si Docker las quita.
+pub async fn ensure_forward_accept(bridge: &str) -> Result<(), NetError> {
+    if !valid_ifname(bridge) {
+        return Err(NetError::Invalid(bridge.to_owned()));
+    }
+    let list = match iptables(&["-S".into(), "FORWARD".into()]).await {
+        Ok(o) if o.status.success() => o,
+        Ok(_) => return Ok(()), // sin permiso o sin tabla filter: no se puede saber
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if !String::from_utf8_lossy(&list.stdout)
+        .lines()
+        .any(|l| l.trim() == "-P FORWARD DROP")
+    {
+        return Ok(());
+    }
+    for rule in forward_rules(bridge) {
+        let with = |op: &str| {
+            let mut a = vec![op.to_owned(), "FORWARD".to_owned()];
+            a.extend(rule.iter().cloned());
+            a
+        };
+        if iptables(&with("-C")).await?.status.success() {
+            continue;
+        }
+        let out = iptables(&with("-I")).await?;
+        if !out.status.success() {
+            return Err(NetError::Iptables {
+                status: out.status,
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            });
+        }
+        info!(
+            bridge,
+            "FORWARD está en DROP: regla de iptables añadida para el bridge"
+        );
+    }
+    Ok(())
 }
 
 async fn apply_nat(cidr: &str) -> Result<(), NetError> {
@@ -200,6 +272,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn forward_rules_are_argument_lists() {
+        let [a, b] = forward_rules("nidalbr0");
+        assert_eq!(a, ["-i", "nidalbr0", "-j", "ACCEPT"]);
+        assert_eq!(
+            b,
+            [
+                "-o",
+                "nidalbr0",
+                "-m",
+                "conntrack",
+                "--ctstate",
+                "RELATED,ESTABLISHED",
+                "-j",
+                "ACCEPT"
+            ]
+        );
+    }
+
     // Los siguientes necesitan root: se ejecutan con `--ignored` como root.
     fn sh(cmd: &str) -> String {
         let o = std::process::Command::new("sh")
@@ -217,11 +308,48 @@ mod tests {
         }
     }
 
+    /// Restaura la política de FORWARD y borra las reglas del bridge de prueba.
+    struct RestoreForward(String);
+    impl Drop for RestoreForward {
+        fn drop(&mut self) {
+            sh("iptables -D FORWARD -i nidalbr0 -j ACCEPT");
+            sh(
+                "iptables -D FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+            );
+            sh(&format!("iptables -P FORWARD {}", self.0));
+        }
+    }
+
     struct DelTap(&'static str);
     impl Drop for DelTap {
         fn drop(&mut self) {
             sh(&format!("ip link del {}", self.0));
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere root e iptables"]
+    async fn forward_drop_gets_each_rule_once() {
+        let policy = if sh("iptables -S FORWARD").contains("-P FORWARD DROP") {
+            "DROP"
+        } else {
+            "ACCEPT"
+        };
+        let _restore = RestoreForward(policy.into());
+        sh("iptables -P FORWARD DROP");
+        ensure_bridge(&default_net()).await.unwrap();
+        ensure_bridge(&default_net()).await.unwrap();
+        let rules = sh("iptables -S FORWARD");
+        let count = |needle: &str| rules.lines().filter(|l| l.contains(needle)).count();
+        assert_eq!(count("-A FORWARD -i nidalbr0 -j ACCEPT"), 1, "{rules}");
+        assert_eq!(count("-A FORWARD -o nidalbr0 -m conntrack"), 1, "{rules}");
+
+        // Con la política en ACCEPT no se toca nada.
+        sh("iptables -D FORWARD -i nidalbr0 -j ACCEPT");
+        sh("iptables -D FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT");
+        sh("iptables -P FORWARD ACCEPT");
+        ensure_forward_accept("nidalbr0").await.unwrap();
+        assert!(!sh("iptables -S FORWARD").contains("nidalbr0"));
     }
 
     #[tokio::test]

@@ -1,0 +1,242 @@
+//! Contadores acumulados de las VMs y del host. Las tasas las calcula el control.
+//!
+//! Fuentes: cgroup v2 de la unidad (CPU y RAM), QMP `query-blockstats` (disco), sysfs del tap
+//! (red) y `/proc` + `df` (host). Los parsers son funciones puras.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use nidal_common::{HostCounters, HostInfo, VERSION, VmCounters, tap_name, unit_name};
+use serde_json::Value;
+use tokio::process::Command;
+use uuid::Uuid;
+
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+/// QMP puede estar ocupado con una operación: la muestra se salta antes que esperar.
+pub const QMP_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// `usage_usec` de `cpu.stat`.
+pub fn parse_cpu_stat(s: &str) -> Option<u64> {
+    s.lines()
+        .find_map(|l| l.strip_prefix("usage_usec "))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Primera línea de `/proc/stat`: `(ocupados, totales)` en ticks; `ocupados = total - idle - iowait`.
+pub fn parse_proc_stat(s: &str) -> Option<(u64, u64)> {
+    let f: Vec<u64> = s
+        .lines()
+        .next()?
+        .strip_prefix("cpu ")?
+        .split_whitespace()
+        .take(8) // user nice system idle iowait irq softirq steal (guest ya va dentro de user)
+        .map(|v| v.parse().ok())
+        .collect::<Option<_>>()?;
+    if f.len() < 5 {
+        return None;
+    }
+    let total: u64 = f.iter().sum();
+    Some((total - f[3] - f[4], total))
+}
+
+/// `(MemTotal, MemAvailable)` en bytes.
+pub fn parse_meminfo(s: &str) -> Option<(u64, u64)> {
+    let kb = |key: &str| -> Option<u64> {
+        let v = s
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?;
+        Some(v.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
+    };
+    Some((kb("MemTotal")?, kb("MemAvailable")?))
+}
+
+pub fn parse_loadavg(s: &str) -> Option<f64> {
+    s.split_whitespace().next()?.parse().ok()
+}
+
+/// Salida de `df -B1 --output=size,avail`: cabecera y una línea `<size> <avail>`.
+pub fn parse_df(s: &str) -> Option<(u64, u64)> {
+    let mut f = s.lines().nth(1)?.split_whitespace();
+    Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?))
+}
+
+/// Suma `rd_bytes`/`wr_bytes` de la entrada `disk0` de `query-blockstats`.
+pub fn parse_blockstats(v: &Value) -> Option<(u64, u64)> {
+    let disk = v
+        .as_array()?
+        .iter()
+        .find(|d| d.get("device").and_then(Value::as_str) == Some("disk0"))?;
+    let stats = disk.get("stats")?;
+    Some((
+        stats.get("rd_bytes")?.as_u64()?,
+        stats.get("wr_bytes")?.as_u64()?,
+    ))
+}
+
+async fn read(path: &Path) -> anyhow::Result<String> {
+    tokio::fs::read_to_string(path)
+        .await
+        .with_context(|| format!("no se pudo leer {}", path.display()))
+}
+
+async fn read_u64(path: &Path) -> anyhow::Result<u64> {
+    read(path)
+        .await?
+        .trim()
+        .parse()
+        .with_context(|| format!("contador no válido en {}", path.display()))
+}
+
+/// Directorio del cgroup de la unidad: donde `systemd-run` la deja sin `--slice`, o el que diga
+/// systemd.
+async fn cgroup_dir(id: Uuid) -> anyhow::Result<PathBuf> {
+    let svc = format!("{}.service", unit_name(id));
+    let default = Path::new(CGROUP_ROOT).join("system.slice").join(&svc);
+    if tokio::fs::try_exists(&default).await.unwrap_or(false) {
+        return Ok(default);
+    }
+    let out = Command::new("systemctl")
+        .args(["show", "-p", "ControlGroup", "--value", &svc])
+        .output()
+        .await?;
+    let cg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if cg.is_empty() {
+        bail!("la unidad {svc} no tiene cgroup (¿está parada?)");
+    }
+    Ok(Path::new(CGROUP_ROOT).join(cg.trim_start_matches('/')))
+}
+
+/// Contadores de la VM; el disco llega ya leído por QMP (`blockstats`).
+pub async fn vm_counters(id: Uuid, blockstats: &Value) -> anyhow::Result<VmCounters> {
+    let cg = cgroup_dir(id).await?;
+    let cpu_usec = parse_cpu_stat(&read(&cg.join("cpu.stat")).await?).context("cpu.stat")?;
+    let mem_bytes = read_u64(&cg.join("memory.current")).await?;
+    let (disk_rd_bytes, disk_wr_bytes) =
+        parse_blockstats(blockstats).context("query-blockstats sin la entrada disk0")?;
+    // Lo que el tap recibe es lo que la VM transmite, y al revés.
+    let stats = Path::new("/sys/class/net")
+        .join(tap_name(id))
+        .join("statistics");
+    Ok(VmCounters {
+        cpu_usec,
+        mem_bytes,
+        disk_rd_bytes,
+        disk_wr_bytes,
+        net_rx_bytes: read_u64(&stats.join("tx_bytes")).await?,
+        net_tx_bytes: read_u64(&stats.join("rx_bytes")).await?,
+    })
+}
+
+pub async fn host_counters(data_dir: &Path) -> anyhow::Result<HostCounters> {
+    let (busy, total) =
+        parse_proc_stat(&read(Path::new("/proc/stat")).await?).context("/proc/stat")?;
+    let (mem_total, mem_available) =
+        parse_meminfo(&read(Path::new("/proc/meminfo")).await?).context("/proc/meminfo")?;
+    let load1 = parse_loadavg(&read(Path::new("/proc/loadavg")).await?).context("/proc/loadavg")?;
+    let out = Command::new("df")
+        .args(["-B1", "--output=size,avail"])
+        .arg(data_dir)
+        .output()
+        .await
+        .context("no se pudo ejecutar df")?;
+    let (disk_total, disk_available) =
+        parse_df(&String::from_utf8_lossy(&out.stdout)).context("salida de df")?;
+    Ok(HostCounters {
+        cpu_busy_ticks: busy,
+        cpu_total_ticks: total,
+        mem_total,
+        mem_available,
+        disk_total,
+        disk_available,
+        load1,
+    })
+}
+
+async fn qemu_version() -> String {
+    static VERSION_LINE: OnceLock<String> = OnceLock::new();
+    if let Some(v) = VERSION_LINE.get() {
+        return v.clone();
+    }
+    let out = Command::new(crate::systemd::QEMU_BIN)
+        .arg("--version")
+        .output()
+        .await
+        .ok();
+    let line = out
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.lines().next().map(str::to_owned))
+        .unwrap_or_default();
+    VERSION_LINE.get_or_init(|| line).clone()
+}
+
+pub async fn host_info() -> anyhow::Result<HostInfo> {
+    let trimmed =
+        |p: &'static str| async move { read(Path::new(p)).await.map(|s| s.trim().to_owned()) };
+    Ok(HostInfo {
+        hostname: trimmed("/proc/sys/kernel/hostname").await?,
+        cpus: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
+        kernel: trimmed("/proc/sys/kernel/osrelease").await?,
+        qemu_version: qemu_version().await,
+        agent_version: VERSION.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn cpu_stat_and_loadavg() {
+        let s = "usage_usec 123456\nuser_usec 100000\nsystem_usec 23456\nnr_periods 0\n";
+        assert_eq!(parse_cpu_stat(s), Some(123_456));
+        assert_eq!(parse_cpu_stat("user_usec 1\n"), None);
+        assert_eq!(parse_loadavg("0.52 0.40 0.31 1/234 5678\n"), Some(0.52));
+        assert_eq!(parse_loadavg(""), None);
+    }
+
+    #[test]
+    fn proc_stat_busy_is_total_minus_idle_and_iowait() {
+        let s = "cpu  100 10 50 800 20 5 5 10 0 0\ncpu0 50 5 25 400 10 2 2 5 0 0\nintr 1\n";
+        // total = 100+10+50+800+20+5+5+10 = 1000; busy = 1000 - 800 - 20
+        assert_eq!(parse_proc_stat(s), Some((180, 1000)));
+        assert_eq!(parse_proc_stat("cpu0 1 2 3 4 5\n"), None);
+        assert_eq!(parse_proc_stat("cpu  1 2 x\n"), None);
+    }
+
+    #[test]
+    fn meminfo_is_in_bytes() {
+        let s =
+            "MemTotal:       16318464 kB\nMemFree:         1000 kB\nMemAvailable:   12000000 kB\n";
+        assert_eq!(
+            parse_meminfo(s),
+            Some((16_318_464 * 1024, 12_000_000 * 1024))
+        );
+        assert_eq!(parse_meminfo("MemTotal: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn df_skips_the_header() {
+        let s = "     1B-blocks          Avail\n1081101176832 1013100773376\n";
+        assert_eq!(parse_df(s), Some((1_081_101_176_832, 1_013_100_773_376)));
+        assert_eq!(parse_df("solo cabecera\n"), None);
+    }
+
+    #[test]
+    fn blockstats_picks_disk0() {
+        let v = json!([
+            {"device": "seed0", "stats": {"rd_bytes": 1, "wr_bytes": 2}},
+            {"device": "disk0", "node-name": "#block123",
+             "stats": {"rd_bytes": 4096, "wr_bytes": 8192, "rd_operations": 3}},
+            {"device": "cd0", "stats": {"rd_bytes": 9, "wr_bytes": 9}},
+        ]);
+        assert_eq!(parse_blockstats(&v), Some((4096, 8192)));
+        assert_eq!(parse_blockstats(&json!([])), None);
+        assert_eq!(parse_blockstats(&json!({"x": 1})), None);
+    }
+}
