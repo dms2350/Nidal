@@ -52,6 +52,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build
+      - name: Permitir el reenvío de nidalbr0 (Docker deja FORWARD en DROP en los runners)
+        run: |
+          sudo iptables -I FORWARD -i nidalbr0 -j ACCEPT
+          sudo iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
       - name: E2E (umbral holgado en CI; ver D8)
         run: sudo -E MAX_SECS=60 IMAGES_DIR=/var/lib/nidal-ci/images E2E_LOG_DIR=$PWD/e2e-logs bash tests/e2e-fase1.sh
       - name: Logs

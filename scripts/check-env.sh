@@ -67,7 +67,7 @@ echo "9. política FORWARD"
 if nft list ruleset 2>/dev/null | grep -Eq 'hook forward.*policy drop'; then
   warn "política FORWARD DROP en nft (típico de Docker): puede cortar la salida de las VMs"
 elif command -v iptables >/dev/null 2>&1 && iptables -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP'; then
-  warn "iptables FORWARD DROP (típico de Docker): puede cortar la salida de las VMs"
+  warn "iptables FORWARD DROP (típico de Docker): puede cortar la salida de las VMs. Solución: iptables -I FORWARD -i nidalbr0 -j ACCEPT; iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
 else
   ok "sin política FORWARD DROP"
 fi

@@ -29,6 +29,13 @@ En las pruebas, la VM acepta SSH entre 7 y 10 s después del `create`.
 - Rust estable (edición 2024).
 - Ejecutar `nidal-server` como **root**: gestiona bridges, NAT y procesos de QEMU.
 
+Si el host tiene **Docker**, este deja la política `FORWARD` del cortafuegos en `DROP` y las VMs se quedan sin Internet. Nidal todavía no lo gestiona solo; permite el tráfico del bridge con:
+
+```bash
+sudo iptables -I FORWARD -i nidalbr0 -j ACCEPT
+sudo iptables -I FORWARD -o nidalbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+```
+
 `scripts/check-env.sh` comprueba todo lo anterior:
 
 ```bash
