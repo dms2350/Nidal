@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+  <title id="t">Nidal</title>
+  <defs>
+    <linearGradient id="egg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+    <linearGradient id="nest" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C2581D"/>
+      <stop offset="1" stop-color="#8A3410"/>
+    </linearGradient>
+  </defs>
+  <!-- huevos: las VMs -->
+  <ellipse cx="88" cy="132" rx="30" ry="38" fill="url(#egg)"/>
+  <ellipse cx="168" cy="132" rx="30" ry="38" fill="url(#egg)"/>
+  <ellipse cx="128" cy="112" rx="35" ry="45" fill="url(#egg)" stroke="#0B4F4A" stroke-width="3"/>
+  <ellipse cx="116" cy="92" rx="9" ry="14" fill="#FFFFFF" opacity=".35"/>
+  <!-- nido -->
+  <path d="M28 144 C34 214 222 214 228 144 C190 168 66 168 28 144 Z" fill="url(#nest)"/>
+  <g fill="none" stroke="#E8894A" stroke-width="5" stroke-linecap="round">
+    <path d="M38 152 C84 182 172 182 218 152"/>
+    <path d="M52 172 C96 196 160 196 204 172"/>
+    <path d="M36 160 C92 150 150 186 214 166"/>
+    <path d="M44 174 C100 184 170 150 220 156"/>
+  </g>
+</svg>
