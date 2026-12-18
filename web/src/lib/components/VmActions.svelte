@@ -5,18 +5,22 @@
 		vm,
 		onchange,
 		ondeleted,
-		onerror
+		onerror,
+		compact = false
 	}: {
 		vm: Instance;
 		/** Tras una acción que cambia el estado: la página recarga. */
 		onchange: () => void;
 		ondeleted?: () => void;
 		onerror: (message: string) => void;
+		/** En tablas: una acción principal y el resto en un menú. */
+		compact?: boolean;
 	} = $props();
 
 	let busy = $state(false);
 	let forceDialog = $state<HTMLDialogElement>();
 	let deleteDialog = $state<HTMLDialogElement>();
+	let menu = $state<HTMLDetailsElement>();
 	let typed = $state('');
 
 	let st = $derived(vm.observed_state);
@@ -57,32 +61,59 @@
 	}
 </script>
 
-<div class="flex flex-wrap gap-1">
+{#snippet primary()}
 	{#if st === 'stopped'}
-		<button type="button" class="btn" disabled={busy} onclick={() => run('start')}>Arrancar</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('start')}>Arrancar</button>
+	{:else if st === 'running'}
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop')}>Apagar</button>
+	{:else if st === 'paused'}
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('resume')}>Reanudar</button>
 	{/if}
-	{#if alive}
-		<button type="button" class="btn" disabled={busy} onclick={() => run('stop')}>Apagar</button>
-	{/if}
+{/snippet}
+
+{#snippet secondary()}
 	{#if st === 'running'}
-		<button type="button" class="btn" disabled={busy} onclick={() => run('pause')}>Pausar</button>
-	{/if}
-	{#if st === 'paused'}
-		<button type="button" class="btn" disabled={busy} onclick={() => run('resume')}>Reanudar</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>Pausar</button>
 	{/if}
 	{#if alive}
-		<button type="button" class="btn" disabled={busy} onclick={() => run('stop', { force: true })}>Forzar apagado</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop', { force: true })}>Forzar apagado</button>
 	{/if}
 	<button
 		type="button"
-		class="btn btn-danger"
+		class="btn btn-sm btn-danger"
 		disabled={busy}
 		onclick={() => {
 			typed = '';
 			deleteDialog?.showModal();
 		}}>Borrar</button
 	>
-</div>
+{/snippet}
+
+<svelte:window
+	onclick={(e) => {
+		if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
+	}}
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && menu?.open) menu.open = false;
+	}}
+/>
+
+{#if compact}
+	<div class="flex items-center gap-1">
+		{@render primary()}
+		<details class="relative" bind:this={menu}>
+			<summary class="btn btn-sm list-none" aria-label="Más acciones de {vm.name}">⋯</summary>
+			<div class="absolute right-0 z-10 mt-1 flex w-40 flex-col gap-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg">
+				{@render secondary()}
+			</div>
+		</details>
+	</div>
+{:else}
+	<div class="flex flex-wrap gap-1">
+		{@render primary()}
+		{@render secondary()}
+	</div>
+{/if}
 
 <dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg p-4 backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
 	<h2 id="force-{vm.id}">El invitado no se apagó</h2>

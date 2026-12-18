@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatPct, formatRate } from './format';
+import { clampPct, formatBytes, formatPct, formatQemu, formatRate } from './format';
 
 describe('format', () => {
 	it('bytes en unidades binarias', () => {
@@ -17,5 +17,16 @@ describe('format', () => {
 		expect(formatPct(5.25)).toBe('5,3 %');
 		expect(formatPct(73.4)).toBe('73 %');
 		expect(formatPct(NaN)).toBe('–');
+	});
+});
+
+describe('formatQemu y clampPct', () => {
+	it('deja solo la versión de QEMU', () => {
+		expect(formatQemu('QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)')).toBe('QEMU 10.0.13');
+		expect(formatQemu('QEMU 8.2')).toBe('QEMU 8.2');
+		expect(formatQemu('desconocido')).toBe('desconocido');
+	});
+	it('acota porcentajes', () => {
+		expect([clampPct(-3), clampPct(50), clampPct(140), clampPct(NaN)]).toEqual([0, 50, 100, 0]);
 	});
 });

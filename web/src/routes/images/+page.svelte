@@ -105,7 +105,7 @@
 					<td><button type="button" class="btn btn-danger" onclick={() => remove(img)} aria-label="Borrar {img.name}">Borrar</button></td>
 				</tr>
 			{:else}
-				<tr><td colspan="5">{loaded ? 'No hay imágenes.' : 'Cargando…'}</td></tr>
+				<tr><td colspan="5" class="text-center text-slate-600">{loaded ? 'No hay imágenes. Sube una ISO o descarga una por URL aquí abajo.' : 'Cargando…'}</td></tr>
 			{/each}
 		</tbody>
 	</table>

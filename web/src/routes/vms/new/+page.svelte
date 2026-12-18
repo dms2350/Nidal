@@ -93,7 +93,7 @@
 <h1 class="mb-2">Crear máquina virtual</h1>
 <ol class="mb-4 flex flex-wrap gap-2 text-sm" aria-label="Pasos">
 	{#each STEPS as s, i (s)}
-		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-slate-900 text-white' : 'bg-slate-200'}">{i + 1}. {s}</li>
+		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-teal-300 font-medium text-[#0f172a]' : 'bg-slate-200'}">{i + 1}. {s}</li>
 	{/each}
 </ol>
 <ErrorBanner message={error} />

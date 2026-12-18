@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { api, ApiError } from '#lib/api/client.ts';
 	import { loadSession } from '#lib/session.svelte.ts';
+	import logo from '#lib/assets/favicon.svg';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let username = $state('admin');
@@ -33,7 +34,7 @@
 <svelte:head><title>Entrar · Nidal</title></svelte:head>
 
 <form onsubmit={submit} class="card mx-auto mt-12 flex max-w-sm flex-col gap-4">
-	<h1>Nidal</h1>
+	<h1 class="flex items-center gap-2"><img src={logo} alt="" width="36" height="36" />Nidal</h1>
 	<ErrorBanner message={error} />
 	<div>
 		<label for="user" class="mb-1 block text-sm font-medium">Usuario</label>

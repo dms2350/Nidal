@@ -1,26 +1,73 @@
 import { describe, expect, it } from 'vitest';
-import { appendCapped, linePoints, mergeSeries, niceMax } from './chart';
+import {
+	ageLabel,
+	appendCapped,
+	axisMax,
+	chartPoints,
+	mergeSeries,
+	niceMax,
+	pick,
+	timeWindow
+} from './chart';
 
-describe('linePoints', () => {
-	it('sin datos o sin máximo no dibuja nada', () => {
-		expect(linePoints([], 100, 50, 10)).toBe('');
-		expect(linePoints([1], 100, 50, 0)).toBe('');
+const s = (ts: number, v: number) => ({ ts, v });
+
+describe('timeWindow', () => {
+	it('sin datos, 5 minutos', () => {
+		expect(timeWindow([[]])).toEqual({ start: 0, end: 300_000 });
 	});
-	it('alinea la serie a la derecha y escala a la altura', () => {
-		// capacidad 5: dos puntos ocupan las posiciones 3 y 4 (x = 75 y 100)
-		expect(linePoints([0, 10], 100, 50, 10, 5)).toBe('75.0,50.0 100.0,0.0');
+	it('con pocos datos mantiene el mínimo de 5 min, terminando en la última muestra', () => {
+		expect(timeWindow([[s(1000_000, 1), s(1060_000, 2)]])).toEqual({ start: 760_000, end: 1060_000 });
 	});
-	it('recorta los valores fuera del eje', () => {
-		expect(linePoints([-5, 99], 100, 10, 10, 2)).toBe('0.0,10.0 100.0,0.0');
+	it('crece con los datos hasta la hora', () => {
+		expect(timeWindow([[s(1000_000, 1), s(1900_000, 2)]])).toEqual({ start: 1000_000, end: 1900_000 });
+		expect(timeWindow([[s(0, 1), s(9000_000, 2)], [s(8000_000, 1)]])).toEqual({ start: 5400_000, end: 9000_000 });
 	});
 });
 
-describe('niceMax', () => {
+describe('chartPoints', () => {
+	const win = { start: 0, end: 100 };
+	it('mapea el tiempo al ancho y deja margen arriba y abajo', () => {
+		// alto 100, pad 10: el máximo cae en y=10 y el cero en y=90
+		expect(chartPoints([s(0, 0), s(100, 10)], win, 200, 100, 10, 10)).toBe('0.0,90.0 200.0,10.0');
+	});
+	it('un valor igual al máximo no se pega al borde', () => {
+		const y = Number(chartPoints([s(50, 8)], win, 100, 100, 8, 6).split(',')[1]);
+		expect(y).toBeGreaterThanOrEqual(6);
+	});
+	it('recorta valores fuera del eje, descarta las muestras fuera de ventana y tolera max 0', () => {
+		expect(chartPoints([s(0, -5), s(100, 99)], win, 100, 100, 10, 0)).toBe('0.0,100.0 100.0,0.0');
+		expect(chartPoints([s(-10, 1), s(10, 1)], win, 100, 10, 1, 0).split(' ')).toHaveLength(1);
+		expect(chartPoints([s(1, 1)], win, 100, 10, 0)).toBe('');
+	});
+});
+
+describe('axisMax', () => {
+	it('los valores bajos usan un eje bajo y los porcentajes no pasan de 100', () => {
+		expect(axisMax([3], 'pct')).toBe(10);
+		expect(axisMax([42], 'pct')).toBe(50);
+		expect(axisMax([99], 'pct')).toBe(100);
+	});
+	it('un valor igual al máximo deja holgura y el máximo fijo se respeta', () => {
+		expect(axisMax([5], 'bytes')).toBe(2000);
+		expect(axisMax([2000], 'rate')).toBe(5000);
+		expect(axisMax([1], 'bytes', 4096)).toBe(4096);
+	});
+});
+
+describe('niceMax y etiquetas', () => {
 	it('redondea a 1, 2, 5 por una potencia de 10', () => {
 		expect(niceMax([3], 1)).toBe(5);
 		expect(niceMax([1500, 70], 1024)).toBe(2000);
-		expect(niceMax([], 1024)).toBe(2000);
 		expect(niceMax([9_000_000])).toBe(10_000_000);
+	});
+	it('ageLabel', () => {
+		expect(ageLabel(0)).toBe('ahora');
+		expect(ageLabel(45)).toBe('hace 45 s');
+		expect(ageLabel(300)).toBe('hace 5 min');
+	});
+	it('pick conserva ts', () => {
+		expect(pick([{ ts: 1, x: 2 }], (p) => p.x)).toEqual([s(1, 2)]);
 	});
 });
 

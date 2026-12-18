@@ -34,7 +34,7 @@
 					<td>{v.base_image ?? '(disco vacío)'}</td>
 				</tr>
 			{:else}
-				<tr><td colspan="4">{loaded ? 'No hay discos.' : 'Cargando…'}</td></tr>
+				<tr><td colspan="4" class="text-center text-slate-600">{#if loaded}No hay discos. <a class="link" href="/vms/new">Crea una VM</a>.{:else}Cargando…{/if}</td></tr>
 			{/each}
 		</tbody>
 	</table>

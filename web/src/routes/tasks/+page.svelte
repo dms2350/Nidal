@@ -40,7 +40,7 @@
 		<tbody>
 			{#each tasks as t (t.id)}
 				<tr>
-					<td><a class="text-sky-800 underline" href="/tasks/{t.id}">{KINDS[t.kind] ?? t.kind}</a></td>
+					<td><a class="link" href="/tasks/{t.id}">{KINDS[t.kind] ?? t.kind}</a></td>
 					<td>{t.target_id ?? '–'}</td>
 					<td>{STATUS[t.status] ?? t.status}{t.error ? ` (${t.error})` : ''}</td>
 					<td>{t.progress != null ? `${t.progress} %` : '–'}</td>
@@ -49,7 +49,7 @@
 					<td>{t.user ?? '–'}</td>
 				</tr>
 			{:else}
-				<tr><td colspan="7">{loaded ? 'Todavía no hay tareas.' : 'Cargando…'}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{#if loaded}Todavía no hay tareas. <a class="link" href="/images">Descarga una ISO</a> o <a class="link" href="/vms/new">crea una VM</a>.{:else}Cargando…{/if}</td></tr>
 			{/each}
 		</tbody>
 	</table>

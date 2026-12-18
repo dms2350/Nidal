@@ -1,79 +1,82 @@
 <script lang="ts">
-	import { linePoints, niceMax } from '#lib/chart.ts';
+	import { ageLabel, axisMax, chartPoints, timeWindow, type Sample } from '#lib/chart.ts';
 	import { formatBytes, formatPct, formatRate } from '#lib/format.ts';
 
 	const COLORS = {
-		sky: { stroke: 'stroke-sky-600', bg: 'bg-sky-600' },
-		emerald: { stroke: 'stroke-emerald-600', bg: 'bg-emerald-600' },
-		amber: { stroke: 'stroke-amber-600', bg: 'bg-amber-600' },
-		violet: { stroke: 'stroke-violet-600', bg: 'bg-violet-600' }
+		teal: { stroke: 'stroke-teal-500', bg: 'bg-teal-500' },
+		sky: { stroke: 'stroke-sky-500', bg: 'bg-sky-500' },
+		emerald: { stroke: 'stroke-emerald-500', bg: 'bg-emerald-500' },
+		amber: { stroke: 'stroke-amber-500', bg: 'bg-amber-500' },
+		violet: { stroke: 'stroke-violet-500', bg: 'bg-violet-500' }
 	};
 
 	interface Series {
 		label: string;
-		values: number[];
+		samples: Sample[];
 		color?: keyof typeof COLORS;
 	}
 	let {
 		title,
 		series,
 		unit,
-		max,
-		compact = false
+		max
 	}: {
 		title: string;
 		series: Series[];
 		unit: 'pct' | 'bytes' | 'rate';
-		/** Fija el máximo del eje (p. ej. la RAM total); si no, se calcula. */
+		/** Fija el máximo del eje (p. ej. la RAM de la VM); si no, se ajusta a los datos. */
 		max?: number;
-		compact?: boolean;
 	} = $props();
 
 	const W = 720;
-	const H = 100;
+	const H = 120;
 	const fmt = (v: number) => (unit === 'pct' ? formatPct(v) : unit === 'bytes' ? formatBytes(v) : formatRate(v));
-	let top = $derived(max ?? (unit === 'pct' ? 100 : niceMax(series.flatMap((s) => s.values), 1024)));
-	let summary = $derived(
-		series.map((s) => `${s.label} ${s.values.length ? fmt(s.values.at(-1)!) : 'sin datos'}`).join(', ')
-	);
+	let win = $derived(timeWindow(series.map((s) => s.samples)));
+	let top = $derived(axisMax(series.flatMap((s) => s.samples.filter((p) => p.ts >= win.start).map((p) => p.v)), unit, max));
+	let last = (s: Series) => (s.samples.length ? fmt(s.samples[s.samples.length - 1].v) : 'sin datos');
+	let summary = $derived(series.map((s) => `${s.label} ${last(s)}`).join(', '));
 </script>
 
 <figure class="m-0">
-	{#if !compact}
-		<figcaption class="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-			<span class="font-medium">{title}</span>
-			<span class="text-slate-600">
-				{#each series as s, i (s.label)}
-					{#if i > 0}·{/if}
-					<span class="mr-1"><span class="inline-block h-2 w-2 rounded-full {COLORS[s.color ?? 'sky'].bg}"></span> {s.label}</span>
-				{/each}
-			</span>
-		</figcaption>
-	{/if}
+	<figcaption class="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+		<span class="font-medium">{title}</span>
+		<span class="flex flex-wrap gap-x-3 text-slate-600">
+			{#each series as s (s.label)}
+				<span class="whitespace-nowrap">
+					<span class="inline-block h-2 w-2 rounded-full {COLORS[s.color ?? 'teal'].bg}" aria-hidden="true"></span>
+					{series.length > 1 || s.label !== title ? `${s.label} ` : ''}<strong class="font-semibold text-slate-900">{last(s)}</strong>
+				</span>
+			{/each}
+		</span>
+	</figcaption>
 	<div class="relative">
 		<svg
 			viewBox="0 0 {W} {H}"
 			preserveAspectRatio="none"
 			role="img"
 			aria-label="{title}: {summary}"
-			class="w-full rounded border border-slate-200 bg-white {compact ? 'h-8' : 'h-24'}"
+			class="h-28 w-full rounded border border-slate-200 bg-white"
 		>
-			{#if !compact}
-				<line x1="0" y1={H / 2} x2={W} y2={H / 2} class="stroke-slate-100" stroke-width="1" vector-effect="non-scaling-stroke" />
-			{/if}
+			{#each [0.25, 0.5, 0.75] as g (g)}
+				<line x1="0" y1={H * g} x2={W} y2={H * g} class="stroke-slate-100" stroke-width="1" vector-effect="non-scaling-stroke" />
+			{/each}
 			{#each series as s (s.label)}
 				<polyline
-					points={linePoints(s.values, W, H, top)}
+					points={chartPoints(s.samples, win, W, H, top)}
 					fill="none"
-					class={COLORS[s.color ?? 'sky'].stroke}
-					stroke-width="1.5"
+					class={COLORS[s.color ?? 'teal'].stroke}
+					stroke-width="1.75"
 					stroke-linejoin="round"
+					stroke-linecap="round"
 					vector-effect="non-scaling-stroke"
 				/>
 			{/each}
 		</svg>
-		{#if !compact}
-			<span class="pointer-events-none absolute top-0.5 left-1 text-[10px] text-slate-500">{fmt(top)}</span>
-		{/if}
+		<span class="pointer-events-none absolute top-1 left-1.5 text-[10px] text-slate-500">{fmt(top)}</span>
+		<span class="pointer-events-none absolute bottom-1 left-1.5 text-[10px] text-slate-500">0</span>
+	</div>
+	<div class="mt-0.5 flex justify-between text-[10px] text-slate-500" aria-hidden="true">
+		<span>{ageLabel((win.end - win.start) / 1000)}</span>
+		<span>ahora</span>
 	</div>
 </figure>

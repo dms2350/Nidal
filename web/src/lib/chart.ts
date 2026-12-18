@@ -1,17 +1,42 @@
-/** Puntos que dibujan un `polyline`: la serie ocupa la parte derecha, como una ventana que avanza. */
-export function linePoints(
-	values: number[],
+/** Una muestra de una serie: milisegundos Unix (como el API de métricas) y valor. */
+export interface Sample {
+	ts: number;
+	v: number;
+}
+
+export const MIN_WINDOW = 300_000; // el eje X cubre al menos 5 min (en ms)
+export const MAX_WINDOW = 3_600_000; // y crece hasta la hora que guarda el servidor
+
+/** Proyecta una lista de puntos del API a muestras de una de sus magnitudes. */
+export function pick<T extends { ts: number }>(points: T[], f: (p: T) => number): Sample[] {
+	return points.map((p) => ({ ts: p.ts, v: f(p) }));
+}
+
+/** Ventana de tiempo del eje X: los datos disponibles, entre 5 min y 1 h, terminando en el último. */
+export function timeWindow(series: Sample[][]): { start: number; end: number } {
+	const all = series.flat();
+	if (all.length === 0) return { start: 0, end: MIN_WINDOW };
+	const end = Math.max(...all.map((s) => s.ts));
+	const first = Math.min(...all.map((s) => s.ts));
+	const span = Math.min(Math.max(end - first, MIN_WINDOW), MAX_WINDOW);
+	return { start: end - span, end };
+}
+
+/** Puntos de un `polyline`. `pad` deja margen arriba y abajo para que el trazo nunca se recorte. */
+export function chartPoints(
+	samples: Sample[],
+	win: { start: number; end: number },
 	width: number,
 	height: number,
 	max: number,
-	capacity = 720
+	pad = 6
 ): string {
-	if (values.length === 0 || max <= 0) return '';
-	const offset = capacity - values.length;
-	return values
-		.map((v, i) => {
-			const x = (width * (offset + i)) / Math.max(capacity - 1, 1);
-			const y = height - (Math.min(Math.max(v, 0), max) / max) * height;
+	if (max <= 0 || win.end <= win.start) return '';
+	return samples
+		.filter((s) => s.ts >= win.start)
+		.map((s) => {
+			const x = ((s.ts - win.start) / (win.end - win.start)) * width;
+			const y = pad + (height - 2 * pad) * (1 - Math.min(Math.max(s.v, 0), max) / max);
 			return `${x.toFixed(1)},${y.toFixed(1)}`;
 		})
 		.join(' ');
@@ -23,6 +48,24 @@ export function niceMax(values: number[], floor = 1): number {
 	const p = 10 ** Math.floor(Math.log10(m));
 	for (const k of [1, 2, 5, 10]) if (m <= k * p) return k * p;
 	return 10 * p;
+}
+
+/**
+ * Máximo del eje Y. Con `fixed` (p. ej. la RAM de la VM) se respeta. Si no, se ajusta a los datos
+ * con un 10 % de holgura, para que los valores bajos se vean y un pico no los aplaste; los
+ * porcentajes nunca pasan de 100.
+ */
+export function axisMax(values: number[], unit: 'pct' | 'bytes' | 'rate', fixed?: number): number {
+	if (fixed && fixed > 0) return fixed;
+	const m = Math.max(0, ...values) * 1.1;
+	return unit === 'pct' ? Math.min(100, niceMax([m], 10)) : niceMax([m], 1024);
+}
+
+/** "ahora", "hace 45 s", "hace 5 min". */
+export function ageLabel(seconds: number): string {
+	const s = Math.round(seconds);
+	if (s <= 0) return 'ahora';
+	return s < 90 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`;
 }
 
 /** Añade un punto y descarta los más antiguos para no pasar de `cap`. No muta el original. */

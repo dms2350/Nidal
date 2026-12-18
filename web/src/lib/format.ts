@@ -24,3 +24,14 @@ export function formatPct(p: number): string {
 export function formatTime(ts: number | null | undefined): string {
 	return ts ? new Date(ts * 1000).toLocaleString('es') : '–';
 }
+
+/** "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds…)" → "QEMU 10.0.13". */
+export function formatQemu(raw: string): string {
+	const v = raw.match(/\d+\.\d+(?:\.\d+)?/)?.[0];
+	return v ? `QEMU ${v}` : raw;
+}
+
+/** Porcentaje 0..100 acotado; 0 si no es un número. */
+export function clampPct(p: number): number {
+	return Number.isFinite(p) ? Math.min(100, Math.max(0, p)) : 0;
+}

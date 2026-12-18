@@ -2,7 +2,8 @@
 	import { onMount } from 'svelte';
 	import { api, errorText, type Instance } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
-	import Chart from '#lib/components/Chart.svelte';
+	import UsageBar from '#lib/components/UsageBar.svelte';
+	import { formatPct } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
@@ -41,7 +42,10 @@
 </div>
 <ErrorBanner message={error} />
 {#if loaded && vms.length === 0}
-	<p class="mt-3 text-slate-600">No hay máquinas virtuales todavía.</p>
+	<div class="card empty mt-3">
+		<p>No hay máquinas virtuales todavía.</p>
+		<a href="/vms/new" class="btn btn-primary">Crear VM</a>
+	</div>
 {:else}
 	<div class="card table-wrap mt-3">
 		<table>
@@ -53,16 +57,20 @@
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
-						<td><a class="text-sky-800 underline" href="/vms/{vm.id}">{vm.name}</a></td>
+						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a></td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{vm.ip}</td>
 						<td>{vm.vcpus}</td>
 						<td>{vm.memory_mb} MiB</td>
 						<td>{vm.image}</td>
-						<td class="w-28">
-							<Chart title="CPU de {vm.name}" unit="pct" compact series={[{ label: 'CPU', values: (metrics.vms[vm.id] ?? []).map((p) => p.cpu_pct) }]} />
+						<td class="w-32">
+							{#if metrics.vms[vm.id]?.length && vm.observed_state === 'running'}
+								{@const cpu = metrics.vms[vm.id].at(-1)!.cpu_pct}
+								<span class="block text-xs tabular-nums">{formatPct(cpu)}</span>
+								<UsageBar pct={cpu} label="CPU de {vm.name}" />
+							{:else}<span class="text-slate-500">–</span>{/if}
 						</td>
-						<td><VmActions {vm} onchange={load} onerror={(m) => (error = m)} /></td>
+						<td><VmActions compact {vm} onchange={load} onerror={(m) => (error = m)} /></td>
 					</tr>
 				{/each}
 			</tbody>

@@ -36,7 +36,7 @@
 
 <svelte:head><title>Tarea · Nidal</title></svelte:head>
 
-<p class="mb-2"><a class="text-sky-800 underline" href="/tasks">← Tareas</a></p>
+<p class="mb-2"><a class="link" href="/tasks">← Tareas</a></p>
 <ErrorBanner message={error} />
 {#if task}
 	<h1 class="mb-3">{task.kind === 'iso_download' ? 'Descarga de ISO' : task.kind === 'disk_clone' ? 'Guardar disco' : task.kind}</h1>

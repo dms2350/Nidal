@@ -10,6 +10,7 @@
 		type NetworkView
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
+	import { pick } from '#lib/chart.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
@@ -75,7 +76,7 @@
 
 <svelte:head><title>{vm?.name ?? 'VM'} · Nidal</title></svelte:head>
 
-<p class="mb-2"><a class="text-sky-800 underline" href="/vms">← VMs</a></p>
+<p class="mb-2"><a class="link" href="/vms">← VMs</a></p>
 <ErrorBanner message={error} />
 {#if vm}
 	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
@@ -108,18 +109,18 @@
 	{/if}
 
 	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label="Métricas">
-		<div class="card"><Chart title="CPU" unit="pct" series={[{ label: 'CPU', values: points.map((p) => p.cpu_pct) }]} /></div>
-		<div class="card"><Chart title="Memoria" unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: 'Usada', color: 'violet', values: points.map((p) => p.mem_bytes) }]} /></div>
+		<div class="card"><Chart title="CPU" unit="pct" series={[{ label: 'CPU', samples: pick(points, (p) => p.cpu_pct) }]} /></div>
+		<div class="card"><Chart title="Memoria" unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: 'Usada', color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>
 		<div class="card">
 			<Chart title="Disco" unit="rate" series={[
-				{ label: 'Lectura', values: points.map((p) => p.disk_rd_bps) },
-				{ label: 'Escritura', color: 'amber', values: points.map((p) => p.disk_wr_bps) }
+				{ label: 'Lectura', samples: pick(points, (p) => p.disk_rd_bps) },
+				{ label: 'Escritura', color: 'amber', samples: pick(points, (p) => p.disk_wr_bps) }
 			]} />
 		</div>
 		<div class="card">
 			<Chart title="Red" unit="rate" series={[
-				{ label: 'Recibido', color: 'emerald', values: points.map((p) => p.net_rx_bps) },
-				{ label: 'Enviado', color: 'sky', values: points.map((p) => p.net_tx_bps) }
+				{ label: 'Recibido', color: 'emerald', samples: pick(points, (p) => p.net_rx_bps) },
+				{ label: 'Enviado', color: 'sky', samples: pick(points, (p) => p.net_tx_bps) }
 			]} />
 		</div>
 	</section>
