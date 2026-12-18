@@ -1,0 +1,93 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Logo de Nidal: un nido con tres huevos" width="160">
+</p>
+
+# Nidal
+
+Plataforma de virtualización ligera escrita en Rust para gestionar máquinas virtuales KVM en servidores Linux, desde un *homelab* de un nodo hasta un clúster pequeño. Un solo binario con interfaz web, API REST y CLI. Sin Node.js, sin servidor de base de datos y sin runtimes extra en el host.
+
+*[Read in English](README.md)*
+
+> **Estado: experimental (Fase 2 completada, v0.2.0).** Un nodo, con interfaz web, API y CLI. Todavía no está pensado para producción.
+
+## Instalación (Debian 13 / Ubuntu 24.04)
+
+Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
+
+```bash
+sudo apt install ./nidal_0.2.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
+```
+
+Abre `https://<ip-del-servidor>:8443` y entra como `admin`. El certificado lo firma una CA local, así que el navegador avisa una vez: acepta la excepción o importa `/var/lib/nidal/tls/ca.pem`. El certificado ya cubre el nombre del host y sus IPv4 globales; para más nombres usa `NIDAL_TLS_SAN=` en `/etc/default/nidal` y reinicia el servicio.
+
+CLI, como usuario normal (`ca.pem` es legible por todos; el resto de `/var/lib/nidal` no):
+
+```bash
+nidal login --server https://localhost:8443 --ca-cert /var/lib/nidal/tls/ca.pem
+nidal vm create --image debian-13 --cpu 2 --ram 2048 --name web
+nidal vm list
+```
+
+Imágenes cloud: `sudo bash scripts/fetch-image.sh /var/lib/nidal` descarga y verifica Debian 13. También puedes subir una ISO desde la interfaz web e instalar desde ella.
+
+- Configuración: `/etc/default/nidal` (dirección de escucha, DNS de las VMs, nombres TLS, contraseña inicial).
+- `apt remove nidal` para el servicio; las VMs y `/var/lib/nidal` se conservan. Actualizar el paquete no reinicia las VMs en marcha, y la base de datos se copia a `/var/lib/nidal/backups/` antes de cualquier migración.
+
+## Qué hace
+
+- Crea, arranca, apaga, pausa y borra VMs con **QEMU/KVM**. Cada VM es una unidad de systemd y **sobrevive a reinicios del servidor de Nidal**.
+- **Interfaz web** embebida en el binario: panel con gráficas en vivo (CPU, memoria, disco y red, última hora), lista y detalle de VMs, asistente de creación, imágenes e ISOs, historial de tareas, discos y redes.
+- **Consolas en el navegador**: serie (xterm.js) y gráfica (noVNC), por la API autenticada (el puerto VNC nunca se expone).
+- **Imágenes cloud** (qcow2 copy-on-write + cloud-init: usuario, claves SSH, hostname, IP fija) o **instalación desde ISO** con disco vacío, CD-ROM cambiables en caliente y un segundo CD opcional.
+- **ISOs**: subida desde el navegador con progreso, o descarga por URL como tarea en segundo plano, con SHA-256 opcional y protección SSRF.
+- Guardar el disco de una VM parada como imagen reutilizable.
+- Red con bridge + NAT y asignación automática de IPs; el `FORWARD DROP` de Docker se detecta y se resuelve solo.
+- API REST con OpenAPI (`/api/openapi.json`), solo HTTPS, cookie de sesión o tokens de API revocables; se comprueba `Origin` con la cookie.
+- Reconciliación al arrancar y cada 30 s entre la base de datos y lo que corre de verdad en el host.
+
+### Invitados Windows
+
+Crea la VM desde la ISO de Windows y adjunta `virtio-win*.iso` como segundo CD (el asistente la sugiere). En la instalación elige *Load driver* y `viostor` del CD de virtio-win para ver el disco; instala `NetKVM` (red) después. El instalador no tiene DHCP: el detalle de la VM muestra IP, puerta de enlace y DNS para escribirlos a mano.
+
+## Compilar desde el código
+
+```bash
+sudo apt install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential git curl netcat-openbsd jq
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh        # Rust estable (edición 2024)
+git clone https://github.com/dms2350/Nidal.git && cd Nidal
+bash scripts/build-deb.sh                  # compila la UI y el .deb (target/debian/)
+# o, sin empaquetar:
+(cd web && npm ci && npm run build) && cargo build --release
+sudo NIDAL_ADMIN_PASSWORD='cambia-esto' ./target/release/nidal-server --data-dir /var/lib/nidal
+```
+
+**Node.js 24 solo hace falta para compilar la UI** (`web/`); los ficheros estáticos resultantes quedan embebidos en `nidal-server`. `sudo bash scripts/check-env.sh /var/lib/nidal` comprueba el host. Requisitos: Linux x86_64 con KVM y systemd; `nidal-server` corre como root. Probado en Debian 13 y en WSL2 con Ubuntu 24.04.
+
+En WSL deja `target/` y `node_modules` en el sistema de ficheros de Linux (ext4): `npm ci` falla con `EPERM` en `/mnt/c`. Node con nvm: `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash && nvm install 24`.
+
+## Desarrollo
+
+```bash
+cargo fmt --all --check
+SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings
+SQLX_OFFLINE=true cargo test --workspace
+(cd web && npm run check && npm test && npm run build)
+```
+
+- Las consultas SQL se comprueban en compilación con sqlx; si cambias alguna, `cargo sqlx prepare --workspace -- --all-targets` y sube `.sqlx/`.
+- Los tipos de la API para la UI se generan de `web/src/lib/api/openapi.json` (`npm run gen:api`); el CI falla si se desincronizan.
+- Los tests con root y KVM están marcados `#[ignore]`. Los e2e arrancan un servidor y VMs reales: `sudo -E MAX_SECS=15 bash tests/e2e-fase1.sh` y `sudo -E bash tests/e2e-fase2.sh`.
+
+Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_arquitectura_y_roadmap.md). Planes: [fase 1](docs/fase1-plan.md), [fase 2](docs/fase2-plan.md).
+
+## Hoja de ruta
+
+- **Fase 1**: MVP de un nodo, API y CLI. Hecha.
+- **Fase 2**: interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO y `.deb`. Hecha.
+- **Fase 3**: LVM-thin, snapshots, backups, proyectos con RBAC y cuotas, firewall por VM.
+- **Fase 4**: multinodo.
+
+## Licencia
+
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Si ofreces una versión modificada a otros a través de la red, debes publicar su código fuente bajo la misma licencia.

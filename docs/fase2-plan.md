@@ -55,6 +55,14 @@ Leyenda de entorno:
 
 Total orientativo: unos 32 días de trabajo, dentro de las 8 semanas (40 días) que da la hoja de ruta.
 
+### Estado (2026-12-17)
+
+Hechas y verificadas: T20–T38, T40–T51, T55, T56, T57 y T59 (los commits `a8d9352`, `68d8c21`, `36be250` y el de cierre 0.2.0). El checklist de navegador de T59 se pasó con Chromium headless contra el servidor real (login, asistente cloud, consola serie y VNC con una VM real, sin violaciones de CSP); la parte de subida, descarga y cancelación, CD y guardar como imagen está cubierta por los e2e de la API y por tests de las funciones puras, no por el navegador. Firefox no se probó.
+
+**Resultado de T57** (Debian 13 real, QEMU 10.0.13, paquete 0.1.0): instalación, migración con copia de seguridad, VM cloud con SSH e Internet, VNC (`RFB 003.008`), reinicio del servicio sin tocar QEMU y arranque tras `reboot`: todo correcto. Dos fallos, corregidos en 0.2.0:
+1. **Permisos del data dir.** Con `StateDirectoryMode=0700` la CLI sin root no podía leer `tls/ca.pem`; y la base, sus `-wal`/`-shm` y los backups se creaban 0644 (hashes de contraseñas y tokens legibles si el directorio se abría). Ahora el servidor los deja en 0600 (también en instalaciones previas), `backups/` en 0700 y la unidad usa `StateDirectoryMode=0711`.
+2. **`NIDAL_TLS_SAN` ignorado** si ya había certificado. Ahora se guarda `tls/ca-key.pem` (0600); un SAN nuevo re-emite solo la hoja con la misma CA, y sin `ca-key.pem` (instalaciones previas) se regenera todo y se avisa en el log. Al generar se añaden las IPv4 globales del host.
+
 ### Olas de ejecución (orden por dependencias)
 
 ```

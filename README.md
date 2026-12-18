@@ -1,115 +1,102 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="Logo de Nidal: un nido con tres huevos" width="160">
+  <img src="docs/assets/logo.svg" alt="Nidal logo: a nest with three eggs" width="160">
 </p>
 
 # Nidal
 
-Plataforma de virtualización ligera escrita en Rust para gestionar máquinas virtuales KVM en servidores Linux, desde un *homelab* de un nodo hasta un clúster pequeño.
+Lightweight virtualization platform written in Rust to run KVM virtual machines on Linux servers, from a single-node homelab to a small cluster. One binary, a web UI, a REST API and a CLI. No Node.js, no database server and no extra runtime on the host.
 
-> **Estado: experimental (Fase 1 completada).** Funciona en un solo nodo y por API/CLI. Todavía no tiene interfaz web y no está pensado para producción.
+*[Leer en español](README.es.md)*
 
-## Qué hace hoy
+> **Status: experimental (Phase 2 complete, v0.2.0).** Single node, with web UI, API and CLI. Not meant for production yet.
 
-- Crea, arranca, apaga, pausa y borra VMs con **QEMU/KVM**. Cada VM corre como servicio de systemd y **sobrevive a reinicios del servidor de Nidal**.
-- Discos **qcow2** copy-on-write sobre imágenes cloud y configuración inicial con **cloud-init** (usuario, claves SSH, hostname, IP fija).
-- Red con **bridge + NAT** y asignación automática de IPs.
-- **API REST** con documentación OpenAPI (`/api/openapi.json`), servida solo por **HTTPS** con certificado propio.
-- Login con cookie de sesión y **tokens de API** revocables.
-- **Reconciliación**: al arrancar y cada 30 s, Nidal compara la base de datos con lo que corre de verdad en el host.
-- CLI `nidal`.
+## Install (Debian 13 / Ubuntu 24.04)
 
-```
-$ nidal vm create --name web --image debian-13 --cpu 2 --ram 2048
-web Running ip=10.77.0.2
-ssh nidal@10.77.0.2
-```
-
-En las pruebas, la VM acepta SSH entre 7 y 10 s después del `create`.
-
-## Requisitos
-
-- Linux x86_64 con KVM (`/dev/kvm`) y systemd. Probado en **Debian 13** y en **WSL2** con Ubuntu 24.04.
-- Ejecutar `nidal-server` como **root**: gestiona bridges, NAT y procesos de QEMU.
-
-En Debian o Ubuntu:
+Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential git curl
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust estable (edición 2024)
+sudo apt install ./nidal_0.2.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
-`build-essential` es necesario: Rust usa el compilador de C del sistema para enlazar.
+Open `https://<server-ip>:8443` and sign in as `admin`. The certificate is issued by a local CA, so the browser warns once: accept the exception, or import `/var/lib/nidal/tls/ca.pem`. The certificate already covers the host name and its global IPv4 addresses; add more names in `/etc/default/nidal` (`NIDAL_TLS_SAN=`) and restart the service.
 
-Si el host tiene **Docker**, este deja la política `FORWARD` del cortafuegos en `DROP`. Nidal lo detecta y añade solo (y de forma idempotente) las dos reglas de `iptables` que dejan salir a las VMs; no hay que configurar nada. Las políticas `DROP` de nftables nativo (p. ej. firewalld) no se gestionan.
-
-`scripts/check-env.sh` comprueba todo lo anterior:
+CLI, as a normal user (`ca.pem` is world-readable, the rest of `/var/lib/nidal` is not):
 
 ```bash
-sudo bash scripts/check-env.sh /var/lib/nidal
+nidal login --server https://localhost:8443 --ca-cert /var/lib/nidal/tls/ca.pem
+nidal vm create --image debian-13 --cpu 2 --ram 2048 --name web
+nidal vm list
 ```
 
-## Inicio rápido
+Cloud images: `sudo bash scripts/fetch-image.sh /var/lib/nidal` downloads and verifies Debian 13. You can also upload an ISO from the web UI and install from it.
+
+- Configuration: `/etc/default/nidal` (listen address, DNS for VMs, TLS names, initial password).
+- `apt remove nidal` stops the service; VMs and `/var/lib/nidal` are kept. Upgrading the package does not restart running VMs, and the database is backed up to `/var/lib/nidal/backups/` before any migration.
+
+## What it does
+
+- Creates, starts, stops, pauses and deletes VMs with **QEMU/KVM**. Each VM is a systemd unit and **survives restarts of the Nidal server**.
+- **Web UI** embedded in the binary: dashboard with live charts (CPU, memory, disk and network, last hour), VM list and detail, creation wizard, images and ISOs, task history, disks and networks.
+- **Consoles in the browser**: serial (xterm.js) and graphical (noVNC), proxied through the authenticated API (the VNC port is never exposed).
+- **Cloud images** (qcow2 copy-on-write + cloud-init: user, SSH keys, hostname, static IP) or **installation from ISO** with a blank disk, hot-swappable CD-ROMs and an optional second CD.
+- **ISOs**: upload from the browser with progress, or download by URL as a background task with optional SHA-256 and SSRF protection.
+- Save a stopped VM's disk as a reusable image.
+- Bridge + NAT network with automatic IPs; Docker's `FORWARD DROP` is detected and handled.
+- REST API with OpenAPI (`/api/openapi.json`), HTTPS only, session cookie or revocable API tokens; `Origin` checked on cookie sessions.
+- Reconciliation at start and every 30 s between the database and what really runs on the host.
+
+### Windows guests
+
+Create the VM from the Windows ISO and attach `virtio-win*.iso` as the second CD (the wizard suggests it). During setup choose *Load driver* and pick `viostor` from the virtio-win CD to see the disk; install `NetKVM` (network) afterwards. The installer has no DHCP: the VM detail page shows the IP, gateway and DNS to type in by hand.
+
+## Build from source
 
 ```bash
-# 1. Descargar y compilar
+sudo apt install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential git curl netcat-openbsd jq
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh        # stable Rust, edition 2024
 git clone https://github.com/dms2350/Nidal.git && cd Nidal
-cargo build --release
-
-# 2. Descargar y verificar la imagen de Debian 13
-sudo bash scripts/fetch-image.sh /var/lib/nidal
-
-# 3. Arrancar el servidor (escucha en https://0.0.0.0:8443)
-sudo NIDAL_ADMIN_PASSWORD='cambia-esto' ./target/release/nidal-server --data-dir /var/lib/nidal
-
-# 4. En otra terminal: iniciar sesión con la CLI
-NIDAL_PASSWORD='cambia-esto' ./target/release/nidal login \
-  --server https://localhost:8443 --ca-cert /var/lib/nidal/tls/ca.pem
-
-# 5. Crear una VM (usa ~/.ssh/id_ed25519.pub por defecto)
-./target/release/nidal vm create --image debian-13 --cpu 2 --ram 2048
-./target/release/nidal vm list
+bash scripts/build-deb.sh                  # builds the UI and the .deb (target/debian/)
+# or, without packaging:
+(cd web && npm ci && npm run build) && cargo build --release
+sudo NIDAL_ADMIN_PASSWORD='change-me' ./target/release/nidal-server --data-dir /var/lib/nidal
 ```
 
-Si no defines `NIDAL_ADMIN_PASSWORD`, el servidor genera una contraseña aleatoria para el usuario `admin` y la muestra una sola vez en el log.
+**Node.js 24 is only needed to build the UI** (`web/`); the resulting static files are embedded in `nidal-server`. `sudo bash scripts/check-env.sh /var/lib/nidal` checks the host. Requirements: Linux x86_64 with KVM and systemd; `nidal-server` runs as root. Tested on Debian 13 and on WSL2 with Ubuntu 24.04.
 
-Opciones del servidor: `nidal-server --help`. Todas admiten variable de entorno (`NIDAL_DATA_DIR`, `NIDAL_LISTEN`, `NIDAL_VM_DNS`, …).
+On WSL, keep `target/` and `node_modules` on the Linux filesystem (ext4): `npm ci` fails with `EPERM` on `/mnt/c`. Node via nvm: `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash && nvm install 24`.
 
-## Estructura
-
-| Crate | Qué contiene |
-|---|---|
-| `nidal-common` | Tipos compartidos, validación de entradas y el trait `NodeApi` entre control y agente |
-| `nidal-agent` | QEMU/QMP, systemd, discos, cloud-init y red |
-| `nidal-control` | Base de datos SQLite, autenticación, API REST y reconciliación |
-| `nidal-server` | Binario único: control + agente + HTTPS |
-| `nidal-cli` | CLI `nidal` |
-
-Arquitectura, decisiones y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_arquitectura_y_roadmap.md). Plan detallado de la Fase 1: [docs/fase1-plan.md](docs/fase1-plan.md).
-
-## Desarrollo
+## Development
 
 ```bash
 cargo fmt --all --check
 SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings
 SQLX_OFFLINE=true cargo test --workspace
+(cd web && npm run check && npm test && npm run build)
 ```
 
-- Las consultas SQL se comprueban en compilación con sqlx. Si cambias alguna, regenera la caché con `cargo sqlx prepare --workspace -- --all-targets` y sube `.sqlx/`.
-- Los tests que necesitan root y KVM están marcados `#[ignore]`.
-- El test de extremo a extremo arranca un servidor, crea una VM real y comprueba SSH, reinicios y borrado:
+- SQL is checked at compile time with sqlx; after changing a query run `cargo sqlx prepare --workspace -- --all-targets` and commit `.sqlx/`.
+- API types for the UI are generated from `web/src/lib/api/openapi.json` (`npm run gen:api`); CI fails if they drift.
+- Root/KVM tests are `#[ignore]`d. End-to-end tests start a real server and VMs: `sudo -E MAX_SECS=15 bash tests/e2e-fase1.sh` and `sudo -E bash tests/e2e-fase2.sh`.
 
-  ```bash
-  sudo -E MAX_SECS=15 bash tests/e2e-fase1.sh
-  ```
+| Crate | Contents |
+|---|---|
+| `nidal-common` | Shared types, input validation, the `NodeApi` trait |
+| `nidal-agent` | QEMU/QMP, systemd, disks, cloud-init, network, metrics |
+| `nidal-control` | SQLite, auth, REST API, tasks, metrics, reconciliation |
+| `nidal-server` | Single binary: control + agent + HTTPS + embedded UI |
+| `nidal-cli` | `nidal` CLI |
+| `web/` | SvelteKit UI (compiled to static files) |
 
-## Hoja de ruta
+Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_arquitectura_y_roadmap.md). Phase plans: [fase1](docs/fase1-plan.md), [fase2](docs/fase2-plan.md).
 
-- **Fase 1** — MVP de un nodo, API y CLI. ✅
-- **Fase 2** — Interfaz web, consolas VNC y serie en el navegador, métricas en vivo, instalación desde ISO.
-- **Fase 3** — LVM-thin, snapshots, backups, varios proyectos con RBAC y cuotas, firewall por VM.
-- **Fase 4** — Multinodo.
-- **ISO instalable** desde USB, en paralelo a partir de la Fase 2.
+## Roadmap
 
-## Licencia
+- **Phase 1**: single-node MVP, API and CLI. Done.
+- **Phase 2**: web UI, browser consoles, live metrics, ISO install, `.deb`. Done.
+- **Phase 3**: LVM-thin, snapshots, backups, projects with RBAC and quotas, per-VM firewall.
+- **Phase 4**: multi-node.
 
-Nidal se distribuye bajo la [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Puedes usarlo, modificarlo y redistribuirlo; si ofreces una versión modificada a otros a través de la red, debes publicar su código fuente bajo la misma licencia.
+## License
+
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). If you offer a modified version to others over a network, you must publish its source under the same license.

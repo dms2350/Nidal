@@ -1,5 +1,7 @@
 //! Persistencia: SQLite con migraciones embebidas.
 
+use std::fs::Permissions;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use nidal_common::NetworkSpec;
@@ -14,6 +16,14 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
     let existed = path.exists();
+    if !existed {
+        // Se crea ya en 0600: la base lleva hashes de contraseñas y tokens.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+    }
     let pool = SqlitePoolOptions::new().connect_with(opts).await?;
     if existed {
         let dir = path.parent().unwrap_or(Path::new(".")).join("backups");
@@ -22,6 +32,7 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         }
     }
     migrate(&pool).await?;
+    harden(path)?;
     Ok(pool)
 }
 
@@ -49,6 +60,7 @@ pub async fn backup_if_pending(
         return Ok(None);
     };
     std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
     let secs = crate::auth::now();
     let file = dir.join(format!("nidal-{secs}-pre-v{first}.db"));
     sqlx::query("VACUUM INTO ?")
@@ -56,6 +68,28 @@ pub async fn backup_if_pending(
         .execute(pool)
         .await?;
     Ok(Some(file))
+}
+
+/// Deja la base, sus `-wal`/`-shm` y los backups en 0600 (y `backups/` en 0700), también en
+/// instalaciones que los crearon 0644.
+fn harden(path: &Path) -> std::io::Result<()> {
+    let chmod = |p: &Path, mode| match std::fs::set_permissions(p, Permissions::from_mode(mode)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    };
+    for suffix in ["", "-wal", "-shm"] {
+        let mut f = path.as_os_str().to_owned();
+        f.push(suffix);
+        chmod(Path::new(&f), 0o600)?;
+    }
+    let dir = path.parent().unwrap_or(Path::new(".")).join("backups");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        chmod(&dir, 0o700)?;
+        for e in entries {
+            chmod(&e?.path(), 0o600)?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -174,6 +208,32 @@ mod tests {
         drop(connect(&path).await.unwrap());
         drop(connect(&path).await.unwrap());
         assert!(!dir.path().join("backups").exists());
+    }
+
+    #[tokio::test]
+    async fn db_files_and_backups_are_private() {
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nidal.db");
+        drop(connect(&path).await.unwrap());
+        assert_eq!(mode(&path), 0o600);
+        // Instalación previa: base y backup creados 0644.
+        let old = dir.path().join("backups");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("nidal-1-pre-v2.db"), b"x").unwrap();
+        std::fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+        let _pool = connect(&path).await.unwrap();
+        for p in [
+            path.clone(),
+            dir.path().join("nidal.db-wal"),
+            dir.path().join("nidal.db-shm"),
+        ] {
+            if p.exists() {
+                assert_eq!(mode(&p), 0o600, "{p:?}");
+            }
+        }
+        assert_eq!(mode(&old), 0o700);
+        assert_eq!(mode(&old.join("nidal-1-pre-v2.db")), 0o600);
     }
 
     #[tokio::test]
