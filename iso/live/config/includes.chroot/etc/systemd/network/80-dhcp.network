@@ -1,0 +1,7 @@
+# Solo para que la TUI muestre qué IP obtiene cada interfaz; el live no escucha en ningún puerto.
+[Match]
+Type=ether
+Name=!veth* !docker* !br-*
+
+[Network]
+DHCP=yes

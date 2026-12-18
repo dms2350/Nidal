@@ -1,0 +1,7 @@
+#!/bin/sh
+# Sin credenciales por defecto: todas las cuentas bloqueadas. El instalador arranca por unidad.
+set -e
+for u in $(cut -d: -f1 /etc/passwd); do passwd -l "$u" >/dev/null 2>&1 || true; done
+systemctl enable nidal-installer.service systemd-networkd.service
+# Un live sin servicios de red: fuera cualquier daemon que escuche.
+systemctl disable ssh.service sshd.service avahi-daemon.service 2>/dev/null || true

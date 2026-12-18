@@ -1,0 +1,11 @@
+#!/bin/sh
+# Pone los nombres reales del kernel y del initrd (live-build los deja con la versión) en el menú.
+set -e
+B=binary
+[ -d "$B/live" ] || B=.
+K="$(cd "$B/live" && ls vmlinuz-* | head -n1)"
+I="$(cd "$B/live" && ls initrd.img-* | head -n1)"
+[ -n "$K" ] && [ -n "$I" ] || { echo "no se encontró el kernel en $B/live" >&2; exit 1; }
+sed -i "s|@KERNEL@|$K|g; s|@INITRD@|$I|g" "$B/boot/grub/grub.cfg"
+grep -q '@' "$B/boot/grub/grub.cfg" && { echo "quedan marcas sin sustituir" >&2; exit 1; }
+exit 0

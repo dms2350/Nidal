@@ -1,0 +1,16 @@
+# Valores de prueba (no son credenciales reales).
+disk = "/dev/disk/by-id/virtio-nidaltest"
+wipe = true
+hostname = "nidal-static"
+timezone = "UTC"
+keyboard = "us"
+password = "prueba-nidal-2026"
+ssh_authorized_keys = []
+after = "poweroff"
+
+[network]
+interface = "auto"
+mode = "static"
+address = "10.0.2.15/24"
+gateway = "10.0.2.2"
+dns = ["10.0.2.3"]

@@ -1,0 +1,3 @@
+[{"ifindex":1,"ifname":"lo","addr_info":[{"family":"inet","local":"127.0.0.1","prefixlen":8}]},
+ {"ifindex":2,"ifname":"enp1s0","addr_info":[{"family":"inet","local":"192.168.1.50","prefixlen":24},{"family":"inet6","local":"fe80::1","prefixlen":64}]},
+ {"ifindex":3,"ifname":"enp2s0","addr_info":[]}]

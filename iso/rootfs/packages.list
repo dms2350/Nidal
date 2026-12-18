@@ -1,0 +1,10 @@
+# Paquetes del sistema destino (mmdebstrap --include). Una línea o varias por línea; # comenta.
+# base
+linux-image-amd64 systemd-sysv systemd-resolved systemd-timesyncd udev dbus libpam-systemd
+initramfs-tools openssh-server nftables unattended-upgrades ca-certificates tzdata
+console-setup keyboard-configuration iproute2 iputils-ping curl less nano procps
+e2fsprogs dosfstools
+# GRUB (BIOS + UEFI firmado); grub-cloud-amd64 se instala en el chroot del destino
+grub-efi-amd64-bin grub-efi-amd64-signed grub-pc-bin grub2-common shim-signed
+# firmware y microcódigo (non-free-firmware)
+firmware-misc-nonfree firmware-realtek firmware-bnx2 firmware-bnx2x intel-microcode amd64-microcode

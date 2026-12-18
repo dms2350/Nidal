@@ -1,0 +1,22 @@
+[package]
+name = "nidal-installer"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+description = "Instalador de Nidal: respuestas, plan de instalación, ejecutor y TUI"
+
+[[bin]]
+name = "nidal-installer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true

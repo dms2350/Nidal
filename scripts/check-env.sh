@@ -86,6 +86,15 @@ if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -Eq -- '-[A-Za-z0-9]*U'; t
 if command -v jq >/dev/null 2>&1; then ok "jq"; else warn "falta jq (apt install jq); lo usan los e2e"; fi
 if command -v iptables >/dev/null 2>&1; then ok "iptables"; else warn "falta iptables: sin él Nidal no puede arreglar un FORWARD DROP de Docker"; fi
 
+
+echo "11. construcción y prueba de la ISO (solo avisos; docs/iso-plan.md)"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then ok "docker (el daemon responde)"; else warn "docker no disponible o sin permisos: build-iso.sh lo necesita fuera de un trixie (apt install docker.io)"; fi
+for cmd in mksquashfs unsquashfs sfdisk mkfs.vfat qemu-system-x86_64; do
+  if command -v "$cmd" >/dev/null 2>&1; then ok "$cmd"; else warn "falta $cmd (squashfs-tools, fdisk, dosfstools, qemu-system-x86)"; fi
+done
+for f in OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.ms.fd; do
+  if [ -f "/usr/share/OVMF/$f" ]; then ok "/usr/share/OVMF/$f"; else warn "falta /usr/share/OVMF/$f (apt install ovmf): sin él no hay pruebas con Secure Boot"; fi
+done
 echo
 if [ "$fail" -eq 0 ]; then echo "Entorno OK"; else echo "Entorno con fallos"; fi
 exit "$fail"

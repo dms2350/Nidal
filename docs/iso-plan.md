@@ -38,7 +38,12 @@ Total orientativo: unos 16 días.
 
 ### Estado (2026-12-17)
 
-Pendiente. No hay código de esta línea en el repositorio (no existen `crates/nidal-installer` ni `iso/`).
+Olas 0, 1 y 2 hechas (T60, T61, T62, T63, T64, T65, T66, T67 y T69); pendientes las olas 3 a 7 (T68, T70 a T75). Resultados medidos en WSL (Ubuntu 24.04, KVM, Docker `--privileged` con `debian:trixie-20261123` y snapshot `20261215T000000Z`):
+
+- **T62:** `rootfs.squashfs` = 352 419 840 B (336 MiB). Dos construcciones seguidas dan el mismo `sha256` (`8ea1aba0…4e21`). Construcción: mmdebstrap 75–103 s, mksquashfs 15 s, 2–2,3 min en total con la caché de `.deb`. `getcap -r` no muestra nada, igual que un trixie limpio (ping no usa capacidades); `security.capability` sobrevive a `mksquashfs`/`unsquashfs`.
+- **T66:** `tests/installer-loop.sh` pasa con OVMF Secure Boot (`secboot` + `ms`; `secureboot: Secure boot enabled` en el kernel) y con SeaBIOS: instala en 10–14 s, el disco arranca, `nidal-server` y `https://…:8443` responden y el login de `admin` da 204 a los 10–15 s.
+- **T69:** ISO de 765 962 240 B (730 MiB; el squashfs del live pesa 324 MB). `tests/live-boot.sh` pasa con BIOS (CD) y UEFI Secure Boot (USB) hasta la TUI y con `ss -lnt` vacío. Construcción del live: 398 s sin caché, 170–210 s con ella.
+- Pendiente en el medio: instalación completa desde la ISO (T68/T71), `SHA256SUMS`, límite de tamaño y `--check-repro` de la ISO (T70).
 
 ### Olas de ejecución (orden por dependencias)
 
@@ -131,13 +136,19 @@ Ola 7: T75
 - **Orden:**
   ```
   mmdebstrap --mode=root --variant=minbase --components="main non-free-firmware" \
-    --aptopt='APT::Install-Recommends "false"' --include="<lista>,<ruta .deb>" \
-    --customize-hook='sync-in iso/rootfs/overlay /' --customize-hook='iso/rootfs/customize.sh "$1"' \
+    --aptopt='APT::Install-Recommends "false"' --include="<lista>" \
+    --customize-hook='copy-in <ruta .deb> /tmp' --customize-hook='sync-in iso/rootfs/overlay /' \
+    --customize-hook='bash iso/rootfs/customize.sh "$1"' \
     trixie "$WORK/rootfs" "deb [check-valid-until=no] <snapshot debian> trixie trixie-updates main non-free-firmware" \
     "deb [check-valid-until=no] <snapshot security> trixie-security main non-free-firmware"
   mksquashfs "$WORK/rootfs" "$WORK/binary/nidal/rootfs.squashfs" -comp xz -noappend
   ```
+  Verificado al implementarlo (2026-12-17):
+  - `--include=<ruta .deb>` **falla** con mmdebstrap 1.5.7 (`dpkg: cannot stat '/tmp/apt-dpkg-install-…/nidal.deb'`, el fichero desaparece de `/tmp` a mitad de la instalación). El `.deb` se copia con `copy-in` y `customize.sh` lo instala con `apt-get install /tmp/<deb>` (resuelve sus dependencias con las mismas fuentes).
+  - `mksquashfs` 4.6.1 lee `SOURCE_DATE_EPOCH` del entorno y **rechaza** que además se le pasen `-mkfs-time`/`-all-time`: basta con exportarla.
+  - Se añaden `udev`, `dbus`, `libpam-systemd` y `procps` a la lista base (sin ellos no hay `logind` ni `ps`).
 - **`customize.sh`:**
+  - instala el `.deb` de Nidal (ver arriba) y aparta `debian.sources` del overlay mientras dura la construcción (apt falla con dos fuentes iguales y `check-valid-until` distinto);
   - borra `/etc/ssh/ssh_host_*`;
   - vacía `/etc/hostname`;
   - deja `/etc/resolv.conf` como lo ponga `systemd-resolved`;
@@ -226,8 +237,8 @@ Ola 7: T75
   2. `sfdisk --wipe always <disk>` con un guion generado (`label: gpt` y las tres particiones del punto 4 de la sección 0);
   3. `udevadm settle`;
   4. `mkfs.vfat -F32 -n EFI p2` y `mkfs.ext4 -F -L nidal-root p3`;
-  5. montar `p3` en `/target` y `p2` en `/target/boot/efi`;
-  6. `unsquashfs -f -d /target <media>/nidal/rootfs.squashfs`;
+  5. montar `p3` en `/target`;
+  6. `unsquashfs -f -no-progress -d /target <media>/nidal/rootfs.squashfs`, y después `mkdir -p /target/boot/efi` y montar `p2` ahí (así `unsquashfs` no intenta cambiar propietario y permisos sobre la raíz de un FAT);
   7. escribir `fstab` (con `UUID=`, leído con `blkid` en tiempo de ejecución), `hostname`, `hosts` (`127.0.1.1` con DHCP o la IP estática), `/etc/systemd/network/10-nidal.network`, `/etc/default/keyboard`, `/etc/localtime` + `/etc/timezone`, `/etc/default/grub.d/50-nidal.cfg`, `/etc/issue.d/nidal.issue` (`Nidal: https://\4{<iface>}:8443/`), `/root/.ssh/authorized_keys` (0600) y una línea `NIDAL_TLS_SAN=<fqdn>` añadida a `/etc/default/nidal`;
   8. montar `/dev`, `/proc`, `/sys` y `/run` (bind);
   9. en el chroot:
@@ -237,7 +248,8 @@ Ola 7: T75
      - `update-grub`;
      - `env NIDAL_ADMIN_PASSWORD=<pw> nidal-server --init-only`;
   10. `umount -R /target` y `sync`.
-- **Los secretos nunca van en argumentos:** van por stdin o por el entorno. `Step` tiene un campo `secret` que el log enmascara.
+- **Los secretos nunca van en argumentos:** van por stdin o por el entorno de un paso. En vez de un campo `secret` en `Step`, esos valores son del tipo `Sensitive`, cuyo `Debug`/`Display` imprime `***`; el ejecutor además enmascara en el log cualquier aparición del valor.
+- El montaje de `/dev` y `/sys` va con `--rbind` + `--make-rslave` (sin `make-rslave`, `umount -R /target` se propaga al `/dev` del host).
 - **Aceptación:** snapshots `insta` para DHCP en `/dev/vda`, estática en `/dev/nvme0n1` y sin claves SSH. Un test comprueba que ninguna representación `Debug`/`Display` de un plan contiene la contraseña.
 - **Dependencias:** T63. **Entorno:** P.
 
@@ -316,6 +328,12 @@ Ola 7: T75
   --iso-volume "NIDAL <versión>"
   --bootappend-live "boot=live components console=ttyS0,115200 console=tty0"
   ```
+  Verificado al implementarlo (2026-12-17):
+  - `grub-pc` **sí** sirve para BIOS en la ISO (hay `/boot/grub/grub_eltorito`; no hay `isolinux`): el riesgo 1 no se materializa y no hace falta syslinux.
+  - El menú es `config/includes.binary/boot/grub/grub.cfg` (se copia después de las plantillas de live-build y lo usan BIOS y UEFI). live-build deja el kernel y el initrd con la versión (`/live/vmlinuz-<v>`), así que un hook `0020-grub-cfg.hook.binary` sustituye los nombres en la plantilla.
+  - Los parámetros reales son `boot=live components noautologin quiet loglevel=3 systemd.show_status=0 console=ttyS0,115200 console=tty0`: sin `quiet`/`show_status` los mensajes de arranque se mezclan con la TUI en tty1, y sin `noautologin` el generador de `live-config-systemd` pone autologin del usuario `user` en las tty (D52).
+  - Se añade `--debootstrap-options "--variant=minbase"` (sin él entran `cron`, `ifupdown`, `vim-tiny`…) y `--mirror-chroot-security`/`--mirror-binary-security`, que **existen**. `--apt-options "--yes -o Acquire::Check-Valid-Until=false"` hace falta con snapshot.
+  - La TUI borra la pantalla al empezar (una consola Linux no tiene pantalla alternativa).
 - **Paquetes del live:**
   - `live-boot`, `live-config`, `live-config-systemd`, `linux-image-amd64`;
   - herramientas: `util-linux`, `fdisk` (si `sfdisk` no va en `util-linux`, confirmar), `dosfstools`, `e2fsprogs`, `squashfs-tools`, `console-setup`, `keyboard-configuration`, `tzdata`, `iproute2`;
@@ -359,7 +377,7 @@ Ola 7: T75
   5. se exige `NIDAL-INSTALL-OK` en `install.log` y que QEMU haya terminado;
   6. se arranca **solo el disco** con el mismo firmware y las mismas vars, `-netdev user,hostfwd=tcp::18443-:8443,hostfwd=tcp::2222-:22`, y se espera a `curl -k https://127.0.0.1:18443/api/health` (5 min);
   7. comprobaciones:
-     - `POST /api/auth/login` con `admin` y la contraseña da 200;
+     - `POST /api/auth/login` con `admin` y la contraseña da 204 (sin cuerpo; la sesión va en la cookie);
      - por SSH con la clave:
        - `systemctl is-active nidal-server nftables systemd-networkd`;
        - `nidal --version`;
@@ -463,11 +481,11 @@ Ola 7: T75
 
 ## 5. Riesgos
 
-1. **Bootloader del medio en live-build.** El manpage de trixie dice que las ISO "siempre usan syslinux/isolinux" y, a la vez, acepta `grub-pc`. Tampoco documenta la ruta para personalizar el menú. *Mitigación:* validarlo primero en T69. Si `grub-pc` no vale para BIOS en ISO, usar `--bootloaders "syslinux grub-efi"`, que no afecta a Secure Boot, y personalizar los dos menús.
-2. **Postinst de shim/GRUB dentro del chroot de mmdebstrap** (sin `/boot` en disco real). *Mitigación:* T62 lo detecta. La salida es la misma que para `grub-cloud-amd64`: instalarlo en el chroot del destino desde `nidal/debs/`.
+1. ~~**Bootloader del medio en live-build.**~~ **Resuelto en T69:** `grub-pc` + `grub-efi` funcionan (ISO híbrida con `grub_eltorito` y `efi.img`) y el menú se personaliza con `includes.binary/boot/grub/grub.cfg` (ver T69).
+2. ~~**Postinst de shim/GRUB dentro del chroot de mmdebstrap.**~~ **No se materializó en T62:** `shim-signed` y `grub-efi-amd64-signed` se instalan sin problema en el chroot de mmdebstrap.
 3. **`grub-cloud-amd64` es "para imágenes cloud"**. Deduce el disco BIOS con un `sed` (vale para `sda3`, `vda3` y `nvme0n1p3`, pero no para md/LVM, que no se usan). Trae un `/etc/default/grub` con consola serie. *Mitigación:* la disposición fija de D38, el override en `grub.d/50-nidal.cfg` y la comprobación de los dos arranques en T66/T71. Plan B: `grub-efi-amd64` más un `grub-install --target=i386-pc` propio (pierde la reinstalación BIOS automática al actualizar).
 4. **Transición de la CA UEFI de Microsoft (2011 → 2023) y revocaciones SBAT.** Un firmware sin la CA 2023 no arrancará shims nuevos firmados solo con ella, y un dbx muy actualizado puede revocar un shim viejo. *Mitigación:* el snapshot va al último *point release* de trixie, hay prueba con OVMF `ms` en CI y en Hyper-V, y el README documenta "desactivar Secure Boot" como salida. No se firma nada propio.
-5. **Pérdida de xattrs/capacidades** si se usa la salida squashfs de mmdebstrap. *Mitigación:* directorio + `mksquashfs` (D43) y la comprobación con `getcap` de T62. **Sin verificar:** que `mksquashfs` de trixie respete `SOURCE_DATE_EPOCH` y sea determinista multihilo. Si no, se añade `-processors 1` y `-mkfs-time`/`-all-time`.
+5. **Pérdida de xattrs/capacidades** si se usa la salida squashfs de mmdebstrap. *Mitigación:* directorio + `mksquashfs` (D43). Verificado en T62: `mksquashfs`/`unsquashfs` conservan `security.capability` (comprobado con `setcap`+`getcap`) y respetan `SOURCE_DATE_EPOCH` del entorno (resultado de la reproducibilidad en la sección de estado).
 6. **Construir en WSL:** live-build necesita un trixie con privilegios y un directorio de trabajo en ext4. *Mitigación:* Docker `--privileged` y `$HOME/nidal-iso-build` (nunca `/mnt/c`). En CI, el mismo contenedor.
 7. **snapshot.debian.org lento o con límites.** *Mitigación:* caché de live-build y de mmdebstrap (`--skip=cleanup/apt/cache` + reutilizar `$WORK/cache`), sin construcciones en paralelo y `NIDAL_MIRROR=deb.debian.org` en desarrollo.
 8. **Tiempo y disco en CI:** construir la ISO (estimado en 15–25 min) y dos instalaciones (unos 10 min cada una) en runners con unos 14 GB libres. *Mitigación:* workflow aparte con filtro de rutas y artefactos de 7 días.

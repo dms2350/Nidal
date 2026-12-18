@@ -49,6 +49,22 @@ struct Config {
     /// Imprime la especificación OpenAPI y sale (no toca la base de datos ni exige root).
     #[arg(long)]
     print_openapi: bool,
+    /// Crea la base de datos y el admin (con `NIDAL_ADMIN_PASSWORD`) y sale: sin red, sin TLS
+    /// y sin tocar el directorio de ejecución. Lo usa el instalador de la ISO.
+    #[arg(long)]
+    init_only: bool,
+}
+
+/// Crea `data_dir` y la base de datos, y el admin si no hay usuarios.
+async fn init_data(
+    data_dir: &std::path::Path,
+    password: Option<String>,
+) -> anyhow::Result<sqlx::SqlitePool> {
+    std::fs::create_dir_all(data_dir)
+        .with_context(|| format!("no se pudo crear {}", data_dir.display()))?;
+    let pool = db::connect(&data_dir.join("nidal.db")).await?;
+    auth::bootstrap_admin(&pool, password).await?;
+    Ok(pool)
 }
 
 #[tokio::main]
@@ -64,12 +80,16 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    std::fs::create_dir_all(&cfg.data_dir)
-        .with_context(|| format!("no se pudo crear {}", cfg.data_dir.display()))?;
     info!(?cfg, "configuración efectiva");
 
-    let pool = db::connect(&cfg.data_dir.join("nidal.db")).await?;
-    auth::bootstrap_admin(&pool, std::env::var("NIDAL_ADMIN_PASSWORD").ok()).await?;
+    let pool = init_data(&cfg.data_dir, std::env::var("NIDAL_ADMIN_PASSWORD").ok()).await?;
+    if cfg.init_only {
+        // Igual que StateDirectoryMode de la unidad systemd.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cfg.data_dir, std::fs::Permissions::from_mode(0o711))?;
+        pool.close().await;
+        return Ok(());
+    }
 
     std::fs::create_dir_all(&cfg.run_dir).with_context(|| {
         format!(
@@ -154,5 +174,38 @@ mod tests {
         assert_eq!(c.tls_san, ["a.example", "b.example"]);
         assert!(Config::try_parse_from(["nidal-server", "--vm-dns", "nope"]).is_err());
         assert!(Config::try_parse_from(["nidal-server", "--max-iso-gb", "0"]).is_err());
+    }
+
+    #[tokio::test]
+    async fn init_only_creates_db_and_keeps_password() {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(
+            Config::try_parse_from(["nidal-server", "--init-only"])
+                .unwrap()
+                .init_only
+        );
+        async fn hash(pool: &sqlx::SqlitePool) -> String {
+            sqlx::query_scalar::<_, String>("SELECT password_hash FROM users")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pool = init_data(dir.path(), Some("una-clave-larga-1".into()))
+            .await
+            .unwrap();
+        let first = hash(&pool).await;
+        pool.close().await;
+        let mode = std::fs::metadata(dir.path().join("nidal.db"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!dir.path().join("tls").exists());
+        // Segunda ejecución: ya hay usuarios, la contraseña no cambia.
+        let pool = init_data(dir.path(), Some("otra-clave-larga-2".into()))
+            .await
+            .unwrap();
+        assert_eq!(hash(&pool).await, first);
     }
 }

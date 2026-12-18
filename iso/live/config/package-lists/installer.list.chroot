@@ -1,0 +1,5 @@
+# Herramientas del instalador. Sin openssh-server, lvm2 ni mdadm (ver docs/iso-plan.md, D52).
+live-boot live-config live-config-systemd linux-image-amd64 systemd-sysv udev dbus
+util-linux fdisk dosfstools e2fsprogs squashfs-tools console-setup keyboard-configuration
+tzdata iproute2 iputils-ping less
+firmware-misc-nonfree firmware-realtek firmware-bnx2 firmware-bnx2x intel-microcode amd64-microcode

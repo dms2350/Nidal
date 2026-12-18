@@ -1,0 +1,18 @@
+{"blockdevices": [
+  {"name":"sda","path":"/dev/sda","type":"disk","size":512110190592,"model":"Samsung SSD 870","serial":"S6PXNX0T123456","tran":"sata","rm":false,"ro":false,"pkname":null,"fstype":null,"label":null,"mountpoints":[null],
+   "children":[
+     {"name":"sda1","path":"/dev/sda1","type":"part","size":536870912,"model":null,"serial":null,"tran":null,"rm":false,"ro":false,"pkname":"sda","fstype":"vfat","label":"EFI","mountpoints":[null]},
+     {"name":"sda2","path":"/dev/sda2","type":"part","size":511571206144,"model":null,"serial":null,"tran":null,"rm":false,"ro":false,"pkname":"sda","fstype":"ext4","label":null,"mountpoints":[null]}]},
+  {"name":"sdb","path":"/dev/sdb","type":"disk","size":8000000000,"model":"Flash Disk","serial":null,"tran":"usb","rm":true,"ro":false,"pkname":null,"fstype":null,"label":null,"mountpoints":[null],
+   "children":[
+     {"name":"sdb1","path":"/dev/sdb1","type":"part","size":900000000,"model":null,"serial":null,"tran":null,"rm":true,"ro":false,"pkname":"sdb","fstype":"iso9660","label":"NIDAL 0.2.1","mountpoints":["/run/live/medium"]}]},
+  {"name":"sdc","path":"/dev/sdc","type":"disk","size":1000204886016,"model":"WDC WD10","serial":"WD-1","tran":"sata","rm":false,"ro":false,"pkname":null,"fstype":null,"label":null,"mountpoints":[null],
+   "children":[
+     {"name":"sdc1","path":"/dev/sdc1","type":"part","size":1000203804672,"model":null,"serial":null,"tran":null,"rm":false,"ro":false,"pkname":"sdc","fstype":"ext4","label":"datos","mountpoints":["/mnt/datos"]}]},
+  {"name":"nvme0n1","path":"/dev/nvme0n1","type":"disk","size":256060514304,"model":"KXG60ZNV256G","serial":"NV1","tran":"nvme","rm":false,"ro":false,"pkname":null,"fstype":null,"label":null,"mountpoints":[null]},
+  {"name":"vda","path":"/dev/vda","type":"disk","size":21474836480,"model":null,"serial":"nidaltest","tran":null,"rm":false,"ro":false,"pkname":null,"fstype":null,"label":null,"mountpoints":[null]},
+  {"name":"vdb","path":"/dev/vdb","type":"disk","size":8589934592,"model":null,"serial":"pequeno","tran":null,"rm":false,"ro":false,"pkname":null,"fstype":null,"label":null,"mountpoints":[null]},
+  {"name":"sdd","path":"/dev/sdd","type":"disk","size":64424509440,"model":"Solo lectura","serial":"RO","tran":"sata","rm":false,"ro":true,"pkname":null,"fstype":null,"label":null,"mountpoints":[null]},
+  {"name":"sr0","path":"/dev/sr0","type":"rom","size":900000000,"model":"QEMU DVD-ROM","serial":null,"tran":"sata","rm":true,"ro":false,"pkname":null,"fstype":"iso9660","label":"NIDAL 0.2.1","mountpoints":["/run/live/medium"]},
+  {"name":"loop0","path":"/dev/loop0","type":"loop","size":800000000,"model":null,"serial":null,"tran":null,"rm":false,"ro":true,"pkname":null,"fstype":"squashfs","label":null,"mountpoints":["/usr/lib/live/mount/rootfs/filesystem.squashfs"]}
+]}

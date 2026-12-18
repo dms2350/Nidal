@@ -1,0 +1,13 @@
+# Valores de prueba (no son credenciales reales).
+disk = "/dev/disk/by-id/virtio-nidaltest"
+wipe = true
+hostname = "nidal-ci.lan"
+timezone = "Europe/Madrid"
+keyboard = "es"
+password = "prueba-nidal-2026"
+ssh_authorized_keys = []
+after = "poweroff"
+
+[network]
+interface = "auto"
+mode = "dhcp"
