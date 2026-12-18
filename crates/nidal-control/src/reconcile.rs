@@ -91,7 +91,7 @@ async fn reconcile_one(
 }
 
 /// Upsert de las imágenes del disco; borra las que ya no existen y ninguna instancia usa.
-async fn sync_images(s: &AppState) -> Result<(), ApiError> {
+pub(crate) async fn sync_images(s: &AppState) -> Result<(), ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let on_disk = s.node.list_images().await?;
     let t = now();
@@ -222,6 +222,8 @@ mod tests {
     #[tokio::test]
     async fn new_and_removed_images_are_synced() {
         let app = TestApp::new().await;
+        // debian-13 desaparece del disco
+        app.node.images.lock().unwrap().clear();
         app.node.images.lock().unwrap().push(ImageInfo {
             name: "ubuntu-24".into(),
             path: PathBuf::from("/x/ubuntu-24.qcow2"),

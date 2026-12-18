@@ -136,25 +136,30 @@ impl NodeApi for Agent {
     }
 
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
-        if spec.image_format == ImageFormat::Iso {
-            bail!("no implementado: VM desde ISO");
-        }
+        let iso = spec.image_format == ImageFormat::Iso;
         // El nombre acaba en una ruta: el control ya lo valida, pero el agente corre como root.
         if spec.image.is_empty() || spec.image.starts_with('.') || spec.image.contains('/') {
             bail!("nombre de imagen no válido: {:?}", spec.image);
         }
-        let base = self
-            .data_dir
-            .join("images")
-            .join(format!("{}.qcow2", spec.image));
+        let file = if iso {
+            spec.image.clone()
+        } else {
+            format!("{}.qcow2", spec.image)
+        };
+        let base = self.data_dir.join("images").join(file);
         if !tokio::fs::try_exists(&base).await? {
             bail!("la imagen {} no existe", spec.image);
         }
         let dir = storage::instance_dir(&self.data_dir, spec.id);
         let result = async {
             tokio::fs::create_dir_all(&dir).await?;
-            storage::create_disk(&base, &dir.join("disk0.qcow2"), spec.disk_gb).await?;
-            cloudinit::build_seed(spec, &dir.join("seed.iso")).await?;
+            if iso {
+                // Sin imagen base ni seed: el sistema se instala desde el CD.
+                storage::create_blank_disk(&dir.join("disk0.qcow2"), spec.disk_gb).await?;
+            } else {
+                storage::create_disk(&base, &dir.join("disk0.qcow2"), spec.disk_gb).await?;
+                cloudinit::build_seed(spec, &dir.join("seed.iso")).await?;
+            }
             if spec.firmware == Firmware::Uefi {
                 storage::copy_ovmf_vars(&dir.join("OVMF_VARS.fd")).await?;
             }
@@ -269,8 +274,31 @@ impl NodeApi for Agent {
         Ok(Box::new(stream))
     }
 
-    async fn change_cdrom(&self, _id: Uuid, _slot: u8, _iso: Option<&str>) -> anyhow::Result<()> {
-        bail!("no implementado")
+    async fn change_cdrom(&self, id: Uuid, slot: u8, iso: Option<&str>) -> anyhow::Result<()> {
+        if slot > 1 {
+            bail!("ranura de CD no válida: {slot}");
+        }
+        if !systemd::is_active(id).await? {
+            return Ok(());
+        }
+        let device = format!("cdrom{slot}");
+        let mut qmp = self.qmp(id).await?;
+        let args = match iso {
+            Some(n) if is_iso_name(n) => serde_json::json!({
+                "id": device,
+                "filename": self.data_dir.join("images").join(n),
+                "format": "raw",
+            }),
+            Some(n) => bail!("nombre de ISO no válido: {n:?}"),
+            None => serde_json::json!({"id": device, "force": true}),
+        };
+        let cmd = if iso.is_some() {
+            "blockdev-change-medium"
+        } else {
+            "eject"
+        };
+        qmp.execute(cmd, Some(args)).await?;
+        Ok(())
     }
 
     async fn store_iso(
@@ -303,11 +331,16 @@ impl NodeApi for Agent {
 
     async fn clone_disk(
         &self,
-        _id: Uuid,
-        _image: &str,
-        _progress: mpsc::Sender<Progress>,
+        id: Uuid,
+        image: &str,
+        progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        bail!("no implementado")
+        if systemd::is_active(id).await? {
+            bail!("la instancia está en ejecución; detenla antes de clonar su disco");
+        }
+        storage::clone_disk(&self.data_dir, id, image, progress)
+            .await
+            .map_err(image_err)
     }
 }
 
@@ -460,5 +493,108 @@ mod tests {
         // (e)
         agent.delete_instance(id).await.unwrap();
         assert!(!storage::instance_dir(&data, id).exists());
+    }
+
+    /// Una VM sin disco cloud: arranca con una ISO mínima y se le cambia el CD en caliente.
+    #[tokio::test]
+    #[ignore = "requiere root, KVM y xorriso"]
+    async fn iso_vm_and_hot_cdrom_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, run) = (tmp.path().join("data"), tmp.path().join("run"));
+        let images = data.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
+        std::fs::write(tmp.path().join("src/hola"), "hola").unwrap();
+        for name in ["min.iso", "otra.iso"] {
+            assert_eq!(
+                sh(&format!(
+                    "xorriso -as mkisofs -quiet -o {} {} >/dev/null 2>&1; echo $?",
+                    images.join(name).display(),
+                    tmp.path().join("src").display()
+                )),
+                "0"
+            );
+        }
+        let agent = Agent::new(data.clone(), run);
+        agent
+            .ensure_network(&NetworkSpec {
+                bridge: "nidalbr0".into(),
+                gateway_cidr: "10.77.0.1/24".into(),
+                cidr: "10.77.0.0/24".into(),
+            })
+            .await
+            .unwrap();
+        let id = Uuid::new_v4();
+        let _guard = StopOnDrop(id);
+        let spec = InstanceSpec {
+            id,
+            name: "agent-iso".into(),
+            vcpus: 1,
+            memory_mb: 256,
+            firmware: Firmware::Bios,
+            image: "min.iso".into(),
+            image_format: ImageFormat::Iso,
+            cdroms: [Some("min.iso".into()), None],
+            disk_gb: 1,
+            nic: NicSpec {
+                mac: "52:54:00:aa:bb:02".into(),
+                ip_cidr: "10.77.0.51/24".into(),
+                gateway: "10.77.0.1".into(),
+                dns: vec![],
+                bridge: "nidalbr0".into(),
+            },
+            user: String::new(),
+            ssh_keys: vec![],
+        };
+        agent.create_instance(&spec).await.unwrap();
+        assert!(!storage::instance_dir(&data, id).join("seed.iso").exists());
+        // parada: no hace nada y no falla
+        agent.change_cdrom(id, 0, None).await.unwrap();
+        agent.start(&spec).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+
+        let inserted = |slot: u8| {
+            let agent = &agent;
+            async move {
+                let v = agent.qmp_cmd(id, "query-block").await.unwrap();
+                let dev = v
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|d| d["device"] == format!("cd{slot}"))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("sin cd{slot} en {v}"));
+                dev["inserted"]["file"].as_str().map(str::to_owned)
+            }
+        };
+        assert_eq!(
+            inserted(0).await.as_deref(),
+            images.join("min.iso").to_str()
+        );
+        assert_eq!(inserted(1).await, None);
+        agent.change_cdrom(id, 1, Some("otra.iso")).await.unwrap();
+        assert_eq!(
+            inserted(1).await.as_deref(),
+            images.join("otra.iso").to_str()
+        );
+        agent.change_cdrom(id, 0, None).await.unwrap();
+        assert_eq!(inserted(0).await, None);
+        assert!(agent.change_cdrom(id, 2, None).await.is_err());
+        assert!(agent.change_cdrom(id, 0, Some("../x.iso")).await.is_err());
+
+        let mut vnc = agent.open_console(id, ConsoleKind::Vnc).await.unwrap();
+        let mut banner = [0u8; 12];
+        tokio::io::AsyncReadExt::read_exact(&mut vnc, &mut banner)
+            .await
+            .unwrap();
+        assert_eq!(&banner, b"RFB 003.008\n");
+
+        // T35: clonar el disco exige la VM parada
+        let (tx, _rx) = mpsc::channel(64);
+        assert!(agent.clone_disk(id, "tpl", tx.clone()).await.is_err());
+        agent.destroy(id).await.unwrap();
+        agent.clone_disk(id, "tpl", tx).await.unwrap();
+        assert!(images.join("tpl.qcow2").exists());
+        agent.delete_instance(id).await.unwrap();
     }
 }

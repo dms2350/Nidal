@@ -8,7 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
-    Instance, InstanceSpec, NicSpec, ObservedState, ShutdownTimeout, validate,
+    Instance, InstanceSpec, NicSpec, ObservedState, ShutdownTimeout, is_image_name, is_iso_name,
+    validate,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,11 +18,14 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
+use crate::{reconcile, tasks};
 
 const DEFAULT_DISK_GB: u32 = 10;
+const DEFAULT_ISO_DISK_GB: u32 = 20;
 const DEFAULT_USER: &str = "nidal";
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -33,6 +37,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(stop_instance))
         .routes(routes!(pause_instance))
         .routes(routes!(resume_instance))
+        .routes(routes!(set_cdrom))
+        .routes(routes!(save_image))
 }
 
 fn project() -> String {
@@ -51,7 +57,7 @@ pub fn from_db<T: DeserializeOwned>(s: &str) -> Result<T, ApiError> {
         .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
+pub(crate) fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
     let (ip, prefix) = cidr.split_once('/')?;
     let prefix: u8 = prefix.parse().ok().filter(|p| *p <= 30)?;
     Some((ip.parse().ok()?, prefix))
@@ -73,7 +79,7 @@ fn random_mac() -> Result<String, ApiError> {
     Ok(format!("52:54:00:{:02x}:{:02x}:{:02x}", b[0], b[1], b[2]))
 }
 
-async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
+pub(crate) async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
     let p = project();
     let found = match Uuid::parse_str(key) {
         Ok(u) => {
@@ -98,6 +104,32 @@ async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
     };
     let id = found.ok_or_else(|| ApiError::NotFound(format!("instancia {key} no encontrada")))?;
     Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// Id de una imagen que debe ser una ISO: 404 si no existe, 400 si es otro formato.
+async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String, ApiError> {
+    if !is_iso_name(name) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field,
+            message: "nombre de ISO no válido (debe acabar en .iso)".into(),
+        }]));
+    }
+    let project = project();
+    let img = sqlx::query!(
+        r#"SELECT id AS "id!", format AS "format!" FROM images WHERE project_id = ? AND name = ?"#,
+        project,
+        name
+    )
+    .fetch_optional(&s.pool)
+    .await?
+    .ok_or_else(|| ApiError::NotFound(format!("imagen {name} no encontrada")))?;
+    if from_db::<ImageFormat>(&img.format)? != ImageFormat::Iso {
+        return Err(ApiError::Validation(vec![FieldError {
+            field,
+            message: format!("{name} no es una ISO"),
+        }]));
+    }
+    Ok(img.id)
 }
 
 async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
@@ -256,13 +288,21 @@ async fn create_instance(
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("imagen {} no encontrada", req.image)))?;
     let image_id = img.id;
+    let from_iso = from_db::<ImageFormat>(&img.format)? == ImageFormat::Iso;
     // Una imagen cloud no tiene otro acceso que las claves SSH.
-    if from_db::<ImageFormat>(&img.format)? == ImageFormat::Qcow2 && req.ssh_keys.is_empty() {
+    if !from_iso && req.ssh_keys.is_empty() {
         return Err(ApiError::Validation(vec![FieldError {
             field: "ssh_keys",
             message: "se necesita al menos una clave SSH".into(),
         }]));
     }
+    let extra_iso_id = match &req.extra_iso {
+        Some(n) => Some(iso_id(&s, n, "extra_iso").await?),
+        None => None,
+    };
+    // Desde una ISO la propia imagen es el CD de arranque; usuario y claves no se usan.
+    let cdrom0_id = from_iso.then(|| image_id.clone());
+    let backing_id = (!from_iso).then(|| image_id.clone());
 
     let id = Uuid::new_v4();
     let sid = id.to_string();
@@ -270,11 +310,19 @@ async fn create_instance(
         .name
         .clone()
         .unwrap_or_else(|| format!("vm-{}", &id.simple().to_string()[..6]));
-    let disk_gb = req.disk_gb.unwrap_or(DEFAULT_DISK_GB);
-    let user = req.user.clone().unwrap_or_else(|| DEFAULT_USER.into());
+    let disk_gb = req.disk_gb.unwrap_or(if from_iso {
+        DEFAULT_ISO_DISK_GB
+    } else {
+        DEFAULT_DISK_GB
+    });
+    let user = if from_iso {
+        String::new()
+    } else {
+        req.user.clone().unwrap_or_else(|| DEFAULT_USER.into())
+    };
     let firmware = to_db(&req.firmware.unwrap_or(Firmware::Bios));
-    let ssh_keys =
-        serde_json::to_string(&req.ssh_keys).map_err(|e| ApiError::Internal(e.to_string()))?;
+    let keys: &[String] = if from_iso { &[] } else { &req.ssh_keys };
+    let ssh_keys = serde_json::to_string(keys).map_err(|e| ApiError::Internal(e.to_string()))?;
     let created = now();
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
@@ -316,9 +364,9 @@ async fn create_instance(
         }
 
         sqlx::query!(
-            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, desired_state, observed_state, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?)",
-            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, created
+            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?)",
+            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, cdrom0_id, extra_iso_id, created
         )
         .execute(&mut *tx)
         .await?;
@@ -329,7 +377,7 @@ async fn create_instance(
         );
         sqlx::query!(
             "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, backing_image_id) VALUES (?, ?, ?, ?, ?, ?)",
-            vol_id, project, sid, vol_path, vol_size, image_id
+            vol_id, project, sid, vol_path, vol_size, backing_id
         )
         .execute(&mut *tx)
         .await?;
@@ -452,6 +500,136 @@ async fn resume_instance(
     s.node.resume(id).await?;
     refresh(&s, id, None).await?;
     Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CdromRequest {
+    /// Nombre de la ISO, o `null` para expulsar el disco.
+    iso: Option<String>,
+}
+
+#[utoipa::path(put, path = "/api/instances/{id}/cdroms/{slot}",
+    params(("id" = String, Path, description = "UUID o nombre"), ("slot" = u8, Path, description = "Ranura de CD: 0 o 1")),
+    request_body = CdromRequest, responses(
+    (status = 200, body = Instance),
+    (status = 400, description = "Ranura o ISO no válidas"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "La instancia o la ISO no existen"),
+))]
+async fn set_cdrom(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path((key, slot)): Path<(String, u8)>,
+    Json(req): Json<CdromRequest>,
+) -> Result<Json<Instance>, ApiError> {
+    if slot > 1 {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "slot",
+            message: "la ranura debe ser 0 o 1".into(),
+        }]));
+    }
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    let iso = match &req.iso {
+        Some(n) => Some(iso_id(&s, n, "iso").await?),
+        None => None,
+    };
+    // Con la VM viva el cambio es inmediato; parada, se aplica en el próximo arranque.
+    if matches!(
+        s.node.observe(id).await?,
+        ObservedState::Running | ObservedState::Paused
+    ) {
+        s.node.change_cdrom(id, slot, req.iso.as_deref()).await?;
+    }
+    let sid = id.to_string();
+    if slot == 0 {
+        sqlx::query!(
+            "UPDATE instances SET cdrom0_image_id = ? WHERE id = ?",
+            iso,
+            sid
+        )
+        .execute(&s.pool)
+        .await?;
+    } else {
+        sqlx::query!(
+            "UPDATE instances SET cdrom1_image_id = ? WHERE id = ?",
+            iso,
+            sid
+        )
+        .execute(&s.pool)
+        .await?;
+    }
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct SaveImageRequest {
+    /// Nombre de la imagen qcow2 resultante.
+    name: String,
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/save-image", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = SaveImageRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `disk_clone` en curso"),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "La VM no está parada o la imagen ya existe"),
+))]
+async fn save_image(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+    Json(req): Json<SaveImageRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    if !is_image_name(&req.name) || is_iso_name(&req.name) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: "nombre de imagen no válido (letras, números, . _ -; sin .iso)".into(),
+        }]));
+    }
+    let id = resolve(&s, &key).await?;
+    let project = project();
+    let taken = sqlx::query_scalar!(
+        r#"SELECT 1 AS "x!: i64" FROM images WHERE project_id = ? AND name = ?"#,
+        project,
+        req.name
+    )
+    .fetch_optional(&s.pool)
+    .await?;
+    if taken.is_some() {
+        return Err(ApiError::Conflict(format!(
+            "la imagen {} ya existe",
+            req.name
+        )));
+    }
+    if s.node.observe(id).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict("la instancia debe estar parada".into()));
+    }
+    let (state, name) = (s.clone(), req.name.clone());
+    let task = tasks::spawn(
+        &s,
+        &u.user_id,
+        "disk_clone",
+        Some(&id.to_string()),
+        move |progress| {
+            Box::pin(async move {
+                // Mientras copia, nadie arranca la VM.
+                let _guard = state.locks.lock(id).await;
+                state.node.clone_disk(id, &name, progress).await?;
+                reconcile::sync_images(&state)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))
+            })
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: task.to_string(),
+        }),
+    ))
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(

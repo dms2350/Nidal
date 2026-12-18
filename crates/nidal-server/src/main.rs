@@ -13,7 +13,7 @@ use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use nidal_agent::Agent;
-use nidal_control::{AppState, auth, db, reconcile};
+use nidal_control::{AppState, Limits, auth, db, metrics, reconcile};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
@@ -40,11 +40,27 @@ struct Config {
         default_value = "1.1.1.1,9.9.9.9"
     )]
     vm_dns: Vec<IpAddr>,
+    /// Tamaño máximo de una ISO subida o descargada, en GiB.
+    #[arg(long, env = "NIDAL_MAX_ISO_GB", default_value_t = 16, value_parser = clap::value_parser!(u64).range(1..=1024))]
+    max_iso_gb: u64,
+    /// Permite descargar ISOs desde redes privadas (desactivado: protege de SSRF).
+    #[arg(long, env = "NIDAL_ALLOW_PRIVATE_DOWNLOADS")]
+    allow_private_downloads: bool,
+    /// Imprime la especificación OpenAPI y sale (no toca la base de datos ni exige root).
+    #[arg(long)]
+    print_openapi: bool,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cfg = Config::parse();
+    if cfg.print_openapi {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&nidal_control::openapi())?
+        );
+        return Ok(());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -65,7 +81,11 @@ async fn main() -> anyhow::Result<()> {
     // Un reinicio corta las subidas y descargas: se borran sus parciales antes de reconciliar.
     node.cleanup_partials().await?;
     let dns = cfg.vm_dns.iter().map(ToString::to_string).collect();
-    let state = AppState::new(pool, node, dns);
+    let mut state = AppState::new(pool, node, dns);
+    state.limits = Limits {
+        max_iso_bytes: cfg.max_iso_gb << 30,
+        allow_private_downloads: cfg.allow_private_downloads,
+    };
 
     // Crea el bridge y el NAT, sincroniza imágenes y arranca las VMs que deben estar encendidas.
     reconcile::reconcile(&state, true).await.map_err(|e| {
@@ -74,6 +94,7 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     reconcile::spawn_periodic(state.clone());
+    metrics::spawn_collector(state.clone());
 
     let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
     let tls = RustlsConfig::from_pem_file(&files.cert, &files.key).await?;
@@ -120,6 +141,8 @@ mod tests {
         let c = Config::try_parse_from(["nidal-server"]).unwrap();
         assert_eq!(c.listen.port(), 8443);
         assert_eq!(c.vm_dns.len(), 2);
+        assert_eq!(c.max_iso_gb, 16);
+        assert!(!c.allow_private_downloads && !c.print_openapi);
         let c = Config::try_parse_from([
             "nidal-server",
             "--tls-san",
@@ -130,5 +153,6 @@ mod tests {
         .unwrap();
         assert_eq!(c.tls_san, ["a.example", "b.example"]);
         assert!(Config::try_parse_from(["nidal-server", "--vm-dns", "nope"]).is_err());
+        assert!(Config::try_parse_from(["nidal-server", "--max-iso-gb", "0"]).is_err());
     }
 }

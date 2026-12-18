@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE instances SET cdrom0_image_id = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7644fcca58c2ad1f0849bddb7c6608753c0a09f01f94c42596ac7b400ad92cb0"
+}

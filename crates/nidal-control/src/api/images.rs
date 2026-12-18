@@ -1,19 +1,35 @@
-//! Imágenes: se registran en la DB por la reconciliación; la API solo las lista.
+//! Imágenes: listado, subida y descarga de ISOs y borrado. Las filas las mantiene la
+//! reconciliación (`sync_images`), que se vuelve a ejecutar tras cada alta.
 
 use axum::Json;
-use axum::extract::State;
-use nidal_common::DEFAULT_PROJECT_ID;
-use serde::Serialize;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{HeaderMap, StatusCode, header::CONTENT_LENGTH};
+use futures_util::TryStreamExt;
+use nidal_common::{
+    DEFAULT_PROJECT_ID, DownloadSpec, FieldError, ImageError, download_url, is_iso_name,
+};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::{reconcile, tasks};
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(list_images))
+    // Sin el límite por defecto, y solo en la subida: el tope lo aplica el agente mientras escribe.
+    let upload = OpenApiRouter::new()
+        .routes(routes!(upload_iso))
+        .layer(DefaultBodyLimit::disable());
+    OpenApiRouter::new()
+        .routes(routes!(list_images))
+        .routes(routes!(download_iso))
+        .routes(routes!(delete_image))
+        .merge(upload)
 }
 
 #[derive(Serialize, ToSchema)]
@@ -22,6 +38,24 @@ pub struct ImageView {
     name: String,
     format: String,
     size_bytes: i64,
+    /// Una instancia la usa como disco base o en una ranura de CD.
+    in_use: bool,
+}
+
+async fn fetch_images(s: &AppState, only: Option<&str>) -> Result<Vec<ImageView>, ApiError> {
+    let project = DEFAULT_PROJECT_ID.to_string();
+    let rows = sqlx::query_as!(
+        ImageView,
+        r#"SELECT i.id AS "id!", i.name AS "name!", i.format AS "format!", i.size_bytes AS "size_bytes!",
+                  EXISTS (SELECT 1 FROM instances x WHERE x.image_id = i.id OR x.cdrom0_image_id = i.id OR x.cdrom1_image_id = i.id) AS "in_use!: bool"
+           FROM images i WHERE i.project_id = ? AND (? IS NULL OR i.name = ?) ORDER BY i.name"#,
+        project,
+        only,
+        only
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    Ok(rows)
 }
 
 #[utoipa::path(get, path = "/api/images", responses(
@@ -32,13 +66,354 @@ async fn list_images(
     State(s): State<AppState>,
     _u: AuthUser,
 ) -> Result<Json<Vec<ImageView>>, ApiError> {
-    let project = DEFAULT_PROJECT_ID.to_string();
-    let rows = sqlx::query_as!(
-        ImageView,
-        "SELECT id, name, format, size_bytes FROM images WHERE project_id = ? ORDER BY name",
-        project
+    Ok(Json(fetch_images(&s, None).await?))
+}
+
+fn field(field: &'static str, message: &str) -> ApiError {
+    ApiError::Validation(vec![FieldError {
+        field,
+        message: message.into(),
+    }])
+}
+
+/// Traduce los errores esperables del agente a códigos HTTP.
+fn image_error(e: anyhow::Error) -> ApiError {
+    match e.downcast_ref::<ImageError>() {
+        Some(ImageError::InvalidName) => field("name", "nombre de imagen no válido"),
+        Some(ImageError::NotAnIso) => field("body", "el contenido no es una ISO (ISO 9660 o UDF)"),
+        Some(ImageError::AlreadyExists) => ApiError::Conflict("la imagen ya existe".into()),
+        Some(ImageError::TooLarge) => ApiError::TooLarge("la ISO supera el tamaño máximo".into()),
+        None => e.into(),
+    }
+}
+
+async fn exists(s: &AppState, name: &str) -> Result<bool, ApiError> {
+    Ok(!fetch_images(s, Some(name)).await?.is_empty())
+}
+
+#[utoipa::path(put, path = "/api/isos/{name}",
+    params(("name" = String, Path, description = "Nombre de la ISO; debe acabar en .iso")),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses(
+        (status = 201, body = ImageView),
+        (status = 400, description = "Nombre o contenido no válidos"),
+        (status = 401, description = "Sin credenciales"),
+        (status = 409, description = "Ya existe"),
+        (status = 413, description = "Supera el tamaño máximo"),
+))]
+async fn upload_iso(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<(StatusCode, Json<ImageView>), ApiError> {
+    if !is_iso_name(&name) {
+        return Err(field(
+            "name",
+            "el nombre debe acabar en .iso (letras, números, . _ -)",
+        ));
+    }
+    let max = s.limits.max_iso_bytes;
+    let declared = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > max) {
+        return Err(ApiError::TooLarge("la ISO supera el tamaño máximo".into()));
+    }
+    let reader =
+        tokio_util::io::StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
+    s.node
+        .store_iso(&name, Box::new(reader), max)
+        .await
+        .map_err(image_error)?;
+    reconcile::sync_images(&s).await?;
+    let image = fetch_images(&s, Some(&name)).await?.pop();
+    Ok((
+        StatusCode::CREATED,
+        Json(image.ok_or_else(|| ApiError::Internal("la ISO subida no quedó registrada".into()))?),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct DownloadRequest {
+    url: String,
+    /// Por defecto, el último segmento de la ruta de la URL.
+    name: Option<String>,
+    /// SHA-256 esperado (64 caracteres hexadecimales).
+    sha256: Option<String>,
+}
+
+#[utoipa::path(post, path = "/api/isos/download", request_body = DownloadRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `iso_download` en curso"),
+    (status = 400, description = "URL, nombre o hash no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 409, description = "Ya existe"),
+))]
+async fn download_iso(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(req): Json<DownloadRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let url = download_url(&req.url, s.limits.allow_private_downloads)
+        .map_err(|e| ApiError::Validation(vec![e]))?;
+    let name = req.name.clone().or_else(|| {
+        url.path_segments()
+            .and_then(|mut p| p.next_back())
+            .map(str::to_owned)
+    });
+    let name = name.filter(|n| is_iso_name(n)).ok_or_else(|| {
+        field(
+            "name",
+            "nombre de ISO no válido: debe acabar en .iso (indícalo con `name`)",
+        )
+    })?;
+    if let Some(h) = &req.sha256
+        && !(h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(field("sha256", "deben ser 64 caracteres hexadecimales"));
+    }
+    if exists(&s, &name).await? {
+        return Err(ApiError::Conflict(format!("la imagen {name} ya existe")));
+    }
+    let spec = DownloadSpec {
+        url: url.to_string(),
+        name: name.clone(),
+        sha256: req.sha256.map(|h| h.to_ascii_lowercase()),
+        max_bytes: s.limits.max_iso_bytes,
+        allow_private: s.limits.allow_private_downloads,
+    };
+    let state = s.clone();
+    let id = tasks::spawn(
+        &s,
+        &u.user_id,
+        "iso_download",
+        Some(&name),
+        move |progress| {
+            Box::pin(async move {
+                state.node.download_iso(&spec, progress).await?;
+                reconcile::sync_images(&state)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))
+            })
+        },
     )
-    .fetch_all(&s.pool)
     .await?;
-    Ok(Json(rows))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: id.to_string(),
+        }),
+    ))
+}
+
+#[utoipa::path(delete, path = "/api/images/{name}", params(("name" = String, Path, description = "Nombre de la imagen")), responses(
+    (status = 204, description = "Borrada"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Una instancia la usa"),
+))]
+async fn delete_image(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let image = fetch_images(&s, Some(&name))
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::NotFound(format!("imagen {name} no encontrada")))?;
+    if image.in_use {
+        return Err(ApiError::Conflict(format!(
+            "la imagen {name} la usa una instancia"
+        )));
+    }
+    s.node.delete_image(&name).await.map_err(image_error)?;
+    let project = DEFAULT_PROJECT_ID.to_string();
+    sqlx::query!(
+        "DELETE FROM images WHERE project_id = ? AND name = ?",
+        project,
+        name
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    use crate::testutil::{TEST_KEY, TEST_TOKEN, TestApp};
+
+    async fn put(app: &TestApp, name: &str, body: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method("PUT")
+            .uri(format!("/api/isos/{name}"))
+            .header("authorization", format!("Bearer {TEST_TOKEN}"))
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.router.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (st, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn task_status(app: &TestApp, id: &str) -> Value {
+        for _ in 0..200 {
+            let (_, v) = app.call("GET", &format!("/api/tasks/{id}"), None).await;
+            if v["status"] != "running" {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("la tarea no terminó");
+    }
+
+    #[tokio::test]
+    async fn upload_lists_the_iso_and_rejects_bad_requests() {
+        let app = TestApp::new().await;
+        let (st, v) = put(&app, "alpine.iso", vec![1; 100]).await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert_eq!(
+            (v["name"].as_str(), v["format"].as_str()),
+            (Some("alpine.iso"), Some("iso"))
+        );
+        assert_eq!(v["in_use"], false);
+        let (_, list) = app.call("GET", "/api/images", None).await;
+        assert!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["name"] == "alpine.iso" && i["format"] == "iso")
+        );
+
+        // el nombre no puede salirse del directorio ni faltarle la extensión
+        for bad in ["a.txt", ".x.iso"] {
+            let (st, _) = put(&app, bad, vec![1]).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let (st, _) = put(&app, "..%2Fa.iso", vec![1]).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = put(&app, "alpine.iso", vec![1]).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn too_big_uploads_are_413_without_reading_the_body() {
+        let mut app = TestApp::new().await;
+        app.state.limits.max_iso_bytes = 10;
+        app.router = crate::router(app.state.clone());
+        // declarado en Content-Length: el nodo ni se entera
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/api/isos/big.iso")
+            .header("authorization", format!("Bearer {TEST_TOKEN}"))
+            .header("content-length", "1000")
+            .body(Body::from(vec![0u8; 1000]))
+            .unwrap();
+        let res = app.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(app.node.calls().is_empty());
+        // sin Content-Length fiable manda el tope del nodo
+        let (st, _) = put(&app, "big2.iso", vec![0; 11]).await;
+        assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn download_runs_as_a_task_and_validates_the_request() {
+        let app = TestApp::new().await;
+        let url = "https://example.com/dist/alpine-virt.iso";
+        let (st, v) = app
+            .call("POST", "/api/isos/download", Some(json!({"url": url})))
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        let task = task_status(&app, v["task_id"].as_str().unwrap()).await;
+        assert_eq!(
+            (task["status"].as_str(), task["kind"].as_str()),
+            (Some("succeeded"), Some("iso_download"))
+        );
+        let (_, list) = app.call("GET", "/api/images", None).await;
+        assert!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["name"] == "alpine-virt.iso")
+        );
+        // ya existe
+        let (st, _) = app
+            .call("POST", "/api/isos/download", Some(json!({"url": url})))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+
+        for bad in [
+            json!({"url": "ftp://example.com/a.iso"}),
+            json!({"url": "file:///etc/passwd"}),
+            json!({"url": "http://u:p@example.com/a.iso"}),
+            json!({"url": "http://10.0.0.1/a.iso"}),
+            json!({"url": "https://example.com/"}),
+            json!({"url": "https://example.com/a.iso", "sha256": "abc"}),
+            json!({"url": "https://example.com/a", "name": "../x.iso"}),
+        ] {
+            let (st, _) = app
+                .call("POST", "/api/isos/download", Some(bad.clone()))
+                .await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        // con el permiso, las redes privadas se admiten
+        let mut app = app;
+        app.state.limits.allow_private_downloads = true;
+        app.router = crate::router(app.state.clone());
+        let (st, _) = app
+            .call(
+                "POST",
+                "/api/isos/download",
+                Some(json!({"url": "http://10.0.0.1/p.iso"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn failed_download_ends_failed() {
+        let app = TestApp::new().await;
+        app.node
+            .fail_download
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let (_, v) = app
+            .call(
+                "POST",
+                "/api/isos/download",
+                Some(json!({"url": "https://example.com/a.iso"})),
+            )
+            .await;
+        let task = task_status(&app, v["task_id"].as_str().unwrap()).await;
+        assert_eq!(task["status"], "failed");
+    }
+
+    #[tokio::test]
+    async fn delete_is_refused_while_an_instance_uses_the_image() {
+        let app = TestApp::new().await;
+        let body = json!({"name": "web", "image": "debian-13", "vcpus": 1, "memory_mb": 512, "ssh_keys": [TEST_KEY]});
+        app.call("POST", "/api/instances", Some(body)).await;
+        let (st, _) = app.call("DELETE", "/api/images/debian-13", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (_, list) = app.call("GET", "/api/images", None).await;
+        assert_eq!(list[0]["in_use"], true);
+
+        put(&app, "otra.iso", vec![1]).await;
+        let (st, _) = app.call("DELETE", "/api/images/otra.iso", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = app.call("DELETE", "/api/images/otra.iso", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        assert!(app.node.calls().contains(&"delete_image".to_owned()));
+    }
 }

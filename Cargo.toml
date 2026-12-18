@@ -34,9 +34,12 @@ utoipa = { version = "6", features = ["uuid"] }
 utoipa-axum = "0.3"
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
+futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
 base64 = "0.22"
 rust-embed = { version = "8", features = ["mime-guess"] }
 # dev
 insta = "1.49"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+tokio-tungstenite = "0.30"

@@ -104,6 +104,12 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
 /// Valida la URL de una descarga: http(s), con host, sin credenciales y, si el host es una IP
 /// literal, pública. Los nombres de host los comprueba el resolver del agente.
 pub fn validate_download_url(s: &str) -> Result<Url, FieldError> {
+    download_url(s, false)
+}
+
+/// Como [`validate_download_url`]; con `allow_private` admite IPs literales no públicas
+/// (`--allow-private-downloads`). Esquema, host y credenciales se exigen siempre.
+pub fn download_url(s: &str, allow_private: bool) -> Result<Url, FieldError> {
     let bad = |m: &str| FieldError {
         field: "url",
         message: m.into(),
@@ -124,7 +130,7 @@ pub fn validate_download_url(s: &str) -> Result<Url, FieldError> {
         Some(Host::Ipv6(ip)) => is_public_ip(IpAddr::V6(ip)),
         Some(Host::Domain(_)) => true,
     };
-    if !public {
+    if !public && !allow_private {
         return Err(bad("la URL apunta a una dirección no pública"));
     }
     Ok(url)
@@ -339,6 +345,10 @@ mod tests {
         ] {
             assert!(validate_download_url(ok).is_ok(), "{ok}");
         }
+        // con permiso, las IPs privadas pasan; el esquema y las credenciales no
+        assert!(download_url("http://10.0.0.1/x.iso", true).is_ok());
+        assert!(download_url("ftp://10.0.0.1/x.iso", true).is_err());
+        assert!(download_url("http://u:p@10.0.0.1/x.iso", true).is_err());
     }
 
     #[test]

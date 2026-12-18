@@ -4,12 +4,13 @@ pub mod api;
 pub mod auth;
 pub mod db;
 pub mod error;
+pub mod metrics;
 pub mod reconcile;
 pub mod tasks;
 #[cfg(test)]
 pub mod testutil;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use axum::{Json, Router, routing::get};
@@ -37,6 +38,24 @@ impl Locks {
     }
 }
 
+/// Límites configurables desde el servidor.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Tamaño máximo de una ISO subida o descargada.
+    pub max_iso_bytes: u64,
+    /// Permite que las descargas por URL apunten a redes privadas (desactivado por defecto).
+    pub allow_private_downloads: bool,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_iso_bytes: 16 << 30,
+            allow_private_downloads: false,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
@@ -45,6 +64,10 @@ pub struct AppState {
     /// DNS que reciben las VMs.
     pub vm_dns: Vec<String>,
     pub tasks: Arc<tasks::TaskRegistry>,
+    pub limits: Limits,
+    pub metrics: Arc<metrics::Metrics>,
+    /// VMs con un cliente de consola serie conectado (solo se admite uno).
+    pub serial_in_use: Arc<Mutex<HashSet<Uuid>>>,
 }
 
 impl AppState {
@@ -55,6 +78,9 @@ impl AppState {
             locks: Arc::default(),
             vm_dns,
             tasks: Arc::default(),
+            limits: Limits::default(),
+            metrics: Arc::default(),
+            serial_in_use: Arc::default(),
         }
     }
 }
@@ -63,12 +89,20 @@ impl AppState {
 #[openapi(info(title = "Nidal API"))]
 struct ApiDoc;
 
-pub fn router(state: AppState) -> Router {
-    let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+fn api_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
         .merge(auth::routes())
         .merge(api::routes())
-        .split_for_parts();
+}
+
+/// Especificación OpenAPI de la API (sin estado: no hace falta una DB para generarla).
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api_router().split_for_parts().1
+}
+
+pub fn router(state: AppState) -> Router {
+    let (router, api) = api_router().split_for_parts();
     router
         .route("/api/openapi.json", get(move || async move { Json(api) }))
         .with_state(state)
@@ -80,4 +114,23 @@ async fn health() -> Json<Health> {
         status: "ok".into(),
         version: VERSION.into(),
     })
+}
+
+#[cfg(test)]
+mod openapi_tests {
+    /// `web/src/lib/api/openapi.json` alimenta los tipos TypeScript: debe coincidir con la API real.
+    #[test]
+    fn versioned_openapi_is_current() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/src/lib/api/openapi.json"
+        );
+        let current = serde_json::to_string_pretty(&super::openapi()).unwrap();
+        let versioned = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            versioned.replace("\r\n", "\n").trim_end() == current,
+            "web/src/lib/api/openapi.json está desactualizado; regenéralo con:\n  \
+             cargo run -q -p nidal-server -- --print-openapi > web/src/lib/api/openapi.json"
+        );
+    }
 }

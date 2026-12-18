@@ -24,6 +24,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(cancel_task))
 }
 
+/// Respuesta de las operaciones que lanzan una tarea (202).
+#[derive(Serialize, ToSchema)]
+pub struct TaskRef {
+    pub task_id: String,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct TaskView {
     id: String,

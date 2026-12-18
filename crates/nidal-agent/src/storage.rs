@@ -5,10 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use nidal_common::{ImageError, ImageFormat, ImageInfo, is_image_name, is_iso_name};
+use nidal_common::{ImageError, ImageFormat, ImageInfo, Progress, is_image_name, is_iso_name};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 pub const OVMF_CODE: &str = "/usr/share/OVMF/OVMF_CODE_4M.fd";
@@ -126,6 +127,96 @@ pub async fn create_disk(base: &Path, dst: &Path, size_gb: u32) -> Result<(), St
 pub async fn copy_ovmf_vars(dst: &Path) -> Result<(), StorageError> {
     tokio::fs::copy(OVMF_VARS, dst).await?;
     Ok(())
+}
+
+/// Disco vacío para una VM que arranca desde ISO.
+pub async fn create_blank_disk(dst: &Path, size_gb: u32) -> Result<(), StorageError> {
+    let size = format!("{size_gb}G");
+    qemu_img(&[
+        "create".as_ref(),
+        "-f".as_ref(),
+        "qcow2".as_ref(),
+        dst.as_os_str(),
+        size.as_ref(),
+    ])
+    .await?;
+    Ok(())
+}
+
+/// Extrae el porcentaje de una línea de `qemu-img convert -p`, p. ej. `    (45.00/100%)`.
+pub(crate) fn parse_convert_progress(line: &str) -> Option<u8> {
+    let inner = line.trim().strip_prefix('(')?.strip_suffix("/100%)")?;
+    let v: f32 = inner.parse().ok()?;
+    (0.0..=100.0).contains(&v).then_some(v as u8)
+}
+
+/// Guarda el disco de una VM parada como imagen qcow2 plana (`images/<name>.qcow2`).
+/// El llamador comprueba que la unidad está inactiva.
+pub async fn clone_disk(
+    data_dir: &Path,
+    id: Uuid,
+    name: &str,
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    use std::process::Stdio;
+    if !is_image_name(name) || name.ends_with(".iso") {
+        return Err(ImageError::InvalidName.into());
+    }
+    let dst = data_dir.join("images").join(format!("{name}.qcow2"));
+    if tokio::fs::try_exists(&dst).await? {
+        return Err(ImageError::AlreadyExists.into());
+    }
+    tokio::fs::create_dir_all(data_dir.join("images")).await?;
+    let part = Partial::new(data_dir, &format!("{name}.qcow2"));
+    let src = instance_dir(data_dir, id).join("disk0.qcow2");
+    // kill_on_drop: cancelar la tarea (abortar el futuro) también mata a qemu-img.
+    let mut child = Command::new("qemu-img")
+        .args(["convert", "-p", "-O", "qcow2"])
+        .arg(&src)
+        .arg(&part.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("sin stdout"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("sin stderr"))?;
+    let errors = tokio::spawn(async move {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s).await;
+        s
+    });
+    // qemu-img separa los avances con `\r`, sin salto de línea.
+    let (mut buf, mut chunk) = (String::new(), [0u8; 256]);
+    loop {
+        let n = stdout.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
+        while let Some(i) = buf.find(['\r', '\n']) {
+            if let Some(p) = parse_convert_progress(&buf[..i]) {
+                let _ = progress.send(Progress::Percent(p)).await;
+            }
+            buf.drain(..=i);
+        }
+    }
+    let status = child.wait().await?;
+    if !status.success() {
+        let stderr = errors.await.unwrap_or_default().trim().to_owned();
+        return Err(StorageError::QemuImg { status, stderr });
+    }
+    match tokio::fs::hard_link(&part.0, &dst).await {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(ImageError::AlreadyExists.into())
+        }
+        r => Ok(r?),
+    }
 }
 
 pub fn instance_dir(data_dir: &Path, id: Uuid) -> PathBuf {
@@ -480,5 +571,86 @@ mod tests {
         std::fs::create_dir(&images).unwrap();
         std::fs::write(images.join("x.iso.qcow2"), b"no es qcow2").unwrap();
         assert!(list_images(tmp.path()).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn convert_progress_lines() {
+        assert_eq!(parse_convert_progress("    (45.00/100%)"), Some(45));
+        assert_eq!(parse_convert_progress("(100.00/100%)"), Some(100));
+        assert_eq!(parse_convert_progress("(0.00/100%)"), Some(0));
+        assert_eq!(parse_convert_progress("basura"), None);
+        assert_eq!(parse_convert_progress("(150.00/100%)"), None);
+    }
+
+    #[tokio::test]
+    async fn clone_flattens_the_overlay_and_never_overwrites() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let id = Uuid::new_v4();
+        tokio::fs::create_dir_all(data.join("images"))
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(instance_dir(data, id))
+            .await
+            .unwrap();
+        let base = make_base(&data.join("images"), "base.qcow2", "64M").await;
+        create_disk(&base, &instance_dir(data, id).join("disk0.qcow2"), 1)
+            .await
+            .unwrap();
+
+        let (tx, mut rx) = mpsc::channel(64);
+        clone_disk(data, id, "tpl", tx.clone()).await.unwrap();
+        let mut last = None;
+        while let Ok(Progress::Percent(p)) = rx.try_recv() {
+            last = Some(p);
+        }
+        assert_eq!(last, Some(100));
+        let out = qemu_img(&[
+            "info".as_ref(),
+            "--output=json".as_ref(),
+            data.join("images/tpl.qcow2").as_os_str(),
+        ])
+        .await
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert!(v.get("backing-filename").is_none(), "{v}");
+        // sin parciales y sin pisar
+        let again = clone_disk(data, id, "tpl", tx.clone()).await.unwrap_err();
+        assert!(matches!(
+            again,
+            StorageError::Image(ImageError::AlreadyExists)
+        ));
+        for bad in ["../x", "a.iso", ".h"] {
+            let e = clone_disk(data, id, bad, tx.clone()).await.unwrap_err();
+            assert!(
+                matches!(e, StorageError::Image(ImageError::InvalidName)),
+                "{bad}"
+            );
+        }
+        let mut names: Vec<_> = std::fs::read_dir(data.join("images"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["base.qcow2", "tpl.qcow2"]);
+    }
+
+    #[tokio::test]
+    async fn blank_disk_has_no_backing() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dst = tmp.path().join("d.qcow2");
+        create_blank_disk(&dst, 1).await.unwrap();
+        let out = qemu_img(&["info".as_ref(), "--output=json".as_ref(), dst.as_os_str()])
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["virtual-size"], GIB);
+        assert!(v.get("backing-filename").is_none());
     }
 }

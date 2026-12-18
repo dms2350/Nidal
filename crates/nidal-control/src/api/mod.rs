@@ -1,7 +1,10 @@
 //! API REST de recursos (todo en el proyecto `default`).
 
+pub mod console;
 pub mod images;
 pub mod instances;
+pub mod metrics;
+pub mod node;
 pub mod tasks;
 
 use utoipa_axum::router::OpenApiRouter;
@@ -12,6 +15,9 @@ pub fn routes() -> OpenApiRouter<AppState> {
     instances::routes()
         .merge(images::routes())
         .merge(tasks::routes())
+        .merge(metrics::routes())
+        .merge(node::routes())
+        .merge(console::routes())
 }
 
 #[cfg(test)]
@@ -181,7 +187,11 @@ mod tests {
         let mut checked = 0;
         for (path, item) in spec["paths"].as_object().unwrap() {
             for method in item.as_object().unwrap().keys() {
-                let uri = path.replace("{id}", "x");
+                let uri = path
+                    .replace("{id}", "x")
+                    .replace("{name}", "x")
+                    .replace("{slot}", "0")
+                    .replace("{kind}", "serial");
                 let (st, ..) = app.raw(&method.to_uppercase(), &uri, None, None).await;
                 if public.contains(&path.as_str()) {
                     assert_ne!(
@@ -199,7 +209,170 @@ mod tests {
                 }
             }
         }
-        assert!(checked >= 12, "pocas operaciones recorridas: {checked}");
+        assert!(checked >= 25, "pocas operaciones recorridas: {checked}");
+    }
+
+    #[tokio::test]
+    async fn iso_vms_need_no_keys_and_mount_their_cds() {
+        let app = TestApp::new().await;
+        app.add_iso("alpine.iso").await;
+        app.add_iso("virtio.iso").await;
+        let body = json!({"name": "win", "image": "alpine.iso", "vcpus": 2, "memory_mb": 1024, "extra_iso": "virtio.iso"});
+        let (st, vm) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED, "{vm}");
+        assert_eq!(vm["cdroms"], json!(["alpine.iso", "virtio.iso"]));
+        assert_eq!(
+            (vm["image_format"].as_str(), vm["ip"].as_str()),
+            (Some("iso"), Some("10.77.0.2"))
+        );
+        // sin disco base y con 20 GB por defecto
+        let (_, vols) = app.call("GET", "/api/volumes", None).await;
+        assert_eq!(
+            (
+                vols[0]["base_image"].is_null(),
+                vols[0]["size_bytes"].as_i64()
+            ),
+            (true, Some(20 << 30))
+        );
+
+        // (e) una ISO montada no se borra
+        let (st, _) = app.call("DELETE", "/api/images/virtio.iso", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+
+        // (c) extra_iso debe ser una ISO que exista
+        let mut bad = create_body(Some("x"));
+        bad["extra_iso"] = json!("debian-13");
+        let (st, e) = app.call("POST", "/api/instances", Some(bad)).await;
+        assert_eq!(
+            (st, e["fields"][0]["field"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("extra_iso"))
+        );
+        let mut missing = create_body(Some("y"));
+        missing["extra_iso"] = json!("no-existe.iso");
+        let (st, _) = app.call("POST", "/api/instances", Some(missing)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (_, list) = app.call("GET", "/api/instances", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cdrom_changes_reach_the_node_only_while_the_vm_is_alive() {
+        let app = TestApp::new().await;
+        app.add_iso("a.iso").await;
+        app.add_iso("b.iso").await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let changes = |app: &TestApp| {
+            app.node
+                .calls()
+                .iter()
+                .filter(|c| *c == "change_cdrom")
+                .count()
+        };
+
+        // en marcha: llega al nodo
+        let (st, v) = app
+            .call(
+                "PUT",
+                "/api/instances/web/cdroms/1",
+                Some(json!({"iso": "a.iso"})),
+            )
+            .await;
+        assert_eq!(
+            (st, v["cdroms"].clone()),
+            (StatusCode::OK, json!([null, "a.iso"]))
+        );
+        assert_eq!(changes(&app), 1);
+
+        // parada: solo la DB
+        post(&app, "stop", None).await;
+        let (st, v) = app
+            .call(
+                "PUT",
+                "/api/instances/web/cdroms/0",
+                Some(json!({"iso": "b.iso"})),
+            )
+            .await;
+        assert_eq!(
+            (st, v["cdroms"].clone()),
+            (StatusCode::OK, json!(["b.iso", "a.iso"]))
+        );
+        let (_, v) = app
+            .call(
+                "PUT",
+                "/api/instances/web/cdroms/1",
+                Some(json!({"iso": null})),
+            )
+            .await;
+        assert_eq!(v["cdroms"], json!(["b.iso", null]));
+        assert_eq!(changes(&app), 1);
+
+        // entradas no válidas
+        for (slot, iso) in [
+            (2, json!("a.iso")),
+            (0, json!("debian-13")),
+            (0, json!("../a.iso")),
+        ] {
+            let (st, _) = app
+                .call(
+                    "PUT",
+                    &format!("/api/instances/web/cdroms/{slot}"),
+                    Some(json!({"iso": iso})),
+                )
+                .await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{slot} {iso}");
+        }
+        let (st, _) = app
+            .call(
+                "PUT",
+                "/api/instances/web/cdroms/0",
+                Some(json!({"iso": "no.iso"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn save_image_needs_a_stopped_vm_and_runs_as_a_task() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let save = |name: &'static str| {
+            app.call(
+                "POST",
+                "/api/instances/web/save-image",
+                Some(json!({"name": name})),
+            )
+        };
+        let (st, _) = save("tpl").await;
+        assert_eq!(st, StatusCode::CONFLICT, "en marcha");
+        post(&app, "stop", None).await;
+        for bad in ["../x", "a.iso", ".h", ""] {
+            assert_eq!(save(bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        assert_eq!(save("debian-13").await.0, StatusCode::CONFLICT, "ya existe");
+        let (st, v) = save("tpl").await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        let id = v["task_id"].as_str().unwrap();
+        let mut task = Value::Null;
+        for _ in 0..200 {
+            (_, task) = app.call("GET", &format!("/api/tasks/{id}"), None).await;
+            if task["status"] != "running" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            (task["status"].as_str(), task["kind"].as_str()),
+            (Some("succeeded"), Some("disk_clone"))
+        );
+        let (_, list) = app.call("GET", "/api/images", None).await;
+        assert!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["name"] == "tpl" && i["format"] == "qcow2")
+        );
     }
 
     #[tokio::test]

@@ -14,6 +14,7 @@ pub enum ApiError {
     NotFound(String),
     Validation(Vec<FieldError>),
     Conflict(String),
+    TooLarge(String),
     Internal(String),
 }
 
@@ -24,6 +25,7 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, json!({"error": m})),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, json!({"error": m})),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, json!({"error": m})),
+            ApiError::TooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, json!({"error": m})),
             ApiError::Validation(f) => (
                 StatusCode::BAD_REQUEST,
                 json!({"error": "datos no válidos", "fields": f}),

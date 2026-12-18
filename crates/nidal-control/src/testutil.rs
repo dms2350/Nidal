@@ -320,6 +320,7 @@ impl TestApp {
     }
 
     pub async fn add_image(&self, name: &str) {
+        self.node.add_image(name, ImageFormat::Qcow2, 1);
         sqlx::query(
             "INSERT INTO images (id, project_id, name, format, path, size_bytes, created_at)
              VALUES (?, ?, ?, 'qcow2', ?, 1, 0)",
@@ -328,6 +329,22 @@ impl TestApp {
         .bind(nidal_common::DEFAULT_PROJECT_ID.to_string())
         .bind(name)
         .bind(format!("images/{name}.qcow2"))
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    /// Registra una ISO en la DB y en el nodo.
+    pub async fn add_iso(&self, name: &str) {
+        self.node.add_image(name, ImageFormat::Iso, 1);
+        sqlx::query(
+            "INSERT INTO images (id, project_id, name, format, path, size_bytes, created_at)
+             VALUES (?, ?, ?, 'iso', ?, 1, 0)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(nidal_common::DEFAULT_PROJECT_ID.to_string())
+        .bind(name)
+        .bind(format!("images/{name}"))
         .execute(&self.pool)
         .await
         .unwrap();

@@ -1,0 +1,1751 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Nidal API",
+    "description": "",
+    "license": {
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "summary": "Inicia sesión; la sesión viaja en la cookie `nidal_session`.",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Sesión iniciada (Set-Cookie)"
+          },
+          "401": {
+            "description": "Credenciales incorrectas"
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "responses": {
+          "204": {
+            "description": "Sesión cerrada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/images": {
+      "get": {
+        "operationId": "list_images",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImageView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/images/{name}": {
+      "delete": {
+        "operationId": "delete_image",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la imagen",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Una instancia la usa"
+          }
+        }
+      }
+    },
+    "/api/instances": {
+      "get": {
+        "operationId": "list_instances",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Instance"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_instance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "La imagen no existe"
+          },
+          "409": {
+            "description": "Nombre en uso o sin IPs libres"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}": {
+      "get": {
+        "operationId": "get_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/cdroms/{slot}": {
+      "put": {
+        "operationId": "set_cdrom",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "description": "Ranura de CD: 0 o 1",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CdromRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ranura o ISO no válidas"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "La instancia o la ISO no existen"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/console/{kind}": {
+      "get": {
+        "operationId": "console",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "serial o vnc",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConsoleKind"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket binario (subprotocolo `binary`) hacia la consola"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Origin distinto del servidor"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "La VM no está en ejecución o la consola serie ya está en uso"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/metrics": {
+      "get": {
+        "operationId": "instance_metrics",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hasta 1 h, un punto cada 5 s",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Point"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/pause": {
+      "post": {
+        "operationId": "pause_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/resume": {
+      "post": {
+        "operationId": "resume_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/save-image": {
+      "post": {
+        "operationId": "save_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `disk_clone` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "La VM no está parada o la imagen ya existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/start": {
+      "post": {
+        "operationId": "start_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya está en ejecución"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/stop": {
+      "post": {
+        "operationId": "stop_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StopRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El invitado no se apagó en 30 s; usar force"
+          }
+        }
+      }
+    },
+    "/api/isos/download": {
+      "post": {
+        "operationId": "download_iso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `iso_download` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "URL, nombre o hash no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "409": {
+            "description": "Ya existe"
+          }
+        }
+      }
+    },
+    "/api/isos/{name}": {
+      "put": {
+        "operationId": "upload_iso",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la ISO; debe acabar en .iso",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre o contenido no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "409": {
+            "description": "Ya existe"
+          },
+          "413": {
+            "description": "Supera el tamaño máximo"
+          }
+        }
+      }
+    },
+    "/api/metrics/stream": {
+      "get": {
+        "operationId": "metrics_stream",
+        "responses": {
+          "200": {
+            "description": "Eventos `metrics`, uno cada 5 s, con un `Snapshot` en JSON",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/networks": {
+      "get": {
+        "operationId": "list_networks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NetworkView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/node": {
+      "get": {
+        "operationId": "get_node",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/node/metrics": {
+      "get": {
+        "operationId": "node_metrics",
+        "responses": {
+          "200": {
+            "description": "Hasta 1 h, un punto cada 5 s",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HostPoint"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/tasks": {
+      "get": {
+        "operationId": "list_tasks",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "Máximo de tareas (1 a 200; 50 por defecto).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Las más recientes primero, sin el log",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}": {
+      "get": {
+        "operationId": "get_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID de la tarea",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Con el log",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/cancel": {
+      "post": {
+        "operationId": "cancel_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID de la tarea",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelada: `failed` con error `cancelada`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya había terminado"
+          }
+        }
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "operationId": "list_tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TokenInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/tokens/{id}": {
+      "delete": {
+        "operationId": "revoke_token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revocado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/volumes": {
+      "get": {
+        "operationId": "list_volumes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VolumeView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CdromRequest": {
+        "type": "object",
+        "properties": {
+          "iso": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre de la ISO, o `null` para expulsar el disco."
+          }
+        }
+      },
+      "CreateInstanceRequest": {
+        "type": "object",
+        "description": "Cuerpo de `POST /api/instances`.",
+        "required": [
+          "image",
+          "vcpus",
+          "memory_mb"
+        ],
+        "properties": {
+          "disk_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Por defecto 10.",
+            "minimum": 0
+          },
+          "extra_iso": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO opcional para la segunda unidad de CD (p. ej. virtio-win)."
+          },
+          "firmware": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Firmware",
+                "description": "Por defecto BIOS."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image": {
+            "type": "string"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ssh_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Con una imagen cloud deben venir claves; con una ISO se ignoran."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Usuario de la VM; por defecto `nidal`."
+          },
+          "vcpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "CreateToken": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "DesiredState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "stopped"
+        ]
+      },
+      "DownloadRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por defecto, el último segmento de la ruta de la URL."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 esperado (64 caracteres hexadecimales)."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "Firmware": {
+        "type": "string",
+        "enum": [
+          "bios",
+          "uefi"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "description": "Respuesta de `GET /api/health`.",
+        "required": [
+          "status",
+          "version"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "HostCounters": {
+        "type": "object",
+        "required": [
+          "cpu_busy_ticks",
+          "cpu_total_ticks",
+          "mem_total",
+          "mem_available",
+          "disk_total",
+          "disk_available",
+          "load1"
+        ],
+        "properties": {
+          "cpu_busy_ticks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cpu_total_ticks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_available": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "load1": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_available": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "HostInfo": {
+        "type": "object",
+        "required": [
+          "hostname",
+          "cpus",
+          "kernel",
+          "qemu_version",
+          "agent_version"
+        ],
+        "properties": {
+          "agent_version": {
+            "type": "string"
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "kernel": {
+            "type": "string"
+          },
+          "qemu_version": {
+            "type": "string"
+          }
+        }
+      },
+      "HostPoint": {
+        "type": "object",
+        "required": [
+          "ts",
+          "cpu_pct",
+          "mem_used_bytes",
+          "mem_total_bytes",
+          "disk_used_bytes",
+          "disk_total_bytes",
+          "load1"
+        ],
+        "properties": {
+          "cpu_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "disk_total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "load1": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ImageFormat": {
+        "type": "string",
+        "enum": [
+          "qcow2",
+          "iso"
+        ]
+      },
+      "ImageView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "format",
+          "size_bytes",
+          "in_use"
+        ],
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "in_use": {
+            "type": "boolean",
+            "description": "Una instancia la usa como disco base o en una ranura de CD."
+          },
+          "name": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Instance": {
+        "type": "object",
+        "description": "Instancia tal como la devuelve la API.",
+        "required": [
+          "id",
+          "name",
+          "vcpus",
+          "memory_mb",
+          "firmware",
+          "image",
+          "image_format",
+          "cdroms",
+          "ip",
+          "desired_state",
+          "observed_state"
+        ],
+        "properties": {
+          "cdroms": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Dos ranuras de CD (nombres de ISO); `null` si está vacía."
+          },
+          "desired_state": {
+            "$ref": "#/components/schemas/DesiredState"
+          },
+          "firmware": {
+            "$ref": "#/components/schemas/Firmware"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_format": {
+            "$ref": "#/components/schemas/ImageFormat"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "observed_state": {
+            "$ref": "#/components/schemas/ObservedState"
+          },
+          "vcpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "Lease": {
+        "type": "object",
+        "required": [
+          "ip",
+          "instance"
+        ],
+        "properties": {
+          "instance": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "Me": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "NetworkView": {
+        "type": "object",
+        "required": [
+          "name",
+          "bridge",
+          "cidr",
+          "gateway",
+          "used",
+          "free",
+          "leases"
+        ],
+        "properties": {
+          "bridge": {
+            "type": "string"
+          },
+          "cidr": {
+            "type": "string"
+          },
+          "free": {
+            "type": "integer",
+            "format": "int32",
+            "description": "IPs asignables que quedan (sin el gateway ni el broadcast).",
+            "minimum": 0
+          },
+          "gateway": {
+            "type": "string"
+          },
+          "leases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Lease"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "used": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "NodeView": {
+        "type": "object",
+        "required": [
+          "info",
+          "counters",
+          "instances"
+        ],
+        "properties": {
+          "counters": {
+            "$ref": "#/components/schemas/HostCounters"
+          },
+          "info": {
+            "$ref": "#/components/schemas/HostInfo"
+          },
+          "instances": {
+            "type": "object",
+            "description": "Número de VMs por estado observado.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ObservedState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "stopped",
+          "paused",
+          "error"
+        ]
+      },
+      "Point": {
+        "type": "object",
+        "description": "Tasas de una VM entre dos muestras.",
+        "required": [
+          "ts",
+          "cpu_pct",
+          "mem_bytes",
+          "disk_rd_bps",
+          "disk_wr_bps",
+          "net_rx_bps",
+          "net_tx_bps"
+        ],
+        "properties": {
+          "cpu_pct": {
+            "type": "number",
+            "format": "double",
+            "description": "Uso de CPU normalizado a los vCPU asignados (0 a 100)."
+          },
+          "disk_rd_bps": {
+            "type": "number",
+            "format": "double"
+          },
+          "disk_wr_bps": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "net_rx_bps": {
+            "type": "number",
+            "format": "double"
+          },
+          "net_tx_bps": {
+            "type": "number",
+            "format": "double"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milisegundos Unix."
+          }
+        }
+      },
+      "SaveImageRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nombre de la imagen qcow2 resultante."
+          }
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "description": "Lo que recibe cada cliente SSE.",
+        "required": [
+          "ts",
+          "vms"
+        ],
+        "properties": {
+          "host": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "vms": {
+            "type": "object",
+            "description": "Por id de instancia.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "StopRequest": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Apagado inmediato (como cortar la corriente) en vez de ACPI."
+          }
+        }
+      },
+      "TaskRef": {
+        "type": "object",
+        "description": "Respuesta de las operaciones que lanzan una tarea (202).",
+        "required": [
+          "task_id"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskView": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`iso_download` o `disk_clone`."
+          },
+          "log": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Solo en el detalle."
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "0..100; `null` si se desconoce."
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `running`, `succeeded` o `failed`."
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TokenCreated": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "token"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "Solo se muestra en esta respuesta."
+          }
+        }
+      },
+      "TokenInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "VolumeView": {
+        "type": "object",
+        "required": [
+          "id",
+          "path",
+          "size_bytes"
+        ],
+        "properties": {
+          "base_image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "instance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "Relativa al directorio de datos."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      }
+    }
+  }
+}

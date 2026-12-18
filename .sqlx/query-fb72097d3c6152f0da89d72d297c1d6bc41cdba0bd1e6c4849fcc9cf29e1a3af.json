@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, name, format, size_bytes FROM images WHERE project_id = ? ORDER BY name",
+  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.format AS \"format!\", i.size_bytes AS \"size_bytes!\",\n                  EXISTS (SELECT 1 FROM instances x WHERE x.image_id = i.id OR x.cdrom0_image_id = i.id OR x.cdrom1_image_id = i.id) AS \"in_use!: bool\"\n           FROM images i WHERE i.project_id = ? AND (? IS NULL OR i.name = ?) ORDER BY i.name",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "id!",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
@@ -15,7 +15,7 @@
         }
       },
       {
-        "name": "name",
+        "name": "name!",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
@@ -26,7 +26,7 @@
         }
       },
       {
-        "name": "format",
+        "name": "format!",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
@@ -37,7 +37,7 @@
         }
       },
       {
-        "name": "size_bytes",
+        "name": "size_bytes!",
         "ordinal": 3,
         "type_info": "Integer",
         "origin": {
@@ -46,17 +46,24 @@
             "name": "size_bytes"
           }
         }
+      },
+      {
+        "name": "in_use!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 3
     },
     "nullable": [
+      false,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "7887111d53b98e2cc707a2746b3f7a624478e61312e787aa78df4a34b2e65161"
+  "hash": "fb72097d3c6152f0da89d72d297c1d6bc41cdba0bd1e6c4849fcc9cf29e1a3af"
 }

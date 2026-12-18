@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use config::Config;
-use nidal_common::{CreateInstanceRequest, Firmware, Instance};
+use nidal_common::{CreateInstanceRequest, Firmware, ImageFormat, Instance};
 use reqwest::{Client, Method, RequestBuilder, Response};
 use serde_json::{Value, json};
 
@@ -74,6 +74,9 @@ struct CreateArgs {
     /// Clave pública SSH (repetible). Por defecto ~/.ssh/id_ed25519.pub o id_rsa.pub.
     #[arg(long = "ssh-key")]
     ssh_keys: Vec<PathBuf>,
+    /// ISO para la segunda unidad de CD (p. ej. virtio-win.iso).
+    #[arg(long)]
+    extra_iso: Option<String>,
 }
 
 fn parse_firmware(s: &str) -> Result<Firmware, String> {
@@ -217,19 +220,20 @@ fn vm_path(vm: &str) -> anyhow::Result<String> {
     Ok(format!("/api/instances/{vm}"))
 }
 
-fn default_ssh_keys(home: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    for f in ["id_ed25519.pub", "id_rsa.pub"] {
-        let p = home.join(".ssh").join(f);
-        if p.exists() {
-            return Ok(vec![p]);
-        }
-    }
-    bail!("no hay clave SSH: usa --ssh-key o crea ~/.ssh/id_ed25519.pub")
+/// Sin clave por defecto no es un error: una VM desde ISO no la necesita, y con una imagen cloud
+/// el servidor responde 400 con un mensaje claro.
+fn default_ssh_keys(home: &Path) -> Vec<PathBuf> {
+    ["id_ed25519.pub", "id_rsa.pub"]
+        .iter()
+        .map(|f| home.join(".ssh").join(f))
+        .find(|p| p.exists())
+        .into_iter()
+        .collect()
 }
 
 fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanceRequest> {
     let paths = if args.ssh_keys.is_empty() {
-        default_ssh_keys(home)?
+        default_ssh_keys(home)
     } else {
         args.ssh_keys
     };
@@ -251,7 +255,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         firmware: args.firmware,
         user: args.user,
         ssh_keys,
-        extra_iso: None,
+        extra_iso: args.extra_iso,
     })
 }
 
@@ -271,10 +275,12 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
             .await?
             .json()
             .await?;
-            println!(
-                "{} {:?} ip={}\nssh {user}@{}",
-                vm.name, vm.observed_state, vm.ip, vm.ip
-            );
+            print!("{} {:?} ip={}", vm.name, vm.observed_state, vm.ip);
+            // Una VM desde ISO no tiene usuario ni claves: se entra por la consola.
+            if vm.image_format == ImageFormat::Qcow2 {
+                print!("\nssh {user}@{}", vm.ip);
+            }
+            println!();
         }
         VmCmd::List => {
             let vms: Vec<Instance> = check(api.req(Method::GET, "/api/instances").send().await?)
@@ -353,7 +359,8 @@ mod tests {
                 disk_gb: None,
                 firmware: None,
                 user: None,
-                ssh_keys: vec![]
+                ssh_keys: vec![],
+                extra_iso: None,
             }
         );
         assert!(
@@ -392,8 +399,16 @@ mod tests {
             firmware: None,
             user: None,
             ssh_keys: keys,
+            extra_iso: None,
         };
-        assert!(create_request(args(vec![]), home.path()).is_err());
+        // sin clave por defecto no falla: lo decide el servidor según la imagen
+        assert!(
+            create_request(args(vec![]), home.path())
+                .unwrap()
+                .ssh_keys
+                .is_empty()
+        );
+        assert!(create_request(args(vec!["/no/existe".into()]), home.path()).is_err());
         std::fs::create_dir(home.path().join(".ssh")).unwrap();
         std::fs::write(home.path().join(".ssh/id_rsa.pub"), "ssh-rsa AAAA a@b\n").unwrap();
         assert_eq!(
