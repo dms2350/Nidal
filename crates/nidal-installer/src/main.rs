@@ -1,6 +1,6 @@
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::sync::mpsc;
 
 use anyhow::{Context, bail};
@@ -100,14 +100,13 @@ fn unattended(a: &Answers, media: &Path, dry: bool) -> anyhow::Result<ExitCode> 
     })
 }
 
+// sysrq y no systemctl: si ya se retiró el medio live, ejecutar systemctl (o el apagado
+// ordenado del live) se cuelga leyendo del squashfs. El disco ya está desmontado y sincronizado.
 fn power(after: After) {
-    let _ = Command::new("systemctl")
-        .arg(if after == After::Reboot {
-            "reboot"
-        } else {
-            "poweroff"
-        })
-        .status();
+    let _ = std::fs::write(
+        "/proc/sysrq-trigger",
+        if after == After::Reboot { "b" } else { "o" },
+    );
 }
 
 fn main_inner() -> anyhow::Result<ExitCode> {

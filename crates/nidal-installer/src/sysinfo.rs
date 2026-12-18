@@ -279,11 +279,25 @@ pub fn live_gateway() -> Option<String> {
 }
 
 pub fn live_dns() -> Vec<String> {
-    std::fs::read_to_string("/run/systemd/resolve/resolv.conf")
+    // El live puede no usar resolved: entonces el DHCP escribe /etc/resolv.conf.
+    ["/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"]
+        .iter()
+        .map(|p| parse_nameservers(&std::fs::read_to_string(p).unwrap_or_default()))
+        .find(|v| !v.is_empty())
         .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.strip_prefix("nameserver ").map(|s| s.trim().to_string()))
-        .filter(|s| s.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
+fn parse_nameservers(conf: &str) -> Vec<String> {
+    conf.lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("nameserver")
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| {
+            s.parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|ip| !ip.is_loopback())
+        })
         .take(3)
         .collect()
 }
@@ -294,6 +308,12 @@ mod tests {
 
     const LSBLK: &str = include_str!("../tests/fixtures/lsblk-sata-usb-live.json");
     const IP: &str = include_str!("../tests/fixtures/ip-addr.json");
+
+    #[test]
+    fn nameservers_skip_loopback_and_ipv6() {
+        let conf = "# x\nnameserver 127.0.0.53\nnameserver 172.28.112.1\nnameserver ::1\n nameserver 8.8.8.8\n";
+        assert_eq!(parse_nameservers(conf), ["172.28.112.1", "8.8.8.8"]);
+    }
 
     #[test]
     fn candidates_exclude_live_mounted_small_ro_and_non_disks() {

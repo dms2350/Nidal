@@ -264,6 +264,8 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
         run("Aislando /sys", &["mount", "--make-rslave", &t("/sys")]),
         run("Montando /proc", &["mount", "--bind", "/proc", &t("/proc")]),
         run("Montando /run", &["mount", "--bind", "/run", &t("/run")]),
+        // Privado: si no, montajes nuevos del live (p. ej. /run/credentials de un getty) aparecen aquí y bloquean el umount.
+        run("Aislando /run", &["mount", "--make-private", &t("/run")]),
         Step {
             desc: "Fijando la contraseña de root".into(),
             kind: Kind::Run {

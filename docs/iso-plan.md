@@ -433,6 +433,11 @@ Ola 7: T75
   10. `nft list ruleset`, `systemctl status unattended-upgrades` y `apt-get update` funcionan con red;
   11. si hay hardware real: `dd if=nidal-….iso of=/dev/sdX bs=4M conv=fsync` (o Rufus en **modo DD**) e instalación en UEFI con Secure Boot.
 - **Dependencias:** T70 (mejor con T71 ya en verde).
+- **Resultado (2026-12-18, Hyper-V Gen2 con Secure Boot):** instalación completa y login web como `admin` en `https://<ip>:8443`. Salieron tres fallos, corregidos y comprobados con T71:
+  - el DNS no se rellenaba desde el DHCP del live (sin resolved): ahora también se lee `/etc/resolv.conf`;
+  - `umount -R /target` fallaba porque un getty del live montó `/run/credentials/...` y se propagó a `/target/run`: `/target/run` se hace privado;
+  - el reinicio final se colgaba si el DVD ya se había retirado (systemctl lee del squashfs): se reinicia o apaga con `/proc/sysrq-trigger`.
+  Pendientes del checklist: 8 (VM anidada), 9, 10 y 11.
 
 ### T75. Cierre
 
