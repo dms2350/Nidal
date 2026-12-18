@@ -1,13 +1,45 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import { api, setUnauthorizedHandler } from '#lib/api/client.ts';
+	import { loadSession, session } from '#lib/session.svelte.ts';
+	import Nav from '#lib/components/Nav.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+	let onLogin = $derived(page.url.pathname === '/login');
+
+	setUnauthorizedHandler(() => {
+		session.me = null;
+		if (location.pathname !== '/login') goto('/login');
+	});
+	onMount(loadSession);
+
+	async function logout() {
+		try {
+			await api('POST', '/api/auth/logout');
+		} finally {
+			session.me = null;
+			goto('/login');
+		}
+	}
 </script>
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-{@render children()}
+<a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">Saltar al contenido</a>
+{#if session.me}
+	<Nav username={session.me.username} onlogout={logout} />
+{/if}
+<main id="main" class="mx-auto max-w-6xl px-4 py-4">
+	{#if session.ready && (session.me || onLogin)}
+		{@render children()}
+	{:else if !session.ready}
+		<p class="text-slate-600" role="status">Cargando…</p>
+	{/if}
+</main>

@@ -25,6 +25,8 @@ export default defineConfig({
 			})
 		})
 	],
+	// noVNC usa await de nivel superior (ES2022).
+	build: { target: 'es2022' },
 	server: {
 		proxy: {
 			'/api': { target, secure: false, ws: true, changeOrigin: true, configure: (proxy) => {
@@ -37,9 +39,8 @@ export default defineConfig({
 		watch: process.env.VITE_POLL ? { usePolling: true } : undefined
 	},
 	test: {
+		// Pruebas de funciones puras de src/lib (D32: sin tests de navegador).
 		expect: { requireAssertions: true },
-		// Las pruebas son de funciones puras de src/lib (D32: sin tests de navegador).
-		passWithNoTests: true,
 		environment: 'node',
 		include: ['src/**/*.{test,spec}.{js,ts}']
 	}

@@ -1,0 +1,206 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import {
+		api,
+		ApiError,
+		errorText,
+		type ImageView,
+		type Instance,
+		type NetworkView,
+		type NodeView
+	} from '#lib/api/client.ts';
+	import { buildRequest, DEFAULT_ISO_DISK_GB, suggestExtraIso, validateForm, type CreateForm } from '#lib/create.ts';
+	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+
+	const STEPS = ['Origen', 'Recursos', 'Acceso', 'Revisión'];
+	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+
+	let step = $state(0);
+	let images = $state<ImageView[]>([]);
+	let hostCpus = $state(64);
+	let network = $state<NetworkView>();
+	let loaded = $state(false);
+	let error = $state<string | null>(null);
+	let serverFields = $state<Record<string, string>>({});
+	let busy = $state(false);
+	let form = $state<CreateForm>({
+		source: 'cloud',
+		image: '',
+		name: '',
+		vcpus: 1,
+		memoryMb: 1024,
+		diskGb: null,
+		firmware: 'bios',
+		sshKeys: '',
+		extraIso: ''
+	});
+
+	let cloud = $derived(images.filter((i) => i.format === 'qcow2'));
+	let isos = $derived(images.filter((i) => i.format === 'iso'));
+	let choices = $derived(form.source === 'cloud' ? cloud : isos);
+	let problems = $derived(validateForm(form, hostCpus));
+	const problem = (f: string) => serverFields[f] ?? problems.find((p) => p.field === f)?.message;
+	let stepOk = $derived(
+		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb'].some((f) => problem(f)) : true
+	);
+
+	onMount(async () => {
+		try {
+			const [imgs, node, nets] = await Promise.all([
+				api<ImageView[]>('GET', '/api/images'),
+				api<NodeView>('GET', '/api/node'),
+				api<NetworkView[]>('GET', '/api/networks')
+			]);
+			images = imgs;
+			hostCpus = node.info.cpus;
+			network = nets[0];
+			form.extraIso = suggestExtraIso(imgs);
+		} catch (e) {
+			error = errorText(e);
+		}
+		loaded = true;
+	});
+
+	function setSource(source: 'cloud' | 'iso') {
+		form.source = source;
+		form.image = '';
+		form.diskGb = source === 'iso' ? DEFAULT_ISO_DISK_GB : null;
+	}
+
+	async function create() {
+		busy = true;
+		error = null;
+		serverFields = {};
+		try {
+			const vm = await api<Instance>('POST', '/api/instances', buildRequest(form));
+			await goto(`/vms/${vm.id}`);
+		} catch (e) {
+			if (e instanceof ApiError && e.fields.length) {
+				serverFields = Object.fromEntries(e.fields.map((f) => [f.field, f.message]));
+				step = Math.min(...e.fields.map((f) => FIELD_STEP[f.field] ?? 3));
+			}
+			error = errorText(e);
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<svelte:head><title>Crear VM · Nidal</title></svelte:head>
+
+<h1 class="mb-2">Crear máquina virtual</h1>
+<ol class="mb-4 flex flex-wrap gap-2 text-sm" aria-label="Pasos">
+	{#each STEPS as s, i (s)}
+		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-slate-900 text-white' : 'bg-slate-200'}">{i + 1}. {s}</li>
+	{/each}
+</ol>
+<ErrorBanner message={error} />
+
+<form
+	class="card mt-3 flex max-w-xl flex-col gap-4"
+	onsubmit={(e) => {
+		e.preventDefault();
+		if (step < 3) step += 1;
+		else create();
+	}}
+>
+	{#if !loaded}
+		<p role="status">Cargando…</p>
+	{:else if step === 0}
+		<fieldset class="flex flex-col gap-2">
+			<legend class="mb-1 text-sm font-medium">Origen</legend>
+			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'cloud'} onchange={() => setSource('cloud')} /> Imagen cloud (arranca con SSH ya configurado)</label>
+			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'iso'} onchange={() => setSource('iso')} /> ISO de instalación (disco vacío)</label>
+		</fieldset>
+		<div>
+			<label for="image" class="mb-1 block text-sm font-medium">{form.source === 'cloud' ? 'Imagen' : 'ISO'}</label>
+			<select id="image" class="input" bind:value={form.image} aria-invalid={!!serverFields.image}>
+				<option value="">Elige…</option>
+				{#each choices as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
+			</select>
+			{#if choices.length === 0}
+				<p class="mt-1 text-sm text-slate-600">
+					No hay {form.source === 'cloud' ? 'imágenes cloud' : 'ISOs'}. {#if form.source === 'iso'}<a class="underline" href="/images">Sube o descarga una</a>.{/if}
+				</p>
+			{/if}
+			{#if serverFields.image}<p class="mt-1 text-sm text-red-800">{serverFields.image}</p>{/if}
+		</div>
+	{:else if step === 1}
+		<div>
+			<label for="name" class="mb-1 block text-sm font-medium">Nombre (opcional)</label>
+			<input id="name" class="input" bind:value={form.name} placeholder="se genera uno" aria-invalid={!!problem('name')} aria-describedby="name-err" />
+			<p id="name-err" class="mt-1 text-sm text-red-800">{problem('name') ?? ''}</p>
+		</div>
+		<div class="grid grid-cols-2 gap-3">
+			<div>
+				<label for="vcpus" class="mb-1 block text-sm font-medium">vCPU</label>
+				<input id="vcpus" type="number" class="input" bind:value={form.vcpus} min="1" max={hostCpus} aria-invalid={!!problem('vcpus')} aria-describedby="vcpus-err" />
+				<p id="vcpus-err" class="mt-1 text-sm text-red-800">{problem('vcpus') ?? ''}</p>
+			</div>
+			<div>
+				<label for="mem" class="mb-1 block text-sm font-medium">RAM (MiB)</label>
+				<input id="mem" type="number" class="input" bind:value={form.memoryMb} min="256" step="256" aria-invalid={!!problem('memory_mb')} aria-describedby="mem-err" />
+				<p id="mem-err" class="mt-1 text-sm text-red-800">{problem('memory_mb') ?? ''}</p>
+			</div>
+		</div>
+		<div>
+			<label for="disk" class="mb-1 block text-sm font-medium">Disco (GiB){form.source === 'cloud' ? ' — vacío: 10' : ''}</label>
+			<input id="disk" type="number" class="input" bind:value={form.diskGb} min="1" max="2048" aria-invalid={!!problem('disk_gb')} aria-describedby="disk-err" />
+			<p id="disk-err" class="mt-1 text-sm text-red-800">{problem('disk_gb') ?? ''}</p>
+		</div>
+		<div>
+			<label for="fw" class="mb-1 block text-sm font-medium">Firmware</label>
+			<select id="fw" class="input" bind:value={form.firmware}>
+				<option value="bios">BIOS</option>
+				<option value="uefi">UEFI</option>
+			</select>
+		</div>
+	{:else if step === 2}
+		{#if form.source === 'cloud'}
+			<div>
+				<label for="keys" class="mb-1 block text-sm font-medium">Claves SSH públicas (una por línea)</label>
+				<textarea id="keys" rows="4" class="input font-mono text-xs" bind:value={form.sshKeys} aria-invalid={!!problem('ssh_keys')} aria-describedby="keys-err"></textarea>
+				<p id="keys-err" class="mt-1 text-sm text-red-800">{problem('ssh_keys') ?? ''}</p>
+			</div>
+		{:else}
+			<div>
+				<label for="extra" class="mb-1 block text-sm font-medium">Segundo CD (opcional, p. ej. virtio-win)</label>
+				<select id="extra" class="input" bind:value={form.extraIso}>
+					<option value="">Ninguno</option>
+					{#each isos as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
+				</select>
+				{#if serverFields.extra_iso}<p class="mt-1 text-sm text-red-800">{serverFields.extra_iso}</p>{/if}
+			</div>
+			<div class="rounded border border-sky-200 bg-sky-50 p-3 text-sm">
+				<p class="font-medium">Red del instalador</p>
+				<p>
+					La VM no tiene DHCP: configura la red a mano durante la instalación. La IP se asigna al crear la VM y se ve en su detalle.
+					{#if network}Máscara de la red <code>{network.cidr}</code>, puerta de enlace <code>{network.gateway}</code>, DNS <code>{network.dns.join(', ')}</code>.{/if}
+				</p>
+			</div>
+		{/if}
+	{:else}
+		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+			<dt class="text-slate-600">Origen</dt><dd>{form.source === 'cloud' ? 'Imagen cloud' : 'ISO'} · {form.image}</dd>
+			<dt class="text-slate-600">Nombre</dt><dd>{form.name.trim() || '(automático)'}</dd>
+			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}</dd>
+			{#if form.source === 'cloud'}
+				<dt class="text-slate-600">Claves SSH</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
+			{:else}
+				<dt class="text-slate-600">Segundo CD</dt><dd>{form.extraIso || 'ninguno'}</dd>
+			{/if}
+		</dl>
+		{#if problems.length}<p class="text-sm text-red-800">Corrige: {problems.map((p) => p.message).join('; ')}</p>{/if}
+	{/if}
+
+	<div class="flex justify-between gap-2">
+		<button type="button" class="btn" disabled={step === 0} onclick={() => (step -= 1)}>Atrás</button>
+		{#if step < 3}
+			<button class="btn btn-primary" disabled={!stepOk}>Siguiente</button>
+		{:else}
+			<button class="btn btn-primary" disabled={busy || problems.length > 0}>{busy ? 'Creando…' : 'Crear VM'}</button>
+		{/if}
+	</div>
+</form>

@@ -1,0 +1,78 @@
+// Cliente de la API. Los tipos salen de openapi.json (npm run gen:api); aquí no se duplica ninguno.
+import type { components } from './schema';
+
+type S = components['schemas'];
+export type Instance = S['Instance'];
+export type ImageView = S['ImageView'];
+export type TaskView = S['TaskView'];
+export type NodeView = S['NodeView'];
+export type NetworkView = S['NetworkView'];
+export type VolumeView = S['VolumeView'];
+export type Point = S['Point'];
+export type HostPoint = S['HostPoint'];
+export type Snapshot = S['Snapshot'];
+export type Me = S['Me'];
+export type CreateInstanceRequest = S['CreateInstanceRequest'];
+export type ObservedState = S['ObservedState'];
+export type ConsoleKind = S['ConsoleKind'];
+
+export interface FieldError {
+	field: string;
+	message: string;
+}
+
+export class ApiError extends Error {
+	constructor(
+		public status: number,
+		message: string,
+		public fields: FieldError[] = []
+	) {
+		super(message);
+		this.name = 'ApiError';
+	}
+
+	/** Mensaje del campo `name` de un 400, si lo hay. */
+	field(name: string): string | undefined {
+		return this.fields.find((f) => f.field === name)?.message;
+	}
+}
+
+let onUnauthorized: () => void = () => {};
+
+/** Qué hacer con un 401 (el layout registra la redirección a /login). */
+export function setUnauthorizedHandler(fn: () => void) {
+	onUnauthorized = fn;
+}
+
+/** JSON sobre la cookie de sesión. Un error HTTP se lanza como `ApiError`. */
+export async function api<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+	const res = await fetch(path, {
+		method,
+		credentials: 'same-origin',
+		headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+		body: body === undefined ? undefined : JSON.stringify(body)
+	});
+	// En el login un 401 es "contraseña incorrecta", no una sesión caducada.
+	if (res.status === 401 && path !== '/api/auth/login') onUnauthorized();
+	if (!res.ok) {
+		let data: { error?: string; fields?: FieldError[] } | null = null;
+		try {
+			data = await res.json();
+		} catch {
+			// cuerpo vacío o no JSON
+		}
+		throw new ApiError(res.status, data?.error ?? res.statusText, data?.fields ?? []);
+	}
+	if (res.status === 204) return undefined as T;
+	return (await res.json()) as T;
+}
+
+/** Mensaje legible de cualquier error capturado. */
+export function errorText(e: unknown): string {
+	if (e instanceof ApiError) {
+		return e.fields.length
+			? `${e.message}: ${e.fields.map((f) => `${f.field} (${f.message})`).join(', ')}`
+			: e.message;
+	}
+	return e instanceof Error ? e.message : String(e);
+}

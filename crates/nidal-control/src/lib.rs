@@ -86,7 +86,11 @@ impl AppState {
 }
 
 #[derive(OpenApi)]
-#[openapi(info(title = "Nidal API"))]
+// ConsoleKind solo aparece como parámetro de ruta: utoipa no lo registra solo y el $ref quedaría roto.
+#[openapi(
+    info(title = "Nidal API"),
+    components(schemas(nidal_common::ConsoleKind))
+)]
 struct ApiDoc;
 
 fn api_router() -> OpenApiRouter<AppState> {

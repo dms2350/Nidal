@@ -1,1 +1,87 @@
 @import 'tailwindcss';
+
+@layer base {
+	/* Foco siempre visible para quien navega con teclado. */
+	:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+		outline: 2px solid #0369a1;
+		outline-offset: 2px;
+	}
+	body {
+		background: #f8fafc;
+		color: #0f172a;
+	}
+	h1 {
+		font-size: 1.5rem;
+		font-weight: 600;
+	}
+	h2 {
+		font-size: 1.125rem;
+		font-weight: 600;
+	}
+}
+
+@layer components {
+	.btn {
+		border-radius: 0.25rem;
+		border: 1px solid #94a3b8;
+		background: #fff;
+		padding: 0.5rem 0.75rem;
+		font-size: 0.875rem;
+		min-height: 2.25rem;
+	}
+	.btn:hover:not(:disabled) {
+		background: #f1f5f9;
+	}
+	.btn:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	.btn-primary {
+		background: #0f172a;
+		border-color: #0f172a;
+		color: #fff;
+	}
+	.btn-primary:hover:not(:disabled) {
+		background: #1e293b;
+	}
+	.btn-danger {
+		border-color: #b91c1c;
+		color: #b91c1c;
+	}
+	.input {
+		width: 100%;
+		border-radius: 0.25rem;
+		border: 1px solid #94a3b8;
+		background: #fff;
+		padding: 0.5rem 0.75rem;
+		min-height: 2.25rem;
+	}
+	.input[aria-invalid='true'] {
+		border-color: #b91c1c;
+	}
+	.card {
+		border-radius: 0.5rem;
+		border: 1px solid #e2e8f0;
+		background: #fff;
+		padding: 1rem;
+	}
+	.table-wrap {
+		overflow-x: auto;
+	}
+	.table-wrap table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.875rem;
+	}
+	.table-wrap th {
+		text-align: left;
+		font-weight: 600;
+		color: #475569;
+	}
+	.table-wrap th,
+	.table-wrap td {
+		padding: 0.5rem 0.75rem;
+		border-bottom: 1px solid #e2e8f0;
+		white-space: nowrap;
+	}
+}

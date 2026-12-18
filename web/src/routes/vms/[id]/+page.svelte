@@ -1,0 +1,177 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import {
+		api,
+		errorText,
+		type ImageView,
+		type Instance,
+		type NetworkView
+	} from '#lib/api/client.ts';
+	import { metrics } from '#lib/stores/metrics.svelte.ts';
+	import Chart from '#lib/components/Chart.svelte';
+	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import SerialConsole from '#lib/components/SerialConsole.svelte';
+	import StateBadge from '#lib/components/StateBadge.svelte';
+	import VmActions from '#lib/components/VmActions.svelte';
+	import VncConsole from '#lib/components/VncConsole.svelte';
+
+	let vm = $state<Instance>();
+	let isos = $state<ImageView[]>([]);
+	let network = $state<NetworkView>();
+	let error = $state<string | null>(null);
+	let notFound = $state(false);
+	let console_ = $state<'serial' | 'vnc' | null>(null);
+	let picked = $state<[string, string]>(['', '']);
+	let tplName = $state('');
+
+	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
+	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
+
+	async function load() {
+		try {
+			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
+			error = null;
+			metrics.loadVm(vm.id);
+		} catch (e) {
+			notFound = (e as { status?: number }).status === 404;
+			error = errorText(e);
+		}
+	}
+
+	async function setCdrom(slot: number, iso: string | null) {
+		error = null;
+		try {
+			vm = await api<Instance>('PUT', `/api/instances/${vm!.id}/cdroms/${slot}`, { iso });
+			picked[slot] = '';
+		} catch (e) {
+			error = errorText(e);
+		}
+	}
+
+	async function saveImage(e: SubmitEvent) {
+		e.preventDefault();
+		try {
+			const t = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: tplName });
+			await goto(`/tasks/${t.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
+	onMount(() => {
+		load();
+		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
+		api<NetworkView[]>('GET', '/api/networks').then((n) => (network = n[0]), () => {});
+		const timer = setInterval(load, 5000);
+		metrics.start();
+		return () => {
+			clearInterval(timer);
+			metrics.stop();
+		};
+	});
+</script>
+
+<svelte:head><title>{vm?.name ?? 'VM'} · Nidal</title></svelte:head>
+
+<p class="mb-2"><a class="text-sky-800 underline" href="/vms">← VMs</a></p>
+<ErrorBanner message={error} />
+{#if vm}
+	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
+		<h1>{vm.name}</h1>
+		<StateBadge state={vm.observed_state} />
+	</div>
+	<VmActions {vm} onchange={load} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
+
+	<section class="card mt-4" aria-label="Datos">
+		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
+			<dt class="text-slate-600">IP</dt><dd>{vm.ip}</dd>
+			<dt class="text-slate-600">Imagen</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
+			<dt class="text-slate-600">vCPU</dt><dd>{vm.vcpus}</dd>
+			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
+			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
+			<dt class="text-slate-600">Estado deseado</dt><dd>{vm.desired_state === 'running' ? 'en marcha' : 'parada'}</dd>
+		</dl>
+	</section>
+
+	{#if vm.image_format === 'iso' && network}
+		<section class="card mt-4" aria-label="Red para el instalador">
+			<h2>Red para el instalador</h2>
+			<p class="text-sm">Esta VM no tiene DHCP: configura estos datos a mano al instalar el sistema.</p>
+			<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-sm">
+				<dt class="text-slate-600">Dirección</dt><dd><code>{vm.ip}/{network.cidr.split('/')[1]}</code></dd>
+				<dt class="text-slate-600">Puerta de enlace</dt><dd><code>{network.gateway}</code></dd>
+				<dt class="text-slate-600">DNS</dt><dd><code>{network.dns.join(', ')}</code></dd>
+			</dl>
+		</section>
+	{/if}
+
+	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label="Métricas">
+		<div class="card"><Chart title="CPU" unit="pct" series={[{ label: 'CPU', values: points.map((p) => p.cpu_pct) }]} /></div>
+		<div class="card"><Chart title="Memoria" unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: 'Usada', color: 'violet', values: points.map((p) => p.mem_bytes) }]} /></div>
+		<div class="card">
+			<Chart title="Disco" unit="rate" series={[
+				{ label: 'Lectura', values: points.map((p) => p.disk_rd_bps) },
+				{ label: 'Escritura', color: 'amber', values: points.map((p) => p.disk_wr_bps) }
+			]} />
+		</div>
+		<div class="card">
+			<Chart title="Red" unit="rate" series={[
+				{ label: 'Recibido', color: 'emerald', values: points.map((p) => p.net_rx_bps) },
+				{ label: 'Enviado', color: 'sky', values: points.map((p) => p.net_tx_bps) }
+			]} />
+		</div>
+	</section>
+
+	<section class="card mt-4" aria-label="Unidades de CD">
+		<h2>Unidades de CD</h2>
+		{#each [0, 1] as slot (slot)}
+			<div class="mt-2 flex flex-wrap items-end gap-2">
+				<span class="w-24 text-sm">CD {slot}: <strong>{vm.cdroms[slot] ?? 'vacía'}</strong></span>
+				<div>
+					<label for="cd{slot}" class="sr-only">ISO para el CD {slot}</label>
+					<select id="cd{slot}" class="input" bind:value={picked[slot]}>
+						<option value="">Elige una ISO…</option>
+						{#each isos as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
+					</select>
+				</div>
+				<button type="button" class="btn" disabled={!picked[slot]} onclick={() => setCdrom(slot, picked[slot])}>Montar</button>
+				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>Expulsar</button>
+			</div>
+		{/each}
+	</section>
+
+	<section class="card mt-4" aria-label="Guardar como imagen">
+		<h2>Guardar como imagen</h2>
+		{#if vm.observed_state === 'stopped'}
+			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveImage}>
+				<div>
+					<label for="tpl" class="mb-1 block text-sm">Nombre de la imagen</label>
+					<input id="tpl" class="input" bind:value={tplName} required />
+				</div>
+				<button class="btn btn-primary" disabled={!tplName}>Guardar</button>
+			</form>
+		{:else}
+			<p class="text-sm text-slate-600">Para guardar el disco como imagen, apaga primero la VM.</p>
+		{/if}
+	</section>
+
+	<section class="card mt-4" aria-label="Consolas">
+		<h2>Consolas</h2>
+		<div class="mt-2 flex flex-wrap gap-2">
+			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>Consola serie</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} disabled={!alive} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>Consola gráfica</button>
+		</div>
+		{#if !alive}<p class="mt-2 text-sm text-slate-600">Las consolas solo están disponibles con la VM en marcha.</p>{/if}
+		<div class="mt-3">
+			{#if alive && console_ === 'serial'}
+				{#key vm.id}<SerialConsole id={vm.id} />{/key}
+			{:else if alive && console_ === 'vnc'}
+				{#key vm.id}<VncConsole id={vm.id} />{/key}
+			{/if}
+		</div>
+	</section>
+{:else if notFound}
+	<p>No existe esa máquina virtual.</p>
+{/if}

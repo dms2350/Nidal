@@ -989,6 +989,14 @@
           }
         }
       },
+      "ConsoleKind": {
+        "type": "string",
+        "description": "Tipo de consola de una VM.",
+        "enum": [
+          "serial",
+          "vnc"
+        ]
+      },
       "CreateInstanceRequest": {
         "type": "object",
         "description": "Cuerpo de `POST /api/instances`.",
@@ -1401,6 +1409,7 @@
           "bridge",
           "cidr",
           "gateway",
+          "dns",
           "used",
           "free",
           "leases"
@@ -1411,6 +1420,13 @@
           },
           "cidr": {
             "type": "string"
+          },
+          "dns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS que reciben las VMs."
           },
           "free": {
             "type": "integer",

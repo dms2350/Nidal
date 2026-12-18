@@ -61,6 +61,8 @@ pub struct NetworkView {
     bridge: String,
     cidr: String,
     gateway: String,
+    /// DNS que reciben las VMs.
+    dns: Vec<String>,
     used: u32,
     /// IPs asignables que quedan (sin el gateway ni el broadcast).
     free: u32,
@@ -99,6 +101,7 @@ async fn list_networks(
             bridge: n.bridge,
             cidr: n.cidr,
             gateway: n.gateway,
+            dns: s.vm_dns.clone(),
             used,
             // el gateway ocupa una de las IPs de host
             free: hosts.saturating_sub(1).saturating_sub(used),
@@ -174,6 +177,7 @@ mod tests {
             (v[0]["used"].as_u64(), v[0]["free"].as_u64()),
             (Some(1), Some(252))
         );
+        assert_eq!(v[0]["dns"], json!(["1.1.1.1"]));
         assert_eq!(v[0]["leases"][0]["ip"], "10.77.0.2");
         assert_eq!(v[0]["leases"][0]["instance"], "web");
 

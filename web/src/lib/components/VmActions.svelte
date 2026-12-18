@@ -1,0 +1,112 @@
+<script lang="ts">
+	import { api, ApiError, errorText, type Instance } from '#lib/api/client.ts';
+
+	let {
+		vm,
+		onchange,
+		ondeleted,
+		onerror
+	}: {
+		vm: Instance;
+		/** Tras una acción que cambia el estado: la página recarga. */
+		onchange: () => void;
+		ondeleted?: () => void;
+		onerror: (message: string) => void;
+	} = $props();
+
+	let busy = $state(false);
+	let forceDialog = $state<HTMLDialogElement>();
+	let deleteDialog = $state<HTMLDialogElement>();
+	let typed = $state('');
+
+	let st = $derived(vm.observed_state);
+	let alive = $derived(st === 'running' || st === 'paused');
+	const path = (action: string) => `/api/instances/${vm.id}/${action}`;
+
+	async function run(action: string, body?: unknown) {
+		busy = true;
+		try {
+			await api('POST', path(action), body);
+			onchange();
+		} catch (e) {
+			// El invitado no se apagó a tiempo: se ofrece cortar la corriente.
+			if (action === 'stop' && e instanceof ApiError && e.status === 409) forceDialog?.showModal();
+			else onerror(errorText(e));
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function forceStop() {
+		forceDialog?.close();
+		await run('stop', { force: true });
+	}
+
+	async function remove() {
+		busy = true;
+		try {
+			await api('DELETE', `/api/instances/${vm.id}`);
+			deleteDialog?.close();
+			ondeleted?.();
+			onchange();
+		} catch (e) {
+			onerror(errorText(e));
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<div class="flex flex-wrap gap-1">
+	{#if st === 'stopped'}
+		<button type="button" class="btn" disabled={busy} onclick={() => run('start')}>Arrancar</button>
+	{/if}
+	{#if alive}
+		<button type="button" class="btn" disabled={busy} onclick={() => run('stop')}>Apagar</button>
+	{/if}
+	{#if st === 'running'}
+		<button type="button" class="btn" disabled={busy} onclick={() => run('pause')}>Pausar</button>
+	{/if}
+	{#if st === 'paused'}
+		<button type="button" class="btn" disabled={busy} onclick={() => run('resume')}>Reanudar</button>
+	{/if}
+	{#if alive}
+		<button type="button" class="btn" disabled={busy} onclick={() => run('stop', { force: true })}>Forzar apagado</button>
+	{/if}
+	<button
+		type="button"
+		class="btn btn-danger"
+		disabled={busy}
+		onclick={() => {
+			typed = '';
+			deleteDialog?.showModal();
+		}}>Borrar</button
+	>
+</div>
+
+<dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg p-4 backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
+	<h2 id="force-{vm.id}">El invitado no se apagó</h2>
+	<p class="my-3 text-sm">{vm.name} no respondió al apagado ACPI en 30 s. ¿Cortar la corriente?</p>
+	<div class="flex justify-end gap-2">
+		<button type="button" class="btn" onclick={() => forceDialog?.close()}>Cancelar</button>
+		<button type="button" class="btn btn-danger" onclick={forceStop}>Forzar</button>
+	</div>
+</dialog>
+
+<dialog bind:this={deleteDialog} class="m-auto max-w-sm rounded-lg p-4 backdrop:bg-black/40" aria-labelledby="del-{vm.id}">
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			remove();
+		}}
+	>
+		<h2 id="del-{vm.id}">Borrar {vm.name}</h2>
+		<p class="my-3 text-sm">Se pierden su disco y su configuración. Escribe el nombre para confirmar.</p>
+		<label for="confirm-{vm.id}" class="sr-only">Nombre de la VM</label>
+		<input id="confirm-{vm.id}" class="input" bind:value={typed} autocomplete="off" />
+		<div class="mt-3 flex justify-end gap-2">
+			<button type="button" class="btn" onclick={() => deleteDialog?.close()}>Cancelar</button>
+			<button class="btn btn-danger" disabled={typed !== vm.name || busy}>Borrar</button>
+		</div>
+	</form>
+</dialog>

@@ -49,7 +49,8 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
-      # La comprobación de deriva de tipos (npm run gen:api + git diff) llega con T43.
+      - name: Deriva de tipos de la API (openapi.json y schema.d.ts al día)
+        run: npm run gen:api && git diff --exit-code -- src/lib/api/
       - uses: actions/upload-artifact@v7
         with:
           name: web-build
