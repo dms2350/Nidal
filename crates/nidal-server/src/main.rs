@@ -97,7 +97,7 @@ async fn main() -> anyhow::Result<()> {
     metrics::spawn_collector(state.clone());
 
     let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
-    let tls = RustlsConfig::from_pem_file(&files.cert, &files.key).await?;
+    let tls = RustlsConfig::from_config(std::sync::Arc::new(tls::server_config(&files)?));
 
     let handle = Handle::new();
     tokio::spawn({

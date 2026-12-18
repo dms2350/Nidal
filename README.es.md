@@ -44,6 +44,7 @@ Imágenes cloud: `sudo bash scripts/fetch-image.sh /var/lib/nidal` descarga y ve
 - Guardar el disco de una VM parada como imagen reutilizable.
 - Red con bridge + NAT y asignación automática de IPs; el `FORWARD DROP` de Docker se detecta y se resuelve solo.
 - API REST con OpenAPI (`/api/openapi.json`), solo HTTPS, cookie de sesión o tokens de API revocables; se comprueba `Origin` con la cookie.
+- TLS poscuántico: se prefiere el intercambio de claves híbrido X25519 + ML-KEM-768 (con respaldo clásico para clientes antiguos), lo que protege el tráfico grabado frente a un descifrado cuántico futuro.
 - Reconciliación al arrancar y cada 30 s entre la base de datos y lo que corre de verdad en el host.
 
 ### Invitados Windows

@@ -147,6 +147,32 @@ pub fn ensure_tls(data_dir: &Path, extra_sans: &[String]) -> anyhow::Result<TlsF
     Ok(files)
 }
 
+/// Configuración TLS del servidor. El intercambio de claves híbrido poscuántico
+/// (X25519 + ML-KEM-768) va primero y fijado aquí, no por los defaults de rustls,
+/// contra "capturar ahora, descifrar después". Los clásicos quedan para clientes antiguos.
+pub fn server_config(files: &TlsFiles) -> anyhow::Result<rustls::ServerConfig> {
+    use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+
+    let provider = rustls::crypto::CryptoProvider {
+        kx_groups: vec![
+            kx_group::X25519MLKEM768,
+            kx_group::X25519,
+            kx_group::SECP256R1,
+        ],
+        ..default_provider()
+    };
+    let certs = CertificateDer::pem_file_iter(&files.cert)?.collect::<Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_file(&files.key)?;
+    let mut cfg = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(provider))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    // Lo mismo que ponía `RustlsConfig::from_pem_file`.
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(cfg)
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -191,6 +217,61 @@ mod tests {
         let again = std::fs::read(tls.join("cert.pem")).unwrap();
         ensure_tls(tmp.path(), &["nidal.example".into()]).unwrap();
         assert_eq!(std::fs::read(tls.join("cert.pem")).unwrap(), again);
+    }
+
+    /// Handshake en memoria con un cliente que solo acepta ML-KEM híbrido.
+    #[test]
+    fn negotiates_post_quantum_hybrid() {
+        use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+        use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let files = ensure_tls(tmp.path(), &[]).unwrap();
+        let server_cfg = server_config(&files).unwrap();
+        assert_eq!(
+            server_cfg.crypto_provider().kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+
+        let mut roots = rustls::RootCertStore::empty();
+        for c in CertificateDer::pem_file_iter(tmp.path().join("tls/ca.pem")).unwrap() {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let only_pq = rustls::crypto::CryptoProvider {
+            kx_groups: vec![kx_group::X25519MLKEM768],
+            ..default_provider()
+        };
+        let client_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(only_pq))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut client = rustls::ClientConnection::new(
+            Arc::new(client_cfg),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .unwrap();
+        let mut server = rustls::ServerConnection::new(Arc::new(server_cfg)).unwrap();
+
+        for _ in 0..10 {
+            let mut buf = Vec::new();
+            client.write_tls(&mut buf).unwrap();
+            server.read_tls(&mut buf.as_slice()).unwrap();
+            server.process_new_packets().unwrap();
+            buf.clear();
+            server.write_tls(&mut buf).unwrap();
+            client.read_tls(&mut buf.as_slice()).unwrap();
+            client.process_new_packets().unwrap();
+            if !client.is_handshaking() && !server.is_handshaking() {
+                break;
+            }
+        }
+        assert!(!client.is_handshaking());
+        assert_eq!(
+            server.negotiated_key_exchange_group().unwrap().name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
     }
 
     #[test]

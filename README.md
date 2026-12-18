@@ -44,6 +44,7 @@ Cloud images: `sudo bash scripts/fetch-image.sh /var/lib/nidal` downloads and ve
 - Save a stopped VM's disk as a reusable image.
 - Bridge + NAT network with automatic IPs; Docker's `FORWARD DROP` is detected and handled.
 - REST API with OpenAPI (`/api/openapi.json`), HTTPS only, session cookie or revocable API tokens; `Origin` checked on cookie sessions.
+- Post-quantum TLS: hybrid X25519 + ML-KEM-768 key exchange is preferred (with classic fallback for old clients), protecting recorded traffic against future quantum decryption.
 - Reconciliation at start and every 30 s between the database and what really runs on the host.
 
 ### Windows guests
