@@ -71,6 +71,12 @@ jobs:
             target/iso/SHA256SUMS
           retention-days: 7
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nidal-deb
+          path: target/debian/nidal_*.deb
+          retention-days: 7
+          if-no-files-found: error
 
   install:
     runs-on: ubuntu-24.04
@@ -129,3 +135,50 @@ jobs:
       - run: cargo install cargo-deb --locked --version '^3.8'
       - run: cargo deb -p nidal-server --no-build
       - run: bash scripts/build-iso.sh --deb target/debian/nidal_*.deb --installer target/release/nidal-installer --out "$PWD/target/iso" --check-repro
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: nidal-*
+          merge-multiple: true
+          path: dist
+      - name: SHA256SUMS de la release (ISO y .deb)
+        working-directory: dist
+        run: sha256sum nidal-*-amd64.iso nidal_*.deb > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/nidal-*-amd64.iso
+            dist/nidal_*.deb
+      - name: Publicar la release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          iso="$(ls nidal-*-amd64.iso)"
+          cat > notes.md <<NOTES
+          ISO instalable (Debian 13, UEFI con Secure Boot y BIOS) y paquete \`.deb\` de Nidal ${TAG}.
+
+          Verificar la descarga:
+
+          \`\`\`
+          sha256sum -c SHA256SUMS --ignore-missing
+          gh attestation verify ${iso} -R ${REPO}
+          \`\`\`
+
+          Instalación: ver el README.
+          NOTES
+          pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" -R "$REPO" --title "Nidal ${TAG}" --notes-file notes.md "${pre[@]}" \
+            "$iso" nidal_*.deb SHA256SUMS

@@ -8,14 +8,54 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md)*
 
-> **Status: experimental (Phase 2 complete, v0.2.0).** Single node, with web UI, API and CLI. Not meant for production yet.
+> **Status: experimental (v0.2.1).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
-## Install (Debian 13 / Ubuntu 24.04)
+## Install from the ISO
+
+The ISO installs a minimal Debian 13 with Nidal ready to use, without network access during the install.
+
+- **Requirements:** x86_64 with VT-x/AMD-V, 2 GiB of RAM to install (4 GiB or more to run VMs), a disk of at least 16 GiB. UEFI (with or without Secure Boot) or BIOS.
+- **Tested** on QEMU (UEFI with Secure Boot and BIOS) and Hyper-V Gen2 with Secure Boot. Real hardware and VirtualBox are not tested yet. In a VM, enable nested virtualization so Nidal can run VMs inside it.
+- **Secure Boot** uses Debian's signed shim. If the firmware only trusts Microsoft's own key, enable the "third-party UEFI CA" option or turn Secure Boot off.
+
+1. Download `nidal-<version>-amd64.iso` and `SHA256SUMS` from the [releases](https://github.com/dms2350/Nidal/releases) and verify them:
+   ```bash
+   sha256sum -c SHA256SUMS --ignore-missing
+   gh attestation verify nidal-*-amd64.iso -R dms2350/Nidal   # optional: proves it was built by this repo's CI
+   ```
+2. Write it to a USB stick as a raw image: `sudo dd if=nidal-<version>-amd64.iso of=/dev/sdX bs=4M conv=fsync`, or Rufus in **DD mode**, or balenaEtcher. In a VM, attach it as a CD/DVD.
+3. Boot from it. The installer asks for the keyboard, the target disk, the network (DHCP or static), the host name, the time zone and one password (12 characters or more) for `root` and for the web user `admin`, plus an optional SSH key.
+4. **The whole target disk is erased**: you confirm by typing its name. Nothing else is touched.
+5. When it finishes, remove the USB or DVD and reboot. The console shows `https://<ip>:8443`.
+
+The installed system:
+- opens only ports 22 (SSH, keys only: password login is disabled) and 8443 (Nidal). To open another one, add it to `tcp dport` in `/etc/nftables.conf` and run `systemctl reload nftables`;
+- installs Debian security updates automatically but never reboots on its own: a new kernel needs a `reboot`;
+- upgrades Nidal with the `.deb` of a newer release (`apt install ./nidal_*.deb`); VMs keep running.
+
+**Unattended install:** create a small volume (USB stick or second CD) labelled `NIDAL-AUTO` containing `nidal-answers.toml`, and boot the ISO with it attached. The installer counts down 10 s (Esc cancels) and installs without questions. If the file is invalid it erases nothing and opens the normal installer showing the error.
+
+```toml
+disk = "/dev/disk/by-id/nvme-EXAMPLE"   # whole disk to erase
+wipe = true                             # required
+hostname = "nidal1.lan"
+timezone = "Europe/Madrid"
+keyboard = "es"
+password = "at-least-12-characters"
+ssh_authorized_keys = ["ssh-ed25519 AAAA... you@laptop"]
+after = "reboot"                        # or "poweroff"
+
+[network]
+interface = "auto"
+mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway and dns = ["192.168.1.1"]
+```
+
+## Install on an existing Debian 13 / Ubuntu 24.04
 
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.2.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -87,6 +127,7 @@ SQLX_OFFLINE=true cargo test --workspace
 | `nidal-control` | SQLite, auth, REST API, tasks, metrics, reconciliation |
 | `nidal-server` | Single binary: control + agent + HTTPS + embedded UI |
 | `nidal-cli` | `nidal` CLI |
+| `nidal-installer` | Installer of the ISO (TUI and unattended mode) |
 | `web/` | SvelteKit UI (compiled to static files) |
 
 Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_arquitectura_y_roadmap.md). Phase plans: [fase1](docs/fase1-plan.md), [fase2](docs/fase2-plan.md).
@@ -95,6 +136,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 
 - **Phase 1**: single-node MVP, API and CLI. Done.
 - **Phase 2**: web UI, browser consoles, live metrics, ISO install, `.deb`. Done.
+- **Installable ISO** (v0.2.1): offline installer, UEFI Secure Boot and BIOS, unattended mode. Done; plan in [docs/iso-plan.md](docs/iso-plan.md). The ISO is built with `scripts/build-iso.sh` (Docker) and tested end to end with `tests/iso-install.sh`.
 - **Phase 3**: LVM-thin, snapshots, backups, projects with RBAC and quotas, per-VM firewall.
 - **Phase 4**: multi-node.
 

@@ -8,14 +8,54 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md)*
 
-> **Estado: experimental (Fase 2 completada, v0.2.0).** Un nodo, con interfaz web, API y CLI. Todavía no está pensado para producción.
+> **Estado: experimental (v0.2.1).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
-## Instalación (Debian 13 / Ubuntu 24.04)
+## Instalar desde la ISO
+
+La ISO instala un Debian 13 mínimo con Nidal listo para usar, sin necesitar red durante la instalación.
+
+- **Requisitos:** x86_64 con VT-x/AMD-V, 2 GiB de RAM para instalar (4 GiB o más para ejecutar VMs), un disco de al menos 16 GiB. UEFI (con o sin Secure Boot) o BIOS.
+- **Probada** en QEMU (UEFI con Secure Boot y BIOS) y en Hyper-V Gen2 con Secure Boot. Aún no se ha probado en hardware real ni en VirtualBox. En una VM, activa la virtualización anidada para que Nidal pueda ejecutar VMs dentro.
+- **Secure Boot** usa el shim firmado de Debian. Si el firmware solo confía en la clave propia de Microsoft, activa la opción "UEFI CA de terceros" o desactiva Secure Boot.
+
+1. Descarga `nidal-<versión>-amd64.iso` y `SHA256SUMS` de las [releases](https://github.com/dms2350/Nidal/releases) y verifícalos:
+   ```bash
+   sha256sum -c SHA256SUMS --ignore-missing
+   gh attestation verify nidal-*-amd64.iso -R dms2350/Nidal   # opcional: prueba que la construyó el CI de este repo
+   ```
+2. Grábala en un USB como imagen en bruto: `sudo dd if=nidal-<versión>-amd64.iso of=/dev/sdX bs=4M conv=fsync`, o Rufus en **modo DD**, o balenaEtcher. En una VM, conéctala como CD/DVD.
+3. Arranca desde ella. El instalador pide el teclado, el disco de destino, la red (DHCP o estática), el nombre del equipo, la zona horaria y una contraseña (12 caracteres o más) para `root` y para el usuario web `admin`, y una clave SSH opcional.
+4. **Se borra el disco de destino entero**: lo confirmas escribiendo su nombre. No se toca nada más.
+5. Al terminar, retira el USB o el DVD y reinicia. La consola muestra `https://<ip>:8443`.
+
+El sistema instalado:
+- abre solo los puertos 22 (SSH, solo con clave: el acceso con contraseña está desactivado) y 8443 (Nidal). Para abrir otro, añádelo a `tcp dport` en `/etc/nftables.conf` y ejecuta `systemctl reload nftables`;
+- instala solas las actualizaciones de seguridad de Debian, pero nunca reinicia por su cuenta: un kernel nuevo necesita `reboot`;
+- actualiza Nidal con el `.deb` de una release nueva (`apt install ./nidal_*.deb`); las VMs siguen funcionando.
+
+**Instalación desatendida:** crea un volumen pequeño (USB o segundo CD) con la etiqueta `NIDAL-AUTO` que contenga `nidal-answers.toml`, y arranca la ISO con él conectado. El instalador cuenta 10 s (Esc cancela) e instala sin preguntas. Si el fichero no es válido, no borra nada y abre el instalador normal mostrando el error.
+
+```toml
+disk = "/dev/disk/by-id/nvme-EJEMPLO"   # disco entero que se borra
+wipe = true                             # obligatorio
+hostname = "nidal1.lan"
+timezone = "Europe/Madrid"
+keyboard = "es"
+password = "al-menos-12-caracteres"
+ssh_authorized_keys = ["ssh-ed25519 AAAA... tu@portatil"]
+after = "reboot"                        # o "poweroff"
+
+[network]
+interface = "auto"
+mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y dns = ["192.168.1.1"]
+```
+
+## Instalar en un Debian 13 / Ubuntu 24.04 existente
 
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.2.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -86,6 +126,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 
 - **Fase 1**: MVP de un nodo, API y CLI. Hecha.
 - **Fase 2**: interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO y `.deb`. Hecha.
+- **ISO instalable** (v0.2.1): instalador sin red, UEFI con Secure Boot y BIOS, modo desatendido. Hecha; plan en [docs/iso-plan.md](docs/iso-plan.md). La ISO se construye con `scripts/build-iso.sh` (Docker) y se prueba de punta a punta con `tests/iso-install.sh`.
 - **Fase 3**: LVM-thin, snapshots, backups, proyectos con RBAC y cuotas, firewall por VM.
 - **Fase 4**: multinodo.
 

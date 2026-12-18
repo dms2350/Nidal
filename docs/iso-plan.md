@@ -36,9 +36,9 @@ Leyenda de entorno:
 
 Total orientativo: unos 16 días.
 
-### Estado (2026-12-17)
+### Estado (2026-12-18)
 
-Olas 0 a 5 hechas (T60 a T71 y T72 sin ejecutar en GitHub); pendientes T73 a T75. Resultados medidos en WSL (Ubuntu 24.04, KVM, Docker `--privileged` con `debian:trixie-20261123` y snapshot `20261215T000000Z`):
+Todas las tareas hechas; versión 0.2.1. T72 pasó en GitHub a la primera (build 11 min, instalaciones 2 min). T73 se implementó sin el tag de prueba `-rc1`: la release `v0.2.1` es su primera ejecución. T74 en Hyper-V: ver su resultado (quedan los puntos 8 a 11). T75: README con "Instalar desde la ISO". Resultados medidos en WSL (Ubuntu 24.04, KVM, Docker `--privileged` con `debian:trixie-20261123` y snapshot `20261215T000000Z`):
 
 - **T62:** `rootfs.squashfs` = 352 419 840 B (336 MiB). Dos construcciones seguidas dan el mismo `sha256` (`8ea1aba0…4e21`). Construcción: mmdebstrap 75–103 s, mksquashfs 15 s, 2–2,3 min en total con la caché de `.deb`. `getcap -r` no muestra nada, igual que un trixie limpio (ping no usa capacidades); `security.capability` sobrevive a `mksquashfs`/`unsquashfs`.
 - **T66:** `tests/installer-loop.sh` pasa con OVMF Secure Boot (`secboot` + `ms`; `secureboot: Secure boot enabled` en el kernel) y con SeaBIOS: instala en 10–14 s, el disco arranca, `nidal-server` y `https://…:8443` responden y el login de `admin` da 204 a los 10–15 s.
