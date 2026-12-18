@@ -4,7 +4,8 @@ use std::process::{Command, ExitCode};
 use std::sync::mpsc;
 
 use anyhow::{Context, bail};
-use nidal_installer::answers::Answers;
+use nidal_installer::answers::{After, Answers};
+use nidal_installer::auto;
 use nidal_installer::exec::{LOG_PATH, execute};
 use nidal_installer::plan::{Step, plan, render};
 use nidal_installer::sysinfo::{auto_iface, list_disks, list_ifaces, live_dns, live_gateway};
@@ -73,6 +74,42 @@ fn install(steps: &[Step], mut progress: impl FnMut(usize, usize, &str)) -> Resu
     execute(steps, Path::new(LOG_PATH), &mut progress).map_err(|e| e.to_string())
 }
 
+/// Instala sin preguntas y deja las marcas `NIDAL-INSTALL-OK|FAIL` (también en la serie).
+fn unattended(a: &Answers, media: &Path, dry: bool) -> anyhow::Result<ExitCode> {
+    let steps = build_plan(a, media)?;
+    if dry {
+        print!("{}", render(&steps));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let r = install(&steps, |n, t, d| auto::say(&format!("[{n}/{t}] {d}")));
+    let ok = r.is_ok();
+    match r {
+        Ok(()) => auto::say("NIDAL-INSTALL-OK"),
+        Err(e) => {
+            auto::say(&format!(
+                "NIDAL-INSTALL-FAIL: {}",
+                e.lines().next().unwrap_or("")
+            ));
+            eprintln!("{e}");
+        }
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn power(after: After) {
+    let _ = Command::new("systemctl")
+        .arg(if after == After::Reboot {
+            "reboot"
+        } else {
+            "poweroff"
+        })
+        .status();
+}
+
 fn main_inner() -> anyhow::Result<ExitCode> {
     let args = parse_args()?;
     if let Some(f) = &args.answers {
@@ -84,29 +121,36 @@ fn main_inner() -> anyhow::Result<ExitCode> {
         if !a.wipe {
             bail!("el modo desatendido exige wipe = true");
         }
-        let steps = build_plan(&a, &args.media)?;
-        if args.dry_run {
-            print!("{}", render(&steps));
-            return Ok(ExitCode::SUCCESS);
-        }
-        return Ok(match install(&steps, |n, t, d| println!("[{n}/{t}] {d}")) {
-            Ok(()) => {
-                println!("NIDAL-INSTALL-OK");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                println!("NIDAL-INSTALL-FAIL: {}", e.lines().next().unwrap_or(""));
-                eprintln!("{e}");
-                ExitCode::FAILURE
-            }
-        });
+        return unattended(&a, &args.media, args.dry_run);
     }
 
+    let disks = list_disks()?;
+    let mut notice = None;
+    if !args.dry_run {
+        match auto::find_and_load(&disks) {
+            Some(Ok((a, d))) => {
+                if auto::countdown(&d) {
+                    let code = unattended(&a, &args.media, false)?;
+                    // También tras un fallo: el CI no debe esperar al tiempo máximo.
+                    power(a.after);
+                    return Ok(code);
+                }
+            }
+            Some(Err(e)) => {
+                auto::say(&format!("NIDAL-AUTO no válido: {e}"));
+                notice = Some(e);
+            }
+            None => {}
+        }
+    }
     let hints = Hints {
         gateway: live_gateway(),
         dns: live_dns(),
     };
-    let app = App::new(list_disks()?, list_ifaces(), hints);
+    let mut app = App::new(disks, list_ifaces(), hints);
+    if let Some(n) = notice {
+        app = app.with_notice(n);
+    }
     let (media, dry) = (args.media, args.dry_run);
     let outcome = run(app, dry, &mut |a: &Answers, tx: mpsc::Sender<Msg>| {
         a.validate().map_err(|e| e.to_string())?;
@@ -128,7 +172,7 @@ fn main_inner() -> anyhow::Result<ExitCode> {
             ExitCode::SUCCESS
         }
         Outcome::Reboot => {
-            let _ = Command::new("systemctl").arg("reboot").status();
+            power(After::Reboot);
             ExitCode::SUCCESS
         }
         Outcome::Failed => ExitCode::FAILURE,

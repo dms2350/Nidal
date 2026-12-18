@@ -38,12 +38,12 @@ Total orientativo: unos 16 días.
 
 ### Estado (2026-12-17)
 
-Olas 0, 1 y 2 hechas (T60, T61, T62, T63, T64, T65, T66, T67 y T69); pendientes las olas 3 a 7 (T68, T70 a T75). Resultados medidos en WSL (Ubuntu 24.04, KVM, Docker `--privileged` con `debian:trixie-20261123` y snapshot `20261215T000000Z`):
+Olas 0 a 5 hechas (T60 a T71 y T72 sin ejecutar en GitHub); pendientes T73 a T75. Resultados medidos en WSL (Ubuntu 24.04, KVM, Docker `--privileged` con `debian:trixie-20261123` y snapshot `20261215T000000Z`):
 
 - **T62:** `rootfs.squashfs` = 352 419 840 B (336 MiB). Dos construcciones seguidas dan el mismo `sha256` (`8ea1aba0…4e21`). Construcción: mmdebstrap 75–103 s, mksquashfs 15 s, 2–2,3 min en total con la caché de `.deb`. `getcap -r` no muestra nada, igual que un trixie limpio (ping no usa capacidades); `security.capability` sobrevive a `mksquashfs`/`unsquashfs`.
 - **T66:** `tests/installer-loop.sh` pasa con OVMF Secure Boot (`secboot` + `ms`; `secureboot: Secure boot enabled` en el kernel) y con SeaBIOS: instala en 10–14 s, el disco arranca, `nidal-server` y `https://…:8443` responden y el login de `admin` da 204 a los 10–15 s.
 - **T69:** ISO de 765 962 240 B (730 MiB; el squashfs del live pesa 324 MB). `tests/live-boot.sh` pasa con BIOS (CD) y UEFI Secure Boot (USB) hasta la TUI y con `ss -lnt` vacío. Construcción del live: 398 s sin caché, 170–210 s con ella.
-- Pendiente en el medio: instalación completa desde la ISO (T68/T71), `SHA256SUMS`, límite de tamaño y `--check-repro` de la ISO (T70).
+- **T68, T70, T71, T72 (olas 3 a 5):** `nidal-installer` lee el volumen `NIDAL-AUTO` y cuenta 10 s con Esc; `tests/iso-install.sh` instala desde la ISO real y arranca el disco solo. `uefi-sb + usb + dhcp`: instalación 37 s, https a los 20 s. `bios + cdrom + static`: instalación 33 s, https a los 20 s. ISO final 765 970 432 B (730 MiB) con `SHA256SUMS`. `--check-repro`: `rootfs.squashfs` idéntico en dos directorios; la ISO difiere (solo informativo). Construcción: rootfs 70–75 s, live 168–204 s con caché. El workflow `.github/workflows/iso.yml` solo se validó como YAML (sin actionlint ni ejecución en GitHub).
 
 ### Olas de ejecución (orden por dependencias)
 

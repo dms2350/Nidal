@@ -96,6 +96,7 @@ pub struct App {
     errors: Vec<(Field, String)>,
     progress: (usize, usize, String),
     result: Option<Result<(), String>>,
+    notice: Option<String>,
 }
 
 impl App {
@@ -123,9 +124,16 @@ impl App {
             errors: vec![],
             progress: (0, 1, String::new()),
             result: None,
+            notice: None,
         };
         a.prefill();
         a
+    }
+
+    /// Mensaje en rojo en la primera pantalla (p. ej. por qué falló el modo desatendido).
+    pub fn with_notice(mut self, n: String) -> Self {
+        self.notice = Some(n);
+        self
     }
 
     fn prefill(&mut self) {
@@ -510,6 +518,12 @@ impl App {
         let stars = |s: &str| "*".repeat(s.chars().count());
         match self.screen {
             Screen::Keyboard => {
+                if let Some(n) = &self.notice {
+                    l.push(Line::styled(
+                        format!("Instalación desatendida no realizada: {n}"),
+                        Style::new().fg(Color::Red),
+                    ));
+                }
                 l.push("Elige la distribución del teclado (se aplica ahora, para teclear bien la contraseña).".into());
                 l.push("".into());
                 l.extend(self.line(
