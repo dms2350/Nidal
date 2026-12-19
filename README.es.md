@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md)*
 
-> **Estado: experimental (v0.2.2).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.2.3).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 ## Instalar desde la ISO
 
@@ -55,7 +55,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.2.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.3-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -128,6 +128,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **Fase 2**: interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO y `.deb`. Hecha.
 - **ISO instalable** (v0.2.1): instalador sin red, UEFI con Secure Boot y BIOS, modo desatendido. Hecha; plan en [docs/iso-plan.md](docs/iso-plan.md). La ISO se construye con `scripts/build-iso.sh` (Docker) y se prueba de punta a punta con `tests/iso-install.sh`.
 - **v0.2.2**: editar vCPU, RAM y disco (solo crece) de una VM parada, progreso de la subida de ISO visible desde cualquier página y memoria de la VM sin la caché de ficheros.
+- **v0.2.3**: instalador más claro: cursor visible en el campo activo, el cursor salta al campo con error, ayuda de teclas en dos líneas y DNS relleno con la puerta de enlace si el DHCP no da ninguno.
 - **Fase 3**: LVM-thin, snapshots, backups, proyectos con RBAC y cuotas, firewall por VM.
 - **Fase 4**: multinodo.
 

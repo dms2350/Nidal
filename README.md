@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md)*
 
-> **Status: experimental (v0.2.2).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.2.3).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 ## Install from the ISO
 
@@ -55,7 +55,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.2.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -138,6 +138,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **Phase 2**: web UI, browser consoles, live metrics, ISO install, `.deb`. Done.
 - **Installable ISO** (v0.2.1): offline installer, UEFI Secure Boot and BIOS, unattended mode. Done; plan in [docs/iso-plan.md](docs/iso-plan.md). The ISO is built with `scripts/build-iso.sh` (Docker) and tested end to end with `tests/iso-install.sh`.
 - **v0.2.2**: edit vCPU, RAM and disk size (grow only) of a stopped VM, ISO upload progress visible from any page, and VM memory reported without the file cache.
+- **v0.2.3**: clearer installer: visible cursor in the active field, the cursor jumps to the field with an error, two-line key help, and DNS prefilled with the gateway when DHCP gives none.
 - **Phase 3**: LVM-thin, snapshots, backups, projects with RBAC and quotas, per-VM firewall.
 - **Phase 4**: multi-node.
 
