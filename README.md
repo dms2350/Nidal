@@ -10,6 +10,16 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 > **Status: experimental (v0.2.5).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
+<p align="center">
+  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
+</p>
+<p align="center">
+  <img src="docs/assets/screenshots/vm-list.jpg" alt="Virtual machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
+  <img src="docs/assets/screenshots/vm-detail.jpg" alt="Virtual machine detail with its network, image, resources and live CPU and memory charts" width="395">
+</p>
+
+The web UI is in Spanish for now; an English translation is [open for contributions](https://github.com/dms2350/Nidal/issues/4).
+
 ## Nidal and Proxmox VE
 
 Proxmox VE is mature and complete, and Nidal does not try to replace it today. Nidal aims at a smaller case: one machine (or a few) where you want KVM virtual machines with a web UI, without installing a whole platform.

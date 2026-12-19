@@ -10,6 +10,14 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 > **Estado: experimental (v0.2.5).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
+<p align="center">
+  <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
+</p>
+<p align="center">
+  <img src="docs/assets/screenshots/vm-list.jpg" alt="Lista de máquinas virtuales con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
+  <img src="docs/assets/screenshots/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas de CPU y memoria en vivo" width="395">
+</p>
+
 ## Nidal y Proxmox VE
 
 Proxmox VE es maduro y completo, y Nidal no intenta sustituirlo hoy. Nidal apunta a un caso más pequeño: una máquina (o unas pocas) en la que quieres máquinas virtuales KVM con interfaz web, sin instalar una plataforma entera.
