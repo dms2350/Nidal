@@ -205,6 +205,11 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
             ),
             0o644,
         ),
+        // La imagen trae el mapa US precompilado y el arranque carga esa caché, no /etc/default/keyboard.
+        chroot(
+            "Generando el mapa de teclado de la consola",
+            &["setupcon", "--force", "--save-only"],
+        ),
         run(
             "Configurando la zona horaria",
             &[

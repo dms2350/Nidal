@@ -2,41 +2,41 @@
 source: crates/nidal-installer/src/plan.rs
 expression: render(&p)
 ---
-[1/35] Borrando firmas del disco
+[1/36] Borrando firmas del disco
   $ wipefs -a /dev/nvme0n1
-[2/35] Creando la tabla de particiones
+[2/36] Creando la tabla de particiones
   $ sfdisk --wipe always /dev/nvme0n1
   stdin:
     label: gpt
     size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name=bios
     size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=esp
     type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=nidal-root
-[3/35] Esperando a udev
+[3/36] Esperando a udev
   $ udevadm settle
-[4/35] Formateando la partición EFI
+[4/36] Formateando la partición EFI
   $ mkfs.vfat -F32 -n EFI /dev/nvme0n1p2
-[5/35] Formateando la raíz
+[5/36] Formateando la raíz
   $ mkfs.ext4 -F -L nidal-root /dev/nvme0n1p3
-[6/35] Creando /target
+[6/36] Creando /target
   $ mkdir -p /target
-[7/35] Montando la raíz
+[7/36] Montando la raíz
   $ mount /dev/nvme0n1p3 /target
-[8/35] Copiando el sistema
+[8/36] Copiando el sistema
   $ unsquashfs -f -no-progress -d /target /run/live/medium/nidal/rootfs.squashfs
-[9/35] Creando /boot/efi
+[9/36] Creando /boot/efi
   $ mkdir -p /target/boot/efi
-[10/35] Montando la partición EFI
+[10/36] Montando la partición EFI
   $ mount /dev/nvme0n1p2 /target/boot/efi
-[11/35] Escribiendo fstab
+[11/36] Escribiendo fstab
   > /etc/fstab: UUID de /dev/nvme0n1p3 en / y de /dev/nvme0n1p2 en /boot/efi
-[12/35] Escribiendo el nombre del host
+[12/36] Escribiendo el nombre del host
   > /etc/hostname (0644)
     nidal-static
-[13/35] Escribiendo /etc/hosts
+[13/36] Escribiendo /etc/hosts
   > /etc/hosts (0644)
     127.0.0.1 localhost
     10.0.2.15 nidal-static
-[14/35] Configurando la red
+[14/36] Configurando la red
   > /etc/systemd/network/10-nidal.network (0644)
     [Match]
     Name=eth0
@@ -45,57 +45,59 @@ expression: render(&p)
     Address=10.0.2.15/24
     Gateway=10.0.2.2
     DNS=10.0.2.3
-[15/35] Configurando el teclado
+[15/36] Configurando el teclado
   > /etc/default/keyboard (0644)
     XKBMODEL="pc105"
     XKBLAYOUT="us"
     XKBVARIANT=""
     XKBOPTIONS=""
     BACKSPACE="guess"
-[16/35] Configurando la zona horaria
+[16/36] Generando el mapa de teclado de la consola
+  $ chroot /target setupcon --force --save-only
+[17/36] Configurando la zona horaria
   $ ln -sf /usr/share/zoneinfo/UTC /target/etc/localtime
-[17/35] Escribiendo /etc/timezone
+[18/36] Escribiendo /etc/timezone
   > /etc/timezone (0644)
     UTC
-[18/35] Configurando GRUB
+[19/36] Configurando GRUB
   > /etc/default/grub.d/50-nidal.cfg (0644)
     GRUB_CMDLINE_LINUX="console=ttyS0,115200 console=tty0"
     GRUB_TIMEOUT=3
-[19/35] Escribiendo el aviso de acceso
+[20/36] Escribiendo el aviso de acceso
   > /etc/issue.d/nidal.issue (0644)
     Nidal: https://\4{eth0}:8443/
-[20/35] Fijando el SAN del certificado
+[21/36] Fijando el SAN del certificado
   >> /etc/default/nidal (0644)
     NIDAL_TLS_SAN=nidal-static
-[21/35] Montando /dev
+[22/36] Montando /dev
   $ mount --rbind /dev /target/dev
-[22/35] Aislando /dev
+[23/36] Aislando /dev
   $ mount --make-rslave /target/dev
-[23/35] Montando /sys
+[24/36] Montando /sys
   $ mount --rbind /sys /target/sys
-[24/35] Aislando /sys
+[25/36] Aislando /sys
   $ mount --make-rslave /target/sys
-[25/35] Montando /proc
+[26/36] Montando /proc
   $ mount --bind /proc /target/proc
-[26/35] Montando /run
+[27/36] Montando /run
   $ mount --bind /run /target/run
-[27/35] Aislando /run
+[28/36] Aislando /run
   $ mount --make-private /target/run
-[28/35] Fijando la contraseña de root
+[29/36] Fijando la contraseña de root
   $ chroot /target chpasswd
   stdin: ***
-[29/35] Generando las claves SSH del host
+[30/36] Generando las claves SSH del host
   $ chroot /target ssh-keygen -A
-[30/35] Habilitando GRUB en la nube
+[31/36] Habilitando GRUB en la nube
   $ chroot /target touch /etc/grub.d/enable_cloud
-[31/35] Instalando GRUB (BIOS y UEFI)
+[32/36] Instalando GRUB (BIOS y UEFI)
   dpkg -i /run/live/medium/nidal/debs/*.deb (en el chroot)
-[32/35] Generando la configuración de GRUB
+[33/36] Generando la configuración de GRUB
   $ chroot /target update-grub
-[33/35] Creando la base de datos y el usuario admin
+[34/36] Creando la base de datos y el usuario admin
   $ chroot /target nidal-server --init-only
   env NIDAL_ADMIN_PASSWORD=***
-[34/35] Desmontando
+[35/36] Desmontando
   $ umount -R /target
-[35/35] Sincronizando discos
+[36/36] Sincronizando discos
   $ sync
