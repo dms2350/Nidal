@@ -8,6 +8,7 @@ export type TaskView = S['TaskView'];
 export type NodeView = S['NodeView'];
 export type NetworkView = S['NetworkView'];
 export type VolumeView = S['VolumeView'];
+export type AboutView = S['AboutView'];
 export type Point = S['Point'];
 export type HostPoint = S['HostPoint'];
 export type Snapshot = S['Snapshot'];

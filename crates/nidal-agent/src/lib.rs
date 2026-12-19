@@ -6,6 +6,7 @@
 pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
+pub mod hotplug;
 pub mod metrics;
 pub mod net;
 pub mod qemu;
@@ -19,8 +20,8 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
-    ImageFormat, ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress,
-    ShutdownTimeout, VmCounters, is_iso_name,
+    ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
+    Progress, ShutdownTimeout, VmCounters, is_iso_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -86,10 +87,18 @@ impl Agent {
             }
         };
         let cdroms = [cdrom(&spec.cdroms[0])?, cdrom(&spec.cdroms[1])?];
+        let host_cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let host_mb = tokio::fs::read_to_string("/proc/meminfo")
+            .await
+            .ok()
+            .and_then(|s| metrics::parse_meminfo(&s))
+            .map_or(0, |(total, _)| total >> 20);
         let args = qemu::qemu_args(&QemuConfig {
             name: spec.name.clone(),
             vcpus: spec.vcpus,
             memory_mb: spec.memory_mb,
+            max_vcpus: hotplug::max_vcpus(spec.vcpus, host_cpus),
+            max_memory_mb: hotplug::max_memory_mb(spec.memory_mb, host_mb),
             firmware,
             disk: idir.join("disk0.qcow2"),
             seed: (spec.image_format == ImageFormat::Qcow2).then(|| idir.join("seed.iso")),
@@ -356,6 +365,19 @@ impl NodeApi for Agent {
         Ok(storage::resize_disk(&self.data_dir, id, size_gb).await?)
     }
 
+    async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
+        if !systemd::is_active(id).await? {
+            bail!("la VM no está en ejecución");
+        }
+        let mut qmp = self.qmp(id).await?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            hotplug::apply(&mut qmp, change.vcpus, change.memory_mb, change.disk_gb),
+        )
+        .await
+        .context("QMP no respondió en 30 s")?
+    }
+
     async fn clone_disk(
         &self,
         id: Uuid,
@@ -617,6 +639,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(&banner, b"RFB 003.008\n");
+
+        // Recursos en caliente: +1 vCPU, +128 MiB de RAM y +1 GiB de disco sin parar la VM.
+        let change = LiveResize {
+            vcpus: Some(2),
+            memory_mb: Some(384),
+            disk_gb: Some(2),
+        };
+        agent.resize_live(id, &change).await.unwrap();
+        // Repetirlo no añade nada más.
+        agent.resize_live(id, &change).await.unwrap();
+        let cpus = agent.qmp_cmd(id, "query-cpus-fast").await.unwrap();
+        assert_eq!(cpus.as_array().unwrap().len(), 2);
+        let mem = agent
+            .qmp_cmd(id, "query-memory-size-summary")
+            .await
+            .unwrap();
+        assert_eq!(
+            mem["base-memory"].as_u64().unwrap() + mem["plugged-memory"].as_u64().unwrap(),
+            384 << 20
+        );
+        let blk = agent.qmp_cmd(id, "query-block").await.unwrap();
+        let disk = blk
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["device"] == "disk0")
+            .unwrap();
+        assert_eq!(
+            disk["inserted"]["image"]["virtual-size"].as_u64(),
+            Some(2 << 30)
+        );
+        let odd = LiveResize {
+            memory_mb: Some(400),
+            ..LiveResize::default()
+        };
+        assert!(
+            agent.resize_live(id, &odd).await.is_err(),
+            "no múltiplo de 128 MiB"
+        );
 
         // T35: clonar el disco exige la VM parada
         let (tx, _rx) = mpsc::channel(64);

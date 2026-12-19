@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import { api, type AboutView } from '#lib/api/client.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
 	import logo from '#lib/assets/favicon.svg';
@@ -9,8 +11,13 @@
 		{ href: '/images', label: 'Imágenes' },
 		{ href: '/storage', label: 'Discos' },
 		{ href: '/network', label: 'Redes' },
-		{ href: '/tasks', label: 'Tareas' }
+		{ href: '/tasks', label: 'Tareas' },
+		{ href: '/about', label: 'Acerca de' }
 	];
+	let update = $state(false);
+	onMount(() => {
+		api<AboutView>('GET', '/api/about').then((a) => (update = a.update_available), () => {});
+	});
 	const current = (href: string) =>
 		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
 </script>
@@ -26,7 +33,7 @@
 					href={l.href}
 					aria-current={current(l.href) ? 'page' : undefined}
 					class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
-					>{l.label}</a
+					>{l.label}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only"> (hay una versión nueva)</span>{/if}</a
 				>
 			{/each}
 		</nav>

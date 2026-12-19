@@ -4,6 +4,7 @@
 //! VM instalada desde ISO recibe por DHCP la misma IP que Nidal le reservó. Sin DNS (`--port=0`).
 
 use std::net::Ipv4Addr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -143,9 +144,12 @@ pub async fn set_hosts(data_dir: &Path, hosts: &[DhcpHost]) -> anyhow::Result<()
     }
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await?;
+        tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).await?;
     }
     let tmp = path.with_extension("tmp");
     tokio::fs::write(&tmp, &body).await?;
+    // dnsmasq relee el fichero tras el SIGHUP ya como `nobody`: tiene que poder leerlo.
+    tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).await?;
     tokio::fs::rename(&tmp, &path).await?;
     if is_active().await {
         let _ = Command::new("systemctl")

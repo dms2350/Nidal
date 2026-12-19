@@ -1,5 +1,6 @@
 //! API REST de recursos (todo en el proyecto `default`).
 
+pub mod about;
 pub mod console;
 pub mod images;
 pub mod instances;
@@ -13,6 +14,7 @@ use crate::AppState;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     instances::routes()
+        .merge(about::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -376,16 +378,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resources_change_only_when_stopped_and_disk_only_grows() {
+    async fn resources_grow_live_shrink_only_when_stopped_and_disk_only_grows() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
         let patch = |body: Value| app.call("PATCH", "/api/instances/web", Some(body));
+        // En marcha: reducir no, la RAM en bloques de 128 MiB, y lo que aumenta va al nodo en caliente.
+        assert_eq!(patch(json!({"vcpus": 1})).await.0, StatusCode::CONFLICT);
         assert_eq!(
-            patch(json!({"vcpus": 4})).await.0,
-            StatusCode::CONFLICT,
-            "en marcha"
+            patch(json!({"memory_mb": 2100})).await.0,
+            StatusCode::BAD_REQUEST
         );
+        let (st, v) = patch(json!({"vcpus": 3, "memory_mb": 2304, "disk_gb": 20})).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (v["vcpus"].as_u64(), v["memory_mb"].as_u64()),
+            (Some(3), Some(2304))
+        );
+        assert_eq!(
+            app.node.live_resize.lock().unwrap().clone(),
+            Some(nidal_common::LiveResize {
+                vcpus: Some(3),
+                memory_mb: Some(2304),
+                disk_gb: Some(20)
+            })
+        );
+        assert!(!app.node.calls().contains(&"resize_disk".to_string()));
         post(&app, "stop", None).await;
         for bad in [
             json!({"vcpus": 0}),
@@ -402,7 +420,7 @@ mod tests {
                 v["memory_mb"].as_u64(),
                 v["disk_gb"].as_u64()
             ),
-            (Some(4), Some(2048), Some(30))
+            (Some(4), Some(2304), Some(30))
         );
         assert!(app.node.calls().contains(&"resize_disk".to_string()));
         // El próximo arranque usa los valores nuevos.
@@ -479,6 +497,39 @@ mod tests {
 
         app.call("DELETE", "/api/instances/web", None).await;
         assert!(app.node.dhcp.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn about_marks_a_newer_release() {
+        let app = TestApp::new().await;
+        // Sin consulta (desactivada en los tests): solo la versión instalada.
+        let (st, v) = app.call("GET", "/api/about", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["version"], nidal_common::VERSION);
+        assert_eq!(
+            (v["latest"].clone(), v["update_available"].as_bool()),
+            (Value::Null, Some(false))
+        );
+        let release = |tag: &str| super::about::Release {
+            tag_name: tag.into(),
+            html_url: format!("https://github.com/dms2350/Nidal/releases/tag/{tag}"),
+        };
+        app.state
+            .update_check
+            .set_cached(Some(release("v99.0.0")))
+            .await;
+        let (_, v) = app.call("GET", "/api/about", None).await;
+        assert_eq!(
+            (v["latest"].as_str(), v["update_available"].as_bool()),
+            (Some("99.0.0"), Some(true))
+        );
+        assert!(v["release_url"].as_str().unwrap().ends_with("/v99.0.0"));
+        app.state
+            .update_check
+            .set_cached(Some(release(&format!("v{}", nidal_common::VERSION))))
+            .await;
+        let (_, v) = app.call("GET", "/api/about", None).await;
+        assert_eq!(v["update_available"], false);
     }
 
     #[tokio::test]

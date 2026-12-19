@@ -65,7 +65,8 @@ pub struct CreateInstanceRequest {
     pub network: Option<String>,
 }
 
-/// Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia.
+/// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
+/// puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UpdateInstanceRequest {
     pub vcpus: Option<u32>,
@@ -102,6 +103,17 @@ pub struct NicSpec {
     pub gateway: Option<String>,
     pub dns: Vec<String>,
     pub bridge: String,
+}
+
+/// Con la VM encendida la RAM crece en bloques de este tamaño (Linux la añade en bloques de 128 MiB).
+pub const MEM_STEP_MB: u32 = 128;
+
+/// Valores nuevos (solo los que aumentan) para una VM en marcha.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveResize {
+    pub vcpus: Option<u32>,
+    pub memory_mb: Option<u32>,
+    pub disk_gb: Option<u32>,
 }
 
 /// Especificación completa de una instancia: el agente no guarda estado.

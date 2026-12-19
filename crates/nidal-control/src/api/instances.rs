@@ -8,8 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
-    Instance, InstanceSpec, NicSpec, ObservedState, ShutdownTimeout, UpdateInstanceRequest,
-    is_image_name, is_iso_name, validate, validate_update,
+    Instance, InstanceSpec, LiveResize, MEM_STEP_MB, NicSpec, ObservedState, ShutdownTimeout,
+    UpdateInstanceRequest, is_image_name, is_iso_name, validate, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -283,7 +283,7 @@ async fn get_instance(
     (status = 400, description = "Valores fuera de rango o disco más pequeño que el actual"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "La VM no está parada"),
+    (status = 409, description = "Reducir con la VM encendida, o el cambio en caliente falló"),
 ))]
 async fn update_instance(
     State(s): State<AppState>,
@@ -294,12 +294,7 @@ async fn update_instance(
     validate_update(&req).map_err(ApiError::Validation)?;
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
-    // CPU y RAM los lee el próximo arranque desde la DB; el disco no se toca con QEMU abierto.
-    if s.node.observe(id).await? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "la instancia debe estar parada para cambiar sus recursos".into(),
-        ));
-    }
+    let observed = s.node.observe(id).await?;
     let current = fetch_instance(&s, id).await?;
     let disk_gb = req.disk_gb.unwrap_or(current.disk_gb);
     if disk_gb < current.disk_gb {
@@ -311,13 +306,52 @@ async fn update_instance(
             ),
         }]));
     }
-    if disk_gb > current.disk_gb {
-        s.node.resize_disk(id, disk_gb).await?;
-    }
     let (vcpus, memory_mb) = (
         req.vcpus.unwrap_or(current.vcpus),
         req.memory_mb.unwrap_or(current.memory_mb),
     );
+    match observed {
+        // CPU y RAM los lee el próximo arranque desde la DB.
+        ObservedState::Stopped => {
+            if disk_gb > current.disk_gb {
+                s.node.resize_disk(id, disk_gb).await?;
+            }
+        }
+        ObservedState::Running => {
+            if vcpus < current.vcpus || memory_mb < current.memory_mb {
+                return Err(ApiError::Conflict(
+                    "con la VM encendida solo se puede aumentar; apágala para reducir CPU o RAM"
+                        .into(),
+                ));
+            }
+            if (memory_mb - current.memory_mb) % MEM_STEP_MB != 0 {
+                return Err(ApiError::Validation(vec![FieldError {
+                    field: "memory_mb",
+                    message: format!(
+                        "con la VM encendida la RAM crece en múltiplos de {MEM_STEP_MB} MiB"
+                    ),
+                }]));
+            }
+            let change = LiveResize {
+                vcpus: (vcpus > current.vcpus).then_some(vcpus),
+                memory_mb: (memory_mb > current.memory_mb).then_some(memory_mb),
+                disk_gb: (disk_gb > current.disk_gb).then_some(disk_gb),
+            };
+            // shortcut: si falla a medias (p. ej. CPU sí, RAM no) la DB no cambia y el próximo
+            // arranque vuelve a lo guardado; reintentar completa lo que faltó.
+            if change != LiveResize::default() {
+                s.node
+                    .resize_live(id, &change)
+                    .await
+                    .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+            }
+        }
+        other => {
+            return Err(ApiError::Conflict(format!(
+                "la VM debe estar encendida o apagada para cambiar sus recursos (ahora: {other:?})"
+            )));
+        }
+    }
     let (sid, size_bytes) = (id.to_string(), i64::from(disk_gb) << 30);
     let mut tx = s.pool.begin().await?;
     sqlx::query!(

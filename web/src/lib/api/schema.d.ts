@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_about"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -457,6 +473,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AboutView: {
+            /** @description Última versión publicada; `null` sin Internet o con la consulta desactivada. */
+            latest?: string | null;
+            /** @description Página de la última versión (o de todas, si no se pudo consultar). */
+            release_url: string;
+            update_available: boolean;
+            version: string;
+        };
         CdromRequest: {
             /** @description Nombre de la ISO, o `null` para expulsar el disco. */
             iso?: string | null;
@@ -708,7 +732,10 @@ export interface components {
             /** Format: int64 */
             revoked_at?: number | null;
         };
-        /** @description Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia. */
+        /**
+         * @description Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
+         *     puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
+         */
         UpdateInstanceRequest: {
             /**
              * Format: int32
@@ -738,6 +765,32 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_about: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AboutView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -1098,7 +1151,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada */
+            /** @description Reducir con la VM encendida, o el cambio en caliente falló */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -16,6 +16,9 @@ pub struct QemuConfig {
     pub name: String,
     pub vcpus: u32,
     pub memory_mb: u32,
+    /// Tope para añadir vCPU y RAM en caliente (`maxcpus` y `maxmem`).
+    pub max_vcpus: u32,
+    pub max_memory_mb: u32,
     pub firmware: FirmwareCfg,
     pub disk: PathBuf,
     /// Disco `cidata` de cloud-init; solo con imágenes cloud.
@@ -106,9 +109,14 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-cpu".into(),
         "host".into(),
         "-smp".into(),
-        cfg.vcpus.to_string(),
+        format!("{},maxcpus={}", cfg.vcpus, cfg.max_vcpus.max(cfg.vcpus)),
         "-m".into(),
-        cfg.memory_mb.to_string(),
+        format!(
+            "{}M,slots={},maxmem={}M",
+            cfg.memory_mb,
+            crate::hotplug::MEM_SLOTS,
+            cfg.max_memory_mb.max(cfg.memory_mb)
+        ),
         "-display".into(),
         "none".into(),
         "-S".into(),
@@ -187,6 +195,8 @@ mod tests {
             name: "web-1".into(),
             vcpus: 2,
             memory_mb: 2048,
+            max_vcpus: 8,
+            max_memory_mb: 7936,
             firmware,
             disk: "/var/lib/nidal/instances/X/disk0.qcow2".into(),
             seed: Some("/var/lib/nidal/instances/X/seed.iso".into()),

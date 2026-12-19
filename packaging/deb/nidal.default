@@ -15,3 +15,11 @@
 # Contraseña inicial del usuario admin; solo se usa al crear la base de datos.
 # Si no se define, la contraseña de admin aparece una vez en: journalctl -u nidal-server
 #NIDAL_ADMIN_PASSWORD=
+
+# Bridge de la red física para la red "lan" (modo puente: las VMs toman IP del router).
+# La ISO lo crea al instalar; en una instalación desde .deb, créalo tú (ver README).
+#NIDAL_LAN_BRIDGE=br0
+
+# La página "Acerca de" consulta en GitHub si hay una versión nueva (cada 6 h).
+# Pon false para que el servidor no salga a Internet.
+#NIDAL_UPDATE_CHECK=true

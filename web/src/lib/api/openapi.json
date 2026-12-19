@@ -10,6 +10,25 @@
     "version": "0.2.4"
   },
   "paths": {
+    "/api/about": {
+      "get": {
+        "operationId": "get_about",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AboutView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
         "summary": "Inicia sesión; la sesión viaja en la cookie `nidal_session`.",
@@ -292,7 +311,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "La VM no está parada"
+            "description": "Reducir con la VM encendida, o el cambio en caliente falló"
           }
         }
       }
@@ -1024,6 +1043,33 @@
   },
   "components": {
     "schemas": {
+      "AboutView": {
+        "type": "object",
+        "required": [
+          "version",
+          "update_available",
+          "release_url"
+        ],
+        "properties": {
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Última versión publicada; `null` sin Internet o con la consulta desactivada."
+          },
+          "release_url": {
+            "type": "string",
+            "description": "Página de la última versión (o de todas, si no se pudo consultar)."
+          },
+          "update_available": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "CdromRequest": {
         "type": "object",
         "properties": {
@@ -1811,7 +1857,7 @@
       },
       "UpdateInstanceRequest": {
         "type": "object",
-        "description": "Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia.",
+        "description": "Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se\npuede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.",
         "properties": {
           "disk_gb": {
             "type": [

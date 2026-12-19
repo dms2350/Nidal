@@ -10,8 +10,8 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageError,
-    ImageFormat, ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress,
-    ShutdownTimeout, VmCounters,
+    ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
+    Progress, ShutdownTimeout, VmCounters,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -35,6 +35,8 @@ pub struct FakeNode {
     pub calls: Mutex<Vec<String>>,
     /// Últimas reservas de DHCP recibidas.
     pub dhcp: Mutex<Vec<DhcpHost>>,
+    /// Último cambio en caliente recibido.
+    pub live_resize: Mutex<Option<LiveResize>>,
     /// El host tiene el bridge de la red `lan`.
     pub lan_bridge: AtomicBool,
     pub fail_start: AtomicBool,
@@ -269,6 +271,12 @@ impl NodeApi for FakeNode {
 
     async fn resize_disk(&self, _id: Uuid, _size_gb: u32) -> anyhow::Result<()> {
         self.record("resize_disk");
+        Ok(())
+    }
+
+    async fn resize_live(&self, _id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
+        self.record("resize_live");
+        *guard(&self.live_resize) = Some(change.clone());
         Ok(())
     }
 

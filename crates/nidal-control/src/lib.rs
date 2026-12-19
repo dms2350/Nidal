@@ -70,6 +70,8 @@ pub struct AppState {
     pub serial_in_use: Arc<Mutex<HashSet<Uuid>>>,
     /// Bridge de la red física que usa la red `lan` (modo puente).
     pub lan_bridge: String,
+    /// Consulta de la última versión publicada (página "Acerca de").
+    pub update_check: Arc<api::about::UpdateCheck>,
 }
 
 impl AppState {
@@ -84,6 +86,7 @@ impl AppState {
             metrics: Arc::default(),
             serial_in_use: Arc::default(),
             lan_bridge: "br0".into(),
+            update_check: Arc::default(),
         }
     }
 }

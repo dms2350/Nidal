@@ -113,17 +113,18 @@
 
 	<section class="card mt-4" aria-label="Recursos">
 		<h2>Recursos</h2>
-		{#if vm.observed_state !== 'stopped'}
-			<p class="text-sm text-slate-600">Para cambiar vCPU, RAM o disco, apaga primero la VM.</p>
+		{#if vm.observed_state !== 'stopped' && vm.observed_state !== 'running'}
+			<p class="text-sm text-slate-600">Para cambiar vCPU, RAM o disco, enciende o apaga la VM.</p>
 		{:else if editing}
+			{@const live = vm.observed_state === 'running'}
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveResources}>
 				<div>
 					<label for="vcpus" class="mb-1 block text-sm">vCPU</label>
-					<input id="vcpus" type="number" class="input w-24" min="1" max="64" bind:value={editing.vcpus} required />
+					<input id="vcpus" type="number" class="input w-24" min={live ? vm.vcpus : 1} max="64" bind:value={editing.vcpus} required />
 				</div>
 				<div>
 					<label for="mem" class="mb-1 block text-sm">RAM (MiB)</label>
-					<input id="mem" type="number" class="input w-32" min="256" max="262144" step="256" bind:value={editing.memory_mb} required />
+					<input id="mem" type="number" class="input w-32" min={live ? vm.memory_mb : 256} max="262144" step={live ? 128 : 256} bind:value={editing.memory_mb} required />
 				</div>
 				<div>
 					<label for="disk" class="mb-1 block text-sm">Disco (GiB, solo crece)</label>
@@ -132,6 +133,9 @@
 				<button class="btn btn-primary">Guardar</button>
 				<button type="button" class="btn" onclick={() => (editing = null)}>Cancelar</button>
 			</form>
+			{#if live}
+				<p class="mt-2 text-sm text-slate-600">Con la VM encendida solo se puede aumentar (la RAM en bloques de 128 MiB) y se aplica al momento, sin reiniciar. El sistema invitado debe activar la CPU y la RAM nuevas: Windows y la mayoría de Linux actuales lo hacen solos. Para reducir, apaga la VM.</p>
+			{/if}
 			{#if editing.disk_gb > vm.disk_gb}
 				<p class="mt-2 text-sm">Al agrandar el disco, amplía después la partición desde el sistema invitado.</p>
 			{/if}

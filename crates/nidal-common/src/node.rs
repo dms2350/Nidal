@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec,
-    NetworkSpec, ObservedState, Progress, VmCounters,
+    LiveResize, NetworkSpec, ObservedState, Progress, VmCounters,
 };
 
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
@@ -80,6 +80,8 @@ pub trait NodeApi: Send + Sync {
     async fn delete_image(&self, name: &str) -> anyhow::Result<()>;
     /// Agranda el disco de una VM parada; `qemu-img` se niega a reducirlo.
     async fn resize_disk(&self, id: Uuid, size_gb: u32) -> anyhow::Result<()>;
+    /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
+    async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.
     async fn clone_disk(
         &self,

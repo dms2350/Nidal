@@ -1,0 +1,161 @@
+//! Cambios de recursos con la VM en marcha, por QMP: vCPU (`device_add` de las CPUs que QEMU
+//! ofrece hasta `maxcpus`), RAM (`pc-dimm` en las ranuras de `-m slots=`) y disco
+//! (`block_resize`). Solo se aumenta: reducir exige apagar la VM.
+
+use anyhow::{Context, bail};
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::qmp::Qmp;
+
+/// Ranuras de RAM: cada ampliación en caliente ocupa una.
+pub const MEM_SLOTS: u32 = 8;
+pub use nidal_common::MEM_STEP_MB;
+/// Sin remapeo de interrupciones, más de 255 vCPU no arrancan; 64 basta para un nodo pequeño.
+const MAX_VCPUS: u32 = 64;
+
+const RESTART_HINT: &str =
+    "si la VM arrancó con una versión de Nidal anterior a la 0.2.5, apágala y enciéndela una vez";
+
+/// `-smp N,maxcpus=M`: M son las CPUs del host (tope 64), nunca menos que N.
+pub fn max_vcpus(vcpus: u32, host_cpus: u32) -> u32 {
+    host_cpus.min(MAX_VCPUS).max(vcpus)
+}
+
+/// `-m N,maxmem=M`: M es la RAM del host, en múltiplos de 128 MiB, nunca menos que N.
+pub fn max_memory_mb(memory_mb: u32, host_mb: u64) -> u32 {
+    let host = u32::try_from(host_mb).unwrap_or(u32::MAX) / MEM_STEP_MB * MEM_STEP_MB;
+    host.max(memory_mb)
+}
+
+/// Argumentos de `device_add` para las `n` primeras CPUs libres de `query-hotpluggable-cpus`.
+pub fn cpus_to_plug(hotpluggable: &Value, n: usize) -> anyhow::Result<Vec<Value>> {
+    let mut free: Vec<&Value> = hotpluggable
+        .as_array()
+        .context("query-hotpluggable-cpus no devolvió una lista")?
+        .iter()
+        .filter(|c| c.get("qom-path").is_none())
+        .collect();
+    if free.len() < n {
+        bail!(
+            "esta VM solo admite {} vCPU más en caliente; {RESTART_HINT}",
+            free.len()
+        );
+    }
+    // QEMU las lista de la última a la primera: se enchufan en orden.
+    let key = |c: &Value| {
+        ["socket-id", "die-id", "core-id", "thread-id"].map(|k| c["props"][k].as_u64().unwrap_or(0))
+    };
+    free.sort_by_key(|c| key(c));
+    free.into_iter()
+        .take(n)
+        .map(|c| {
+            let driver = c["type"].as_str().context("CPU sin tipo")?;
+            let mut args: Map<String, Value> =
+                c["props"].as_object().context("CPU sin props")?.clone();
+            let [s, d, co, t] = key(c);
+            args.insert("driver".into(), driver.into());
+            args.insert("id".into(), format!("vcpu-s{s}-d{d}-c{co}-t{t}").into());
+            Ok(Value::Object(args))
+        })
+        .collect()
+}
+
+pub async fn apply<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    vcpus: Option<u32>,
+    memory_mb: Option<u32>,
+    disk_gb: Option<u32>,
+) -> anyhow::Result<()> {
+    if let Some(gb) = disk_gb {
+        qmp.execute(
+            "block_resize",
+            Some(json!({ "device": "disk0", "size": u64::from(gb) << 30 })),
+        )
+        .await
+        .context("no se pudo agrandar el disco en caliente")?;
+    }
+    if let Some(want) = vcpus {
+        let now = qmp.execute("query-cpus-fast", None).await?;
+        let now = now.as_array().map_or(0, Vec::len);
+        let want = want as usize;
+        if want > now {
+            let free = qmp.execute("query-hotpluggable-cpus", None).await?;
+            for args in cpus_to_plug(&free, want - now)? {
+                qmp.execute("device_add", Some(args))
+                    .await
+                    .context("no se pudo añadir la vCPU")?;
+            }
+        }
+    }
+    if let Some(want) = memory_mb {
+        let sum = qmp.execute("query-memory-size-summary", None).await?;
+        let now =
+            sum["base-memory"].as_u64().unwrap_or(0) + sum["plugged-memory"].as_u64().unwrap_or(0);
+        let want = u64::from(want) << 20;
+        if want > now {
+            let delta = want - now;
+            if delta % (u64::from(MEM_STEP_MB) << 20) != 0 {
+                bail!("con la VM encendida la RAM crece en múltiplos de {MEM_STEP_MB} MiB");
+            }
+            let used = qmp.execute("query-memory-devices", None).await?;
+            let k = used.as_array().map_or(0, Vec::len);
+            if k >= MEM_SLOTS as usize {
+                bail!(
+                    "la VM ya usó sus {MEM_SLOTS} ampliaciones de RAM en caliente; apágala y enciéndela para asignar más"
+                );
+            }
+            qmp.execute(
+                "object-add",
+                Some(json!({ "qom-type": "memory-backend-ram", "id": format!("mem{k}"), "size": delta })),
+            )
+            .await
+            .context("no se pudo reservar la RAM nueva")?;
+            if let Err(e) = qmp
+                .execute(
+                    "device_add",
+                    Some(json!({ "driver": "pc-dimm", "id": format!("dimm{k}"), "memdev": format!("mem{k}") })),
+                )
+                .await
+            {
+                // Sin el módulo enchufado, la reserva sobra.
+                let _ = qmp
+                    .execute("object-del", Some(json!({ "id": format!("mem{k}") })))
+                    .await;
+                bail!("no se pudo añadir la RAM en caliente ({e}); supera el máximo con que arrancó la VM (la RAM del host) o {RESTART_HINT}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maxima_never_below_current() {
+        assert_eq!(max_vcpus(2, 8), 8);
+        assert_eq!(max_vcpus(2, 256), 64);
+        assert_eq!(max_vcpus(16, 8), 16);
+        assert_eq!(max_memory_mb(1024, 7_950), 7_936);
+        assert_eq!(max_memory_mb(16_384, 7_950), 16_384);
+    }
+
+    #[test]
+    fn plugs_the_lowest_free_cpus() {
+        let list = json!([
+            { "type": "host-x86_64-cpu", "vcpus-count": 1, "props": { "socket-id": 0, "core-id": 3, "thread-id": 0 } },
+            { "type": "host-x86_64-cpu", "vcpus-count": 1, "props": { "socket-id": 0, "core-id": 2, "thread-id": 0 } },
+            { "type": "host-x86_64-cpu", "vcpus-count": 1, "props": { "socket-id": 0, "core-id": 1, "thread-id": 0 }, "qom-path": "/machine/unattached/device[1]" },
+            { "type": "host-x86_64-cpu", "vcpus-count": 1, "props": { "socket-id": 0, "core-id": 0, "thread-id": 0 }, "qom-path": "/machine/unattached/device[0]" }
+        ]);
+        let args = cpus_to_plug(&list, 1).unwrap();
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0]["core-id"], 2);
+        assert_eq!(args[0]["driver"], "host-x86_64-cpu");
+        assert_eq!(args[0]["id"], "vcpu-s0-d0-c2-t0");
+        let err = cpus_to_plug(&list, 3).unwrap_err().to_string();
+        assert!(err.contains("solo admite 2"), "{err}");
+    }
+}

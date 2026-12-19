@@ -11,9 +11,9 @@ q35,accel=kvm,smm=off
 -cpu
 host
 -smp
-2
+2,maxcpus=8
 -m
-2048
+2048M,slots=8,maxmem=7936M
 -display
 none
 -S

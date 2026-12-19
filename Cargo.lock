@@ -1922,6 +1922,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "nidal-common",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
