@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md)*
 
-> **Estado: experimental (v0.2.5).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.2.6).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.2.5-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.6-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -166,6 +166,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.2.3**: instalador más claro: cursor visible en el campo activo, el cursor salta al campo con error, ayuda de teclas en dos líneas y DNS relleno con la puerta de enlace si el DHCP no da ninguno.
 - **v0.2.4**: la consola del sistema instalado usa el teclado elegido en el instalador (siempre cargaba el US y las contraseñas con símbolos o ñ fallaban en la consola).
 - **v0.2.5**: DHCP en la red interna (las VMs de ISO ya no necesitan configurar la red a mano), modo puente con la red `lan` sobre `br0` (el instalador lo crea), vCPU, RAM y disco ampliables con la VM encendida, página Acerca de con aviso de versión nueva, y arreglos: carga del módulo `tun` al arrancar, menú de acciones de la tabla de VMs y tasas en B/s redondeadas.
+- **v0.2.6**: la red `lan` muestra la MAC de cada VM y la IP que usa en la red (aprendida de su tráfico ARP), y una VM en `lan` puede recibir una IP fija al crearla (cloud-init en imágenes cloud; con una ISO el panel dice qué poner en el instalador). El README gana capturas y una comparación con Proxmox VE.
 - **Fase 3**: LVM-thin, snapshots, backups, proyectos con RBAC y cuotas, firewall por VM.
 - **Fase 4**: multinodo.
 
