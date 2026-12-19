@@ -63,6 +63,12 @@ pub struct CreateInstanceRequest {
     /// Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física).
     #[serde(default)]
     pub network: Option<String>,
+    /// IP fija con prefijo (p. ej. `192.168.1.50/24`), solo en una red puente; con `gateway`.
+    /// Sin ella la VM pide la IP por DHCP al router.
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub gateway: Option<String>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -88,11 +94,29 @@ pub struct Instance {
     pub image_format: ImageFormat,
     /// Dos ranuras de CD (nombres de ISO); `null` si está vacía.
     pub cdroms: Vec<Option<String>>,
-    /// IP asignada por Nidal; `null` en una red puente (la da el DHCP de la red física).
+    pub mac: String,
+    /// IP de la VM; `null` en una red puente si aún no se ha visto tráfico suyo.
     pub ip: Option<String>,
+    /// De dónde sale `ip`; `null` si no hay IP.
+    pub ip_source: Option<IpSource>,
+    /// Prefijo y puerta de enlace de una IP fija (asignada o estática), para configurarla a mano.
+    pub ip_prefix: Option<u8>,
+    pub gateway: Option<String>,
     pub network: String,
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
+}
+
+/// Origen de la IP de una instancia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum IpSource {
+    /// La reservó Nidal en su red interna (fija).
+    Assigned,
+    /// IP fija elegida al crear la VM en una red puente.
+    Static,
+    /// Vista en el tráfico de la VM (la dio el DHCP del router; puede cambiar).
+    Observed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

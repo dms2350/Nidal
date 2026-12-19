@@ -80,6 +80,12 @@ struct CreateArgs {
     /// Red: default (interna, con NAT) o lan (puente a la red física).
     #[arg(long)]
     network: Option<String>,
+    /// IP fija en la red lan, con prefijo (p. ej. 192.168.1.50/24); exige --gateway.
+    #[arg(long, requires = "gateway")]
+    ip: Option<String>,
+    /// Puerta de enlace de la IP fija (p. ej. 192.168.1.1).
+    #[arg(long, requires = "ip")]
+    gateway: Option<String>,
 }
 
 fn parse_firmware(s: &str) -> Result<Firmware, String> {
@@ -260,6 +266,8 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         ssh_keys,
         extra_iso: args.extra_iso,
         network: args.network,
+        ip: args.ip,
+        gateway: args.gateway,
     })
 }
 
@@ -367,6 +375,8 @@ mod tests {
                 ssh_keys: vec![],
                 extra_iso: None,
                 network: None,
+                ip: None,
+                gateway: None,
             }
         );
         assert!(
@@ -407,6 +417,8 @@ mod tests {
             ssh_keys: keys,
             extra_iso: None,
             network: None,
+            ip: None,
+            gateway: None,
         };
         // sin clave por defecto no falla: lo decide el servidor según la imagen
         assert!(

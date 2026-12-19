@@ -3,6 +3,7 @@
 //! El agente no tiene estado propio: recibe la especificación completa en cada llamada y observa
 //! el host (systemd, QMP, sistema de archivos).
 
+pub mod arp;
 pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
@@ -14,6 +15,7 @@ pub mod qmp;
 pub mod storage;
 pub mod systemd;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -34,11 +36,21 @@ use uuid::Uuid;
 pub struct Agent {
     data_dir: PathBuf,
     run_dir: PathBuf,
+    arp: arp::ArpTable,
 }
 
 impl Agent {
     pub fn new(data_dir: PathBuf, run_dir: PathBuf) -> Self {
-        Agent { data_dir, run_dir }
+        Agent {
+            data_dir,
+            run_dir,
+            arp: arp::ArpTable::default(),
+        }
+    }
+
+    /// Empieza a aprender las IP de las VMs en redes puente (`observed_ips`).
+    pub fn watch_arp(&self) {
+        arp::spawn(self.arp.clone());
     }
 
     fn vm_run_dir(&self, id: Uuid) -> PathBuf {
@@ -158,6 +170,13 @@ impl NodeApi for Agent {
 
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {
         Ok(net::bridge_exists(name).await)
+    }
+
+    async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>> {
+        let t = self.arp.lock().unwrap();
+        Ok(t.iter()
+            .map(|(m, ip)| (m.clone(), ip.to_string()))
+            .collect())
     }
 
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {

@@ -11,6 +11,7 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
+	import { formatIp } from '#lib/format.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
@@ -101,7 +102,8 @@
 	<section class="card mt-4" aria-label="Datos">
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
 			<dt class="text-slate-600">Red</dt><dd>{vm.network}</dd>
-			<dt class="text-slate-600">IP</dt><dd>{vm.ip ?? 'por DHCP de la red local'}</dd>
+			<dt class="text-slate-600">IP</dt><dd>{formatIp(vm)}</dd>
+			<dt class="text-slate-600">MAC</dt><dd class="font-mono">{vm.mac}</dd>
 			<dt class="text-slate-600">Imagen</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
 			<dt class="text-slate-600">vCPU</dt><dd>{vm.vcpus}</dd>
 			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
@@ -144,14 +146,18 @@
 		{/if}
 	</section>
 
-	{#if vm.image_format === 'iso' && network && vm.ip}
+	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}
 		<section class="card mt-4" aria-label="Red para el instalador">
 			<h2>Red para el instalador</h2>
-			<p class="text-sm">Deja la red del instalador en automático (DHCP): recibe estos mismos datos. Si la configuras a mano, usa:</p>
+			{#if vm.ip_source === 'static'}
+				<p class="text-sm">Esta VM tiene IP fija en la red local: configura la red del instalador a mano con estos datos.</p>
+			{:else}
+				<p class="text-sm">Deja la red del instalador en automático (DHCP): recibe estos mismos datos. Si la configuras a mano, usa:</p>
+			{/if}
 			<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-sm">
-				<dt class="text-slate-600">Dirección</dt><dd><code>{vm.ip}/{network.cidr.split('/')[1]}</code></dd>
-				<dt class="text-slate-600">Puerta de enlace</dt><dd><code>{network.gateway}</code></dd>
-				<dt class="text-slate-600">DNS</dt><dd><code>{network.dns.join(', ')}</code></dd>
+				<dt class="text-slate-600">Dirección</dt><dd><code>{vm.ip}/{vm.ip_prefix}</code></dd>
+				<dt class="text-slate-600">Puerta de enlace</dt><dd><code>{vm.gateway}</code></dd>
+				{#if network?.dns.length}<dt class="text-slate-600">DNS</dt><dd><code>{network.dns.join(', ')}</code></dd>{/if}
 			</dl>
 		</section>
 	{/if}

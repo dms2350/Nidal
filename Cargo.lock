@@ -1867,6 +1867,7 @@ dependencies = [
  "axum",
  "futures-util",
  "insta",
+ "libc",
  "nidal-common",
  "reqwest",
  "rtnetlink",

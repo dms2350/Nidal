@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.disk_gb AS \"disk_gb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.ip AS \"ip?\", net.name AS \"network!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
+  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.disk_gb AS \"disk_gb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.mac AS \"mac!\", n.ip AS \"ip?\",\n                  n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.name AS \"network!\", net.kind AS \"kind!\", net.cidr AS \"cidr!\", net.gateway AS \"net_gateway!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
   "describe": {
     "columns": [
       {
@@ -114,8 +114,19 @@
         }
       },
       {
-        "name": "ip?",
+        "name": "mac!",
         "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "mac"
+          }
+        }
+      },
+      {
+        "name": "ip?",
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -125,8 +136,30 @@
         }
       },
       {
+        "name": "nic_prefix?: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "prefix"
+          }
+        }
+      },
+      {
+        "name": "nic_gateway?",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "gateway"
+          }
+        }
+      },
+      {
         "name": "network!",
-        "ordinal": 11,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -136,8 +169,41 @@
         }
       },
       {
+        "name": "kind!",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "cidr!",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "cidr"
+          }
+        }
+      },
+      {
+        "name": "net_gateway!",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "gateway"
+          }
+        }
+      },
+      {
         "name": "desired!",
-        "ordinal": 12,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +214,7 @@
       },
       {
         "name": "observed!",
-        "ordinal": 13,
+        "ordinal": 19,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -172,11 +238,17 @@
       false,
       true,
       true,
+      false,
       true,
+      true,
+      true,
+      false,
+      false,
+      false,
       false,
       false,
       false
     ]
   },
-  "hash": "1a53327175fa8eb66944122d675730b39a71bc21a748504c9f7580f62618dfa4"
+  "hash": "628e60bf62b0d441c0242db91f7895eb7d691b4a28093c22b291fa561c17e7d2"
 }

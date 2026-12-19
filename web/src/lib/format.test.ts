@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampPct, formatBytes, formatPct, formatQemu, formatRate } from './format';
+import { clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate } from './format';
 
 describe('format', () => {
 	it('bytes en unidades binarias', () => {
@@ -29,5 +29,14 @@ describe('formatQemu y clampPct', () => {
 	});
 	it('acota porcentajes', () => {
 		expect([clampPct(-3), clampPct(50), clampPct(140), clampPct(NaN)]).toEqual([0, 50, 100, 0]);
+	});
+});
+
+describe('formatIp', () => {
+	it('dice de dónde sale la IP', () => {
+		expect(formatIp({ ip: '10.77.0.2', ip_source: 'assigned' })).toBe('10.77.0.2');
+		expect(formatIp({ ip: '192.168.1.50', ip_source: 'static' })).toBe('192.168.1.50 (fija)');
+		expect(formatIp({ ip: '192.168.1.77', ip_source: 'observed' })).toBe('192.168.1.77 (DHCP del router)');
+		expect(formatIp({ ip: null, ip_source: null })).toBe('esperando tráfico de la VM');
 	});
 });

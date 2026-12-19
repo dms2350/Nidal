@@ -39,6 +39,8 @@ pub struct FakeNode {
     pub live_resize: Mutex<Option<LiveResize>>,
     /// El host tiene el bridge de la red `lan`.
     pub lan_bridge: AtomicBool,
+    /// `observed_ips`: MAC → IP vista en la red.
+    pub seen_ips: Mutex<HashMap<String, String>>,
     pub fail_start: AtomicBool,
     pub shutdown_times_out: AtomicBool,
     /// `download_iso` y `clone_disk` fallan.
@@ -108,6 +110,10 @@ impl NodeApi for FakeNode {
 
     async fn bridge_exists(&self, _name: &str) -> anyhow::Result<bool> {
         Ok(self.lan_bridge.load(Ordering::SeqCst))
+    }
+
+    async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>> {
+        Ok(guard(&self.seen_ips).clone())
     }
 
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {

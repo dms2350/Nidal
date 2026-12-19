@@ -11,7 +11,9 @@ const base: CreateForm = {
 	firmware: 'bios',
 	sshKeys: '  ssh-ed25519 AAAA a@b  \n\n ssh-rsa BBBB c@d\n',
 	extraIso: 'virtio-win.iso',
-	network: ''
+	network: '',
+	ip: '',
+	gateway: ''
 };
 
 describe('buildRequest', () => {
@@ -21,6 +23,11 @@ describe('buildRequest', () => {
 		expect(r).not.toHaveProperty('extra_iso');
 		expect(r).toMatchObject({ name: 'web', image: 'debian-13', vcpus: 2, memory_mb: 1024, disk_gb: null, network: null });
 		expect(buildRequest({ ...base, network: 'lan' }).network).toBe('lan');
+		expect(buildRequest({ ...base, network: 'lan', ip: ' 192.168.1.50/24 ', gateway: '192.168.1.1' })).toMatchObject({
+			ip: '192.168.1.50/24',
+			gateway: '192.168.1.1'
+		});
+		expect(r).toMatchObject({ ip: null, gateway: null });
 	});
 	it('ISO: no manda claves, sugiere 20 GiB y lleva el segundo CD', () => {
 		const r = buildRequest({ ...base, source: 'iso', image: 'alpine.iso' });
@@ -39,6 +46,13 @@ describe('validateForm', () => {
 	const fields = (f: CreateForm, cpus = 8) => validateForm(f, cpus).map((e) => e.field);
 	it('acepta un formulario correcto', () => {
 		expect(fields(base)).toEqual([]);
+	});
+	it('IP fija: con prefijo y siempre con puerta de enlace', () => {
+		expect(fields({ ...base, ip: '192.168.1.50/24', gateway: '192.168.1.1' })).toEqual([]);
+		expect(fields({ ...base, ip: '192.168.1.50', gateway: '192.168.1.1' })).toEqual(['ip']);
+		expect(fields({ ...base, ip: '192.168.1.300/24', gateway: '192.168.1.1' })).toEqual(['ip']);
+		expect(fields({ ...base, ip: '192.168.1.50/24' })).toEqual(['gateway']);
+		expect(fields({ ...base, gateway: '192.168.1.1' })).toEqual(['ip']);
 	});
 	it('rechaza lo que rechazaría el servidor', () => {
 		expect(fields({ ...base, name: 'Web_1' })).toEqual(['name']);

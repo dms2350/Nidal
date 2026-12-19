@@ -8,6 +8,7 @@ edition = "2024"
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
+libc = "0.2"
 nidal-common = { path = "crates/nidal-common" }
 nidal-agent = { path = "crates/nidal-agent" }
 nidal-control = { path = "crates/nidal-control" }

@@ -174,6 +174,16 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     if req.network.as_deref().is_some_and(|n| !is_hostname(n)) {
         err("network", "nombre de red no válido");
     }
+    match (req.ip.as_deref(), req.gateway.as_deref()) {
+        (None, None) => {}
+        (Some(ip), Some(gw)) => {
+            if let Err((field, message)) = static_ip_error(ip, gw) {
+                err(field, &message);
+            }
+        }
+        (Some(_), None) => err("gateway", "con una IP fija hace falta la puerta de enlace"),
+        (None, Some(_)) => err("ip", "la puerta de enlace solo se indica con una IP fija"),
+    }
     if !req.ssh_keys.iter().all(|k| is_ssh_key(k)) {
         err(
             "ssh_keys",
@@ -187,6 +197,43 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     ));
 
     if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// IP fija `a.b.c.d/prefijo` (8 a 30) que no sea la de red ni la de broadcast, y una puerta de
+/// enlace distinta dentro de la misma subred.
+fn static_ip_error(ip: &str, gateway: &str) -> Result<(), (&'static str, String)> {
+    let bad_ip = || {
+        (
+            "ip",
+            "IP no válida: usa el formato 192.168.1.50/24".to_string(),
+        )
+    };
+    let (addr, prefix) = ip.split_once('/').ok_or_else(bad_ip)?;
+    let addr: Ipv4Addr = addr.parse().map_err(|_| bad_ip())?;
+    let prefix: u32 = prefix
+        .parse()
+        .ok()
+        .filter(|p| (8..=30).contains(p))
+        .ok_or_else(bad_ip)?;
+    let mask = u32::MAX << (32 - prefix);
+    let a = u32::from(addr);
+    if a & !mask == 0 || a & !mask == !mask {
+        return Err(("ip", "es la dirección de red o la de broadcast".into()));
+    }
+    let gw: Ipv4Addr = gateway.parse().map_err(|_| {
+        (
+            "gateway",
+            "puerta de enlace no válida (p. ej. 192.168.1.1)".to_string(),
+        )
+    })?;
+    let g = u32::from(gw);
+    if g & mask != a & mask || g == a || g & !mask == !mask {
+        return Err((
+            "gateway",
+            "la puerta de enlace debe estar en la misma subred y ser distinta de la IP".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Rangos de CPU, RAM y disco, comunes al alta y a la edición.
@@ -236,6 +283,8 @@ mod tests {
             ssh_keys: vec!["ssh-ed25519 AAAAC3 test@host".into()],
             extra_iso: None,
             network: None,
+            ip: None,
+            gateway: None,
         }
     }
 
@@ -284,6 +333,31 @@ mod tests {
             let mut r = ok_req();
             mutate(&mut r);
             assert_eq!(fields(&r), vec![field], "caso de {field}");
+        }
+    }
+
+    #[test]
+    fn static_ip() {
+        let with = |ip: Option<&str>, gw: Option<&str>| {
+            let mut r = ok_req();
+            (r.ip, r.gateway) = (ip.map(Into::into), gw.map(Into::into));
+            fields(&r)
+        };
+        assert!(with(Some("192.168.1.50/24"), Some("192.168.1.1")).is_empty());
+        assert!(with(Some("10.0.5.9/16"), Some("10.0.0.1")).is_empty());
+        for (ip, gw, field) in [
+            (Some("192.168.1.50"), Some("192.168.1.1"), "ip"),
+            (Some("192.168.1.50/31"), Some("192.168.1.51"), "ip"),
+            (Some("192.168.1.0/24"), Some("192.168.1.1"), "ip"),
+            (Some("192.168.1.255/24"), Some("192.168.1.1"), "ip"),
+            (Some("300.1.1.1/24"), Some("192.168.1.1"), "ip"),
+            (Some("192.168.1.50/24"), Some("192.168.2.1"), "gateway"),
+            (Some("192.168.1.50/24"), Some("192.168.1.50"), "gateway"),
+            (Some("192.168.1.50/24"), Some("router"), "gateway"),
+            (Some("192.168.1.50/24"), None, "gateway"),
+            (None, Some("192.168.1.1"), "ip"),
+        ] {
+            assert_eq!(with(ip, gw), vec![field], "{ip:?} {gw:?}");
         }
     }
 

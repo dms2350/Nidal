@@ -3,7 +3,7 @@
 	import { api, errorText, type Instance } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { formatPct } from '#lib/format.ts';
+	import { formatIp, formatPct } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
@@ -59,7 +59,7 @@
 					<tr>
 						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a></td>
 						<td><StateBadge state={vm.observed_state} /></td>
-						<td>{vm.ip ?? 'DHCP (lan)'}</td>
+						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>
 						<td>{vm.memory_mb} MiB</td>
 						<td>{vm.image}</td>

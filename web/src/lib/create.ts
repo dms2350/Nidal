@@ -11,6 +11,9 @@ export interface CreateForm {
 	sshKeys: string;
 	extraIso: string;
 	network: string;
+	/** IP fija con prefijo y puerta de enlace (solo red puente); vacías = DHCP del router. */
+	ip: string;
+	gateway: string;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -26,6 +29,8 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		disk_gb: f.diskGb ?? (iso ? DEFAULT_ISO_DISK_GB : null),
 		firmware: f.firmware,
 		network: f.network || null,
+		ip: f.ip.trim() || null,
+		gateway: f.gateway.trim() || null,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {
@@ -38,6 +43,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 }
 
 const HOSTNAME = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const IPV4 = /^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$/;
 
 /** Las mismas reglas que valida el servidor, para avisar antes de enviar. */
 export function validateForm(f: CreateForm, hostCpus: number): FieldError[] {
@@ -51,6 +57,12 @@ export function validateForm(f: CreateForm, hostCpus: number): FieldError[] {
 	if (!Number.isInteger(f.memoryMb) || f.memoryMb < 256) bad('memory_mb', 'al menos 256 MiB');
 	if (f.diskGb !== null && (!Number.isInteger(f.diskGb) || f.diskGb < 1 || f.diskGb > 2048))
 		bad('disk_gb', 'entre 1 y 2048 GiB');
+	const [ip, gw] = [f.ip.trim(), f.gateway.trim()];
+	if (ip && !(/^[^/]+\/([89]|[12]\d|30)$/.test(ip) && IPV4.test(ip.split('/')[0])))
+		bad('ip', 'IP con prefijo, p. ej. 192.168.1.50/24');
+	if (gw && !IPV4.test(gw)) bad('gateway', 'p. ej. 192.168.1.1');
+	else if (ip && !gw) bad('gateway', 'con una IP fija hace falta la puerta de enlace');
+	else if (gw && !ip) bad('ip', 'falta la IP fija');
 	if (f.source === 'cloud') {
 		const keys = f.sshKeys.split('\n').map((k) => k.trim()).filter(Boolean);
 		if (keys.length === 0) bad('ssh_keys', 'una imagen cloud necesita al menos una clave SSH');

@@ -105,6 +105,7 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     let node = Arc::new(Agent::new(cfg.data_dir.clone(), cfg.run_dir.clone()));
+    node.watch_arp();
     // Un reinicio corta las subidas y descargas: se borran sus parciales antes de reconciliar.
     node.cleanup_partials().await?;
     let dns = cfg.vm_dns.iter().map(ToString::to_string).collect();

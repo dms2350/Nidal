@@ -1126,8 +1126,21 @@
               }
             ]
           },
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "image": {
             "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IP fija con prefijo (p. ej. `192.168.1.50/24`), solo en una red puente; con `gateway`.\nSin ella la VM pide la IP por DHCP al router."
           },
           "memory_mb": {
             "type": "integer",
@@ -1406,6 +1419,7 @@
           "image",
           "image_format",
           "cdroms",
+          "mac",
           "network",
           "desired_state",
           "observed_state"
@@ -1432,6 +1446,12 @@
           "firmware": {
             "$ref": "#/components/schemas/Firmware"
           },
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -1447,7 +1467,30 @@
               "string",
               "null"
             ],
-            "description": "IP asignada por Nidal; `null` en una red puente (la da el DHCP de la red física)."
+            "description": "IP de la VM; `null` en una red puente si aún no se ha visto tráfico suyo."
+          },
+          "ip_prefix": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Prefijo y puerta de enlace de una IP fija (asignada o estática), para configurarla a mano.",
+            "minimum": 0
+          },
+          "ip_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IpSource",
+                "description": "De dónde sale `ip`; `null` si no hay IP."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mac": {
+            "type": "string"
           },
           "memory_mb": {
             "type": "integer",
@@ -1469,6 +1512,15 @@
             "minimum": 0
           }
         }
+      },
+      "IpSource": {
+        "type": "string",
+        "description": "Origen de la IP de una instancia.",
+        "enum": [
+          "assigned",
+          "static",
+          "observed"
+        ]
       },
       "Lease": {
         "type": "object",

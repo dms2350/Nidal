@@ -15,7 +15,7 @@
 
 	const STEPS = ['Origen', 'Recursos', 'Acceso', 'Revisión'];
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
 
 	let step = $state(0);
 	let images = $state<ImageView[]>([]);
@@ -35,7 +35,9 @@
 		firmware: 'bios',
 		sshKeys: '',
 		extraIso: '',
-		network: 'default'
+		network: 'default',
+		ip: '',
+		gateway: ''
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -45,7 +47,7 @@
 	let problems = $derived(validateForm(form, hostCpus));
 	const problem = (f: string) => serverFields[f] ?? problems.find((p) => p.field === f)?.message;
 	let stepOk = $derived(
-		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb'].some((f) => problem(f)) : true
+		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway'].some((f) => problem(f)) : true
 	);
 
 	onMount(async () => {
@@ -64,6 +66,14 @@
 		}
 		loaded = true;
 	});
+
+	// La IP fija solo existe en una red puente.
+	function clearStaticIp() {
+		if (network?.kind !== 'bridge') {
+			form.ip = '';
+			form.gateway = '';
+		}
+	}
 
 	function setSource(source: 'cloud' | 'iso') {
 		form.source = source;
@@ -161,7 +171,7 @@
 		</div>
 		<div>
 			<label for="net" class="mb-1 block text-sm font-medium">Red</label>
-			<select id="net" class="input" bind:value={form.network} aria-describedby="net-help">
+			<select id="net" class="input" bind:value={form.network} aria-describedby="net-help" onchange={clearStaticIp}>
 				{#each networks as n (n.name)}
 					<option value={n.name}>{n.kind === 'bridge' ? `${n.name}: red local (puente ${n.bridge})` : `${n.name}: interna con NAT (${n.cidr})`}</option>
 				{/each}
@@ -171,6 +181,22 @@
 			</p>
 			{#if serverFields.network}<p class="mt-1 text-sm text-red-800">{serverFields.network}</p>{/if}
 		</div>
+		{#if network?.kind === 'bridge'}
+			<fieldset class="grid gap-2 sm:grid-cols-2">
+				<legend class="mb-1 text-sm font-medium">IP fija (opcional)</legend>
+				<div>
+					<label for="ip" class="mb-1 block text-sm">IP con prefijo</label>
+					<input id="ip" class="input font-mono" placeholder="192.168.1.50/24" bind:value={form.ip} aria-invalid={!!problem('ip')} aria-describedby="ip-err" />
+					<p id="ip-err" class="mt-1 text-sm text-red-800">{problem('ip') ?? ''}</p>
+				</div>
+				<div>
+					<label for="gw" class="mb-1 block text-sm">Puerta de enlace</label>
+					<input id="gw" class="input font-mono" placeholder="192.168.1.1" bind:value={form.gateway} aria-invalid={!!problem('gateway')} aria-describedby="gw-err" />
+					<p id="gw-err" class="mt-1 text-sm text-red-800">{problem('gateway') ?? ''}</p>
+				</div>
+				<p class="text-sm text-slate-600 sm:col-span-2">Vacía, la VM pide la IP por DHCP al router y puede cambiar. Si pones una, elige una libre y fuera del rango DHCP del router.</p>
+			</fieldset>
+		{/if}
 	{:else if step === 2}
 		{#if form.source === 'cloud'}
 			<div>
@@ -191,7 +217,11 @@
 				<p class="font-medium">Red del instalador</p>
 				<p>
 					{#if network?.kind === 'bridge'}
-						Deja la red en automático (DHCP): la IP la da el router de tu red local.
+						{#if form.ip.trim()}
+							Configura la red a mano en el instalador: dirección <code>{form.ip.trim()}</code>, puerta de enlace <code>{form.gateway.trim()}</code>{#if network.dns.length}, DNS <code>{network.dns.join(', ')}</code>{/if}. Estos datos se ven también en el detalle de la VM.
+						{:else}
+							Deja la red en automático (DHCP): la IP la da el router de tu red local.
+						{/if}
 					{:else}
 						Deja la red en automático (DHCP): Nidal le da siempre la misma IP, que se ve en el detalle de la VM.
 						{#if network}Si prefieres configurarla a mano: red <code>{network.cidr}</code>, puerta de enlace <code>{network.gateway}</code>, DNS <code>{network.dns.join(', ')}</code>.{/if}
@@ -204,7 +234,7 @@
 			<dt class="text-slate-600">Origen</dt><dd>{form.source === 'cloud' ? 'Imagen cloud' : 'ISO'} · {form.image}</dd>
 			<dt class="text-slate-600">Nombre</dt><dd>{form.name.trim() || '(automático)'}</dd>
 			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}</dd>
-			<dt class="text-slate-600">Red</dt><dd>{form.network}</dd>
+			<dt class="text-slate-600">Red</dt><dd>{form.network}{#if form.ip.trim()} · IP fija {form.ip.trim()}, puerta de enlace {form.gateway.trim()}{/if}</dd>
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">Claves SSH</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
 			{:else}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, prefix, gateway) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "e2a89d458f7f8775c5c547ebd6b26366e2ca3aa0fb9f4a7da0d605d5daaeddb4"
+}

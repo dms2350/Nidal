@@ -1,5 +1,6 @@
 //! Frontera entre el plano de control y el agente del nodo.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -40,6 +41,8 @@ pub trait NodeApi: Send + Sync {
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()>;
     /// ¿Existe en el host un bridge con ese nombre? (red `lan` en modo puente).
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool>;
+    /// MAC → IPv4 que el host ha visto usar a cada VM (ARP); sirve en redes puente.
+    async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>>;
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>>;
     /// Crea disco, seed (y VARS de OVMF si es UEFI).
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()>;

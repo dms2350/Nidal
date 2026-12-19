@@ -9,6 +9,7 @@ nidal-common.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 futures-util = "0.3"
+libc.workspace = true
 reqwest.workspace = true
 rtnetlink.workspace = true
 serde.workspace = true

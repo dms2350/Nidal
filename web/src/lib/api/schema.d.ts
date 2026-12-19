@@ -500,7 +500,13 @@ export interface components {
             /** @description ISO opcional para la segunda unidad de CD (p. ej. virtio-win). */
             extra_iso?: string | null;
             firmware?: components["schemas"]["Firmware"] | null;
+            gateway?: string | null;
             image: string;
+            /**
+             * @description IP fija con prefijo (p. ej. `192.168.1.50/24`), solo en una red puente; con `gateway`.
+             *     Sin ella la VM pide la IP por DHCP al router.
+             */
+            ip?: string | null;
             /** Format: int32 */
             memory_mb: number;
             name?: string | null;
@@ -591,12 +597,20 @@ export interface components {
             /** Format: int32 */
             disk_gb: number;
             firmware: components["schemas"]["Firmware"];
+            gateway?: string | null;
             /** Format: uuid */
             id: string;
             image: string;
             image_format: components["schemas"]["ImageFormat"];
-            /** @description IP asignada por Nidal; `null` en una red puente (la da el DHCP de la red física). */
+            /** @description IP de la VM; `null` en una red puente si aún no se ha visto tráfico suyo. */
             ip?: string | null;
+            /**
+             * Format: int32
+             * @description Prefijo y puerta de enlace de una IP fija (asignada o estática), para configurarla a mano.
+             */
+            ip_prefix?: number | null;
+            ip_source?: components["schemas"]["IpSource"] | null;
+            mac: string;
             /** Format: int32 */
             memory_mb: number;
             name: string;
@@ -605,6 +619,11 @@ export interface components {
             /** Format: int32 */
             vcpus: number;
         };
+        /**
+         * @description Origen de la IP de una instancia.
+         * @enum {string}
+         */
+        IpSource: "assigned" | "static" | "observed";
         Lease: {
             instance: string;
             /** @description `null` en una red puente: la IP la da el DHCP de la red física. */

@@ -35,3 +35,11 @@ export function formatQemu(raw: string): string {
 export function clampPct(p: number): number {
 	return Number.isFinite(p) ? Math.min(100, Math.max(0, p)) : 0;
 }
+
+/** IP de una VM para mostrar, con su origen; en red puente puede no conocerse todavía. */
+export function formatIp(vm: { ip?: string | null; ip_source?: 'assigned' | 'static' | 'observed' | null }): string {
+	if (!vm.ip) return 'esperando tráfico de la VM';
+	if (vm.ip_source === 'static') return `${vm.ip} (fija)`;
+	if (vm.ip_source === 'observed') return `${vm.ip} (DHCP del router)`;
+	return vm.ip;
+}

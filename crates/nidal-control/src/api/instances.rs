@@ -8,8 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
-    Instance, InstanceSpec, LiveResize, MEM_STEP_MB, NicSpec, ObservedState, ShutdownTimeout,
-    UpdateInstanceRequest, is_image_name, is_iso_name, validate, validate_update,
+    Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec, ObservedState,
+    ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name, validate, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -138,7 +138,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         r#"SELECT i.id AS "id!", i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
                   i.disk_gb AS "disk_gb!: u32",
                   i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
-                  c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.ip AS "ip?", net.name AS "network!",
+                  c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.mac AS "mac!", n.ip AS "ip?",
+                  n.prefix AS "nic_prefix?: i64", n.gateway AS "nic_gateway?",
+                  net.name AS "network!", net.kind AS "kind!", net.cidr AS "cidr!", net.gateway AS "net_gateway!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
@@ -154,9 +156,31 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     )
     .fetch_all(&s.pool)
     .await?;
+    // Solo hace falta si alguna VM de red puente no tiene IP fija.
+    let seen = if rows.iter().any(|r| r.ip.is_none()) {
+        s.node.observed_ips().await.unwrap_or_else(|e| {
+            tracing::warn!("IP vistas en la red: {e:?}");
+            Default::default()
+        })
+    } else {
+        Default::default()
+    };
     rows.into_iter()
         .map(|r| {
+            let (ip_prefix, gateway) = match (&r.ip, r.kind.as_str()) {
+                (Some(_), "nat") => (
+                    parse_cidr(&r.cidr).map(|(_, p)| p),
+                    Some(r.net_gateway.clone()),
+                ),
+                (Some(_), _) => (
+                    r.nic_prefix.and_then(|p| u8::try_from(p).ok()),
+                    r.nic_gateway.clone(),
+                ),
+                (None, _) => (None, None),
+            };
             Ok(Instance {
+                ip_prefix,
+                gateway,
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,
@@ -166,7 +190,13 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 image: r.image,
                 image_format: from_db(&r.image_format)?,
                 cdroms: vec![r.cdrom0, r.cdrom1],
-                ip: r.ip,
+                ip_source: match (&r.ip, r.kind.as_str()) {
+                    (Some(_), "nat") => Some(IpSource::Assigned),
+                    (Some(_), _) => Some(IpSource::Static),
+                    (None, _) => seen.contains_key(&r.mac).then_some(IpSource::Observed),
+                },
+                ip: r.ip.or_else(|| seen.get(&r.mac).cloned()),
+                mac: r.mac,
                 network: r.network,
                 desired_state: from_db(&r.desired)?,
                 observed_state: from_db(&r.observed)?,
@@ -190,7 +220,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
                   i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
                   c0.name AS "cdrom0?", c1.name AS "cdrom1?", i.disk_gb AS "disk_gb!: u32",
                   i.cloud_user AS "cloud_user!", i.ssh_keys AS "ssh_keys!",
-                  n.mac AS "mac!", n.ip AS "ip?", net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
+                  n.mac AS "mac!", n.ip AS "ip?", n.prefix AS "nic_prefix?: i64", n.gateway AS "nic_gateway?",
+                  net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -202,7 +233,14 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
     )
     .fetch_one(&s.pool)
     .await?;
-    let prefix = r.cidr.split_once('/').map_or("24", |(_, p)| p);
+    // IP fija en red puente: prefijo y gateway van con la NIC; en la red interna, con la red.
+    let (prefix, gateway) = match (r.nic_prefix, r.nic_gateway) {
+        (Some(p), Some(g)) => (p.to_string(), g),
+        _ => (
+            r.cidr.split_once('/').map_or("24", |(_, p)| p).to_string(),
+            r.gateway,
+        ),
+    };
     Ok(InstanceSpec {
         id,
         name: r.name,
@@ -217,7 +255,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             mac: r.mac,
             // Sin IP (red puente): la VM la pide por DHCP a la red física.
             ip_cidr: r.ip.as_ref().map(|ip| format!("{ip}/{prefix}")),
-            gateway: r.ip.as_ref().map(|_| r.gateway.clone()),
+            gateway: r.ip.as_ref().map(|_| gateway),
             dns: s.vm_dns.clone(),
             bridge: r.bridge,
         },
@@ -460,8 +498,16 @@ async fn create_instance(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("la red {net_name} no existe")))?;
-        // En una red puente la IP la da el router de la red física: Nidal no asigna ninguna.
-        let ip = if net.kind == "nat" {
+        // En una red puente la IP la da el router de la red física, salvo que se pida una fija.
+        let (ip, prefix, gateway) = if net.kind == "nat" {
+            if req.ip.is_some() {
+                return Err(ApiError::Validation(vec![FieldError {
+                    field: "ip",
+                    message: format!(
+                        "en la red {net_name} la IP la asigna Nidal; la IP fija es para la red lan"
+                    ),
+                }]));
+            }
             let used: Vec<String> =
                 sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
                     .fetch_all(&mut *tx)
@@ -469,15 +515,33 @@ async fn create_instance(
                     .into_iter()
                     .flatten()
                     .collect();
-            Some(
-                pick_ip(&net.cidr, &net.gateway, &used)
-                    .ok_or_else(|| {
-                        ApiError::Conflict(format!("no quedan IPs libres en la red {net_name}"))
-                    })?
-                    .to_string(),
+            let ip = pick_ip(&net.cidr, &net.gateway, &used).ok_or_else(|| {
+                ApiError::Conflict(format!("no quedan IPs libres en la red {net_name}"))
+            })?;
+            (Some(ip.to_string()), None, None)
+        } else if let (Some(cidr), Some(gw)) = (&req.ip, &req.gateway) {
+            // validate() ya comprobó el formato.
+            let (addr, prefix) = cidr.split_once('/').unwrap_or((cidr, "24"));
+            if sqlx::query_scalar!(
+                "SELECT 1 AS \"x!: i64\" FROM nics WHERE network_id = ? AND ip = ?",
+                net.id,
+                addr
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some()
+            {
+                return Err(ApiError::Conflict(format!(
+                    "la IP {addr} ya la usa otra VM de la red {net_name}"
+                )));
+            }
+            (
+                Some(addr.to_string()),
+                prefix.parse::<i64>().ok(),
+                Some(gw.clone()),
             )
         } else {
-            None
+            (None, None, None)
         };
         let mut mac = random_mac()?;
         while sqlx::query_scalar!("SELECT 1 AS \"x!: i64\" FROM nics WHERE mac = ?", mac)
@@ -507,8 +571,8 @@ async fn create_instance(
         .execute(&mut *tx)
         .await?;
         sqlx::query!(
-            "INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip) VALUES (?, ?, ?, ?, ?, ?)",
-            nic_id, project, sid, net.id, mac, ip
+            "INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, prefix, gateway) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            nic_id, project, sid, net.id, mac, ip, prefix, gateway
         )
         .execute(&mut *tx)
         .await?;

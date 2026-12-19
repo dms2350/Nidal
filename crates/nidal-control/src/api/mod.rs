@@ -495,6 +495,67 @@ mod tests {
         // La VM en puente no entra en el DHCP de Nidal.
         assert_eq!(app.node.dhcp.lock().unwrap().len(), 1);
 
+        // En cuanto el host ve su tráfico, la IP aparece como observada.
+        assert_eq!(v["ip_source"], Value::Null);
+        let mac = v["mac"].as_str().unwrap().to_string();
+        app.node
+            .seen_ips
+            .lock()
+            .unwrap()
+            .insert(mac, "192.168.1.77".into());
+        let (_, v) = app.call("GET", "/api/instances/lan1", None).await;
+        assert_eq!(
+            (v["ip"].as_str(), v["ip_source"].as_str()),
+            (Some("192.168.1.77"), Some("observed"))
+        );
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(
+            (v["ip_source"].as_str(), v["ip_prefix"].as_u64()),
+            (Some("assigned"), Some(24))
+        );
+
+        // IP fija en lan: llega a cloud-init, no entra en el DHCP y no se puede repetir.
+        let mut fixed = create_body(Some("lan2"));
+        fixed["network"] = json!("lan");
+        fixed["ip"] = json!("192.168.1.50/24");
+        fixed["gateway"] = json!("192.168.1.1");
+        let (st, v) = app
+            .call("POST", "/api/instances", Some(fixed.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert_eq!(
+            (v["ip"].as_str(), v["ip_source"].as_str()),
+            (Some("192.168.1.50"), Some("static"))
+        );
+        assert_eq!(
+            (v["ip_prefix"].as_u64(), v["gateway"].as_str()),
+            (Some(24), Some("192.168.1.1"))
+        );
+        let spec = super::instances::load_spec(
+            &app.state,
+            Uuid::parse_str(v["id"].as_str().unwrap()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (spec.nic.ip_cidr.as_deref(), spec.nic.gateway.as_deref()),
+            (Some("192.168.1.50/24"), Some("192.168.1.1"))
+        );
+        assert_eq!(app.node.dhcp.lock().unwrap().len(), 1);
+        fixed["name"] = json!("lan3");
+        assert_eq!(
+            app.call("POST", "/api/instances", Some(fixed.clone()))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        // En la red interna la IP la pone Nidal.
+        fixed["network"] = json!("default");
+        assert_eq!(
+            app.call("POST", "/api/instances", Some(fixed)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
         app.call("DELETE", "/api/instances/web", None).await;
         assert!(app.node.dhcp.lock().unwrap().is_empty());
     }
