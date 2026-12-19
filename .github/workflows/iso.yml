@@ -57,12 +57,11 @@ jobs:
       - name: Caché de construcción (paquetes de snapshot.debian.org)
         uses: actions/cache@v6
         with:
-          # Sin el chroot de bootstrap de live-build: el runner restaura sin root y pierde
-          # los nodos de /dev y los permisos de /tmp, y apt falla dentro del chroot.
-          path: |
-            ~/nidal-iso-build/cache
-            !~/nidal-iso-build/cache/lb/bootstrap
+          path: ~/nidal-iso-build/cache
           key: iso-cache-v2-${{ hashFiles('iso/snapshot.env', 'iso/rootfs/packages.list', 'iso/live/config/package-lists/*') }}
+      # El chroot de bootstrap de live-build se restaura sin root (sin nodos de /dev ni permisos
+      # de /tmp) y apt falla dentro; excluirlo con `!` en el path de la caché no funciona.
+      - run: sudo rm -rf ~/nidal-iso-build/cache/lb/bootstrap
       - name: Construir la ISO (sin root; el usuario del runner está en el grupo docker)
         run: |
           bash scripts/build-iso.sh --deb target/debian/nidal_*.deb \
