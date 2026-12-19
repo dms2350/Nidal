@@ -512,6 +512,7 @@ impl App {
                     format!("Web: https://{ip}:8443/  (usuario admin y la contraseña elegida)")
                         .into(),
                 );
+                l.push("Consola: usuario root y la misma contraseña. SSH: root, solo con la clave SSH.".into());
                 l.push(
                     "Con DHCP la dirección puede cambiar: aparece en la consola del equipo.".into(),
                 );

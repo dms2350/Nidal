@@ -234,7 +234,9 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
         write(
             "Escribiendo el aviso de acceso",
             "/etc/issue.d/nidal.issue",
-            format!("Nidal: https://\\4{{{iface}}}:8443/\n"),
+            format!(
+                "Nidal: https://\\4{{{iface}}}:8443/  (web: usuario admin)\nConsola: usuario root, con la misma contraseña que admin.\n"
+            ),
             0o644,
         ),
         Step {

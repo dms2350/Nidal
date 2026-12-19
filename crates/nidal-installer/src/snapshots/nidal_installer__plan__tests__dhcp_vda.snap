@@ -63,7 +63,8 @@ expression: render(&p)
     GRUB_TIMEOUT=3
 [20/38] Escribiendo el aviso de acceso
   > /etc/issue.d/nidal.issue (0644)
-    Nidal: https://\4{enp1s0}:8443/
+    Nidal: https://\4{enp1s0}:8443/  (web: usuario admin)
+    Consola: usuario root, con la misma contraseña que admin.
 [21/38] Fijando el SAN del certificado
   >> /etc/default/nidal (0644)
     NIDAL_TLS_SAN=nidal-ci.lan
