@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Nidal · Virtualización ligera y autoalojada en Rust</title>
+	<meta name="description" content="Máquinas virtuales KVM en un servidor Linux con interfaz web, API REST y CLI. Un solo binario en Rust, instalable desde su propia ISO. Software libre (AGPL-3.0).">
+	<link rel="alternate" hreflang="en" href="https://dms2350.github.io/Nidal/">
+	<link rel="alternate" hreflang="es" href="https://dms2350.github.io/Nidal/es/">
+	<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+	<meta property="og:title" content="Nidal · Virtualización ligera y autoalojada en Rust">
+	<meta property="og:description" content="Máquinas virtuales KVM con interfaz web, API REST y CLI. Un solo binario y su propia ISO de instalación.">
+	<meta property="og:image" content="https://dms2350.github.io/Nidal/assets/social-preview.png">
+	<meta property="og:url" content="https://dms2350.github.io/Nidal/es/">
+	<meta name="twitter:card" content="summary_large_image">
+	<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+	<header class="top">
+		<a class="brand" href="./"><img src="../assets/logo.svg" alt="" width="34" height="34">Nidal</a>
+		<nav aria-label="Principal">
+			<a class="hide-sm" href="#funciones">Funciones</a>
+			<a class="hide-sm" href="#instalar">Instalar</a>
+			<a href="https://github.com/dms2350/Nidal">GitHub</a>
+			<a href="../" hreflang="en" lang="en">English</a>
+		</nav>
+	</header>
+
+	<main>
+		<div class="hero">
+			<span class="badge">Experimental · software libre (AGPL-3.0)</span>
+			<h1>Máquinas virtuales en tu propio servidor,<br>sin instalar una plataforma entera</h1>
+			<p>Nidal ejecuta máquinas virtuales KVM en un servidor Linux con interfaz web, API REST y CLI. Un solo binario en Rust, su propia ISO de instalación, sin servidor de base de datos y sin runtimes extra.</p>
+			<div class="actions">
+				<a class="btn btn-primary" href="https://github.com/dms2350/Nidal/releases/latest">Descargar la ISO</a>
+				<a class="btn" href="https://github.com/dms2350/Nidal">Ver en GitHub</a>
+			</div>
+		</div>
+
+		<img class="shot" src="../assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="771" height="482">
+		<div class="shots-2">
+			<img class="shot" src="../assets/screenshots/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas en vivo" width="771" height="482" loading="lazy">
+			<img class="shot" src="../assets/screenshots/console.webp" alt="Consola gráfica en el navegador con un escritorio Ubuntu dentro de una VM" loading="lazy">
+		</div>
+
+		<section id="funciones" aria-labelledby="funciones-h">
+			<h2 id="funciones-h">Qué hace</h2>
+			<div class="grid">
+				<div class="card"><h3>VMs que sobreviven a reinicios</h3><p>Crea, arranca, para, pausa y borra máquinas QEMU/KVM. Cada VM es su propia unidad de systemd: reiniciar Nidal nunca las apaga.</p></div>
+				<div class="card"><h3>Consolas en el navegador</h3><p>Consola serie y gráfica a través de la API autenticada. El puerto VNC nunca queda expuesto.</p></div>
+				<div class="card"><h3>Imágenes cloud o cualquier ISO</h3><p>Imágenes cloud con cloud-init (usuario, claves SSH, IP) o instalación desde una ISO, Windows incluido con virtio-win.</p></div>
+				<div class="card"><h3>Dos modos de red</h3><p>Una red interna con NAT donde cada VM recibe siempre la misma IP, o un puente a tu red local con IP fija opcional.</p></div>
+				<div class="card"><h3>Recursos en caliente</h3><p>Añade vCPU, RAM y disco sin apagar la VM.</p></div>
+				<div class="card"><h3>Actualizar con un botón</h3><p>El panel avisa de las versiones nuevas y las instala; antes comprueba el paquete contra los checksums de la release.</p></div>
+				<div class="card"><h3>Pensado para la API</h3><p>API REST con OpenAPI, tokens revocables y una CLI. Solo HTTPS, con intercambio de claves poscuántico.</p></div>
+				<div class="card"><h3>Métricas en vivo</h3><p>Gráficas de CPU, memoria, disco y red del host y de cada VM durante la última hora.</p></div>
+			</div>
+		</section>
+
+		<section id="instalar" aria-labelledby="instalar-h">
+			<h2 id="instalar-h">Instalar</h2>
+			<div class="grid">
+				<div class="card">
+					<h3>Desde la ISO (recomendado)</h3>
+					<p>Arranca la <a href="https://github.com/dms2350/Nidal/releases/latest">ISO de Nidal</a> en una máquina o VM con virtualización por hardware. El instalador pregunta el disco, la red y la contraseña de admin, y funciona sin Internet. Admite UEFI con Secure Boot y BIOS.</p>
+				</div>
+				<div class="card">
+					<h3>En Debian 13 o Ubuntu 24.04</h3>
+					<p>Descarga el <code>.deb</code> de la <a href="https://github.com/dms2350/Nidal/releases/latest">última release</a> e instálalo como root:</p>
+					<pre><code>apt install ./nidal_*_amd64.deb</code></pre>
+				</div>
+			</div>
+			<p class="note">Después abre <code>https://&lt;ip-del-servidor&gt;:8443</code> y entra como <code>admin</code>.</p>
+		</section>
+
+		<section aria-labelledby="pve-h">
+			<h2 id="pve-h">Nidal y Proxmox VE</h2>
+			<p>Proxmox VE es maduro y completo, y Nidal no intenta sustituirlo. Nidal es para una máquina (o unas pocas) en la que quieres VMs con interfaz web y algo pequeño que puedas leer de principio a fin.</p>
+			<table>
+				<thead><tr><th scope="col"></th><th scope="col">Nidal</th><th scope="col">Proxmox VE</th></tr></thead>
+				<tbody>
+					<tr><th scope="row">Qué instalas</th><td>Un binario, o su propia ISO</td><td>Una distribución completa basada en Debian</td></tr>
+					<tr><th scope="row">Invitados</th><td>Máquinas virtuales KVM</td><td>Máquinas virtuales KVM y contenedores LXC</td></tr>
+					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2</td><td>ZFS, LVM-thin, Ceph y más</td></tr>
+					<tr><th scope="row">Clúster, alta disponibilidad, copias</th><td>Todavía no (en la hoja de ruta)</td><td>Sí</td></tr>
+					<tr><th scope="row">Madurez</th><td>Experimental</td><td>Producción, con soporte comercial</td></tr>
+				</tbody>
+			</table>
+		</section>
+
+		<section aria-labelledby="ayuda-h">
+			<h2 id="ayuda-h">Participa</h2>
+			<p>Nidal es software libre bajo la AGPL-3.0. Pruébalo, <a href="https://github.com/dms2350/Nidal/issues">cuenta lo que falle</a> o elige un <a href="https://github.com/dms2350/Nidal/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">issue para empezar</a>. Una estrella en GitHub ayuda a que otras personas lo encuentren.</p>
+		</section>
+	</main>
+
+	<footer>
+		Nidal · <a href="https://github.com/dms2350/Nidal">GitHub</a> · <a href="https://github.com/dms2350/Nidal/blob/main/LICENSE">AGPL-3.0</a> · <a href="../" hreflang="en" lang="en">Read in English</a>
+	</footer>
+</div>
+</body>
+</html>

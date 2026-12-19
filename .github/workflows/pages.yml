@@ -1,0 +1,36 @@
+# Web del proyecto en GitHub Pages: site/ (inglés en la raíz, español en /es/) más docs/assets.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: [site/**, docs/assets/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/configure-pages@v6
+      - name: Montar el sitio
+        run: |
+          cp -r site _site
+          cp -r docs/assets _site/assets
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5
