@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", desired_state AS \"desired!\" FROM instances WHERE project_id = ?",
+  "query": "SELECT id AS \"id!\", desired_state AS \"desired!\", autostart AS \"autostart!: bool\"\n           FROM instances WHERE project_id = ? ORDER BY start_order, created_at",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "desired_state"
           }
         }
+      },
+      {
+        "name": "autostart!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "autostart"
+          }
+        }
       }
     ],
     "parameters": {
@@ -31,8 +42,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "393e0b07cc0625da5ef3b4839dd4a9ec1ed92b144d1e3b8d0f7cee66e67c4416"
+  "hash": "90c546fc1b85213b07b88c3e74c2f3e719448cd9e79c013c82be7717475b801e"
 }

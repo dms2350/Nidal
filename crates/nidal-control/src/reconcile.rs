@@ -11,6 +11,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::api::history;
 use crate::api::instances::{from_db, load_spec, refresh, to_db};
 use crate::auth::now;
 use crate::db;
@@ -40,9 +41,17 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         error!("reconciliación de imágenes: {e:?}");
     }
 
+    // Solo al arrancar el host (no al reiniciar Nidal): enciende las VMs con inicio automático.
+    let host_booted = boot
+        && s.node.host_just_booted().await.unwrap_or_else(|e| {
+            error!("¿arrancó el host?: {e:#}");
+            false
+        });
     let project = DEFAULT_PROJECT_ID.to_string();
+    // En orden de arranque: al arrancar el host las VMs se encienden una tras otra en este orden.
     let rows = sqlx::query!(
-        r#"SELECT id AS "id!", desired_state AS "desired!" FROM instances WHERE project_id = ?"#,
+        r#"SELECT id AS "id!", desired_state AS "desired!", autostart AS "autostart!: bool"
+           FROM instances WHERE project_id = ? ORDER BY start_order, created_at"#,
         project
     )
     .fetch_all(&s.pool)
@@ -54,7 +63,10 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         };
         known.insert(id);
         let result = match from_db::<DesiredState>(&r.desired) {
-            Ok(desired) => reconcile_one(s, id, desired, boot).await,
+            Ok(desired) => {
+                let autostart = host_booted.then_some(r.autostart);
+                reconcile_one(s, id, desired, boot, autostart).await
+            }
             Err(e) => Err(e),
         };
         if let Err(e) = result {
@@ -73,25 +85,46 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
     Ok(())
 }
 
+async fn start(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    Ok(s.node.start(&load_spec(s, id).await?).await?)
+}
+
+/// `autostart`: `Some` solo si el host acaba de arrancar (si la VM tiene inicio automático).
 async fn reconcile_one(
     s: &AppState,
     id: Uuid,
     desired: DesiredState,
     boot: bool,
+    autostart: Option<bool>,
 ) -> Result<(), ApiError> {
     let _guard = s.locks.lock(id).await;
     let observed = s.node.observe(id).await?;
     let mut new_desired = None;
-    match (desired, observed) {
-        (DesiredState::Running, ObservedState::Stopped) if boot => {
-            info!(%id, "autoarranque tras reiniciar");
-            s.node.start(&load_spec(s, id).await?).await?;
+    match (desired, observed, autostart) {
+        (_, ObservedState::Stopped, Some(true)) => {
+            info!(%id, "inicio automático al arrancar el host");
+            let r = start(s, id).await;
+            history::record(s, id, None, "autostart", &r).await;
+            r?;
+            new_desired = Some(DesiredState::Running);
         }
-        // El invitado se apagó desde dentro (D5).
-        (DesiredState::Running, ObservedState::Stopped) => {
+        // Sin inicio automático se queda apagada aunque estuviera encendida antes del reinicio.
+        (DesiredState::Running, ObservedState::Stopped, Some(false)) => {
             new_desired = Some(DesiredState::Stopped)
         }
-        (_, ObservedState::Error) => warn!(%id, "la instancia está en estado de error"),
+        // Nidal se reinició y la VM cayó mientras: vuelve a como estaba.
+        (DesiredState::Running, ObservedState::Stopped, None) if boot => {
+            info!(%id, "autoarranque tras reiniciar Nidal");
+            let r = start(s, id).await;
+            history::record(s, id, None, "autostart", &r).await;
+            r?;
+        }
+        // El invitado se apagó desde dentro (D5).
+        (DesiredState::Running, ObservedState::Stopped, None) => {
+            history::record(s, id, None, "guest_shutdown", &Ok::<(), ApiError>(())).await;
+            new_desired = Some(DesiredState::Stopped)
+        }
+        (_, ObservedState::Error, _) => warn!(%id, "la instancia está en estado de error"),
         _ => {}
     }
     refresh(s, id, new_desired).await
@@ -203,7 +236,7 @@ mod tests {
     use std::path::PathBuf;
 
     use nidal_common::ImageInfo;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::testutil::{TEST_KEY, TestApp};
@@ -302,5 +335,39 @@ mod tests {
         reconcile(&app.state, true).await.unwrap();
         let (_, v) = app.call("GET", "/api/images", None).await;
         assert_eq!(v[0]["name"], "debian-13");
+    }
+
+    #[tokio::test]
+    async fn host_boot_starts_autostart_vms_in_order_and_leaves_the_rest_off() {
+        let app = TestApp::new().await;
+        let (a, b, c) = (
+            create(&app, "a").await,
+            create(&app, "b").await,
+            create(&app, "c").await,
+        );
+        // b antes que a; c sin inicio automático aunque estaba encendida.
+        app.call("PATCH", "/api/instances/b", Some(json!({"start_order": 1})))
+            .await;
+        app.call("PATCH", "/api/instances/a", Some(json!({"start_order": 2})))
+            .await;
+        app.call(
+            "PATCH",
+            "/api/instances/c",
+            Some(json!({"autostart": false})),
+        )
+        .await;
+        for id in [a, b, c] {
+            app.node.set_state(id, ObservedState::Stopped); // el host se reinició
+        }
+        app.node.started.lock().unwrap().clear();
+        app.node
+            .host_booted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        reconcile(&app.state, true).await.unwrap();
+        assert_eq!(*app.node.started.lock().unwrap(), ["b", "a"]);
+        assert_eq!(states(&app, c).await, ("stopped".into(), "stopped".into()));
+        let (_, ev) = app.call("GET", "/api/instances/a/events", None).await;
+        assert_eq!(ev[0]["action"], "autostart");
+        assert_eq!(ev[0]["user"], Value::Null);
     }
 }

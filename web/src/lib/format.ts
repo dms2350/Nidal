@@ -43,3 +43,36 @@ export function formatIp(vm: { ip?: string | null; ip_source?: 'assigned' | 'sta
 	if (vm.ip_source === 'observed') return `${vm.ip} (DHCP del router)`;
 	return vm.ip;
 }
+
+/** Segundos → "3 d 4 h", "2 h 5 min", "7 min" (lo justo para saber cuánto lleva encendida). */
+export function formatUptime(secs: number): string {
+	const s = Math.max(0, Math.floor(secs));
+	const [d, h, m] = [Math.floor(s / 86400), Math.floor((s % 86400) / 3600), Math.floor((s % 3600) / 60)];
+	if (d) return `${d} d ${h} h`;
+	if (h) return `${h} h ${m} min`;
+	return `${m} min`;
+}
+
+/** Etiquetas: "Prod, db  web" → ["prod", "db", "web"], sin repetidas. */
+export function parseTags(raw: string): string[] {
+	return [...new Set(raw.toLowerCase().split(/[\s,]+/).filter(Boolean))];
+}
+
+const ACTIONS: Record<string, string> = {
+	create: 'Creada',
+	start: 'Encender',
+	stop: 'Apagar',
+	force_stop: 'Forzar apagado',
+	pause: 'Pausar',
+	resume: 'Reanudar',
+	resources: 'Cambiar recursos',
+	settings: 'Cambiar notas o arranque',
+	cdrom: 'Cambiar CD',
+	autostart: 'Inicio automático',
+	guest_shutdown: 'Apagada desde dentro'
+};
+
+/** Nombre legible de una acción del historial. */
+export function actionLabel(action: string): string {
+	return ACTIONS[action] ?? action;
+}

@@ -11,6 +11,7 @@ pub mod hotplug;
 pub mod metrics;
 pub mod net;
 pub mod qemu;
+pub mod qga;
 pub mod qmp;
 pub mod storage;
 pub mod systemd;
@@ -24,7 +25,7 @@ use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, ShutdownTimeout, VmCounters, is_iso_name,
+    Progress, RuntimeInfo, ShutdownTimeout, VmCounters, is_iso_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -120,6 +121,7 @@ impl Agent {
             mac: spec.nic.mac.clone(),
             qmp_sock: rdir.join("qmp.sock"),
             serial_sock: rdir.join("serial.sock"),
+            qga_sock: rdir.join("qga.sock"),
             vnc_sock: rdir.join("vnc.sock"),
         })?;
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
@@ -171,6 +173,33 @@ impl NodeApi for Agent {
 
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {
         Ok(net::bridge_exists(name).await)
+    }
+
+    async fn runtime_info(&self, id: Uuid) -> anyhow::Result<RuntimeInfo> {
+        let Some(started_at) = systemd::started_at(id).await else {
+            return Ok(RuntimeInfo::default());
+        };
+        let guest_ips = qga::guest_ips(&self.vm_run_dir(id).join("qga.sock")).await;
+        Ok(RuntimeInfo {
+            started_at: Some(started_at),
+            guest_agent: guest_ips.is_some(),
+            guest_ips: guest_ips.unwrap_or_default(),
+        })
+    }
+
+    async fn host_just_booted(&self) -> anyhow::Result<bool> {
+        // /run se vacía en cada arranque del host: si la marca no está, el host acaba de arrancar.
+        tokio::fs::create_dir_all(&self.run_dir).await?;
+        let marker = self.run_dir.join("host-booted");
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker)
+        {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     async fn start_upgrade(&self, version: &str) -> anyhow::Result<()> {
@@ -627,6 +656,22 @@ mod tests {
         agent.change_cdrom(id, 0, None).await.unwrap();
         agent.start(&spec).await.unwrap();
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+
+        // Canal del Guest Agent creado; la ISO no lo trae: "sin agente" a tiempo, no un error.
+        let t0 = std::time::Instant::now();
+        let rt = agent.runtime_info(id).await.unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(4), "{:?}", t0.elapsed());
+        let started = rt.started_at.expect("started_at");
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert!(
+            (unix - 120..=unix).contains(&started),
+            "{started} vs {unix}"
+        );
+        assert!(!rt.guest_agent && rt.guest_ips.is_empty(), "{rt:?}");
+        assert!(agent.vm_run_dir(id).join("qga.sock").exists());
 
         let inserted = |slot: u8| {
             let agent = &agent;

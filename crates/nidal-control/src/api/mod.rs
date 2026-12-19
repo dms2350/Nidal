@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod console;
+pub mod history;
 pub mod images;
 pub mod instances;
 pub mod metrics;
@@ -15,6 +16,7 @@ use crate::AppState;
 pub fn routes() -> OpenApiRouter<AppState> {
     instances::routes()
         .merge(about::routes())
+        .merge(history::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -629,5 +631,67 @@ mod tests {
             (st, v[0]["name"].as_str()),
             (StatusCode::OK, Some("debian-13"))
         );
+    }
+
+    #[tokio::test]
+    async fn settings_history_and_runtime() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        // Encendida: notas y etiquetas sí; no toca recursos.
+        let (st, v) = app
+            .call(
+                "PATCH",
+                "/api/instances/web",
+                Some(json!({"notes": "base de datos", "tags": ["prod", "db"], "autostart": false, "start_order": 3})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(
+            (&v["notes"], &v["tags"], &v["autostart"], &v["start_order"]),
+            (
+                &json!("base de datos"),
+                &json!(["prod", "db"]),
+                &json!(false),
+                &json!(3)
+            )
+        );
+        let (st, v) = app
+            .call(
+                "PATCH",
+                "/api/instances/web",
+                Some(json!({"tags": ["Mal"]})),
+            )
+            .await;
+        assert_eq!(
+            (st, v["fields"][0]["field"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("tags"))
+        );
+        // Una acción fallida también queda en el historial, con su motivo.
+        let (st, _) = post(&app, "start", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (_, ev) = app.call("GET", "/api/instances/web/events", None).await;
+        let actions: Vec<&str> = ev
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(actions, ["start", "settings", "create"]);
+        assert_eq!(ev[0]["error"], "la instancia ya está en ejecución");
+        assert_eq!(ev[1]["user"], "admin");
+        assert_eq!(ev[1]["error"], Value::Null);
+
+        let (_, rt) = app.call("GET", "/api/instances/web/runtime", None).await;
+        assert_eq!(
+            (&rt["started_at"], &rt["guest_agent"]),
+            (&json!(1000), &json!(false))
+        );
+        *app.node.guest_ips.lock().unwrap() = Some(vec!["10.77.0.2".into()]);
+        let (_, rt) = app.call("GET", "/api/instances/web/runtime", None).await;
+        assert_eq!(rt["guest_ips"], json!(["10.77.0.2"]));
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (_, rt) = app.call("GET", "/api/instances/web/runtime", None).await;
+        assert_eq!(rt["started_at"], Value::Null);
     }
 }

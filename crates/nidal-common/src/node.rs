@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec,
-    LiveResize, NetworkSpec, ObservedState, Progress, VmCounters,
+    LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, VmCounters,
 };
 
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
@@ -43,6 +43,10 @@ pub trait NodeApi: Send + Sync {
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool>;
     /// MAC → IPv4 que el host ha visto usar a cada VM (ARP); sirve en redes puente.
     async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>>;
+    /// Desde cuándo está encendida y qué IPs ve su Guest Agent (si responde).
+    async fn runtime_info(&self, id: Uuid) -> anyhow::Result<RuntimeInfo>;
+    /// `true` la primera vez que se pregunta tras arrancar el host (no tras reiniciar Nidal).
+    async fn host_just_booted(&self) -> anyhow::Result<bool>;
     /// Descarga el paquete de esa versión publicada y lanza su instalación (reinicia el servidor).
     async fn start_upgrade(&self, version: &str) -> anyhow::Result<()>;
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>>;

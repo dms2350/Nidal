@@ -7,11 +7,13 @@
 		errorText,
 		type ImageView,
 		type Instance,
-		type NetworkView
+		type InstanceEvent,
+		type NetworkView,
+		type RuntimeInfo
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
-	import { formatIp } from '#lib/format.ts';
+	import { actionLabel, formatIp, formatUptime, parseTags } from '#lib/format.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
@@ -29,6 +31,12 @@
 	let picked = $state<[string, string]>(['', '']);
 	let tplName = $state('');
 	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
+	let runtime = $state<RuntimeInfo>();
+	let events = $state<InstanceEvent[]>([]);
+	let now = $state(Date.now() / 1000);
+	// Copia editable: no la pisa la recarga de cada 5 s.
+	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number } | null>(null);
+	let savedSettings = $state(false);
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -38,6 +46,12 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			error = null;
 			metrics.loadVm(vm.id);
+			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order };
+			now = Date.now() / 1000;
+			const id = vm.id;
+			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
+			// Puede tardar 2 s si el invitado no tiene Guest Agent: no bloquea el resto.
+			api<RuntimeInfo>('GET', `/api/instances/${id}/runtime`).then((r) => (runtime = r), () => {});
 		} catch (e) {
 			notFound = (e as { status?: number }).status === 404;
 			error = errorText(e);
@@ -60,6 +74,26 @@
 		try {
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, editing);
 			editing = null;
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
+	async function saveSettings(e: SubmitEvent) {
+		e.preventDefault();
+		error = null;
+		savedSettings = false;
+		try {
+			const s = settings!;
+			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, {
+				notes: s.notes,
+				tags: parseTags(s.tags),
+				autostart: s.autostart,
+				start_order: s.start_order
+			});
+			settings = { ...s, tags: vm.tags.join(', ') };
+			savedSettings = true;
+			load();
 		} catch (err) {
 			error = errorText(err);
 		}
@@ -96,6 +130,7 @@
 	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
 		<h1>{vm.name}</h1>
 		<StateBadge state={vm.observed_state} />
+		{#each vm.tags as t (t)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{t}</span>{/each}
 	</div>
 	<VmActions {vm} onchange={load} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
@@ -110,8 +145,49 @@
 			<dt class="text-slate-600">Disco</dt><dd>{vm.disk_gb} GiB</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
 			<dt class="text-slate-600">Estado deseado</dt><dd>{vm.desired_state === 'running' ? 'en marcha' : 'parada'}</dd>
+			<dt class="text-slate-600">Encendida desde hace</dt>
+			<dd>{runtime?.started_at != null ? formatUptime(now - runtime.started_at) : '—'}</dd>
+			<dt class="text-slate-600">IPs del invitado</dt>
+			<dd>
+				{#if runtime?.guest_agent}
+					{runtime.guest_ips.length ? runtime.guest_ips.join(', ') : 'sin direcciones'}
+				{:else if alive}
+					<span class="text-slate-600">instala <code>qemu-guest-agent</code> en la VM para verlas</span>
+				{:else}—{/if}
+			</dd>
 		</dl>
 	</section>
+
+	{#if settings}
+		<section class="card mt-4" aria-label="Notas y arranque">
+			<h2>Notas y arranque</h2>
+			<form class="mt-2 grid gap-3" onsubmit={saveSettings}>
+				<div>
+					<label for="notes" class="mb-1 block text-sm">Notas</label>
+					<textarea id="notes" class="input h-24 w-full" maxlength="4000" bind:value={settings.notes}></textarea>
+				</div>
+				<div>
+					<label for="tags" class="mb-1 block text-sm">Etiquetas (separadas por comas)</label>
+					<input id="tags" class="input w-full sm:w-96" placeholder="prod, web" bind:value={settings.tags} aria-describedby="tags-help" />
+					<p id="tags-help" class="mt-1 text-xs text-slate-600">Hasta 10, con minúsculas, números y guiones.</p>
+				</div>
+				<div class="flex flex-wrap items-end gap-4">
+					<label class="flex items-center gap-2 text-sm">
+						<input type="checkbox" bind:checked={settings.autostart} /> Encender al arrancar el servidor
+					</label>
+					<div>
+						<label for="order" class="mb-1 block text-sm">Orden de arranque</label>
+						<input id="order" type="number" class="input w-24" min="0" max="9999" bind:value={settings.start_order} disabled={!settings.autostart} aria-describedby="order-help" />
+					</div>
+				</div>
+				<p id="order-help" class="text-xs text-slate-600">Las de número menor se encienden antes.</p>
+				<div class="flex items-center gap-3">
+					<button class="btn btn-primary">Guardar</button>
+					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">Guardado</span>{/if}
+				</div>
+			</form>
+		</section>
+	{/if}
 
 	<section class="card mt-4" aria-label="Recursos">
 		<h2>Recursos</h2>
@@ -226,6 +302,31 @@
 				{#key vm.id}<VncConsole id={vm.id} />{/key}
 			{/if}
 		</div>
+	</section>
+
+	<section class="card mt-4" aria-label="Historial">
+		<h2>Historial</h2>
+		{#if events.length}
+			<div class="mt-2 overflow-x-auto">
+				<table class="w-full text-left text-sm">
+					<thead class="text-slate-600">
+						<tr><th class="py-1 pr-4 font-normal">Cuándo</th><th class="py-1 pr-4 font-normal">Acción</th><th class="py-1 pr-4 font-normal">Quién</th><th class="py-1 font-normal">Resultado</th></tr>
+					</thead>
+					<tbody>
+						{#each events as e, i (i)}
+							<tr class="border-t border-slate-100">
+								<td class="py-1 pr-4 whitespace-nowrap">{new Date(e.at * 1000).toLocaleString()}</td>
+								<td class="py-1 pr-4">{actionLabel(e.action)}</td>
+								<td class="py-1 pr-4">{e.user ?? 'Nidal'}</td>
+								<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}correcto{/if}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{:else}
+			<p class="mt-2 text-sm text-slate-600">Sin acciones todavía.</p>
+		{/if}
 	</section>
 {:else if notFound}
 	<p>No existe esa máquina virtual.</p>

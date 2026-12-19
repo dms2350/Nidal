@@ -1,0 +1,89 @@
+//! Historial de acciones de cada VM y sus datos en vivo (tiempo encendida, IPs del Guest Agent).
+
+use axum::Json;
+use axum::extract::{Path, State};
+use nidal_common::{DEFAULT_PROJECT_ID, InstanceEvent, RuntimeInfo};
+use tracing::error;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::api::instances::resolve;
+use crate::auth::{AuthUser, now};
+use crate::error::ApiError;
+
+/// Entradas que devuelve el historial (las más recientes).
+const HISTORY_LIMIT: i64 = 100;
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_events))
+        .routes(routes!(get_runtime))
+}
+
+/// Apunta una acción sobre la VM. `user = None`: la hizo Nidal solo. No falla: el historial no
+/// debe romper la acción que describe.
+pub async fn record<T>(
+    s: &AppState,
+    id: Uuid,
+    user: Option<&AuthUser>,
+    action: &str,
+    result: &Result<T, ApiError>,
+) {
+    let (sid, at, user_id) = (id.to_string(), now(), user.map(|u| u.user_id.as_str()));
+    let project = DEFAULT_PROJECT_ID.to_string();
+    let err = result.as_ref().err().map(ApiError::summary);
+    if let Err(e) = sqlx::query!(
+        "INSERT INTO instance_events (project_id, instance_id, at, action, user_id, error) VALUES (?, ?, ?, ?, ?, ?)",
+        project,
+        sid,
+        at,
+        action,
+        user_id,
+        err
+    )
+    .execute(&s.pool)
+    .await
+    {
+        error!(%id, "no se pudo guardar en el historial: {e}");
+    }
+}
+
+#[utoipa::path(get, path = "/api/instances/{id}/events", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = Vec<InstanceEvent>, description = "Las 100 acciones más recientes, de la última a la primera"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn list_events(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<Vec<InstanceEvent>>, ApiError> {
+    let sid = resolve(&s, &key).await?.to_string();
+    let rows = sqlx::query_as!(
+        InstanceEvent,
+        r#"SELECT e.at AS "at!", e.action AS "action!", u.username AS "user?", e.error AS "error?"
+           FROM instance_events e LEFT JOIN users u ON u.id = e.user_id
+           WHERE e.instance_id = ? ORDER BY e.id DESC LIMIT ?"#,
+        sid,
+        HISTORY_LIMIT
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[utoipa::path(get, path = "/api/instances/{id}/runtime", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = RuntimeInfo, description = "Puede tardar hasta 2 s si la VM no tiene Guest Agent"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn get_runtime(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<RuntimeInfo>, ApiError> {
+    let id = resolve(&s, &key).await?;
+    Ok(Json(s.node.runtime_info(id).await?))
+}

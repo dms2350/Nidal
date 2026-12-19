@@ -42,6 +42,30 @@ pub async fn start_unit(id: Uuid, description: &str, qemu_args: &[String]) -> an
     Ok(())
 }
 
+/// Cuándo arrancó la unidad de la VM (segundos Unix); `None` si no está activa.
+pub async fn started_at(id: Uuid) -> Option<i64> {
+    let svc = format!("{}.service", unit_name(id));
+    let out = run(
+        "systemctl",
+        &[
+            "show",
+            &svc,
+            "-p",
+            "ActiveEnterTimestamp",
+            "--value",
+            "--timestamp=unix",
+        ],
+    )
+    .await
+    .ok()?;
+    parse_unix_timestamp(&out)
+}
+
+/// `@1734600000` (salida de `--timestamp=unix`); vacío o `n/a` si la unidad no está activa.
+fn parse_unix_timestamp(s: &str) -> Option<i64> {
+    s.trim().strip_prefix('@')?.parse().ok().filter(|t| *t > 0)
+}
+
 pub async fn is_active(id: Uuid) -> anyhow::Result<bool> {
     let svc = format!("{}.service", unit_name(id));
     let out = run("systemctl", &["show", &svc, "-p", "ActiveState", "--value"]).await?;
@@ -131,5 +155,13 @@ mod tests {
             ids,
             vec![Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap()]
         );
+    }
+
+    #[test]
+    fn parses_unix_timestamps() {
+        assert_eq!(parse_unix_timestamp("@1734600000\n"), Some(1_734_600_000));
+        for s in ["", "n/a", "@0", "1734600000", "@x"] {
+            assert_eq!(parse_unix_timestamp(s), None, "{s:?}");
+        }
     }
 }

@@ -18,6 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use super::history;
 use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
@@ -141,7 +142,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                   c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.mac AS "mac!", n.ip AS "ip?",
                   n.prefix AS "nic_prefix?: i64", n.gateway AS "nic_gateway?",
                   net.name AS "network!", net.kind AS "kind!", net.cidr AS "cidr!", net.gateway AS "net_gateway!",
-                  i.desired_state AS "desired!", i.observed_state AS "observed!"
+                  i.desired_state AS "desired!", i.observed_state AS "observed!",
+                  i.notes AS "notes!", i.tags AS "tags!", i.autostart AS "autostart!: bool",
+                  i.start_order AS "start_order!: u32"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -200,6 +203,11 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 network: r.network,
                 desired_state: from_db(&r.desired)?,
                 observed_state: from_db(&r.observed)?,
+                notes: r.notes,
+                tags: serde_json::from_str(&r.tags)
+                    .map_err(|e| ApiError::Internal(e.to_string()))?,
+                autostart: r.autostart,
+                start_order: r.start_order,
             })
         })
         .collect()
@@ -325,15 +333,59 @@ async fn get_instance(
 ))]
 async fn update_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
     Json(req): Json<UpdateInstanceRequest>,
 ) -> Result<Json<Instance>, ApiError> {
     validate_update(&req).map_err(ApiError::Validation)?;
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
+    if req.changes_resources() {
+        let r = update_resources(&s, id, &req).await;
+        history::record(&s, id, Some(&u), "resources", &r).await;
+        r?;
+    }
+    // Notas, etiquetas y arranque: en cualquier estado de la VM.
+    if req.notes.is_some()
+        || req.tags.is_some()
+        || req.autostart.is_some()
+        || req.start_order.is_some()
+    {
+        let tags = req
+            .tags
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let sid = id.to_string();
+        let r = sqlx::query!(
+            "UPDATE instances SET notes = COALESCE(?, notes), tags = COALESCE(?, tags),
+                                  autostart = COALESCE(?, autostart), start_order = COALESCE(?, start_order)
+             WHERE id = ?",
+            req.notes,
+            tags,
+            req.autostart,
+            req.start_order,
+            sid
+        )
+        .execute(&s.pool)
+        .await
+        .map(drop)
+        .map_err(ApiError::from);
+        history::record(&s, id, Some(&u), "settings", &r).await;
+        r?;
+    }
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+/// CPU, RAM y disco: con la VM apagada se guardan para el próximo arranque; encendida, en caliente.
+async fn update_resources(
+    s: &AppState,
+    id: Uuid,
+    req: &UpdateInstanceRequest,
+) -> Result<(), ApiError> {
     let observed = s.node.observe(id).await?;
-    let current = fetch_instance(&s, id).await?;
+    let current = fetch_instance(s, id).await?;
     let disk_gb = req.disk_gb.unwrap_or(current.disk_gb);
     if disk_gb < current.disk_gb {
         return Err(ApiError::Validation(vec![FieldError {
@@ -409,7 +461,7 @@ async fn update_instance(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(fetch_instance(&s, id).await?))
+    Ok(())
 }
 
 #[utoipa::path(post, path = "/api/instances", request_body = CreateInstanceRequest, responses(
@@ -421,7 +473,7 @@ async fn update_instance(
 ))]
 async fn create_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Json(req): Json<CreateInstanceRequest>,
 ) -> Result<(StatusCode, Json<Instance>), ApiError> {
     validate(&req).map_err(ApiError::Validation)?;
@@ -471,6 +523,7 @@ async fn create_instance(
     let keys: &[String] = if from_iso { &[] } else { &req.ssh_keys };
     let ssh_keys = serde_json::to_string(keys).map_err(|e| ApiError::Internal(e.to_string()))?;
     let created = now();
+    let autostart = req.autostart.unwrap_or(true);
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
@@ -553,9 +606,9 @@ async fn create_instance(
         }
 
         sqlx::query!(
-            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?)",
-            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, cdrom0_id, extra_iso_id, created
+            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at, autostart)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?)",
+            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, cdrom0_id, extra_iso_id, created, autostart
         )
         .execute(&mut *tx)
         .await?;
@@ -598,6 +651,7 @@ async fn create_instance(
         sync_dhcp_logged(&s).await;
         return Err(e);
     }
+    history::record(&s, id, Some(&u), "create", &Ok::<(), ApiError>(())).await;
     Ok((StatusCode::CREATED, Json(fetch_instance(&s, id).await?)))
 }
 
@@ -609,18 +663,23 @@ async fn create_instance(
 ))]
 async fn start_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
-    if s.node.observe(id).await? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "la instancia ya está en ejecución".into(),
-        ));
+    let r = async {
+        if s.node.observe(id).await? != ObservedState::Stopped {
+            return Err(ApiError::Conflict(
+                "la instancia ya está en ejecución".into(),
+            ));
+        }
+        s.node.start(&load_spec(&s, id).await?).await?;
+        refresh(&s, id, Some(DesiredState::Running)).await
     }
-    s.node.start(&load_spec(&s, id).await?).await?;
-    refresh(&s, id, Some(DesiredState::Running)).await?;
+    .await;
+    history::record(&s, id, Some(&u), "start", &r).await;
+    r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
@@ -640,23 +699,29 @@ struct StopRequest {
 ))]
 async fn stop_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
     body: Option<Json<StopRequest>>,
 ) -> Result<Json<Instance>, ApiError> {
     let force = body.is_some_and(|Json(b)| b.force);
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
-    if force {
-        s.node.destroy(id).await?;
-    } else if let Err(e) = s.node.shutdown(id, STOP_TIMEOUT).await {
-        return Err(if e.downcast_ref::<ShutdownTimeout>().is_some() {
-            ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
-        } else {
-            e.into()
-        });
+    let r = async {
+        if force {
+            s.node.destroy(id).await?;
+        } else if let Err(e) = s.node.shutdown(id, STOP_TIMEOUT).await {
+            return Err(if e.downcast_ref::<ShutdownTimeout>().is_some() {
+                ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
+            } else {
+                e.into()
+            });
+        }
+        refresh(&s, id, Some(DesiredState::Stopped)).await
     }
-    refresh(&s, id, Some(DesiredState::Stopped)).await?;
+    .await;
+    let action = if force { "force_stop" } else { "stop" };
+    history::record(&s, id, Some(&u), action, &r).await;
+    r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
@@ -667,13 +732,18 @@ async fn stop_instance(
 ))]
 async fn pause_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
-    s.node.pause(id).await?;
-    refresh(&s, id, None).await?;
+    let r = async {
+        s.node.pause(id).await?;
+        refresh(&s, id, None).await
+    }
+    .await;
+    history::record(&s, id, Some(&u), "pause", &r).await;
+    r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
@@ -684,13 +754,18 @@ async fn pause_instance(
 ))]
 async fn resume_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
-    s.node.resume(id).await?;
-    refresh(&s, id, None).await?;
+    let r = async {
+        s.node.resume(id).await?;
+        refresh(&s, id, None).await
+    }
+    .await;
+    history::record(&s, id, Some(&u), "resume", &r).await;
+    r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
@@ -710,7 +785,7 @@ struct CdromRequest {
 ))]
 async fn set_cdrom(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path((key, slot)): Path<(String, u8)>,
     Json(req): Json<CdromRequest>,
 ) -> Result<Json<Instance>, ApiError> {
@@ -722,35 +797,41 @@ async fn set_cdrom(
     }
     let id = resolve(&s, &key).await?;
     let _guard = s.locks.lock(id).await;
-    let iso = match &req.iso {
-        Some(n) => Some(iso_id(&s, n, "iso").await?),
-        None => None,
-    };
-    // Con la VM viva el cambio es inmediato; parada, se aplica en el próximo arranque.
-    if matches!(
-        s.node.observe(id).await?,
-        ObservedState::Running | ObservedState::Paused
-    ) {
-        s.node.change_cdrom(id, slot, req.iso.as_deref()).await?;
+    let r = async {
+        let iso = match &req.iso {
+            Some(n) => Some(iso_id(&s, n, "iso").await?),
+            None => None,
+        };
+        // Con la VM viva el cambio es inmediato; parada, se aplica en el próximo arranque.
+        if matches!(
+            s.node.observe(id).await?,
+            ObservedState::Running | ObservedState::Paused
+        ) {
+            s.node.change_cdrom(id, slot, req.iso.as_deref()).await?;
+        }
+        let sid = id.to_string();
+        if slot == 0 {
+            sqlx::query!(
+                "UPDATE instances SET cdrom0_image_id = ? WHERE id = ?",
+                iso,
+                sid
+            )
+            .execute(&s.pool)
+            .await?;
+        } else {
+            sqlx::query!(
+                "UPDATE instances SET cdrom1_image_id = ? WHERE id = ?",
+                iso,
+                sid
+            )
+            .execute(&s.pool)
+            .await?;
+        }
+        Ok::<(), ApiError>(())
     }
-    let sid = id.to_string();
-    if slot == 0 {
-        sqlx::query!(
-            "UPDATE instances SET cdrom0_image_id = ? WHERE id = ?",
-            iso,
-            sid
-        )
-        .execute(&s.pool)
-        .await?;
-    } else {
-        sqlx::query!(
-            "UPDATE instances SET cdrom1_image_id = ? WHERE id = ?",
-            iso,
-            sid
-        )
-        .execute(&s.pool)
-        .await?;
-    }
+    .await;
+    history::record(&s, id, Some(&u), "cdrom", &r).await;
+    r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 

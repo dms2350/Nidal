@@ -29,6 +29,8 @@ pub struct QemuConfig {
     pub mac: String,
     pub qmp_sock: PathBuf,
     pub serial_sock: PathBuf,
+    /// Canal del QEMU Guest Agent (si el invitado lo tiene instalado).
+    pub qga_sock: PathBuf,
     /// VNC sin contraseña, solo por socket Unix: la autenticación la hace el proxy del control.
     pub vnc_sock: PathBuf,
 }
@@ -92,9 +94,10 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             .map(|p| path("cdrom1", p))
             .transpose()?,
     ];
-    let (qmp, serial, vnc) = (
+    let (qmp, serial, qga, vnc) = (
         path("qmp_sock", &cfg.qmp_sock)?,
         path("serial_sock", &cfg.serial_sock)?,
+        path("qga_sock", &cfg.qga_sock)?,
         path("vnc_sock", &cfg.vnc_sock)?,
     );
 
@@ -135,6 +138,12 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         format!("socket,id=serial0,path={serial},server=on,wait=off"),
         "-serial".into(),
         "chardev:serial0".into(),
+        "-chardev".into(),
+        format!("socket,id=qga0,path={qga},server=on,wait=off"),
+        "-device".into(),
+        "virtio-serial".into(),
+        "-device".into(),
+        "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0".into(),
         "-drive".into(),
         format!("file={disk},if=none,id=disk0,format=qcow2"),
         "-device".into(),
@@ -205,6 +214,7 @@ mod tests {
             mac: "52:54:00:12:34:56".into(),
             qmp_sock: "/run/nidal/X/qmp.sock".into(),
             serial_sock: "/run/nidal/X/serial.sock".into(),
+            qga_sock: "/run/nidal/X/qga.sock".into(),
             vnc_sock: "/run/nidal/X/vnc.sock".into(),
         }
     }

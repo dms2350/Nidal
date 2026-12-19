@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, type AboutView } from '#lib/api/client.ts';
+	import logo from '#lib/assets/favicon.svg';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
-	import logo from '#lib/assets/favicon.svg';
 	const links = [
 		{ href: '/', label: 'Panel' },
 		{ href: '/vms', label: 'VMs' },
@@ -15,31 +16,69 @@
 		{ href: '/about', label: 'Acerca de' }
 	];
 	let update = $state(false);
+	// Solo en móvil: en pantallas anchas el menú está siempre a la vista.
+	let open = $state(false);
 	onMount(() => {
 		api<AboutView>('GET', '/api/about').then((a) => (update = a.update_available), () => {});
 	});
+	afterNavigate(() => (open = false));
 	const current = (href: string) =>
 		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
 </script>
 
-<header class="border-b border-slate-200 bg-white">
-	<div class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2">
-		<a href="/" class="flex items-center gap-2 text-lg font-semibold">
-			<img src={logo} alt="" width="28" height="28" />Nidal
-		</a>
-		<nav aria-label="Principal" class="flex flex-1 flex-wrap gap-1">
-			{#each links as l (l.href)}
-				<a
-					href={l.href}
-					aria-current={current(l.href) ? 'page' : undefined}
-					class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
-					>{l.label}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only"> (hay una versión nueva)</span>{/if}</a
-				>
-			{/each}
-		</nav>
-		<div class="flex items-center gap-3 text-sm">
-			<span class="text-slate-600">{username}</span>
-			<button type="button" onclick={onlogout} class="btn">Salir</button>
-		</div>
-	</div>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (open = false)} />
+
+<!-- Barra superior solo en móvil -->
+<header class="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 md:hidden">
+	<button
+		type="button"
+		class="rounded p-2 hover:bg-slate-100"
+		aria-expanded={open}
+		aria-controls="sidebar"
+		onclick={() => (open = !open)}
+	>
+		<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+			{#if open}<path d="M6 6l12 12M18 6L6 18" />{:else}<path d="M3 6h18M3 12h18M3 18h18" />{/if}
+		</svg>
+		<span class="sr-only">{open ? 'Cerrar el menú' : 'Abrir el menú'}</span>
+	</button>
+	<a href="/" class="flex items-center gap-2 text-lg font-semibold">
+		<img src={logo} alt="" width="26" height="26" />Nidal
+	</a>
+	{#if update}<span class="ml-auto h-2 w-2 rounded-full bg-red-600" aria-hidden="true"></span>{/if}
 </header>
+
+{#if open}
+	<button
+		type="button"
+		class="fixed inset-0 z-30 bg-slate-900/40 md:hidden"
+		aria-label="Cerrar el menú"
+		tabindex="-1"
+		onclick={() => (open = false)}
+	></button>
+{/if}
+
+<aside
+	id="sidebar"
+	class="fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-slate-200 bg-white transition-transform md:translate-x-0 {open
+		? 'translate-x-0'
+		: '-translate-x-full max-md:invisible'}"
+>
+	<a href="/" class="flex items-center gap-2 px-4 py-4 text-lg font-semibold">
+		<img src={logo} alt="" width="28" height="28" />Nidal
+	</a>
+	<nav aria-label="Principal" class="flex flex-1 flex-col gap-1 overflow-y-auto px-2">
+		{#each links as l (l.href)}
+			<a
+				href={l.href}
+				aria-current={current(l.href) ? 'page' : undefined}
+				class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
+				>{l.label}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only"> (hay una versión nueva)</span>{/if}</a
+			>
+		{/each}
+	</nav>
+	<div class="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-sm">
+		<span class="truncate text-slate-600">{username}</span>
+		<button type="button" onclick={onlogout} class="btn">Salir</button>
+	</div>
+</aside>

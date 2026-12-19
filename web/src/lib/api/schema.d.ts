@@ -197,6 +197,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/metrics": {
         parameters: {
             query?: never;
@@ -239,6 +255,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resume_instance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{id}/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_runtime"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -508,6 +540,8 @@ export interface components {
         ConsoleKind: "serial" | "vnc";
         /** @description Cuerpo de `POST /api/instances`. */
         CreateInstanceRequest: {
+            /** @description Encenderla al arrancar el host; por defecto sí. */
+            autostart?: boolean | null;
             /**
              * Format: int32
              * @description Por defecto 10.
@@ -607,6 +641,7 @@ export interface components {
         };
         /** @description Instancia tal como la devuelve la API. */
         Instance: {
+            autostart: boolean;
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
             desired_state: components["schemas"]["DesiredState"];
@@ -631,9 +666,26 @@ export interface components {
             memory_mb: number;
             name: string;
             network: string;
+            notes: string;
             observed_state: components["schemas"]["ObservedState"];
             /** Format: int32 */
+            start_order: number;
+            tags: string[];
+            /** Format: int32 */
             vcpus: number;
+        };
+        /** @description Una acción sobre una VM, para su historial. */
+        InstanceEvent: {
+            action: string;
+            /**
+             * Format: int64
+             * @description Segundos Unix.
+             */
+            at: number;
+            /** @description `null` si salió bien. */
+            error?: string | null;
+            /** @description `null` si la hizo Nidal solo (autoarranque, apagado desde el invitado). */
+            user?: string | null;
         };
         /**
          * @description Origen de la IP de una instancia.
@@ -706,6 +758,18 @@ export interface components {
              */
             ts: number;
         };
+        /** @description Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`). */
+        RuntimeInfo: {
+            /** @description ¿Respondió el QEMU Guest Agent del invitado? */
+            guest_agent: boolean;
+            /** @description IPs que el Guest Agent ve en el invitado (IPv4 e IPv6, sin las de loopback). */
+            guest_ips: string[];
+            /**
+             * Format: int64
+             * @description Cuándo arrancó (segundos Unix); `null` si está apagada.
+             */
+            started_at?: number | null;
+        };
         SaveImageRequest: {
             /** @description Nombre de la imagen qcow2 resultante. */
             name: string;
@@ -772,6 +836,8 @@ export interface components {
          *     puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
          */
         UpdateInstanceRequest: {
+            /** @description Encenderla al arrancar el host. */
+            autostart?: boolean | null;
             /**
              * Format: int32
              * @description Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
@@ -779,6 +845,15 @@ export interface components {
             disk_gb?: number | null;
             /** Format: int32 */
             memory_mb?: number | null;
+            /** @description Notas libres (cualquier estado de la VM). */
+            notes?: string | null;
+            /**
+             * Format: int32
+             * @description Orden de arranque con el host: menor antes.
+             */
+            start_order?: number | null;
+            /** @description Reemplaza todas las etiquetas. */
+            tags?: string[] | null;
             /** Format: int32 */
             vcpus?: number | null;
         };
@@ -1333,6 +1408,43 @@ export interface operations {
             };
         };
     };
+    list_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Las 100 acciones más recientes, de la última a la primera */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceEvent"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     instance_metrics: {
         parameters: {
             query?: never;
@@ -1424,6 +1536,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Instance"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_runtime: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Puede tardar hasta 2 s si la VM no tiene Guest Agent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeInfo"];
                 };
             };
             /** @description Sin credenciales */

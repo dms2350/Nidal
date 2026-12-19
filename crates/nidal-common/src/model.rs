@@ -69,6 +69,9 @@ pub struct CreateInstanceRequest {
     pub ip: Option<String>,
     #[serde(default)]
     pub gateway: Option<String>,
+    /// Encenderla al arrancar el host; por defecto sí.
+    #[serde(default)]
+    pub autostart: Option<bool>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -79,6 +82,21 @@ pub struct UpdateInstanceRequest {
     pub memory_mb: Option<u32>,
     /// Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
     pub disk_gb: Option<u32>,
+    /// Notas libres (cualquier estado de la VM).
+    pub notes: Option<String>,
+    /// Reemplaza todas las etiquetas.
+    pub tags: Option<Vec<String>>,
+    /// Encenderla al arrancar el host.
+    pub autostart: Option<bool>,
+    /// Orden de arranque con el host: menor antes.
+    pub start_order: Option<u32>,
+}
+
+impl UpdateInstanceRequest {
+    /// ¿Cambia CPU, RAM o disco? (lo demás se puede cambiar en cualquier estado).
+    pub fn changes_resources(&self) -> bool {
+        self.vcpus.is_some() || self.memory_mb.is_some() || self.disk_gb.is_some()
+    }
 }
 
 /// Instancia tal como la devuelve la API.
@@ -105,6 +123,33 @@ pub struct Instance {
     pub network: String,
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
+    pub notes: String,
+    pub tags: Vec<String>,
+    pub autostart: bool,
+    pub start_order: u32,
+}
+
+/// Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RuntimeInfo {
+    /// Cuándo arrancó (segundos Unix); `null` si está apagada.
+    pub started_at: Option<i64>,
+    /// ¿Respondió el QEMU Guest Agent del invitado?
+    pub guest_agent: bool,
+    /// IPs que el Guest Agent ve en el invitado (IPv4 e IPv6, sin las de loopback).
+    pub guest_ips: Vec<String>,
+}
+
+/// Una acción sobre una VM, para su historial.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct InstanceEvent {
+    /// Segundos Unix.
+    pub at: i64,
+    pub action: String,
+    /// `null` si la hizo Nidal solo (autoarranque, apagado desde el invitado).
+    pub user: Option<String>,
+    /// `null` si salió bien.
+    pub error: Option<String>,
 }
 
 /// Origen de la IP de una instancia.

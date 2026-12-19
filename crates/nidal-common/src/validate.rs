@@ -262,8 +262,48 @@ fn resource_errors(
         .collect()
 }
 
+pub const MAX_NOTES_CHARS: usize = 4000;
+pub const MAX_TAGS: usize = 10;
+pub const MAX_START_ORDER: u32 = 9999;
+
+/// Etiqueta: minúsculas, dígitos y guiones, 1-32 caracteres, sin guion al principio.
+pub fn is_tag(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
-    let errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
+    let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
+    if req
+        .notes
+        .as_ref()
+        .is_some_and(|n| n.chars().count() > MAX_NOTES_CHARS)
+    {
+        errs.push(FieldError {
+            field: "notes",
+            message: format!("como mucho {MAX_NOTES_CHARS} caracteres"),
+        });
+    }
+    if req
+        .tags
+        .as_ref()
+        .is_some_and(|tags| tags.len() > MAX_TAGS || !tags.iter().all(|t| is_tag(t)))
+    {
+        errs.push(FieldError {
+            field: "tags",
+            message: format!(
+                "hasta {MAX_TAGS} etiquetas de minúsculas, dígitos y guiones (1-32 caracteres)"
+            ),
+        });
+    }
+    if req.start_order.is_some_and(|o| o > MAX_START_ORDER) {
+        errs.push(FieldError {
+            field: "start_order",
+            message: format!("entre 0 y {MAX_START_ORDER}"),
+        });
+    }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
@@ -285,6 +325,7 @@ mod tests {
             network: None,
             ip: None,
             gateway: None,
+            autostart: None,
         }
     }
 
@@ -467,5 +508,34 @@ mod tests {
             "ecdsa-sha2-nistp256 AAAA".into(),
         ];
         assert!(validate(&r).is_ok());
+    }
+
+    #[test]
+    fn update_checks_notes_tags_and_order() {
+        let bad = |r: UpdateInstanceRequest| -> Vec<&'static str> {
+            validate_update(&r)
+                .err()
+                .unwrap_or_default()
+                .iter()
+                .map(|e| e.field)
+                .collect()
+        };
+        let ok = UpdateInstanceRequest {
+            notes: Some("ñ".repeat(MAX_NOTES_CHARS)),
+            tags: Some(vec!["web".into(), "prod-2".into()]),
+            start_order: Some(MAX_START_ORDER),
+            ..Default::default()
+        };
+        assert!(bad(ok).is_empty());
+        let r = UpdateInstanceRequest {
+            notes: Some("x".repeat(MAX_NOTES_CHARS + 1)),
+            tags: Some(vec!["Web".into()]),
+            start_order: Some(MAX_START_ORDER + 1),
+            ..Default::default()
+        };
+        assert_eq!(bad(r), ["notes", "tags", "start_order"]);
+        for t in ["", "-x", "a b", "a_b", &"a".repeat(33)] {
+            assert!(!is_tag(t), "{t:?}");
+        }
     }
 }

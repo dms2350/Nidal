@@ -54,3 +54,26 @@ impl From<anyhow::Error> for ApiError {
         ApiError::Internal(format!("{e:#}"))
     }
 }
+
+impl ApiError {
+    /// Texto corto para el historial de una VM (sin el detalle de los errores internos).
+    pub fn summary(&self) -> String {
+        match self {
+            ApiError::Unauthorized => "no autorizado".into(),
+            ApiError::Forbidden(m)
+            | ApiError::NotFound(m)
+            | ApiError::Conflict(m)
+            | ApiError::TooLarge(m) => m.clone(),
+            ApiError::Validation(f) => {
+                let fields: Vec<String> = f
+                    .iter()
+                    .map(|e| format!("{} ({})", e.field, e.message))
+                    .collect();
+                format!("datos no válidos: {}", fields.join(", "))
+            }
+            ApiError::Internal(_) => {
+                "error interno (el detalle está en journalctl -u nidal-server)".into()
+            }
+        }
+    }
+}

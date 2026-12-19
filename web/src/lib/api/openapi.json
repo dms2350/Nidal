@@ -438,6 +438,43 @@
         }
       }
     },
+    "/api/instances/{id}/events": {
+      "get": {
+        "operationId": "list_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Las 100 acciones más recientes, de la última a la primera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InstanceEvent"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/metrics": {
       "get": {
         "operationId": "instance_metrics",
@@ -528,6 +565,40 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/runtime": {
+      "get": {
+        "operationId": "get_runtime",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Puede tardar hasta 2 s si la VM no tiene Guest Agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeInfo"
                 }
               }
             }
@@ -1122,6 +1193,13 @@
           "memory_mb"
         ],
         "properties": {
+          "autostart": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Encenderla al arrancar el host; por defecto sí."
+          },
           "disk_gb": {
             "type": [
               "integer",
@@ -1445,9 +1523,16 @@
           "mac",
           "network",
           "desired_state",
-          "observed_state"
+          "observed_state",
+          "notes",
+          "tags",
+          "autostart",
+          "start_order"
         ],
         "properties": {
+          "autostart": {
+            "type": "boolean"
+          },
           "cdroms": {
             "type": "array",
             "items": {
@@ -1526,13 +1611,59 @@
           "network": {
             "type": "string"
           },
+          "notes": {
+            "type": "string"
+          },
           "observed_state": {
             "$ref": "#/components/schemas/ObservedState"
+          },
+          "start_order": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "vcpus": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "InstanceEvent": {
+        "type": "object",
+        "description": "Una acción sobre una VM, para su historial.",
+        "required": [
+          "at",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos Unix."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` si salió bien."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` si la hizo Nidal solo (autoarranque, apagado desde el invitado)."
           }
         }
       },
@@ -1736,6 +1867,35 @@
           }
         }
       },
+      "RuntimeInfo": {
+        "type": "object",
+        "description": "Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).",
+        "required": [
+          "guest_agent",
+          "guest_ips"
+        ],
+        "properties": {
+          "guest_agent": {
+            "type": "boolean",
+            "description": "¿Respondió el QEMU Guest Agent del invitado?"
+          },
+          "guest_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IPs que el Guest Agent ve en el invitado (IPv4 e IPv6, sin las de loopback)."
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cuándo arrancó (segundos Unix); `null` si está apagada."
+          }
+        }
+      },
       "SaveImageRequest": {
         "type": "object",
         "required": [
@@ -1934,6 +2094,13 @@
         "type": "object",
         "description": "Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se\npuede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.",
         "properties": {
+          "autostart": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Encenderla al arrancar el host."
+          },
           "disk_gb": {
             "type": [
               "integer",
@@ -1950,6 +2117,32 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Notas libres (cualquier estado de la VM)."
+          },
+          "start_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Orden de arranque con el host: menor antes.",
+            "minimum": 0
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Reemplaza todas las etiquetas."
           },
           "vcpus": {
             "type": [

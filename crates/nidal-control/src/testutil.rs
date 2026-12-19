@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageError,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, ShutdownTimeout, VmCounters,
+    Progress, RuntimeInfo, ShutdownTimeout, VmCounters,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -42,6 +42,12 @@ pub struct FakeNode {
     /// `observed_ips`: MAC → IP vista en la red.
     pub seen_ips: Mutex<HashMap<String, String>>,
     pub fail_start: AtomicBool,
+    /// Nombres de las VMs arrancadas, en orden.
+    pub started: Mutex<Vec<String>>,
+    /// `host_just_booted` devuelve esto (y lo pone a `false`, como la marca en /run).
+    pub host_booted: AtomicBool,
+    /// IPs del Guest Agent; `None` = sin agente.
+    pub guest_ips: Mutex<Option<Vec<String>>>,
     pub shutdown_times_out: AtomicBool,
     /// `download_iso` y `clone_disk` fallan.
     pub fail_download: AtomicBool,
@@ -116,6 +122,22 @@ impl NodeApi for FakeNode {
         Ok(guard(&self.seen_ips).clone())
     }
 
+    async fn runtime_info(&self, id: Uuid) -> anyhow::Result<RuntimeInfo> {
+        if self.observe_state(id) != ObservedState::Running {
+            return Ok(RuntimeInfo::default());
+        }
+        let ips = guard(&self.guest_ips).clone();
+        Ok(RuntimeInfo {
+            started_at: Some(1_000),
+            guest_agent: ips.is_some(),
+            guest_ips: ips.unwrap_or_default(),
+        })
+    }
+
+    async fn host_just_booted(&self) -> anyhow::Result<bool> {
+        Ok(self.host_booted.swap(false, Ordering::SeqCst))
+    }
+
     async fn start_upgrade(&self, _version: &str) -> anyhow::Result<()> {
         self.record("start_upgrade");
         Ok(())
@@ -137,6 +159,7 @@ impl NodeApi for FakeNode {
             anyhow::bail!("fallo programado");
         }
         guard(&self.vms).insert(spec.id, ObservedState::Running);
+        guard(&self.started).push(spec.name.clone());
         Ok(())
     }
 

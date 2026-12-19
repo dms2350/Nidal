@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO instance_events (project_id, instance_id, at, action, user_id, error) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "b13e4744f5563b478c679509d5c5f52c50496ed4ebbda9f4cf92568b714828e0"
+}

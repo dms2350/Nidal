@@ -57,7 +57,7 @@
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
-						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a></td>
+						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as t (t)}<span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{t}</span>{/each}</td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>

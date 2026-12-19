@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate } from './format';
+import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate, formatUptime, parseTags } from './format';
 
 describe('format', () => {
 	it('bytes en unidades binarias', () => {
@@ -38,5 +38,19 @@ describe('formatIp', () => {
 		expect(formatIp({ ip: '192.168.1.50', ip_source: 'static' })).toBe('192.168.1.50 (fija)');
 		expect(formatIp({ ip: '192.168.1.77', ip_source: 'observed' })).toBe('192.168.1.77 (DHCP del router)');
 		expect(formatIp({ ip: null, ip_source: null })).toBe('esperando tráfico de la VM');
+	});
+
+	it('tiempo encendida', () => {
+		expect(formatUptime(59)).toBe('0 min');
+		expect(formatUptime(3 * 3600 + 5 * 60)).toBe('3 h 5 min');
+		expect(formatUptime(2 * 86400 + 3600 + 60)).toBe('2 d 1 h');
+		expect(formatUptime(-5)).toBe('0 min');
+	});
+
+	it('etiquetas y acciones', () => {
+		expect(parseTags(' Prod, db  web,prod ')).toEqual(['prod', 'db', 'web']);
+		expect(parseTags('')).toEqual([]);
+		expect(actionLabel('force_stop')).toBe('Forzar apagado');
+		expect(actionLabel('otra')).toBe('otra');
 	});
 });
