@@ -1,10 +1,48 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, errorText, type AboutView } from '#lib/api/client.ts';
+	import { api, errorText, type AboutView, type UpgradeStarted } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let about = $state<AboutView>();
 	let error = $state<string | null>(null);
+	/** Versión que se está instalando; mientras no es null el botón queda deshabilitado. */
+	let upgrading = $state<string | null>(null);
+
+	/** apt reinicia el servidor: se espera a que /api/health responda con la versión nueva. */
+	const WAIT_MS = 5 * 60_000;
+
+	async function serverVersion(): Promise<string | null> {
+		try {
+			const res = await fetch('/api/health', { cache: 'no-store' });
+			return res.ok ? ((await res.json()) as { version: string }).version : null;
+		} catch {
+			return null; // reiniciándose
+		}
+	}
+
+	async function upgrade() {
+		if (!about?.latest) return;
+		if (!confirm(`¿Actualizar Nidal a la ${about.latest}? El servidor se reiniciará unos segundos; las VMs siguen encendidas.`)) return;
+		error = null;
+		upgrading = about.latest;
+		try {
+			upgrading = (await api<UpgradeStarted>('POST', '/api/about/upgrade')).version;
+		} catch (e) {
+			error = errorText(e);
+			upgrading = null;
+			return;
+		}
+		const deadline = Date.now() + WAIT_MS;
+		while (Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 3000));
+			if ((await serverVersion()) === upgrading) {
+				location.reload();
+				return;
+			}
+		}
+		error = `La actualización a la ${upgrading} no terminó en 5 minutos. Mira el detalle en el servidor con: journalctl -u nidal-upgrade`;
+		upgrading = null;
+	}
 
 	onMount(async () => {
 		try {
@@ -41,10 +79,21 @@
 			<div class="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm">
 				<p>
 					<a class="font-medium text-red-800 underline" href={about.release_url} target="_blank" rel="noopener noreferrer">Ver las novedades de la {about.latest}</a>.
-					Para actualizar, ejecuta en el servidor (como root). Las VMs y los datos se conservan; las VMs en marcha siguen encendidas.
+					Las VMs y los datos se conservan; las VMs en marcha siguen encendidas.
 				</p>
-				<pre class="mt-2 overflow-x-auto rounded bg-white p-2 text-xs"><code>curl -LO https://github.com/dms2350/Nidal/releases/download/v{about.latest}/{deb}
+				<button type="button" class="btn btn-primary mt-2" onclick={upgrade} disabled={upgrading !== null}>
+					{upgrading ? `Actualizando a la ${upgrading}…` : `Actualizar a la ${about.latest}`}
+				</button>
+				{#if upgrading}
+					<p class="mt-2" role="status">
+						Descargando, comprobando e instalando el paquete. El servidor se reiniciará y esta página se recargará sola.
+					</p>
+				{/if}
+				<details class="mt-2">
+					<summary class="cursor-pointer">O actualiza a mano en el servidor (como root)</summary>
+					<pre class="mt-2 overflow-x-auto rounded bg-white p-2 text-xs"><code>curl -LO https://github.com/dms2350/Nidal/releases/download/v{about.latest}/{deb}
 apt install ./{deb}</code></pre>
+				</details>
 			</div>
 		{/if}
 	</section>

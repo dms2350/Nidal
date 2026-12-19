@@ -594,6 +594,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_only_starts_when_a_newer_release_exists() {
+        let app = TestApp::new().await;
+        // Sin versión conocida o con la misma: 409 y el agente no se entera.
+        let (st, _) = app.call("POST", "/api/about/upgrade", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let release = |tag: String| super::about::Release {
+            tag_name: tag,
+            html_url: String::new(),
+        };
+        app.state
+            .update_check
+            .set_cached(Some(release(format!("v{}", nidal_common::VERSION))))
+            .await;
+        let (st, _) = app.call("POST", "/api/about/upgrade", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(!app.node.calls().contains(&"start_upgrade".to_string()));
+
+        app.state
+            .update_check
+            .set_cached(Some(release("v99.0.0".into())))
+            .await;
+        let (st, v) = app.call("POST", "/api/about/upgrade", None).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(v["version"], "99.0.0");
+        assert!(app.node.calls().contains(&"start_upgrade".to_string()));
+    }
+
+    #[tokio::test]
     async fn images_endpoint_lists_registered_images() {
         let app = TestApp::new().await;
         let (st, v) = app.call("GET", "/api/images", None).await;

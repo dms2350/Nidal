@@ -20,6 +20,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/about/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -766,6 +782,10 @@ export interface components {
             /** Format: int32 */
             vcpus?: number | null;
         };
+        UpgradeStarted: {
+            /** @description Versión que se está instalando. */
+            version: string;
+        };
         VolumeView: {
             base_image?: string | null;
             id: string;
@@ -803,6 +823,40 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paquete descargado y comprobado; apt lo instala y reinicia el servidor */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeStarted"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No hay versión nueva, o no se pudo descargar o lanzar la instalación */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

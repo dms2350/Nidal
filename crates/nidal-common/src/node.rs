@@ -43,6 +43,8 @@ pub trait NodeApi: Send + Sync {
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool>;
     /// MAC → IPv4 que el host ha visto usar a cada VM (ARP); sirve en redes puente.
     async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>>;
+    /// Descarga el paquete de esa versión publicada y lanza su instalación (reinicia el servidor).
+    async fn start_upgrade(&self, version: &str) -> anyhow::Result<()>;
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>>;
     /// Crea disco, seed (y VARS de OVMF si es UEFI).
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()>;

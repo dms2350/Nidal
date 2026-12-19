@@ -14,6 +14,7 @@ pub mod qemu;
 pub mod qmp;
 pub mod storage;
 pub mod systemd;
+pub mod upgrade;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -170,6 +171,10 @@ impl NodeApi for Agent {
 
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {
         Ok(net::bridge_exists(name).await)
+    }
+
+    async fn start_upgrade(&self, version: &str) -> anyhow::Result<()> {
+        upgrade::start(&self.data_dir, version).await
     }
 
     async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>> {

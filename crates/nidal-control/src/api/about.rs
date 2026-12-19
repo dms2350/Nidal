@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use utoipa::ToSchema;
@@ -14,16 +15,19 @@ use crate::auth::AuthUser;
 use nidal_common::VERSION;
 
 use crate::AppState;
+use crate::error::ApiError;
 
 const LATEST_URL: &str = "https://api.github.com/repos/dms2350/Nidal/releases/latest";
 pub const RELEASES_URL: &str = "https://github.com/dms2350/Nidal/releases";
-/// GitHub permite 60 consultas por hora sin token: una cada 6 h sobra.
-const TTL: Duration = Duration::from_secs(6 * 3600);
-/// Sin Internet se reintenta antes, para no esconder una versión nueva durante 6 h.
+/// GitHub permite 60 consultas por hora sin token: una por hora sobra.
+const TTL: Duration = Duration::from_secs(3600);
+/// Sin Internet se reintenta antes, para no esconder una versión nueva durante una hora.
 const TTL_FAILED: Duration = Duration::from_secs(30 * 60);
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(get_about))
+    OpenApiRouter::new()
+        .routes(routes!(get_about))
+        .routes(routes!(start_upgrade))
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -127,6 +131,39 @@ async fn get_about(State(s): State<AppState>, _u: AuthUser) -> Json<AboutView> {
         update_available: newer,
         release_url: latest.map_or_else(|| RELEASES_URL.into(), |r| r.html_url),
     })
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct UpgradeStarted {
+    /// Versión que se está instalando.
+    pub version: String,
+}
+
+#[utoipa::path(post, path = "/api/about/upgrade", responses(
+    (status = 202, body = UpgradeStarted, description = "Paquete descargado y comprobado; apt lo instala y reinicia el servidor"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 409, description = "No hay versión nueva, o no se pudo descargar o lanzar la instalación"),
+))]
+async fn start_upgrade(
+    State(s): State<AppState>,
+    _u: AuthUser,
+) -> Result<(StatusCode, Json<UpgradeStarted>), ApiError> {
+    let latest = s.update_check.latest().await.ok_or_else(|| {
+        ApiError::Conflict("no se pudo consultar la última versión publicada".into())
+    })?;
+    let newer = matches!(
+        (parse_version(&latest.tag_name), parse_version(VERSION)),
+        (Some(l), Some(c)) if l > c
+    );
+    if !newer {
+        return Err(ApiError::Conflict("ya tienes la última versión".into()));
+    }
+    let version = latest.tag_name.trim_start_matches('v').to_owned();
+    s.node
+        .start_upgrade(&version)
+        .await
+        .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    Ok((StatusCode::ACCEPTED, Json(UpgradeStarted { version })))
 }
 
 #[cfg(test)]

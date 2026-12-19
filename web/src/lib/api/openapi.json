@@ -29,6 +29,29 @@
         }
       }
     },
+    "/api/about/upgrade": {
+      "post": {
+        "operationId": "start_upgrade",
+        "responses": {
+          "202": {
+            "description": "Paquete descargado y comprobado; apt lo instala y reinicia el servidor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "409": {
+            "description": "No hay versión nueva, o no se pudo descargar o lanzar la instalación"
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
         "summary": "Inicia sesión; la sesión viaja en la cookie `nidal_session`.",
@@ -1935,6 +1958,18 @@
             ],
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "UpgradeStarted": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Versión que se está instalando."
           }
         }
       },

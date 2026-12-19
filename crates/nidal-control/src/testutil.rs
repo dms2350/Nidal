@@ -116,6 +116,11 @@ impl NodeApi for FakeNode {
         Ok(guard(&self.seen_ips).clone())
     }
 
+    async fn start_upgrade(&self, _version: &str) -> anyhow::Result<()> {
+        self.record("start_upgrade");
+        Ok(())
+    }
+
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {
         Ok(guard(&self.images).clone())
     }
