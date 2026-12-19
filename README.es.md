@@ -10,6 +10,23 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 > **Estado: experimental (v0.2.5).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
+## Nidal y Proxmox VE
+
+Proxmox VE es maduro y completo, y Nidal no intenta sustituirlo hoy. Nidal apunta a un caso más pequeño: una máquina (o unas pocas) en la que quieres máquinas virtuales KVM con interfaz web, sin instalar una plataforma entera.
+
+| | Nidal | Proxmox VE |
+|---|---|---|
+| Qué instalas | Un binario sobre Debian 13 / Ubuntu 24.04, o su propia ISO | Una distribución completa basada en Debian |
+| Hecho con | Rust, SQLite, interfaz web dentro del binario | Perl y su propio sistema de ficheros de clúster |
+| Invitados | Máquinas virtuales KVM | Máquinas virtuales KVM y contenedores LXC |
+| Almacenamiento | Archivos qcow2 | ZFS, LVM-thin, Ceph y más |
+| Clúster, alta disponibilidad, copias | Todavía no ([hoja de ruta](#hoja-de-ruta)) | Sí |
+| API | REST con OpenAPI y tokens revocables | REST |
+| Madurez | Experimental | Producción, con soporte comercial |
+| Licencia | AGPL-3.0 | AGPL-3.0 |
+
+Elige Proxmox VE si necesitas esas funciones en producción hoy. Prueba Nidal si quieres algo pequeño que puedas leer de principio a fin, cambiar en Rust o ejecutar junto a otros servicios en un Debian que ya tienes.
+
 ## Instalar desde la ISO
 
 La ISO instala un Debian 13 mínimo con Nidal listo para usar, sin necesitar red durante la instalación.
