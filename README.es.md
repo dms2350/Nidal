@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md)*
 
-> **Estado: experimental (v0.2.4).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.2.5).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 ## Instalar desde la ISO
 
@@ -33,6 +33,9 @@ El sistema instalado:
 - instala solas las actualizaciones de seguridad de Debian, pero nunca reinicia por su cuenta: un kernel nuevo necesita `reboot`;
 - actualiza Nidal con el `.deb` de una release nueva (`apt install ./nidal_*.deb`); las VMs siguen funcionando.
 
+
+**Probar en Hyper-V con la red `lan`:** Hyper-V descarta el tráfico con MACs que no son de la VM, así que las VMs en puente no salen hasta que activas la suplantación de MAC en la VM de Nidal (con ella apagada, en PowerShell como administrador): `Set-VMNetworkAdapter -VMName nidal-iso -MacAddressSpoofing On`. En VirtualBox, pon el adaptador en modo puente con *Modo promiscuo: permitir todo*.
+
 **Instalación desatendida:** crea un volumen pequeño (USB o segundo CD) con la etiqueta `NIDAL-AUTO` que contenga `nidal-answers.toml`, y arranca la ISO con él conectado. El instalador cuenta 10 s (Esc cancela) e instala sin preguntas. Si el fichero no es válido, no borra nada y abre el instalador normal mostrando el error.
 
 ```toml
@@ -55,7 +58,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.2.4-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.5-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -82,14 +85,18 @@ Imágenes cloud: `sudo bash scripts/fetch-image.sh /var/lib/nidal` descarga y ve
 - **Imágenes cloud** (qcow2 copy-on-write + cloud-init: usuario, claves SSH, hostname, IP fija) o **instalación desde ISO** con disco vacío, CD-ROM cambiables en caliente y un segundo CD opcional.
 - **ISOs**: subida desde el navegador con progreso, o descarga por URL como tarea en segundo plano, con SHA-256 opcional y protección SSRF.
 - Guardar el disco de una VM parada como imagen reutilizable.
-- Red con bridge + NAT y asignación automática de IPs; el `FORWARD DROP` de Docker se detecta y se resuelve solo.
+- **Red** con dos modos que puedes mezclar:
+  - `default`: red interna 10.77.0.0/24 con NAT. Nidal da a cada VM su IP por DHCP (siempre la misma, reservada por MAC), así que una VM instalada desde ISO no necesita configurar nada; el `FORWARD DROP` de Docker se detecta y se resuelve solo.
+  - `lan` (puente): la VM sale a tu red física como un equipo más y toma la IP del router. Aparece sola si el host tiene un bridge `br0` (la ISO lo crea al instalar). En un Debian instalado a mano, crea `br0` con la interfaz física dentro y reinicia `nidal-server`; otro nombre se configura con `NIDAL_LAN_BRIDGE`.
+- **Recursos en caliente**: con la VM encendida puedes añadir vCPU, RAM (en bloques de 128 MiB) y disco sin reiniciarla; el sistema invitado activa la CPU y la RAM nuevas (Windows y la mayoría de Linux actuales lo hacen solos). Reducir CPU o RAM exige apagarla. Las VMs arrancadas con una versión anterior a la 0.2.5 necesitan un apagado y encendido una vez.
+- Página **Acerca de** con la versión instalada; si hay una más nueva en GitHub se marca en rojo con el comando para actualizar (`NIDAL_UPDATE_CHECK=false` desactiva la consulta).
 - API REST con OpenAPI (`/api/openapi.json`), solo HTTPS, cookie de sesión o tokens de API revocables; se comprueba `Origin` con la cookie.
 - TLS poscuántico: se prefiere el intercambio de claves híbrido X25519 + ML-KEM-768 (con respaldo clásico para clientes antiguos), lo que protege el tráfico grabado frente a un descifrado cuántico futuro.
 - Reconciliación al arrancar y cada 30 s entre la base de datos y lo que corre de verdad en el host.
 
 ### Invitados Windows
 
-Crea la VM desde la ISO de Windows y adjunta `virtio-win*.iso` como segundo CD (el asistente la sugiere). En la instalación elige *Load driver* y `viostor` del CD de virtio-win para ver el disco; instala `NetKVM` (red) después. El instalador no tiene DHCP: el detalle de la VM muestra IP, puerta de enlace y DNS para escribirlos a mano.
+Crea la VM desde la ISO de Windows y adjunta `virtio-win*.iso` como segundo CD (el asistente la sugiere). En la instalación elige *Load driver* y `viostor` del CD de virtio-win para ver el disco; instala `NetKVM` (red) después. La red se configura sola por DHCP; NetKVM es necesario para que Windows vea la tarjeta.
 
 ## Compilar desde el código
 
@@ -130,6 +137,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.2.2**: editar vCPU, RAM y disco (solo crece) de una VM parada, progreso de la subida de ISO visible desde cualquier página y memoria de la VM sin la caché de ficheros.
 - **v0.2.3**: instalador más claro: cursor visible en el campo activo, el cursor salta al campo con error, ayuda de teclas en dos líneas y DNS relleno con la puerta de enlace si el DHCP no da ninguno.
 - **v0.2.4**: la consola del sistema instalado usa el teclado elegido en el instalador (siempre cargaba el US y las contraseñas con símbolos o ñ fallaban en la consola).
+- **v0.2.5**: DHCP en la red interna (las VMs de ISO ya no necesitan configurar la red a mano), modo puente con la red `lan` sobre `br0` (el instalador lo crea), vCPU, RAM y disco ampliables con la VM encendida, página Acerca de con aviso de versión nueva, y arreglos: carga del módulo `tun` al arrancar, menú de acciones de la tabla de VMs y tasas en B/s redondeadas.
 - **Fase 3**: LVM-thin, snapshots, backups, proyectos con RBAC y cuotas, firewall por VM.
 - **Fase 4**: multinodo.
 
