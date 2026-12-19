@@ -17,6 +17,9 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
   <img src="docs/assets/screenshots/vm-list.jpg" alt="Virtual machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
   <img src="docs/assets/screenshots/vm-detail.jpg" alt="Virtual machine detail with its network, image, resources and live CPU and memory charts" width="395">
 </p>
+<p align="center">
+  <img src="docs/assets/screenshots/console.webp" alt="Graphical console in the browser showing an Ubuntu desktop running inside a VM" width="800">
+</p>
 
 The web UI is in Spanish for now; an English translation is [open for contributions](https://github.com/dms2350/Nidal/issues/4).
 

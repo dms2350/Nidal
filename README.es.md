@@ -17,6 +17,9 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
   <img src="docs/assets/screenshots/vm-list.jpg" alt="Lista de máquinas virtuales con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
   <img src="docs/assets/screenshots/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas de CPU y memoria en vivo" width="395">
 </p>
+<p align="center">
+  <img src="docs/assets/screenshots/console.webp" alt="Consola gráfica en el navegador con un escritorio Ubuntu corriendo dentro de una VM" width="800">
+</p>
 
 ## Nidal y Proxmox VE
 
