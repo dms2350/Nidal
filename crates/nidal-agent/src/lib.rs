@@ -100,8 +100,18 @@ impl Agent {
             vnc_sock: rdir.join("vnc.sock"),
         })?;
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
-        wait_for_socket(&rdir.join("qmp.sock")).await?;
-        net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?;
+        let ready = async {
+            wait_for_socket(&rdir.join("qmp.sock")).await?;
+            anyhow::Ok(net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?)
+        }
+        .await;
+        if let Err(e) = ready {
+            // Si QEMU ya terminó, su mensaje explica el fallo mejor que el síntoma.
+            if !systemd::is_active(id).await.unwrap_or(true) {
+                bail!("QEMU terminó al arrancar: {}", systemd::last_log(id).await);
+            }
+            return Err(e);
+        }
         self.qmp_cmd(id, "cont").await?;
         Ok(())
     }

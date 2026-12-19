@@ -49,6 +49,21 @@ pub async fn is_active(id: Uuid) -> anyhow::Result<bool> {
 }
 
 /// Para la unidad; si no existe (ya terminó) no es un error.
+/// Últimas líneas del journal de la unidad (p. ej. por qué QEMU terminó al arrancar).
+pub async fn last_log(id: Uuid) -> String {
+    let svc = format!("{}.service", unit_name(id));
+    Command::new("journalctl")
+        .args(["-u", &svc, "-n", "3", "-o", "cat", "--no-pager"])
+        .output()
+        .await
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .replace('\n', " / ")
+        })
+        .unwrap_or_default()
+}
+
 pub async fn stop_unit(id: Uuid) -> anyhow::Result<()> {
     let svc = format!("{}.service", unit_name(id));
     let _ = Command::new("systemctl")

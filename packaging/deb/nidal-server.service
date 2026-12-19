@@ -5,6 +5,9 @@ Wants=network-online.target
 
 [Service]
 EnvironmentFile=-/etc/default/nidal
+# QEMU crea los taps con /dev/net/tun; no depender de que el arranque lo haya creado. "-": si tun
+# viene compilado en el kernel, modprobe puede fallar y no importa.
+ExecStartPre=-/usr/sbin/modprobe tun
 ExecStart=/usr/bin/nidal-server
 Restart=on-failure
 RestartSec=2

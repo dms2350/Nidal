@@ -35,7 +35,7 @@ impl IntoResponse for ApiError {
                 error!("error interno: {m}");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error": "error interno"}),
+                    json!({"error": "error interno (el detalle está en journalctl -u nidal-server)"}),
                 )
             }
         };
