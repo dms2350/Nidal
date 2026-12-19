@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.2.7).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.2.8).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
@@ -86,7 +86,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.2.7-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.8-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -178,6 +178,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.2.5**: DHCP on the internal network (VMs installed from an ISO no longer need manual network setup), bridge mode with the `lan` network on `br0` (the installer creates it), vCPUs, RAM and disk growable while the VM runs, About page with a new-version notice, and fixes: the `tun` module is loaded at start, the VM table actions menu, and rounded B/s rates.
 - **v0.2.6**: the `lan` network shows each VM's MAC and the IP it is seen using (learned from its ARP traffic), and a VM on `lan` can get a fixed IP when created (cloud-init for cloud images; for an ISO the panel shows what to type in the installer). The README gets screenshots and a comparison with Proxmox VE.
 - **v0.2.7**: upgrade Nidal from the web UI: the About page has an *Upgrade* button that downloads the release `.deb`, checks it against `SHA256SUMS` and installs it with apt (VMs keep running). New versions are checked every hour instead of every 6.
+- **v0.2.8**: richer VM page and a left sidebar (hamburger menu on mobile): uptime, the IPs the guest reports through the QEMU Guest Agent, notes and tags, start at host boot with a boot order, and a per-VM history of actions (who, when, result).
 - **Phase 3**: LVM-thin, snapshots, backups, projects with RBAC and quotas, per-VM firewall.
 - **Phase 4**: multi-node.
 
