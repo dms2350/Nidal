@@ -6,7 +6,7 @@
 
 Plataforma de virtualización ligera escrita en Rust para gestionar máquinas virtuales KVM en servidores Linux, desde un *homelab* de un nodo hasta un clúster pequeño. Un solo binario con interfaz web, API REST y CLI. Sin Node.js, sin servidor de base de datos y sin runtimes extra en el host.
 
-*[Read in English](README.md)*
+*[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
 > **Estado: experimental (v0.2.7).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 

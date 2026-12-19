@@ -6,7 +6,7 @@
 
 Lightweight virtualization platform written in Rust to run KVM virtual machines on Linux servers, from a single-node homelab to a small cluster. One binary, a web UI, a REST API and a CLI. No Node.js, no database server and no extra runtime on the host.
 
-*[Leer en español](README.es.md)*
+*[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
 > **Status: experimental (v0.2.7).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
