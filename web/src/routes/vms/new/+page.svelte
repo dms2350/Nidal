@@ -15,12 +15,12 @@
 
 	const STEPS = ['Origen', 'Recursos', 'Acceso', 'Revisión'];
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
 
 	let step = $state(0);
 	let images = $state<ImageView[]>([]);
 	let hostCpus = $state(64);
-	let network = $state<NetworkView>();
+	let networks = $state<NetworkView[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let serverFields = $state<Record<string, string>>({});
@@ -34,8 +34,10 @@
 		diskGb: null,
 		firmware: 'bios',
 		sshKeys: '',
-		extraIso: ''
+		extraIso: '',
+		network: 'default'
 	});
+	let network = $derived(networks.find((n) => n.name === form.network));
 
 	let cloud = $derived(images.filter((i) => i.format === 'qcow2'));
 	let isos = $derived(images.filter((i) => i.format === 'iso'));
@@ -55,7 +57,7 @@
 			]);
 			images = imgs;
 			hostCpus = node.info.cpus;
-			network = nets[0];
+			networks = nets.filter((n) => n.available);
 			form.extraIso = suggestExtraIso(imgs);
 		} catch (e) {
 			error = errorText(e);
@@ -157,6 +159,18 @@
 				<option value="uefi">UEFI</option>
 			</select>
 		</div>
+		<div>
+			<label for="net" class="mb-1 block text-sm font-medium">Red</label>
+			<select id="net" class="input" bind:value={form.network} aria-describedby="net-help">
+				{#each networks as n (n.name)}
+					<option value={n.name}>{n.kind === 'bridge' ? `${n.name}: red local (puente ${n.bridge})` : `${n.name}: interna con NAT (${n.cidr})`}</option>
+				{/each}
+			</select>
+			<p id="net-help" class="mt-1 text-sm text-slate-600">
+				{#if network?.kind === 'bridge'}La VM toma la IP del router de tu red y se ve como un equipo más.{:else}Nidal da la IP por DHCP y la VM sale a Internet por el host.{/if}
+			</p>
+			{#if serverFields.network}<p class="mt-1 text-sm text-red-800">{serverFields.network}</p>{/if}
+		</div>
 	{:else if step === 2}
 		{#if form.source === 'cloud'}
 			<div>
@@ -176,8 +190,12 @@
 			<div class="rounded border border-sky-200 bg-sky-50 p-3 text-sm">
 				<p class="font-medium">Red del instalador</p>
 				<p>
-					La VM no tiene DHCP: configura la red a mano durante la instalación. La IP se asigna al crear la VM y se ve en su detalle.
-					{#if network}Máscara de la red <code>{network.cidr}</code>, puerta de enlace <code>{network.gateway}</code>, DNS <code>{network.dns.join(', ')}</code>.{/if}
+					{#if network?.kind === 'bridge'}
+						Deja la red en automático (DHCP): la IP la da el router de tu red local.
+					{:else}
+						Deja la red en automático (DHCP): Nidal le da siempre la misma IP, que se ve en el detalle de la VM.
+						{#if network}Si prefieres configurarla a mano: red <code>{network.cidr}</code>, puerta de enlace <code>{network.gateway}</code>, DNS <code>{network.dns.join(', ')}</code>.{/if}
+					{/if}
 				</p>
 			</div>
 		{/if}
@@ -186,6 +204,7 @@
 			<dt class="text-slate-600">Origen</dt><dd>{form.source === 'cloud' ? 'Imagen cloud' : 'ISO'} · {form.image}</dd>
 			<dt class="text-slate-600">Nombre</dt><dd>{form.name.trim() || '(automático)'}</dd>
 			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}</dd>
+			<dt class="text-slate-600">Red</dt><dd>{form.network}</dd>
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">Claves SSH</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
 			{:else}

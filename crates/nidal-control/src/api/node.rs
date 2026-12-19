@@ -51,7 +51,8 @@ async fn get_node(State(s): State<AppState>, _u: AuthUser) -> Result<Json<NodeVi
 
 #[derive(Serialize, ToSchema)]
 pub struct Lease {
-    ip: String,
+    /// `null` en una red puente: la IP la da el DHCP de la red física.
+    ip: Option<String>,
     instance: String,
 }
 
@@ -59,6 +60,10 @@ pub struct Lease {
 pub struct NetworkView {
     name: String,
     bridge: String,
+    /// `nat` (interna, con IPAM, NAT y DHCP de Nidal) o `bridge` (puente a la red física).
+    kind: String,
+    /// En una red puente: si el bridge existe ahora en el host.
+    available: bool,
     cidr: String,
     gateway: String,
     /// DNS que reciben las VMs.
@@ -79,7 +84,7 @@ async fn list_networks(
 ) -> Result<Json<Vec<NetworkView>>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let nets = sqlx::query!(
-        r#"SELECT id AS "id!", name AS "name!", bridge AS "bridge!", cidr AS "cidr!", gateway AS "gateway!"
+        r#"SELECT id AS "id!", name AS "name!", bridge AS "bridge!", cidr AS "cidr!", gateway AS "gateway!", kind AS "kind!"
            FROM networks WHERE project_id = ? ORDER BY name"#,
         project
     )
@@ -88,17 +93,20 @@ async fn list_networks(
     let mut out = vec![];
     for n in nets {
         let leases = sqlx::query!(
-            r#"SELECT nics.ip AS "ip!", i.name AS "instance!" FROM nics JOIN instances i ON i.id = nics.instance_id
-               WHERE nics.network_id = ? ORDER BY nics.ip"#,
+            r#"SELECT nics.ip AS "ip?", i.name AS "instance!" FROM nics JOIN instances i ON i.id = nics.instance_id
+               WHERE nics.network_id = ? ORDER BY nics.ip, i.name"#,
             n.id
         )
         .fetch_all(&s.pool)
         .await?;
         let hosts = parse_cidr(&n.cidr).map_or(0, |(_, p)| (1u32 << (32 - u32::from(p))) - 2);
         let used = leases.len() as u32;
+        let available = n.kind == "nat" || s.node.bridge_exists(&n.bridge).await.unwrap_or(false);
         out.push(NetworkView {
             name: n.name,
             bridge: n.bridge,
+            kind: n.kind,
+            available,
             cidr: n.cidr,
             gateway: n.gateway,
             dns: s.vm_dns.clone(),

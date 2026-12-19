@@ -59,7 +59,7 @@
 					<tr>
 						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a></td>
 						<td><StateBadge state={vm.observed_state} /></td>
-						<td>{vm.ip}</td>
+						<td>{vm.ip ?? 'DHCP (lan)'}</td>
 						<td>{vm.vcpus}</td>
 						<td>{vm.memory_mb} MiB</td>
 						<td>{vm.image}</td>

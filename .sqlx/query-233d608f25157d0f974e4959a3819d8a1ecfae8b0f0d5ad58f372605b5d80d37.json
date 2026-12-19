@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO networks (id, project_id, name, bridge, cidr, gateway, kind)\n         VALUES (?, ?, 'lan', ?, '', '', 'bridge')\n         ON CONFLICT (project_id, name) DO UPDATE SET bridge = excluded.bridge",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "233d608f25157d0f974e4959a3819d8a1ecfae8b0f0d5ad58f372605b5d80d37"
+}

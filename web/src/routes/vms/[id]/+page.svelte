@@ -20,7 +20,8 @@
 
 	let vm = $state<Instance>();
 	let isos = $state<ImageView[]>([]);
-	let network = $state<NetworkView>();
+	let networks = $state<NetworkView[]>([]);
+	let network = $derived(networks.find((x) => x.name === vm?.network));
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let console_ = $state<'serial' | 'vnc' | null>(null);
@@ -76,7 +77,7 @@
 	onMount(() => {
 		load();
 		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
-		api<NetworkView[]>('GET', '/api/networks').then((n) => (network = n[0]), () => {});
+		api<NetworkView[]>('GET', '/api/networks').then((n) => (networks = n), () => {});
 		const timer = setInterval(load, 5000);
 		metrics.start();
 		return () => {
@@ -99,7 +100,8 @@
 
 	<section class="card mt-4" aria-label="Datos">
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
-			<dt class="text-slate-600">IP</dt><dd>{vm.ip}</dd>
+			<dt class="text-slate-600">Red</dt><dd>{vm.network}</dd>
+			<dt class="text-slate-600">IP</dt><dd>{vm.ip ?? 'por DHCP de la red local'}</dd>
 			<dt class="text-slate-600">Imagen</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
 			<dt class="text-slate-600">vCPU</dt><dd>{vm.vcpus}</dd>
 			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
@@ -138,10 +140,10 @@
 		{/if}
 	</section>
 
-	{#if vm.image_format === 'iso' && network}
+	{#if vm.image_format === 'iso' && network && vm.ip}
 		<section class="card mt-4" aria-label="Red para el instalador">
 			<h2>Red para el instalador</h2>
-			<p class="text-sm">Esta VM no tiene DHCP: configura estos datos a mano al instalar el sistema.</p>
+			<p class="text-sm">Deja la red del instalador en automático (DHCP): recibe estos mismos datos. Si la configuras a mano, usa:</p>
 			<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-sm">
 				<dt class="text-slate-600">Dirección</dt><dd><code>{vm.ip}/{network.cidr.split('/')[1]}</code></dd>
 				<dt class="text-slate-600">Puerta de enlace</dt><dd><code>{network.gateway}</code></dd>

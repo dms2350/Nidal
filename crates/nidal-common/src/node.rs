@@ -7,8 +7,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    ConsoleKind, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec, NetworkSpec,
-    ObservedState, Progress, VmCounters,
+    ConsoleKind, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec,
+    NetworkSpec, ObservedState, Progress, VmCounters,
 };
 
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
@@ -36,6 +36,10 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> ConsoleStream for T {}
 #[async_trait::async_trait]
 pub trait NodeApi: Send + Sync {
     async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()>;
+    /// Reservas del DHCP de la red interna (todas: reemplaza las anteriores).
+    async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()>;
+    /// ¿Existe en el host un bridge con ese nombre? (red `lan` en modo puente).
+    async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool>;
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>>;
     /// Crea disco, seed (y VARS de OVMF si es UEFI).
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()>;

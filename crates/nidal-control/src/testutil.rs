@@ -9,9 +9,9 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
-    ConsoleKind, ConsoleStream, DownloadSpec, HostCounters, HostInfo, ImageError, ImageFormat,
-    ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress, ShutdownTimeout,
-    VmCounters,
+    ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageError,
+    ImageFormat, ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress,
+    ShutdownTimeout, VmCounters,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -33,6 +33,10 @@ pub struct FakeNode {
     pub vms: Mutex<HashMap<Uuid, ObservedState>>,
     pub images: Mutex<Vec<ImageInfo>>,
     pub calls: Mutex<Vec<String>>,
+    /// Últimas reservas de DHCP recibidas.
+    pub dhcp: Mutex<Vec<DhcpHost>>,
+    /// El host tiene el bridge de la red `lan`.
+    pub lan_bridge: AtomicBool,
     pub fail_start: AtomicBool,
     pub shutdown_times_out: AtomicBool,
     /// `download_iso` y `clone_disk` fallan.
@@ -92,6 +96,16 @@ impl NodeApi for FakeNode {
     async fn ensure_network(&self, _net: &NetworkSpec) -> anyhow::Result<()> {
         self.record("ensure_network");
         Ok(())
+    }
+
+    async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
+        self.record("set_dhcp_hosts");
+        *guard(&self.dhcp) = hosts.to_vec();
+        Ok(())
+    }
+
+    async fn bridge_exists(&self, _name: &str) -> anyhow::Result<bool> {
+        Ok(self.lan_bridge.load(Ordering::SeqCst))
     }
 
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {

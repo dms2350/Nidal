@@ -60,6 +60,9 @@ pub struct CreateInstanceRequest {
     /// ISO opcional para la segunda unidad de CD (p. ej. virtio-win).
     #[serde(default)]
     pub extra_iso: Option<String>,
+    /// Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física).
+    #[serde(default)]
+    pub network: Option<String>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia.
@@ -84,7 +87,9 @@ pub struct Instance {
     pub image_format: ImageFormat,
     /// Dos ranuras de CD (nombres de ISO); `null` si está vacía.
     pub cdroms: Vec<Option<String>>,
-    pub ip: String,
+    /// IP asignada por Nidal; `null` en una red puente (la da el DHCP de la red física).
+    pub ip: Option<String>,
+    pub network: String,
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
 }
@@ -92,9 +97,9 @@ pub struct Instance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NicSpec {
     pub mac: String,
-    /// IP con prefijo, p. ej. `10.77.0.2/24`.
-    pub ip_cidr: String,
-    pub gateway: String,
+    /// IP con prefijo, p. ej. `10.77.0.2/24`; `None` en una red puente (la IP llega por DHCP).
+    pub ip_cidr: Option<String>,
+    pub gateway: Option<String>,
     pub dns: Vec<String>,
     pub bridge: String,
 }
@@ -143,6 +148,16 @@ pub struct NetworkSpec {
     pub gateway_cidr: String,
     /// Subred, p. ej. `10.77.0.0/24`.
     pub cidr: String,
+    /// DNS que el DHCP anuncia a las VMs.
+    pub dns: Vec<String>,
+}
+
+/// Reserva de DHCP: la IP que la IPAM dio a una MAC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DhcpHost {
+    pub mac: String,
+    pub ip: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

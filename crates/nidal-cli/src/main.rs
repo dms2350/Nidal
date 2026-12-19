@@ -77,6 +77,9 @@ struct CreateArgs {
     /// ISO para la segunda unidad de CD (p. ej. virtio-win.iso).
     #[arg(long)]
     extra_iso: Option<String>,
+    /// Red: default (interna, con NAT) o lan (puente a la red física).
+    #[arg(long)]
+    network: Option<String>,
 }
 
 fn parse_firmware(s: &str) -> Result<Firmware, String> {
@@ -256,6 +259,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         user: args.user,
         ssh_keys,
         extra_iso: args.extra_iso,
+        network: args.network,
     })
 }
 
@@ -275,10 +279,11 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
             .await?
             .json()
             .await?;
-            print!("{} {:?} ip={}", vm.name, vm.observed_state, vm.ip);
+            let ip = vm.ip.as_deref().unwrap_or("dhcp");
+            print!("{} {:?} ip={ip}", vm.name, vm.observed_state);
             // Una VM desde ISO no tiene usuario ni claves: se entra por la consola.
             if vm.image_format == ImageFormat::Qcow2 {
-                print!("\nssh {user}@{}", vm.ip);
+                print!("\nssh {user}@{ip}");
             }
             println!();
         }
@@ -299,7 +304,7 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                     v.image,
                     v.vcpus,
                     v.memory_mb,
-                    v.ip,
+                    v.ip.as_deref().unwrap_or("dhcp"),
                     state.as_str().unwrap_or("?")
                 );
             }
@@ -361,6 +366,7 @@ mod tests {
                 user: None,
                 ssh_keys: vec![],
                 extra_iso: None,
+                network: None,
             }
         );
         assert!(
@@ -400,6 +406,7 @@ mod tests {
             user: None,
             ssh_keys: keys,
             extra_iso: None,
+            network: None,
         };
         // sin clave por defecto no falla: lo decide el servidor según la imagen
         assert!(

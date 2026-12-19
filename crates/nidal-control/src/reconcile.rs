@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use nidal_common::{DEFAULT_PROJECT_ID, DesiredState, ObservedState};
+use nidal_common::{DEFAULT_PROJECT_ID, DesiredState, DhcpHost, ObservedState};
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -26,8 +26,15 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
             warn!("{n} tareas interrumpidas por el reinicio");
         }
     }
-    let net = db::default_network(&s.pool).await?;
+    let mut net = db::default_network(&s.pool).await?;
+    net.dns = s.vm_dns.clone();
     s.node.ensure_network(&net).await?;
+    if let Err(e) = sync_dhcp(s).await {
+        error!("reservas de DHCP: {e:?}");
+    }
+    if let Err(e) = ensure_lan_network(s).await {
+        error!("red lan: {e:?}");
+    }
 
     if let Err(e) = sync_images(s).await {
         error!("reconciliación de imágenes: {e:?}");
@@ -88,6 +95,52 @@ async fn reconcile_one(
         _ => {}
     }
     refresh(s, id, new_desired).await
+}
+
+/// Mismo UUID siempre: la red `lan` se crea sola en cuanto el host tiene el bridge.
+const LAN_NETWORK_ID: &str = "00000000-0000-0000-0000-000000000003";
+
+/// Registra la red `lan` (modo puente) si el bridge de la red física existe. No la borra si
+/// desaparece: puede haber VMs que la usan; la lista de redes la marca como no disponible.
+async fn ensure_lan_network(s: &AppState) -> Result<(), ApiError> {
+    if !s.node.bridge_exists(&s.lan_bridge).await? {
+        return Ok(());
+    }
+    let project = DEFAULT_PROJECT_ID.to_string();
+    sqlx::query!(
+        "INSERT INTO networks (id, project_id, name, bridge, cidr, gateway, kind)
+         VALUES (?, ?, 'lan', ?, '', '', 'bridge')
+         ON CONFLICT (project_id, name) DO UPDATE SET bridge = excluded.bridge",
+        LAN_NETWORK_ID,
+        project,
+        s.lan_bridge
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok(())
+}
+
+/// Envía al nodo las reservas de DHCP de la red interna: una por NIC con IP asignada.
+pub(crate) async fn sync_dhcp(s: &AppState) -> Result<(), ApiError> {
+    let project = DEFAULT_PROJECT_ID.to_string();
+    let rows = sqlx::query!(
+        r#"SELECT n.mac AS "mac!", n.ip AS "ip!", i.name AS "name!"
+           FROM nics n JOIN instances i ON i.id = n.instance_id JOIN networks net ON net.id = n.network_id
+           WHERE net.project_id = ? AND net.kind = 'nat' AND n.ip IS NOT NULL ORDER BY n.ip"#,
+        project
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    let hosts: Vec<DhcpHost> = rows
+        .into_iter()
+        .map(|r| DhcpHost {
+            mac: r.mac,
+            ip: r.ip,
+            name: r.name,
+        })
+        .collect();
+    s.node.set_dhcp_hosts(&hosts).await?;
+    Ok(())
 }
 
 /// Upsert de las imágenes del disco; borra las que ya no existen y ninguna instancia usa.
@@ -186,8 +239,8 @@ mod tests {
         reconcile(&app.state, false).await.unwrap();
         assert_eq!(states(&app, id).await, ("stopped".into(), "stopped".into()));
         assert!(
-            !app.node.calls().iter().skip(2).any(|c| c == "start"),
-            "no debe arrancar"
+            app.node.calls().iter().filter(|c| *c == "start").count() == 1,
+            "solo el arranque del alta: la reconciliación no debe arrancar"
         );
     }
 

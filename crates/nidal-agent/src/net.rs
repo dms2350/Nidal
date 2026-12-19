@@ -134,6 +134,7 @@ pub async fn ensure_bridge(net: &NetworkSpec) -> Result<(), NetError> {
 
     tokio::fs::write("/proc/sys/net/ipv4/ip_forward", "1").await?;
     apply_nat(&cidr).await?;
+    ensure_host_dhcp_accept(&net.bridge).await?;
     ensure_forward_accept(&net.bridge).await
 }
 
@@ -202,6 +203,43 @@ pub async fn ensure_forward_accept(bridge: &str) -> Result<(), NetError> {
     Ok(())
 }
 
+/// El cortafuegos de la ISO (`inet nidal_host`, política DROP) de versiones anteriores a la 0.2.5
+/// no deja pasar el DHCP del bridge. Si esa tabla existe y le falta la regla, se inserta; se
+/// repone sola en cada reconciliación si `systemctl reload nftables` la quita.
+pub async fn ensure_host_dhcp_accept(bridge: &str) -> Result<(), NetError> {
+    if !valid_ifname(bridge) {
+        return Err(NetError::Invalid(bridge.to_owned()));
+    }
+    let Ok(list) = Command::new("nft")
+        .args(["list", "chain", "inet", "nidal_host", "input"])
+        .output()
+        .await
+    else {
+        return Ok(());
+    };
+    // Sin la tabla (instalación desde .deb con otro cortafuegos): nada que hacer.
+    if !list.status.success() {
+        return Ok(());
+    }
+    let rule = format!("iifname \"{bridge}\" udp dport 67 accept");
+    if String::from_utf8_lossy(&list.stdout).contains(&rule) {
+        return Ok(());
+    }
+    let out = Command::new("nft")
+        .args(["insert", "rule", "inet", "nidal_host", "input"])
+        .args(["iifname", bridge, "udp", "dport", "67", "accept"])
+        .output()
+        .await?;
+    if !out.status.success() {
+        return Err(NetError::Nft {
+            status: out.status,
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    info!(bridge, "regla de DHCP añadida al cortafuegos del host");
+    Ok(())
+}
+
 async fn apply_nat(cidr: &str) -> Result<(), NetError> {
     let mut child = Command::new("nft")
         .args(["-f", "-"])
@@ -221,6 +259,14 @@ async fn apply_nat(cidr: &str) -> Result<(), NetError> {
         });
     }
     Ok(())
+}
+
+/// `true` si `name` es un bridge del host (lo crea el administrador o el instalador, no Nidal).
+pub async fn bridge_exists(name: &str) -> bool {
+    valid_ifname(name)
+        && tokio::fs::try_exists(format!("/sys/class/net/{name}/bridge"))
+            .await
+            .unwrap_or(false)
 }
 
 /// Engancha el tap (creado por QEMU) al bridge y lo levanta. Espera hasta 2 s a que exista.
@@ -305,6 +351,7 @@ mod tests {
             bridge: "nidalbr0".into(),
             gateway_cidr: "10.77.0.1/24".into(),
             cidr: "10.77.0.0/24".into(),
+            dns: vec![],
         }
     }
 

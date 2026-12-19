@@ -171,6 +171,9 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     if req.extra_iso.as_deref().is_some_and(|n| !is_iso_name(n)) {
         err("extra_iso", "nombre de ISO no válido");
     }
+    if req.network.as_deref().is_some_and(|n| !is_hostname(n)) {
+        err("network", "nombre de red no válido");
+    }
     if !req.ssh_keys.iter().all(|k| is_ssh_key(k)) {
         err(
             "ssh_keys",
@@ -232,6 +235,7 @@ mod tests {
             user: Some("nidal".into()),
             ssh_keys: vec!["ssh-ed25519 AAAAC3 test@host".into()],
             extra_iso: None,
+            network: None,
         }
     }
 

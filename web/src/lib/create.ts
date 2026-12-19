@@ -10,6 +10,7 @@ export interface CreateForm {
 	firmware: 'bios' | 'uefi';
 	sshKeys: string;
 	extraIso: string;
+	network: string;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -24,6 +25,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		memory_mb: f.memoryMb,
 		disk_gb: f.diskGb ?? (iso ? DEFAULT_ISO_DISK_GB : null),
 		firmware: f.firmware,
+		network: f.network || null,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {

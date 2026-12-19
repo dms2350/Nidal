@@ -68,6 +68,8 @@ pub struct AppState {
     pub metrics: Arc<metrics::Metrics>,
     /// VMs con un cliente de consola serie conectado (solo se admite uno).
     pub serial_in_use: Arc<Mutex<HashSet<Uuid>>>,
+    /// Bridge de la red física que usa la red `lan` (modo puente).
+    pub lan_bridge: String,
 }
 
 impl AppState {
@@ -81,6 +83,7 @@ impl AppState {
             limits: Limits::default(),
             metrics: Arc::default(),
             serial_in_use: Arc::default(),
+            lan_bridge: "br0".into(),
         }
     }
 }

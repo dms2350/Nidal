@@ -10,7 +10,8 @@ const base: CreateForm = {
 	diskGb: null,
 	firmware: 'bios',
 	sshKeys: '  ssh-ed25519 AAAA a@b  \n\n ssh-rsa BBBB c@d\n',
-	extraIso: 'virtio-win.iso'
+	extraIso: 'virtio-win.iso',
+	network: ''
 };
 
 describe('buildRequest', () => {
@@ -18,7 +19,8 @@ describe('buildRequest', () => {
 		const r = buildRequest(base);
 		expect(r.ssh_keys).toEqual(['ssh-ed25519 AAAA a@b', 'ssh-rsa BBBB c@d']);
 		expect(r).not.toHaveProperty('extra_iso');
-		expect(r).toMatchObject({ name: 'web', image: 'debian-13', vcpus: 2, memory_mb: 1024, disk_gb: null });
+		expect(r).toMatchObject({ name: 'web', image: 'debian-13', vcpus: 2, memory_mb: 1024, disk_gb: null, network: null });
+		expect(buildRequest({ ...base, network: 'lan' }).network).toBe('lan');
 	});
 	it('ISO: no manda claves, sugiere 20 GiB y lleva el segundo CD', () => {
 		const r = buildRequest({ ...base, source: 'iso', image: 'alpine.iso' });

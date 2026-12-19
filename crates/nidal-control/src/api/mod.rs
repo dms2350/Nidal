@@ -417,6 +417,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nat_vms_get_dhcp_reservations_and_bridged_vms_get_no_ip() {
+        let app = TestApp::new().await;
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        assert_eq!(
+            (v["ip"].as_str(), v["network"].as_str()),
+            (Some("10.77.0.2"), Some("default"))
+        );
+        let dhcp = app.node.dhcp.lock().unwrap().clone();
+        assert_eq!(
+            (dhcp.len(), dhcp[0].ip.as_str(), dhcp[0].name.as_str()),
+            (1, "10.77.0.2", "web")
+        );
+
+        // Sin bridge en el host no hay red lan.
+        let mut lan = create_body(Some("lan1"));
+        lan["network"] = json!("lan");
+        assert_eq!(
+            app.call("POST", "/api/instances", Some(lan.clone()))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+
+        app.node
+            .lan_bridge
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        let (_, nets) = app.call("GET", "/api/networks", None).await;
+        let l = nets
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == "lan")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (l["kind"].as_str(), l["available"].as_bool()),
+            (Some("bridge"), Some(true))
+        );
+
+        let (st, v) = app.call("POST", "/api/instances", Some(lan)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert_eq!(
+            (v["ip"].clone(), v["network"].as_str()),
+            (Value::Null, Some("lan"))
+        );
+        let spec = super::instances::load_spec(
+            &app.state,
+            Uuid::parse_str(v["id"].as_str().unwrap()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((spec.nic.ip_cidr, spec.nic.bridge.as_str()), (None, "br0"));
+        // La VM en puente no entra en el DHCP de Nidal.
+        assert_eq!(app.node.dhcp.lock().unwrap().len(), 1);
+
+        app.call("DELETE", "/api/instances/web", None).await;
+        assert!(app.node.dhcp.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn images_endpoint_lists_registered_images() {
         let app = TestApp::new().await;
         let (st, v) = app.call("GET", "/api/images", None).await;

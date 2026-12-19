@@ -1094,6 +1094,13 @@
               "null"
             ]
           },
+          "network": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física)."
+          },
           "ssh_keys": {
             "type": "array",
             "items": {
@@ -1353,7 +1360,7 @@
           "image",
           "image_format",
           "cdroms",
-          "ip",
+          "network",
           "desired_state",
           "observed_state"
         ],
@@ -1390,7 +1397,11 @@
             "$ref": "#/components/schemas/ImageFormat"
           },
           "ip": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IP asignada por Nidal; `null` en una red puente (la da el DHCP de la red física)."
           },
           "memory_mb": {
             "type": "integer",
@@ -1398,6 +1409,9 @@
             "minimum": 0
           },
           "name": {
+            "type": "string"
+          },
+          "network": {
             "type": "string"
           },
           "observed_state": {
@@ -1413,7 +1427,6 @@
       "Lease": {
         "type": "object",
         "required": [
-          "ip",
           "instance"
         ],
         "properties": {
@@ -1421,7 +1434,11 @@
             "type": "string"
           },
           "ip": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` en una red puente: la IP la da el DHCP de la red física."
           }
         }
       },
@@ -1460,6 +1477,8 @@
         "required": [
           "name",
           "bridge",
+          "kind",
+          "available",
           "cidr",
           "gateway",
           "dns",
@@ -1468,6 +1487,10 @@
           "leases"
         ],
         "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "En una red puente: si el bridge existe ahora en el host."
+          },
           "bridge": {
             "type": "string"
           },
@@ -1489,6 +1512,10 @@
           },
           "gateway": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`nat` (interna, con IPAM, NAT y DHCP de Nidal) o `bridge` (puente a la red física)."
           },
           "leases": {
             "type": "array",

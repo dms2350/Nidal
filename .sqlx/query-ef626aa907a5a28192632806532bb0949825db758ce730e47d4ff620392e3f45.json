@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT nics.ip AS \"ip!\", i.name AS \"instance!\" FROM nics JOIN instances i ON i.id = nics.instance_id\n               WHERE nics.network_id = ? ORDER BY nics.ip",
+  "query": "SELECT nics.ip AS \"ip?\", i.name AS \"instance!\" FROM nics JOIN instances i ON i.id = nics.instance_id\n               WHERE nics.network_id = ? ORDER BY nics.ip, i.name",
   "describe": {
     "columns": [
       {
-        "name": "ip!",
+        "name": "ip?",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
@@ -30,9 +30,9 @@
       "Right": 1
     },
     "nullable": [
-      false,
+      true,
       false
     ]
   },
-  "hash": "542c6b4872aed921677e6d1d3f6e6391701cd7b0ae0c1b70652b21379ff03eb3"
+  "hash": "ef626aa907a5a28192632806532bb0949825db758ce730e47d4ff620392e3f45"
 }

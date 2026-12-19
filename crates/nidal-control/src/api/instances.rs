@@ -138,13 +138,14 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         r#"SELECT i.id AS "id!", i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
                   i.disk_gb AS "disk_gb!: u32",
                   i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
-                  c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.ip AS "ip!",
+                  c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.ip AS "ip?", net.name AS "network!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
            LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id
            JOIN nics n ON n.instance_id = i.id
+           JOIN networks net ON net.id = n.network_id
            WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)
            ORDER BY i.created_at, i.name"#,
         p,
@@ -166,6 +167,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 image_format: from_db(&r.image_format)?,
                 cdroms: vec![r.cdrom0, r.cdrom1],
                 ip: r.ip,
+                network: r.network,
                 desired_state: from_db(&r.desired)?,
                 observed_state: from_db(&r.observed)?,
             })
@@ -188,7 +190,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
                   i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
                   c0.name AS "cdrom0?", c1.name AS "cdrom1?", i.disk_gb AS "disk_gb!: u32",
                   i.cloud_user AS "cloud_user!", i.ssh_keys AS "ssh_keys!",
-                  n.mac AS "mac!", n.ip AS "ip!", net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
+                  n.mac AS "mac!", n.ip AS "ip?", net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -213,8 +215,9 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         disk_gb: r.disk_gb,
         nic: NicSpec {
             mac: r.mac,
-            ip_cidr: format!("{}/{prefix}", r.ip),
-            gateway: r.gateway,
+            // Sin IP (red puente): la VM la pide por DHCP a la red física.
+            ip_cidr: r.ip.as_ref().map(|ip| format!("{ip}/{prefix}")),
+            gateway: r.ip.as_ref().map(|_| r.gateway.clone()),
             dns: s.vm_dns.clone(),
             bridge: r.bridge,
         },
@@ -222,6 +225,13 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         ssh_keys: serde_json::from_str(&r.ssh_keys)
             .map_err(|e| ApiError::Internal(e.to_string()))?,
     })
+}
+
+/// Un fallo del DHCP no debe impedir crear o borrar la VM: la reconciliación lo reintenta.
+async fn sync_dhcp_logged(s: &AppState) {
+    if let Err(e) = reconcile::sync_dhcp(s).await {
+        tracing::error!("reservas de DHCP: {e:?}");
+    }
 }
 
 /// Guarda el estado observado (y, si se indica, el deseado).
@@ -407,18 +417,34 @@ async fn create_instance(
                 "ya existe una instancia llamada {name}"
             )));
         }
+        let net_name = req.network.as_deref().unwrap_or("default");
         let net = sqlx::query!(
-            r#"SELECT id AS "id!", cidr AS "cidr!", gateway AS "gateway!" FROM networks WHERE project_id = ? AND name = 'default'"#,
-            project
+            r#"SELECT id AS "id!", cidr AS "cidr!", gateway AS "gateway!", kind AS "kind!" FROM networks WHERE project_id = ? AND name = ?"#,
+            project,
+            net_name
         )
-        .fetch_one(&mut *tx)
-        .await?;
-        let used = sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
-            .fetch_all(&mut *tx)
-            .await?;
-        let ip = pick_ip(&net.cidr, &net.gateway, &used)
-            .ok_or_else(|| ApiError::Conflict("no quedan IPs libres en la red default".into()))?
-            .to_string();
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("la red {net_name} no existe")))?;
+        // En una red puente la IP la da el router de la red física: Nidal no asigna ninguna.
+        let ip = if net.kind == "nat" {
+            let used: Vec<String> =
+                sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
+                    .fetch_all(&mut *tx)
+                    .await?
+                    .into_iter()
+                    .flatten()
+                    .collect();
+            Some(
+                pick_ip(&net.cidr, &net.gateway, &used)
+                    .ok_or_else(|| {
+                        ApiError::Conflict(format!("no quedan IPs libres en la red {net_name}"))
+                    })?
+                    .to_string(),
+            )
+        } else {
+            None
+        };
         let mut mac = random_mac()?;
         while sqlx::query_scalar!("SELECT 1 AS \"x!: i64\" FROM nics WHERE mac = ?", mac)
             .fetch_optional(&mut *tx)
@@ -459,6 +485,8 @@ async fn create_instance(
     let started = async {
         let spec = load_spec(&s, id).await?;
         s.node.create_instance(&spec).await?;
+        // Antes de arrancar: una VM de ISO pide DHCP nada más encenderse.
+        sync_dhcp_logged(&s).await;
         s.node.start(&spec).await?;
         refresh(&s, id, Some(DesiredState::Running)).await
     }
@@ -469,6 +497,7 @@ async fn create_instance(
         sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
             .execute(&s.pool)
             .await?;
+        sync_dhcp_logged(&s).await;
         return Err(e);
     }
     Ok((StatusCode::CREATED, Json(fetch_instance(&s, id).await?)))
@@ -714,6 +743,7 @@ async fn delete_instance(
     sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
         .execute(&s.pool)
         .await?;
+    sync_dhcp_logged(&s).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

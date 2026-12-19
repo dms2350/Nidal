@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use crate::answers::{Answers, Mode, Sensitive, short_hostname, validate_cidr};
 
 pub const TARGET: &str = "/target";
+/// Bridge del host (la IP del host va en él): coincide con el valor por defecto de `NIDAL_LAN_BRIDGE`.
+const BRIDGE: &str = "br0";
 const BIOS_BOOT: &str = "21686148-6449-6E6F-744E-656564454649";
 const ESP: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
 const LINUX_FS: &str = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
@@ -117,9 +119,9 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
         )
     };
     let network = match a.network.mode {
-        Mode::Dhcp => format!("[Match]\nName={iface}\n\n[Network]\nDHCP=yes\n"),
+        Mode::Dhcp => format!("[Match]\nName={BRIDGE}\n\n[Network]\nDHCP=yes\n"),
         Mode::Static => {
-            let mut s = format!("[Match]\nName={iface}\n\n[Network]\n");
+            let mut s = format!("[Match]\nName={BRIDGE}\n\n[Network]\n");
             let _ = writeln!(
                 s,
                 "Address={}",
@@ -190,6 +192,21 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
             0o644,
         ),
         write("Escribiendo /etc/hosts", "/etc/hosts", hosts, 0o644),
+        // La IP del host va en el bridge br0 y la interfaz física queda dentro: así las VMs de la
+        // red lan salen a la red física como un equipo más (como vmbr0 en Proxmox).
+        write(
+            "Creando el puente br0",
+            "/etc/systemd/network/10-br0.netdev",
+            // MACAddress=none: el bridge toma la MAC de la interfaz y el DHCP del router da la misma IP.
+            format!("[NetDev]\nName={BRIDGE}\nKind=bridge\nMACAddress=none\n"),
+            0o644,
+        ),
+        write(
+            "Uniendo la interfaz al puente",
+            "/etc/systemd/network/20-nidal-port.network",
+            format!("[Match]\nName={iface}\n\n[Network]\nBridge={BRIDGE}\n"),
+            0o644,
+        ),
         write(
             "Configurando la red",
             "/etc/systemd/network/10-nidal.network",
@@ -235,7 +252,7 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
             "Escribiendo el aviso de acceso",
             "/etc/issue.d/nidal.issue",
             format!(
-                "Nidal: https://\\4{{{iface}}}:8443/  (web: usuario admin)\nConsola: usuario root, con la misma contraseña que admin.\n"
+                "Nidal: https://\\4{{{BRIDGE}}}:8443/  (web: usuario admin)\nConsola: usuario root, con la misma contraseña que admin.\n"
             ),
             0o644,
         ),

@@ -4,6 +4,7 @@
 //! el host (systemd, QMP, sistema de archivos).
 
 pub mod cloudinit;
+pub mod dhcp;
 pub mod download;
 pub mod metrics;
 pub mod net;
@@ -17,9 +18,9 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
-    ConsoleKind, ConsoleStream, DownloadSpec, Firmware, HostCounters, HostInfo, ImageFormat,
-    ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress, ShutdownTimeout,
-    VmCounters, is_iso_name,
+    ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
+    ImageFormat, ImageInfo, InstanceSpec, NetworkSpec, NodeApi, ObservedState, Progress,
+    ShutdownTimeout, VmCounters, is_iso_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -138,7 +139,16 @@ async fn wait_for_socket(path: &Path) -> anyhow::Result<()> {
 #[async_trait::async_trait]
 impl NodeApi for Agent {
     async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()> {
-        Ok(net::ensure_bridge(net).await?)
+        net::ensure_bridge(net).await?;
+        dhcp::ensure(&self.data_dir, net).await
+    }
+
+    async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
+        dhcp::set_hosts(&self.data_dir, hosts).await
+    }
+
+    async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {
+        Ok(net::bridge_exists(name).await)
     }
 
     async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {
@@ -416,6 +426,7 @@ mod tests {
                 bridge: "nidalbr0".into(),
                 gateway_cidr: "10.77.0.1/24".into(),
                 cidr: "10.77.0.0/24".into(),
+                dns: vec![],
             })
             .await
             .unwrap();
@@ -435,8 +446,8 @@ mod tests {
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
-                ip_cidr: "10.77.0.50/24".into(),
-                gateway: "10.77.0.1".into(),
+                ip_cidr: Some("10.77.0.50/24".into()),
+                gateway: Some("10.77.0.1".into()),
                 dns: vec!["1.1.1.1".into()],
                 bridge: "nidalbr0".into(),
             },
@@ -538,6 +549,7 @@ mod tests {
                 bridge: "nidalbr0".into(),
                 gateway_cidr: "10.77.0.1/24".into(),
                 cidr: "10.77.0.0/24".into(),
+                dns: vec![],
             })
             .await
             .unwrap();
@@ -555,8 +567,8 @@ mod tests {
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),
-                ip_cidr: "10.77.0.51/24".into(),
-                gateway: "10.77.0.1".into(),
+                ip_cidr: Some("10.77.0.51/24".into()),
+                gateway: Some("10.77.0.1".into()),
                 dns: vec![],
                 bridge: "nidalbr0".into(),
             },

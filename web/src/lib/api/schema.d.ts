@@ -480,6 +480,8 @@ export interface components {
             /** Format: int32 */
             memory_mb: number;
             name?: string | null;
+            /** @description Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física). */
+            network?: string | null;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
             /** @description Usuario de la VM; por defecto `nidal`. */
@@ -569,17 +571,20 @@ export interface components {
             id: string;
             image: string;
             image_format: components["schemas"]["ImageFormat"];
-            ip: string;
+            /** @description IP asignada por Nidal; `null` en una red puente (la da el DHCP de la red física). */
+            ip?: string | null;
             /** Format: int32 */
             memory_mb: number;
             name: string;
+            network: string;
             observed_state: components["schemas"]["ObservedState"];
             /** Format: int32 */
             vcpus: number;
         };
         Lease: {
             instance: string;
-            ip: string;
+            /** @description `null` en una red puente: la IP la da el DHCP de la red física. */
+            ip?: string | null;
         };
         LoginRequest: {
             password: string;
@@ -590,6 +595,8 @@ export interface components {
             username: string;
         };
         NetworkView: {
+            /** @description En una red puente: si el bridge existe ahora en el host. */
+            available: boolean;
             bridge: string;
             cidr: string;
             /** @description DNS que reciben las VMs. */
@@ -600,6 +607,8 @@ export interface components {
              */
             free: number;
             gateway: string;
+            /** @description `nat` (interna, con IPAM, NAT y DHCP de Nidal) o `bridge` (puente a la red física). */
+            kind: string;
             leases: components["schemas"]["Lease"][];
             name: string;
             /** Format: int32 */

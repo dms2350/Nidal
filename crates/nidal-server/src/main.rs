@@ -40,6 +40,10 @@ struct Config {
         default_value = "1.1.1.1,9.9.9.9"
     )]
     vm_dns: Vec<IpAddr>,
+    /// Bridge de la red física para la red `lan` (modo puente). Si no existe en el host, esa red
+    /// no se ofrece. El instalador de la ISO crea `br0` sobre la interfaz elegida.
+    #[arg(long, env = "NIDAL_LAN_BRIDGE", default_value = "br0")]
+    lan_bridge: String,
     /// Tamaño máximo de una ISO subida o descargada, en GiB.
     #[arg(long, env = "NIDAL_MAX_ISO_GB", default_value_t = 16, value_parser = clap::value_parser!(u64).range(1..=1024))]
     max_iso_gb: u64,
@@ -102,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
     node.cleanup_partials().await?;
     let dns = cfg.vm_dns.iter().map(ToString::to_string).collect();
     let mut state = AppState::new(pool, node, dns);
+    state.lan_bridge = cfg.lan_bridge.clone();
     state.limits = Limits {
         max_iso_bytes: cfg.max_iso_gb << 30,
         allow_private_downloads: cfg.allow_private_downloads,

@@ -110,6 +110,7 @@ pub async fn default_network(pool: &SqlitePool) -> Result<NetworkSpec, sqlx::Err
         gateway_cidr: format!("{}/{prefix}", row.gateway),
         bridge: row.bridge,
         cidr: row.cidr,
+        dns: vec![],
     })
 }
 

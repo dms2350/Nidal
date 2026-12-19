@@ -40,16 +40,22 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
         "ssh_pwauth": false,
         "package_update": false,
     });
-    let net: Value = json!({
-        "version": 2,
-        "ethernets": { "nic0": {
+    let nic = match (&spec.nic.ip_cidr, &spec.nic.gateway) {
+        (Some(ip), Some(gw)) => json!({
             "match": { "macaddress": spec.nic.mac },
             "set-name": "eth0",
-            "addresses": [spec.nic.ip_cidr],
-            "routes": [{ "to": "default", "via": spec.nic.gateway }],
+            "addresses": [ip],
+            "routes": [{ "to": "default", "via": gw }],
             "nameservers": { "addresses": spec.nic.dns },
-        }},
-    });
+        }),
+        // Red puente: la IP, la ruta y los DNS los da el DHCP de la red física.
+        _ => json!({
+            "match": { "macaddress": spec.nic.mac },
+            "set-name": "eth0",
+            "dhcp4": true,
+        }),
+    };
+    let net: Value = json!({ "version": 2, "ethernets": { "nic0": nic } });
     Ok(Rendered {
         meta_data: serde_json::to_string_pretty(&meta)?,
         user_data: format!("#cloud-config\n{}", serde_json::to_string_pretty(&user)?),
@@ -110,8 +116,8 @@ mod tests {
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),
-                ip_cidr: "10.77.0.2/24".into(),
-                gateway: "10.77.0.1".into(),
+                ip_cidr: Some("10.77.0.2/24".into()),
+                gateway: Some("10.77.0.1".into()),
                 dns: vec!["1.1.1.1".into(), "9.9.9.9".into()],
                 bridge: "nidalbr0".into(),
             },
@@ -134,6 +140,16 @@ mod tests {
         assert_eq!(nic["addresses"][0], "10.77.0.2/24");
         assert_eq!(nic["routes"][0]["via"], "10.77.0.1");
         assert_eq!(nic["nameservers"]["addresses"][1], "9.9.9.9");
+    }
+
+    #[test]
+    fn bridged_nic_uses_dhcp() {
+        let mut s = spec("ssh-ed25519 AAAA t@h");
+        (s.nic.ip_cidr, s.nic.gateway) = (None, None);
+        let net: Value = serde_json::from_str(&render(&s).unwrap().network_config).unwrap();
+        let nic = &net["ethernets"]["nic0"];
+        assert_eq!(nic["dhcp4"], true);
+        assert!(nic.get("addresses").is_none());
     }
 
     #[test]
