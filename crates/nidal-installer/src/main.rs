@@ -142,10 +142,13 @@ fn main_inner() -> anyhow::Result<ExitCode> {
             None => {}
         }
     }
-    let hints = Hints {
-        gateway: live_gateway(),
-        dns: live_dns(),
-    };
+    let gateway = live_gateway();
+    let mut dns = live_dns();
+    if dns.is_empty() {
+        // Si el DHCP no dio DNS, la puerta de enlace suele servirlo (router doméstico, Hyper-V).
+        dns.extend(gateway.clone());
+    }
+    let hints = Hints { gateway, dns };
     let mut app = App::new(disks, list_ifaces(), hints);
     if let Some(n) = notice {
         app = app.with_notice(n);

@@ -171,6 +171,13 @@ impl App {
         self.fields().get(self.focus).copied()
     }
 
+    fn is_text(f: Field) -> bool {
+        !matches!(
+            f,
+            Field::Keyboard | Field::Disk | Field::Iface | Field::Mode
+        )
+    }
+
     fn text_mut(&mut self, f: Field) -> Option<&mut String> {
         Some(match f {
             Field::Address => &mut self.address,
@@ -417,6 +424,11 @@ impl App {
             KeyCode::Enter => {
                 self.errors = self.validate();
                 if !self.errors.is_empty() {
+                    // Lo siguiente que se escriba va al campo que hay que corregir.
+                    let first = self.errors[0].0;
+                    if let Some(i) = self.fields().iter().position(|x| *x == first) {
+                        self.focus = i;
+                    }
                     return Effect::None;
                 }
                 match self.screen {
@@ -459,7 +471,12 @@ impl App {
             Style::new()
         };
         let marker = if focused { "> " } else { "  " };
-        let mut v = vec![Line::styled(format!("{marker}{label}: {value}"), style)];
+        // Cursor visible en el campo de texto activo: ahí va lo que se escribe.
+        let cursor = if focused && Self::is_text(f) { "_" } else { "" };
+        let mut v = vec![Line::styled(
+            format!("{marker}{label}: {value}{cursor}"),
+            style,
+        )];
         for (ef, m) in &self.errors {
             if *ef == f {
                 v.push(Line::styled(
@@ -704,7 +721,7 @@ impl App {
             self.title()
         ));
         let [body, foot] =
-            Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(f.area());
+            Layout::vertical([Constraint::Min(3), Constraint::Length(2)]).areas(f.area());
         let inner = block.inner(body);
         f.render_widget(block, body);
         if self.screen == Screen::Progress {
@@ -725,7 +742,9 @@ impl App {
         let help = match self.screen {
             Screen::Progress => "Instalando, no apagues el equipo.",
             Screen::Done => "Enter: continuar",
-            _ => "Tab/Mayús+Tab: campo   Flechas: elegir   Enter: siguiente   Esc: volver",
+            _ => {
+                "Escribe en la línea marcada con >.  Tab o flechas arriba/abajo: otra línea.\nFlechas izquierda/derecha: cambiar opción.  Enter: siguiente.  Esc: volver."
+            }
         };
         f.render_widget(Paragraph::new(help), foot);
     }
@@ -941,6 +960,22 @@ mod tests {
         assert_eq!(a.screen, Screen::Network);
         clear(&mut a);
         type_str(&mut a, "10.0.2.15/24");
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.screen, Screen::Host);
+    }
+
+    #[test]
+    fn a_failed_enter_focuses_the_field_to_fix() {
+        let mut a = app();
+        a.on_key(key(KeyCode::Enter));
+        a.on_key(key(KeyCode::Enter));
+        a.on_key(key(KeyCode::Tab));
+        a.on_key(key(KeyCode::Right)); // modo -> estática; el foco sigue en «Modo»
+        a.dns.clear();
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.focused(), Some(Field::Dns));
+        type_str(&mut a, "1.1.1.1");
+        assert_eq!(a.answers().network.dns, ["1.1.1.1"]);
         a.on_key(key(KeyCode::Enter));
         assert_eq!(a.screen, Screen::Host);
     }
