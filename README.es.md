@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md)*
 
-> **Estado: experimental (v0.2.6).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.2.7).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.2.6-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.7-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -117,7 +117,7 @@ Imágenes cloud: `sudo bash scripts/fetch-image.sh /var/lib/nidal` descarga y ve
   - `default`: red interna 10.77.0.0/24 con NAT. Nidal da a cada VM su IP por DHCP (siempre la misma, reservada por MAC), así que una VM instalada desde ISO no necesita configurar nada; el `FORWARD DROP` de Docker se detecta y se resuelve solo.
   - `lan` (puente): la VM sale a tu red física como un equipo más y toma la IP del router. Aparece sola si el host tiene un bridge `br0` (la ISO lo crea al instalar). En un Debian instalado a mano, crea `br0` con la interfaz física dentro y reinicia `nidal-server`; otro nombre se configura con `NIDAL_LAN_BRIDGE`. Al crear la VM puedes darle una IP fija (`--ip 192.168.1.50/24 --gateway 192.168.1.1`): las imágenes cloud la reciben por cloud-init y, con una ISO, el panel muestra qué poner en el instalador. Sin ella, el panel muestra la IP que la VM usa en la red (la aprende de su tráfico ARP) y su MAC, para reservarla en el router.
 - **Recursos en caliente**: con la VM encendida puedes añadir vCPU, RAM (en bloques de 128 MiB) y disco sin reiniciarla; el sistema invitado activa la CPU y la RAM nuevas (Windows y la mayoría de Linux actuales lo hacen solos). Reducir CPU o RAM exige apagarla. Las VMs arrancadas con una versión anterior a la 0.2.5 necesitan un apagado y encendido una vez.
-- Página **Acerca de** con la versión instalada; si hay una más nueva en GitHub se marca en rojo con el comando para actualizar (`NIDAL_UPDATE_CHECK=false` desactiva la consulta).
+- Página **Acerca de** con la versión instalada; si hay una más nueva en GitHub se marca en rojo y se instala con un botón (el `.deb` se comprueba contra el `SHA256SUMS` de la release; el detalle en `journalctl -u nidal-upgrade`). `NIDAL_UPDATE_CHECK=false` desactiva la consulta.
 - API REST con OpenAPI (`/api/openapi.json`), solo HTTPS, cookie de sesión o tokens de API revocables; se comprueba `Origin` con la cookie.
 - TLS poscuántico: se prefiere el intercambio de claves híbrido X25519 + ML-KEM-768 (con respaldo clásico para clientes antiguos), lo que protege el tráfico grabado frente a un descifrado cuántico futuro.
 - Reconciliación al arrancar y cada 30 s entre la base de datos y lo que corre de verdad en el host.
@@ -167,6 +167,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.2.4**: la consola del sistema instalado usa el teclado elegido en el instalador (siempre cargaba el US y las contraseñas con símbolos o ñ fallaban en la consola).
 - **v0.2.5**: DHCP en la red interna (las VMs de ISO ya no necesitan configurar la red a mano), modo puente con la red `lan` sobre `br0` (el instalador lo crea), vCPU, RAM y disco ampliables con la VM encendida, página Acerca de con aviso de versión nueva, y arreglos: carga del módulo `tun` al arrancar, menú de acciones de la tabla de VMs y tasas en B/s redondeadas.
 - **v0.2.6**: la red `lan` muestra la MAC de cada VM y la IP que usa en la red (aprendida de su tráfico ARP), y una VM en `lan` puede recibir una IP fija al crearla (cloud-init en imágenes cloud; con una ISO el panel dice qué poner en el instalador). El README gana capturas y una comparación con Proxmox VE.
+- **v0.2.7**: actualizar Nidal desde el panel: la página Acerca de tiene un botón *Actualizar* que descarga el `.deb` de la release, lo comprueba contra `SHA256SUMS` y lo instala con apt (las VMs siguen encendidas). Las versiones nuevas se comprueban cada hora en vez de cada 6.
 - **Fase 3**: LVM-thin, snapshots, backups, proyectos con RBAC y cuotas, firewall por VM.
 - **Fase 4**: multinodo.
 

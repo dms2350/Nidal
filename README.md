@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md)*
 
-> **Status: experimental (v0.2.6).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.2.7).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.2.6-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.2.7-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -119,7 +119,7 @@ Cloud images: `sudo bash scripts/fetch-image.sh /var/lib/nidal` downloads and ve
   - `default`: internal 10.77.0.0/24 network with NAT. Nidal gives each VM its IP over DHCP (always the same, reserved by MAC), so a VM installed from an ISO needs no network setup; Docker's `FORWARD DROP` is detected and handled.
   - `lan` (bridge): the VM joins your physical network like any other machine and gets its IP from the router. It shows up by itself when the host has a `br0` bridge (the ISO creates it at install time). On a hand-installed Debian, create `br0` with the physical interface in it and restart `nidal-server`; another name is set with `NIDAL_LAN_BRIDGE`. Optionally give the VM a fixed IP when creating it (`--ip 192.168.1.50/24 --gateway 192.168.1.1`): cloud images get it through cloud-init, and for an ISO the panel shows what to type in the installer. Without one, the panel shows the IP the VM is seen using on the network (learned from its ARP traffic) and its MAC, for a DHCP reservation on the router.
 - **Live resources**: while a VM runs you can add vCPUs, RAM (in 128 MiB blocks) and disk without restarting it; the guest brings the new CPU and RAM online (Windows and most current Linux do it by themselves). Shrinking CPU or RAM needs the VM stopped. VMs started with a version older than 0.2.5 need one stop and start.
-- **About** page with the installed version; a newer release on GitHub is flagged in red with the upgrade command (`NIDAL_UPDATE_CHECK=false` turns the check off).
+- **About** page with the installed version; a newer release on GitHub is flagged in red and installed with one button (the `.deb` is checked against the release `SHA256SUMS`; progress in `journalctl -u nidal-upgrade`). `NIDAL_UPDATE_CHECK=false` turns the check off.
 - REST API with OpenAPI (`/api/openapi.json`), HTTPS only, session cookie or revocable API tokens; `Origin` checked on cookie sessions.
 - Post-quantum TLS: hybrid X25519 + ML-KEM-768 key exchange is preferred (with classic fallback for old clients), protecting recorded traffic against future quantum decryption.
 - Reconciliation at start and every 30 s between the database and what really runs on the host.
@@ -179,6 +179,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.2.4**: the installed console now uses the keyboard layout chosen in the installer (it always loaded the US layout, so passwords with symbols or ñ failed at the console).
 - **v0.2.5**: DHCP on the internal network (VMs installed from an ISO no longer need manual network setup), bridge mode with the `lan` network on `br0` (the installer creates it), vCPUs, RAM and disk growable while the VM runs, About page with a new-version notice, and fixes: the `tun` module is loaded at start, the VM table actions menu, and rounded B/s rates.
 - **v0.2.6**: the `lan` network shows each VM's MAC and the IP it is seen using (learned from its ARP traffic), and a VM on `lan` can get a fixed IP when created (cloud-init for cloud images; for an ISO the panel shows what to type in the installer). The README gets screenshots and a comparison with Proxmox VE.
+- **v0.2.7**: upgrade Nidal from the web UI: the About page has an *Upgrade* button that downloads the release `.deb`, checks it against `SHA256SUMS` and installs it with apt (VMs keep running). New versions are checked every hour instead of every 6.
 - **Phase 3**: LVM-thin, snapshots, backups, projects with RBAC and quotas, per-VM firewall.
 - **Phase 4**: multi-node.
 
