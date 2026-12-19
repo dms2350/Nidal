@@ -9,7 +9,7 @@ export function formatBytes(n: number): string {
 		v /= 1024;
 		i++;
 	}
-	return `${i === 0 ? v : v.toFixed(v < 10 ? 1 : 0)} ${UNITS[i]}`.replace('.', ',');
+	return `${i === 0 ? Math.round(v) : v.toFixed(v < 10 ? 1 : 0)} ${UNITS[i]}`.replace('.', ',');
 }
 
 export function formatRate(bps: number): string {

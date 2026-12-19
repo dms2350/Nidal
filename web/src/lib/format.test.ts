@@ -14,6 +14,7 @@ describe('format', () => {
 	});
 	it('tasas y porcentajes', () => {
 		expect(formatRate(2048)).toBe('2,0 KiB/s');
+		expect(formatRate(115.90597707139968)).toBe('116 B/s');
 		expect(formatPct(5.25)).toBe('5,3 %');
 		expect(formatPct(73.4)).toBe('73 %');
 		expect(formatPct(NaN)).toBe('–');

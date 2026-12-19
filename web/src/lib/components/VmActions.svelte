@@ -21,6 +21,7 @@
 	let forceDialog = $state<HTMLDialogElement>();
 	let deleteDialog = $state<HTMLDialogElement>();
 	let menu = $state<HTMLDetailsElement>();
+	let menuPos = $state('');
 	let typed = $state('');
 
 	let st = $derived(vm.observed_state);
@@ -96,14 +97,23 @@
 	onkeydown={(e) => {
 		if (e.key === 'Escape' && menu?.open) menu.open = false;
 	}}
+	onscroll={() => menu?.open && (menu.open = false)}
+	onresize={() => menu?.open && (menu.open = false)}
 />
 
 {#if compact}
 	<div class="flex items-center gap-1">
 		{@render primary()}
-		<details class="relative" bind:this={menu}>
+		<details
+			bind:this={menu}
+			ontoggle={(e) => {
+				// Fijo a la ventana: dentro de la tabla (overflow) un menú absoluto queda recortado.
+				const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+				menuPos = `top:${r.bottom + 4}px;right:${window.innerWidth - r.right}px`;
+			}}
+		>
 			<summary class="btn btn-sm list-none" aria-label="Más acciones de {vm.name}">⋯</summary>
-			<div class="absolute right-0 z-10 mt-1 flex w-40 flex-col gap-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg">
+			<div style={menuPos} class="fixed z-10 flex w-40 flex-col gap-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg">
 				{@render secondary()}
 			</div>
 		</details>
