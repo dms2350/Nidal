@@ -21,22 +21,20 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
   <img src="docs/assets/screenshots/console.webp" alt="Consola gráfica en el navegador con un escritorio Ubuntu corriendo dentro de una VM" width="800">
 </p>
 
-## Nidal y Proxmox VE
+## Hacia dónde va Nidal
 
-Proxmox VE es maduro y completo, y Nidal no intenta sustituirlo hoy. Nidal apunta a un caso más pequeño: una máquina (o unas pocas) en la que quieres máquinas virtuales KVM con interfaz web, sin instalar una plataforma entera.
+Proxmox VE es la referencia de la virtualización de código abierto, y ese es el nivel al que apunta Nidal. Llega paso a paso, sobre una base más ligera y moderna: un solo binario en Rust, pensado desde la API y con un código pequeño que cualquiera puede leer. Cada versión añade una pieza y sale con su propia ISO de instalación, probada de punta a punta.
 
-| | Nidal | Proxmox VE |
+| | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
-| Qué instalas | Un binario sobre Debian 13 / Ubuntu 24.04, o su propia ISO | Una distribución completa basada en Debian |
-| Hecho con | Rust, SQLite, interfaz web dentro del binario | Perl y su propio sistema de ficheros de clúster |
-| Invitados | Máquinas virtuales KVM | Máquinas virtuales KVM y contenedores LXC |
-| Almacenamiento | Archivos qcow2 | ZFS, LVM-thin, Ceph y más |
-| Clúster, alta disponibilidad, copias | Todavía no ([hoja de ruta](#hoja-de-ruta)) | Sí |
-| API | REST con OpenAPI y tokens revocables | REST |
-| Madurez | Experimental | Producción, con soporte comercial |
-| Licencia | AGPL-3.0 | AGPL-3.0 |
+| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas y recursos en caliente | Snapshots y plantillas |
+| Almacenamiento | Archivos qcow2 | LVM-thin y después más tipos |
+| Red | NAT con DHCP y puente a la red local | Cortafuegos por VM |
+| Copias de seguridad | Guardar un disco como imagen | Copias programadas y restauración |
+| Usuarios | Un administrador y tokens de API | Proyectos con roles y cuotas |
+| Escala | Un nodo | Clústeres de varios nodos |
 
-Elige Proxmox VE si necesitas esas funciones en producción hoy. Prueba Nidal si quieres algo pequeño que puedas leer de principio a fin, cambiar en Rust o ejecutar junto a otros servicios en un Debian que ya tienes.
+**Con qué está hecho:** Rust (`tokio`, `axum`, `sqlx`, `rustls` con intercambio de claves poscuántico), SQLite, QEMU/KVM controlado por QMP como unidades de systemd, bridges de Linux con `nftables` y `dnsmasq`, `cloud-init`, y una interfaz web en SvelteKit + Tailwind (xterm.js, noVNC) dentro del binario.
 
 ## Instalar desde la ISO
 

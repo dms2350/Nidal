@@ -22,6 +22,7 @@
 		<nav aria-label="Principal">
 			<a class="hide-sm" href="#funciones">Funciones</a>
 			<a class="hide-sm" href="#instalar">Instalar</a>
+			<a class="hide-sm" href="#hoja-de-ruta">Hoja de ruta</a>
 			<a href="https://github.com/dms2350/Nidal">GitHub</a>
 			<a href="../" hreflang="en" lang="en">English</a>
 		</nav>
@@ -74,19 +75,42 @@
 			<p class="note">Después abre <code>https://&lt;ip-del-servidor&gt;:8443</code> y entra como <code>admin</code>.</p>
 		</section>
 
-		<section aria-labelledby="pve-h">
-			<h2 id="pve-h">Nidal y Proxmox VE</h2>
-			<p>Proxmox VE es maduro y completo, y Nidal no intenta sustituirlo. Nidal es para una máquina (o unas pocas) en la que quieres VMs con interfaz web y algo pequeño que puedas leer de principio a fin.</p>
+		<section id="tecnologia" aria-labelledby="stack-h">
+			<h2 id="stack-h">Con qué está hecho</h2>
+			<div class="grid">
+				<div class="card"><h3>Backend en Rust</h3><p>Un solo binario con <code>tokio</code> y <code>axum</code>: la API REST, el agente del nodo y el servidor web en un mismo proceso, sin recolector de basura ni runtime que instalar.</p></div>
+				<div class="card"><h3>SQLite</h3><p>El estado vive en un archivo SQLite a través de <code>sqlx</code>, con las consultas comprobadas al compilar y copia automática antes de cada migración.</p></div>
+				<div class="card"><h3>QEMU/KVM + systemd</h3><p>Cada VM corre como una unidad transitoria de systemd y se controla por QMP, así las VMs no dependen del proceso de Nidal.</p></div>
+				<div class="card"><h3>Interfaz web en SvelteKit</h3><p>Svelte 5 y Tailwind, compilados a archivos estáticos dentro del binario. Las consolas usan xterm.js y noVNC.</p></div>
+				<div class="card"><h3>Red</h3><p>Bridges de Linux, <code>nftables</code> para el NAT y el cortafuegos del host, <code>dnsmasq</code> para el DHCP y <code>cloud-init</code> para configurar los invitados.</p></div>
+				<div class="card"><h3>Seguridad</h3><p>Solo HTTPS con <code>rustls</code> e intercambio de claves poscuántico (X25519 + ML-KEM-768), OpenAPI con <code>utoipa</code> y releases con atestación de compilación.</p></div>
+			</div>
+		</section>
+
+		<section id="vision" aria-labelledby="pve-h">
+			<h2 id="pve-h">Hacia dónde va Nidal</h2>
+			<p>Proxmox VE es la referencia de la virtualización de código abierto, y ese es el nivel al que apunta Nidal. Llega paso a paso, sobre una base más ligera y moderna: un solo binario en Rust, pensado desde la API y con un código pequeño que cualquiera puede leer. Cada versión añade una pieza y sale con su propia ISO de instalación, probada de punta a punta.</p>
 			<table>
-				<thead><tr><th scope="col"></th><th scope="col">Nidal</th><th scope="col">Proxmox VE</th></tr></thead>
+				<thead><tr><th scope="col"></th><th scope="col">Nidal hoy</th><th scope="col">Nidal próximamente</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">Qué instalas</th><td>Un binario, o su propia ISO</td><td>Una distribución completa basada en Debian</td></tr>
-					<tr><th scope="row">Invitados</th><td>Máquinas virtuales KVM</td><td>Máquinas virtuales KVM y contenedores LXC</td></tr>
-					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2</td><td>ZFS, LVM-thin, Ceph y más</td></tr>
-					<tr><th scope="row">Clúster, alta disponibilidad, copias</th><td>Todavía no (en la hoja de ruta)</td><td>Sí</td></tr>
-					<tr><th scope="row">Madurez</th><td>Experimental</td><td>Producción, con soporte comercial</td></tr>
+					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas y recursos en caliente</td><td>Snapshots y plantillas</td></tr>
+					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2</td><td>LVM-thin y después más tipos</td></tr>
+					<tr><th scope="row">Red</th><td>NAT con DHCP y puente a la red local</td><td>Cortafuegos por VM</td></tr>
+					<tr><th scope="row">Copias de seguridad</th><td>Guardar un disco como imagen</td><td>Copias programadas y restauración</td></tr>
+					<tr><th scope="row">Usuarios</th><td>Un administrador y tokens de API</td><td>Proyectos con roles y cuotas</td></tr>
+					<tr><th scope="row">Escala</th><td>Un nodo</td><td>Clústeres de varios nodos</td></tr>
 				</tbody>
 			</table>
+		</section>
+
+		<section id="hoja-de-ruta" aria-labelledby="roadmap-h">
+			<h2 id="roadmap-h">Hoja de ruta</h2>
+			<div class="grid">
+				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
+				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
+				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin, snapshots, copias de seguridad, proyectos con roles y cuotas, y cortafuegos por VM.</p></div>
+				<div class="card"><h3>Fase 4</h3><p>Multinodo: varios servidores gestionados juntos desde un mismo panel.</p></div>
+			</div>
 		</section>
 
 		<section aria-labelledby="ayuda-h">

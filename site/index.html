@@ -22,6 +22,7 @@
 		<nav aria-label="Main">
 			<a class="hide-sm" href="#features">Features</a>
 			<a class="hide-sm" href="#install">Install</a>
+			<a class="hide-sm" href="#roadmap">Roadmap</a>
 			<a href="https://github.com/dms2350/Nidal">GitHub</a>
 			<a href="es/" hreflang="es" lang="es">Español</a>
 		</nav>
@@ -75,19 +76,42 @@
 			<p class="note">Then open <code>https://&lt;server-ip&gt;:8443</code> and sign in as <code>admin</code>.</p>
 		</section>
 
-		<section aria-labelledby="pve-h">
-			<h2 id="pve-h">Nidal and Proxmox VE</h2>
-			<p>Proxmox VE is mature and complete, and Nidal does not try to replace it. Nidal is for one machine (or a few) where you want VMs with a web UI and something small you can read end to end.</p>
+		<section id="stack" aria-labelledby="stack-h">
+			<h2 id="stack-h">Built with</h2>
+			<div class="grid">
+				<div class="card"><h3>Rust backend</h3><p>One binary with <code>tokio</code> and <code>axum</code>: the REST API, the node agent and the web server in a single process, with no garbage collector or runtime to install.</p></div>
+				<div class="card"><h3>SQLite</h3><p>State lives in one SQLite file through <code>sqlx</code>, with queries checked at compile time and automatic backups before every migration.</p></div>
+				<div class="card"><h3>QEMU/KVM + systemd</h3><p>Each VM runs as a transient systemd unit and is driven over QMP, so VMs are independent of the Nidal process.</p></div>
+				<div class="card"><h3>SvelteKit web UI</h3><p>Svelte 5 and Tailwind, built to static files and embedded in the binary. Consoles use xterm.js and noVNC.</p></div>
+				<div class="card"><h3>Networking</h3><p>Linux bridges, <code>nftables</code> for NAT and the host firewall, <code>dnsmasq</code> for DHCP and <code>cloud-init</code> for guest setup.</p></div>
+				<div class="card"><h3>Security</h3><p>HTTPS only with <code>rustls</code> and post-quantum key exchange (X25519 + ML-KEM-768), OpenAPI with <code>utoipa</code>, and releases with build attestations.</p></div>
+			</div>
+		</section>
+
+		<section id="vision" aria-labelledby="pve-h">
+			<h2 id="pve-h">Where Nidal is going</h2>
+			<p>Proxmox VE is the reference for open-source virtualization, and that is the level Nidal is aiming for. It gets there step by step, on a lighter and modern foundation: one Rust binary, an API-first design and a small codebase anyone can read. Each release adds a piece and ships with its own installer ISO, tested end to end.</p>
 			<table>
-				<thead><tr><th scope="col"></th><th scope="col">Nidal</th><th scope="col">Proxmox VE</th></tr></thead>
+				<thead><tr><th scope="col"></th><th scope="col">Nidal today</th><th scope="col">Nidal next</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">What you install</th><td>One binary, or its own ISO</td><td>A full distribution based on Debian</td></tr>
-					<tr><th scope="row">Guests</th><td>KVM virtual machines</td><td>KVM virtual machines and LXC containers</td></tr>
-					<tr><th scope="row">Storage</th><td>qcow2 files</td><td>ZFS, LVM-thin, Ceph and more</td></tr>
-					<tr><th scope="row">Clustering, HA, backups</th><td>Not yet (on the roadmap)</td><td>Yes</td></tr>
-					<tr><th scope="row">Maturity</th><td>Experimental</td><td>Production, with commercial support</td></tr>
+					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles and live resources</td><td>Snapshots and templates</td></tr>
+					<tr><th scope="row">Storage</th><td>qcow2 files</td><td>LVM-thin, then more backends</td></tr>
+					<tr><th scope="row">Networking</th><td>NAT with DHCP and bridge to the LAN</td><td>Firewall per VM</td></tr>
+					<tr><th scope="row">Backups</th><td>Save a disk as an image</td><td>Scheduled backups and restore</td></tr>
+					<tr><th scope="row">Users</th><td>One admin, API tokens</td><td>Projects with roles and quotas</td></tr>
+					<tr><th scope="row">Scale</th><td>One node</td><td>Clusters of several nodes</td></tr>
 				</tbody>
 			</table>
+		</section>
+
+		<section id="roadmap" aria-labelledby="roadmap-h">
+			<h2 id="roadmap-h">Roadmap</h2>
+			<div class="grid">
+				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
+				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
+				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage, snapshots, backups, projects with roles and quotas, and a firewall per VM.</p></div>
+				<div class="card"><h3>Phase 4</h3><p>Multi-node: several servers managed together from one panel.</p></div>
+			</div>
 		</section>
 
 		<section aria-labelledby="help-h">

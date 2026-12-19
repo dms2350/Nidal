@@ -23,22 +23,20 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 The web UI is in Spanish for now; an English translation is [open for contributions](https://github.com/dms2350/Nidal/issues/4).
 
-## Nidal and Proxmox VE
+## Where Nidal is going
 
-Proxmox VE is mature and complete, and Nidal does not try to replace it today. Nidal aims at a smaller case: one machine (or a few) where you want KVM virtual machines with a web UI, without installing a whole platform.
+Proxmox VE is the reference for open-source virtualization, and that is the level Nidal is aiming for. It gets there step by step, on a lighter and modern foundation: one Rust binary, an API-first design and a small codebase anyone can read. Each release adds a piece and ships with its own installer ISO, tested end to end.
 
-| | Nidal | Proxmox VE |
+| | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| What you install | One binary on Debian 13 / Ubuntu 24.04, or its own ISO | A full distribution based on Debian |
-| Built with | Rust, SQLite, web UI embedded in the binary | Perl and its own cluster file system |
-| Guests | KVM virtual machines | KVM virtual machines and LXC containers |
-| Storage | qcow2 files | ZFS, LVM-thin, Ceph and more |
-| Clustering, HA, backups | Not yet ([roadmap](#roadmap)) | Yes |
-| API | REST with OpenAPI and revocable tokens | REST |
-| Maturity | Experimental | Production, with commercial support |
-| License | AGPL-3.0 | AGPL-3.0 |
+| Virtual machines | KVM with web UI, API, CLI, consoles and live resources | Snapshots and templates |
+| Storage | qcow2 files | LVM-thin, then more backends |
+| Networking | NAT with DHCP and bridge to the LAN | Firewall per VM |
+| Backups | Save a disk as an image | Scheduled backups and restore |
+| Users | One admin, API tokens | Projects with roles and quotas |
+| Scale | One node | Clusters of several nodes |
 
-Choose Proxmox VE if you need those features in production today. Try Nidal if you want something small that you can read end to end, change in Rust, or run beside other services on a Debian machine you already have.
+**Built with:** Rust (`tokio`, `axum`, `sqlx`, `rustls` with post-quantum key exchange), SQLite, QEMU/KVM driven over QMP as systemd units, Linux bridges with `nftables` and `dnsmasq`, `cloud-init`, and a SvelteKit + Tailwind web UI (xterm.js, noVNC) embedded in the binary.
 
 ## Install from the ISO
 
