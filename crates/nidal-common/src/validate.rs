@@ -6,7 +6,7 @@ use serde::Serialize;
 use url::{Host, Url};
 use utoipa::ToSchema;
 
-use crate::CreateInstanceRequest;
+use crate::{CreateInstanceRequest, UpdateInstanceRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FieldError {
@@ -160,15 +160,6 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     if !is_image_name(&req.image) {
         err("image", "nombre de imagen no válido");
     }
-    if !(1..=64).contains(&req.vcpus) {
-        err("vcpus", "debe estar entre 1 y 64");
-    }
-    if !(256..=262_144).contains(&req.memory_mb) {
-        err("memory_mb", "debe estar entre 256 y 262144");
-    }
-    if req.disk_gb.is_some_and(|d| !(1..=2048).contains(&d)) {
-        err("disk_gb", "debe estar entre 1 y 2048");
-    }
     if req
         .user
         .as_deref()
@@ -186,7 +177,43 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
             "clave SSH no válida: una sola línea que empiece por ssh-ed25519, ssh-rsa, ecdsa-sha2- o sk-",
         );
     }
+    errs.extend(resource_errors(
+        Some(req.vcpus),
+        Some(req.memory_mb),
+        req.disk_gb,
+    ));
 
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// Rangos de CPU, RAM y disco, comunes al alta y a la edición.
+fn resource_errors(
+    vcpus: Option<u32>,
+    memory_mb: Option<u32>,
+    disk_gb: Option<u32>,
+) -> Vec<FieldError> {
+    let checks = [
+        ("vcpus", vcpus, 1..=64, "debe estar entre 1 y 64"),
+        (
+            "memory_mb",
+            memory_mb,
+            256..=262_144,
+            "debe estar entre 256 y 262144",
+        ),
+        ("disk_gb", disk_gb, 1..=2048, "debe estar entre 1 y 2048"),
+    ];
+    checks
+        .into_iter()
+        .filter(|(_, v, range, _)| v.is_some_and(|v| !range.contains(&v)))
+        .map(|(field, _, _, message)| FieldError {
+            field,
+            message: message.into(),
+        })
+        .collect()
+}
+
+pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
+    let errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 

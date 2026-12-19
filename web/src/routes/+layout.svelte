@@ -7,6 +7,7 @@
 	import { api, setUnauthorizedHandler } from '#lib/api/client.ts';
 	import { loadSession, session } from '#lib/session.svelte.ts';
 	import Nav from '#lib/components/Nav.svelte';
+	import UploadStatus from '#lib/components/UploadStatus.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -35,6 +36,7 @@
 <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">Saltar al contenido</a>
 {#if session.me}
 	<Nav username={session.me.username} onlogout={logout} />
+	{#if page.url.pathname !== '/images'}<UploadStatus />{/if}
 {/if}
 <main id="main" class="mx-auto max-w-6xl px-4 py-4">
 	{#if session.ready && (session.me || onLogin)}

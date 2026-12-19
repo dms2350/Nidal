@@ -8,8 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
-    Instance, InstanceSpec, NicSpec, ObservedState, ShutdownTimeout, is_image_name, is_iso_name,
-    validate,
+    Instance, InstanceSpec, NicSpec, ObservedState, ShutdownTimeout, UpdateInstanceRequest,
+    is_image_name, is_iso_name, validate, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_instances, create_instance))
-        .routes(routes!(get_instance, delete_instance))
+        .routes(routes!(get_instance, update_instance, delete_instance))
         .routes(routes!(start_instance))
         .routes(routes!(stop_instance))
         .routes(routes!(pause_instance))
@@ -136,6 +136,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let p = project();
     let rows = sqlx::query!(
         r#"SELECT i.id AS "id!", i.name AS "name!", i.vcpus AS "vcpus!: u32", i.memory_mb AS "memory_mb!: u32",
+                  i.disk_gb AS "disk_gb!: u32",
                   i.firmware AS "firmware!", img.name AS "image!", img.format AS "image_format!",
                   c0.name AS "cdrom0?", c1.name AS "cdrom1?", n.ip AS "ip!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!"
@@ -159,6 +160,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 name: r.name,
                 vcpus: r.vcpus,
                 memory_mb: r.memory_mb,
+                disk_gb: r.disk_gb,
                 firmware: from_db(&r.firmware)?,
                 image: r.image,
                 image_format: from_db(&r.image_format)?,
@@ -263,6 +265,69 @@ async fn get_instance(
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
     Ok(Json(fetch_instance(&s, resolve(&s, &key).await?).await?))
+}
+
+#[utoipa::path(patch, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = UpdateInstanceRequest, responses(
+    (status = 200, body = Instance),
+    (status = 400, description = "Valores fuera de rango o disco más pequeño que el actual"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "La VM no está parada"),
+))]
+async fn update_instance(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(key): Path<String>,
+    Json(req): Json<UpdateInstanceRequest>,
+) -> Result<Json<Instance>, ApiError> {
+    validate_update(&req).map_err(ApiError::Validation)?;
+    let id = resolve(&s, &key).await?;
+    let _guard = s.locks.lock(id).await;
+    // CPU y RAM los lee el próximo arranque desde la DB; el disco no se toca con QEMU abierto.
+    if s.node.observe(id).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "la instancia debe estar parada para cambiar sus recursos".into(),
+        ));
+    }
+    let current = fetch_instance(&s, id).await?;
+    let disk_gb = req.disk_gb.unwrap_or(current.disk_gb);
+    if disk_gb < current.disk_gb {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "disk_gb",
+            message: format!(
+                "el disco solo puede crecer (ahora tiene {} GiB)",
+                current.disk_gb
+            ),
+        }]));
+    }
+    if disk_gb > current.disk_gb {
+        s.node.resize_disk(id, disk_gb).await?;
+    }
+    let (vcpus, memory_mb) = (
+        req.vcpus.unwrap_or(current.vcpus),
+        req.memory_mb.unwrap_or(current.memory_mb),
+    );
+    let (sid, size_bytes) = (id.to_string(), i64::from(disk_gb) << 30);
+    let mut tx = s.pool.begin().await?;
+    sqlx::query!(
+        "UPDATE instances SET vcpus = ?, memory_mb = ?, disk_gb = ? WHERE id = ?",
+        vcpus,
+        memory_mb,
+        disk_gb,
+        sid
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE volumes SET size_bytes = ? WHERE instance_id = ?",
+        size_bytes,
+        sid
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(fetch_instance(&s, id).await?))
 }
 
 #[utoipa::path(post, path = "/api/instances", request_body = CreateInstanceRequest, responses(

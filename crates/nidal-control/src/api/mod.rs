@@ -376,6 +376,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resources_change_only_when_stopped_and_disk_only_grows() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let patch = |body: Value| app.call("PATCH", "/api/instances/web", Some(body));
+        assert_eq!(
+            patch(json!({"vcpus": 4})).await.0,
+            StatusCode::CONFLICT,
+            "en marcha"
+        );
+        post(&app, "stop", None).await;
+        for bad in [
+            json!({"vcpus": 0}),
+            json!({"memory_mb": 100}),
+            json!({"disk_gb": 5}),
+        ] {
+            assert_eq!(patch(bad.clone()).await.0, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let (st, v) = patch(json!({"vcpus": 4, "disk_gb": 30})).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (
+                v["vcpus"].as_u64(),
+                v["memory_mb"].as_u64(),
+                v["disk_gb"].as_u64()
+            ),
+            (Some(4), Some(2048), Some(30))
+        );
+        assert!(app.node.calls().contains(&"resize_disk".to_string()));
+        // El próximo arranque usa los valores nuevos.
+        post(&app, "start", None).await;
+        let spec = super::instances::load_spec(
+            &app.state,
+            Uuid::parse_str(v["id"].as_str().unwrap()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((spec.vcpus, spec.disk_gb), (4, 30));
+    }
+
+    #[tokio::test]
     async fn images_endpoint_lists_registered_images() {
         let app = TestApp::new().await;
         let (st, v) = app.call("GET", "/api/images", None).await;

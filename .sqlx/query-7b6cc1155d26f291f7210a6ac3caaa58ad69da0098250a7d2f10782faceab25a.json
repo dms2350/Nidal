@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE instances SET vcpus = ?, memory_mb = ?, disk_gb = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7b6cc1155d26f291f7210a6ac3caaa58ad69da0098250a7d2f10782faceab25a"
+}

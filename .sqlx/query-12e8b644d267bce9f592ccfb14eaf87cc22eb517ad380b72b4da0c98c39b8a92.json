@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE volumes SET size_bytes = ? WHERE instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "12e8b644d267bce9f592ccfb14eaf87cc22eb517ad380b72b4da0c98c39b8a92"
+}

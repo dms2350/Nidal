@@ -74,6 +74,8 @@ pub trait NodeApi: Send + Sync {
     ) -> anyhow::Result<u64>;
     /// Borra la imagen; si no existe no es un error.
     async fn delete_image(&self, name: &str) -> anyhow::Result<()>;
+    /// Agranda el disco de una VM parada; `qemu-img` se niega a reducirlo.
+    async fn resize_disk(&self, id: Uuid, size_gb: u32) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.
     async fn clone_disk(
         &self,

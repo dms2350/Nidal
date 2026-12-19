@@ -26,6 +26,7 @@
 	let console_ = $state<'serial' | 'vnc' | null>(null);
 	let picked = $state<[string, string]>(['', '']);
 	let tplName = $state('');
+	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -48,6 +49,17 @@
 			picked[slot] = '';
 		} catch (e) {
 			error = errorText(e);
+		}
+	}
+
+	async function saveResources(e: SubmitEvent) {
+		e.preventDefault();
+		error = null;
+		try {
+			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, editing);
+			editing = null;
+		} catch (err) {
+			error = errorText(err);
 		}
 	}
 
@@ -91,9 +103,39 @@
 			<dt class="text-slate-600">Imagen</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
 			<dt class="text-slate-600">vCPU</dt><dd>{vm.vcpus}</dd>
 			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
+			<dt class="text-slate-600">Disco</dt><dd>{vm.disk_gb} GiB</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
 			<dt class="text-slate-600">Estado deseado</dt><dd>{vm.desired_state === 'running' ? 'en marcha' : 'parada'}</dd>
 		</dl>
+	</section>
+
+	<section class="card mt-4" aria-label="Recursos">
+		<h2>Recursos</h2>
+		{#if vm.observed_state !== 'stopped'}
+			<p class="text-sm text-slate-600">Para cambiar vCPU, RAM o disco, apaga primero la VM.</p>
+		{:else if editing}
+			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveResources}>
+				<div>
+					<label for="vcpus" class="mb-1 block text-sm">vCPU</label>
+					<input id="vcpus" type="number" class="input w-24" min="1" max="64" bind:value={editing.vcpus} required />
+				</div>
+				<div>
+					<label for="mem" class="mb-1 block text-sm">RAM (MiB)</label>
+					<input id="mem" type="number" class="input w-32" min="256" max="262144" step="256" bind:value={editing.memory_mb} required />
+				</div>
+				<div>
+					<label for="disk" class="mb-1 block text-sm">Disco (GiB, solo crece)</label>
+					<input id="disk" type="number" class="input w-32" min={vm.disk_gb} max="2048" bind:value={editing.disk_gb} required />
+				</div>
+				<button class="btn btn-primary">Guardar</button>
+				<button type="button" class="btn" onclick={() => (editing = null)}>Cancelar</button>
+			</form>
+			{#if editing.disk_gb > vm.disk_gb}
+				<p class="mt-2 text-sm">Al agrandar el disco, amplía después la partición desde el sistema invitado.</p>
+			{/if}
+		{:else}
+			<button type="button" class="btn mt-2" onclick={() => (editing = { vcpus: vm!.vcpus, memory_mb: vm!.memory_mb, disk_gb: vm!.disk_gb })}>Editar recursos</button>
+		{/if}
 	</section>
 
 	{#if vm.image_format === 'iso' && network}

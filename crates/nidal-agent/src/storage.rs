@@ -143,6 +143,14 @@ pub async fn create_blank_disk(dst: &Path, size_gb: u32) -> Result<(), StorageEr
     Ok(())
 }
 
+/// Agranda `disk0.qcow2`; sin `--shrink`, `qemu-img` rechaza reducirlo.
+pub async fn resize_disk(data_dir: &Path, id: Uuid, size_gb: u32) -> Result<(), StorageError> {
+    let disk = instance_dir(data_dir, id).join("disk0.qcow2");
+    let size = format!("{size_gb}G");
+    qemu_img(&["resize".as_ref(), disk.as_os_str(), size.as_ref()]).await?;
+    Ok(())
+}
+
 /// Extrae el porcentaje de una línea de `qemu-img convert -p`, p. ej. `    (45.00/100%)`.
 pub(crate) fn parse_convert_progress(line: &str) -> Option<u8> {
     let inner = line.trim().strip_prefix('(')?.strip_suffix("/100%)")?;
@@ -393,6 +401,23 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(v["virtual-size"], GIB);
         assert_eq!(v["backing-filename"], base.to_str().unwrap());
+    }
+
+    #[tokio::test]
+    async fn resize_grows_but_never_shrinks() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let dir = instance_dir(tmp.path(), id);
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let disk = dir.join("disk0.qcow2");
+        create_blank_disk(&disk, 1).await.unwrap();
+        resize_disk(tmp.path(), id, 2).await.unwrap();
+        assert_eq!(virtual_size(&disk).await.unwrap(), 2 * GIB);
+        assert!(resize_disk(tmp.path(), id, 1).await.is_err());
+        assert_eq!(virtual_size(&disk).await.unwrap(), 2 * GIB);
     }
 
     #[tokio::test]

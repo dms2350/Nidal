@@ -130,7 +130,7 @@ export interface paths {
         delete: operations["delete_instance"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_instance"];
         trace?: never;
     };
     "/api/instances/{id}/cdroms/{slot}": {
@@ -562,6 +562,8 @@ export interface components {
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
             desired_state: components["schemas"]["DesiredState"];
+            /** Format: int32 */
+            disk_gb: number;
             firmware: components["schemas"]["Firmware"];
             /** Format: uuid */
             id: string;
@@ -696,6 +698,18 @@ export interface components {
             name: string;
             /** Format: int64 */
             revoked_at?: number | null;
+        };
+        /** @description Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia. */
+        UpdateInstanceRequest: {
+            /**
+             * Format: int32
+             * @description Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
+             */
+            disk_gb?: number | null;
+            /** Format: int32 */
+            memory_mb?: number | null;
+            /** Format: int32 */
+            vcpus?: number | null;
         };
         VolumeView: {
             base_image?: string | null;
@@ -1023,6 +1037,60 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInstanceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instance"];
+                };
+            };
+            /** @description Valores fuera de rango o disco más pequeño que el actual */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM no está parada */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

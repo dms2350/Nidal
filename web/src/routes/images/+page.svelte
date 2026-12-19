@@ -3,7 +3,8 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type ImageView } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
-	import { isIsoName, isoNameFromUrl, uploadIso } from '#lib/upload.ts';
+	import { isIsoName, isoNameFromUrl } from '#lib/upload.ts';
+	import { upload } from '#lib/stores/upload.svelte.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let images = $state<ImageView[]>([]);
@@ -12,8 +13,6 @@
 
 	let file = $state<File>();
 	let uploadName = $state('');
-	let progress = $state<number | null>(null);
-	let upload = $state<ReturnType<typeof uploadIso>>();
 
 	let url = $state('');
 	let dlName = $state('');
@@ -29,6 +28,10 @@
 		loaded = true;
 	}
 	onMount(load);
+	// La subida pudo terminar mientras se estaba en otra página.
+	$effect(() => {
+		if (upload.finished) load();
+	});
 
 	function pick(e: Event) {
 		file = (e.currentTarget as HTMLInputElement).files?.[0];
@@ -39,18 +42,9 @@
 		e.preventDefault();
 		if (!file) return;
 		error = null;
-		progress = 0;
-		upload = uploadIso(uploadName, file, (p) => (progress = p));
-		try {
-			await upload.done;
+		if (await upload.start(uploadName, file)) {
 			file = undefined;
 			uploadName = '';
-			await load();
-		} catch (err) {
-			error = errorText(err);
-		} finally {
-			progress = null;
-			upload = undefined;
 		}
 	}
 
@@ -90,7 +84,7 @@
 <svelte:head><title>Imágenes · Nidal</title></svelte:head>
 
 <h1 class="mb-4">Imágenes e ISOs</h1>
-<ErrorBanner message={error} />
+<ErrorBanner message={error ?? upload.error} />
 
 <div class="card table-wrap mt-3">
 	<table>
@@ -125,10 +119,11 @@
 				<p class="mt-1 text-sm text-red-800">Debe acabar en .iso y usar solo letras, números, punto, guion y guion bajo.</p>
 			{/if}
 		</div>
-		{#if progress !== null}
-			<progress class="w-full" max="100" value={progress} aria-label="Progreso de la subida"></progress>
-			<p class="text-sm" role="status">{progress.toFixed(0)} %</p>
-			<button type="button" class="btn" onclick={() => upload?.abort()}>Cancelar subida</button>
+		{#if upload.active}
+			<p class="text-sm">Subiendo {upload.name}</p>
+			<progress class="w-full" max="100" value={upload.progress} aria-label="Progreso de la subida"></progress>
+			<p class="text-sm" role="status">{upload.progress.toFixed(0)} %</p>
+			<button type="button" class="btn" onclick={() => upload.abort()}>Cancelar subida</button>
 		{:else}
 			<button class="btn btn-primary" disabled={!file || !isIsoName(uploadName)}>Subir</button>
 		{/if}

@@ -62,6 +62,15 @@ pub struct CreateInstanceRequest {
     pub extra_iso: Option<String>,
 }
 
+/// Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct UpdateInstanceRequest {
+    pub vcpus: Option<u32>,
+    pub memory_mb: Option<u32>,
+    /// Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
+    pub disk_gb: Option<u32>,
+}
+
 /// Instancia tal como la devuelve la API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Instance {
@@ -69,6 +78,7 @@ pub struct Instance {
     pub name: String,
     pub vcpus: u32,
     pub memory_mb: u32,
+    pub disk_gb: u32,
     pub firmware: Firmware,
     pub image: String,
     pub image_format: ImageFormat,

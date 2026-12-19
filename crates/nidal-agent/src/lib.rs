@@ -329,6 +329,13 @@ impl NodeApi for Agent {
         Ok(storage::delete_image(&self.data_dir, name).await?)
     }
 
+    async fn resize_disk(&self, id: Uuid, size_gb: u32) -> anyhow::Result<()> {
+        if systemd::is_active(id).await? {
+            bail!("la instancia está en ejecución; detenla antes de agrandar su disco");
+        }
+        Ok(storage::resize_disk(&self.data_dir, id, size_gb).await?)
+    }
+
     async fn clone_disk(
         &self,
         id: Uuid,

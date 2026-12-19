@@ -8,7 +8,7 @@ pub use model::*;
 pub use node::{ConsoleStream, ImageError, NodeApi, ShutdownTimeout};
 pub use validate::{
     FieldError, download_url, is_image_name, is_iso_name, is_public_ip, validate,
-    validate_download_url,
+    validate_download_url, validate_update,
 };
 
 use serde::{Deserialize, Serialize};

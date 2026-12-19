@@ -253,6 +253,11 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn resize_disk(&self, _id: Uuid, _size_gb: u32) -> anyhow::Result<()> {
+        self.record("resize_disk");
+        Ok(())
+    }
+
     async fn clone_disk(
         &self,
         _id: Uuid,

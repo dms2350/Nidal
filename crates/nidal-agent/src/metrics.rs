@@ -43,6 +43,19 @@ pub fn parse_proc_stat(s: &str) -> Option<(u64, u64)> {
     Some((total - f[3] - f[4], total))
 }
 
+/// Caché de ficheros recuperable de `memory.stat`: `file - shmem` (shmem cuenta en `file` pero no
+/// se puede soltar). `memory.current` la incluye: leer una ISO de varios GiB inflaría la RAM de la VM.
+pub fn parse_memory_stat_cache(s: &str) -> Option<u64> {
+    let key = |k: &str| -> Option<u64> {
+        s.lines()
+            .find_map(|l| l.strip_prefix(k)?.strip_prefix(' '))?
+            .trim()
+            .parse()
+            .ok()
+    };
+    Some(key("file")?.saturating_sub(key("shmem").unwrap_or(0)))
+}
+
 /// `(MemTotal, MemAvailable)` en bytes.
 pub fn parse_meminfo(s: &str) -> Option<(u64, u64)> {
     let kb = |key: &str| -> Option<u64> {
@@ -114,7 +127,10 @@ async fn cgroup_dir(id: Uuid) -> anyhow::Result<PathBuf> {
 pub async fn vm_counters(id: Uuid, blockstats: &Value) -> anyhow::Result<VmCounters> {
     let cg = cgroup_dir(id).await?;
     let cpu_usec = parse_cpu_stat(&read(&cg.join("cpu.stat")).await?).context("cpu.stat")?;
-    let mem_bytes = read_u64(&cg.join("memory.current")).await?;
+    let cache = parse_memory_stat_cache(&read(&cg.join("memory.stat")).await?).unwrap_or(0);
+    let mem_bytes = read_u64(&cg.join("memory.current"))
+        .await?
+        .saturating_sub(cache);
     let (disk_rd_bytes, disk_wr_bytes) =
         parse_blockstats(blockstats).context("query-blockstats sin la entrada disk0")?;
     // Lo que el tap recibe es lo que la VM transmite, y al revés.
@@ -207,6 +223,14 @@ mod tests {
         assert_eq!(parse_proc_stat(s), Some((180, 1000)));
         assert_eq!(parse_proc_stat("cpu0 1 2 3 4 5\n"), None);
         assert_eq!(parse_proc_stat("cpu  1 2 x\n"), None);
+    }
+
+    #[test]
+    fn memory_stat_cache_is_file_minus_shmem() {
+        let s = "anon 1073741824\nfile 3221225472\nkernel 1000\nshmem 4096\nfile_mapped 0\n";
+        assert_eq!(parse_memory_stat_cache(s), Some(3_221_225_472 - 4096));
+        assert_eq!(parse_memory_stat_cache("anon 1\nfile 10\n"), Some(10));
+        assert_eq!(parse_memory_stat_cache("anon 1\n"), None);
     }
 
     #[test]

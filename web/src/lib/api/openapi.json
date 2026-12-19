@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.2.1"
+    "version": "0.2.2"
   },
   "paths": {
     "/api/auth/login": {
@@ -246,6 +246,53 @@
           },
           "404": {
             "description": "No existe"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "update_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Valores fuera de rango o disco más pequeño que el actual"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "La VM no está parada"
           }
         }
       }
@@ -1301,6 +1348,7 @@
           "name",
           "vcpus",
           "memory_mb",
+          "disk_gb",
           "firmware",
           "image",
           "image_format",
@@ -1322,6 +1370,11 @@
           },
           "desired_state": {
             "$ref": "#/components/schemas/DesiredState"
+          },
+          "disk_gb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           },
           "firmware": {
             "$ref": "#/components/schemas/Firmware"
@@ -1726,6 +1779,37 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "UpdateInstanceRequest": {
+        "type": "object",
+        "description": "Cuerpo de `PATCH /api/instances/{id}`: solo con la VM parada; lo que falte no cambia.",
+        "properties": {
+          "disk_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.",
+            "minimum": 0
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "vcpus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
