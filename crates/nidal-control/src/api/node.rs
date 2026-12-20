@@ -82,7 +82,7 @@ pub struct NetworkView {
 ))]
 async fn list_networks(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Result<Json<Vec<NetworkView>>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let nets = sqlx::query!(
@@ -95,7 +95,7 @@ async fn list_networks(
     let mut out = vec![];
     for n in nets {
         let leases = sqlx::query!(
-            r#"SELECT nics.ip AS "ip?", i.name AS "instance!" FROM nics JOIN instances i ON i.id = nics.instance_id
+            r#"SELECT nics.ip AS "ip?", i.name AS "instance!", i.id AS "vm!" FROM nics JOIN instances i ON i.id = nics.instance_id
                WHERE nics.network_id = ? ORDER BY nics.ip, i.name"#,
             n.id
         )
@@ -115,8 +115,10 @@ async fn list_networks(
             used,
             // el gateway ocupa una de las IPs de host
             free: hosts.saturating_sub(1).saturating_sub(used),
+            // Sin Sys.Audit, solo las IPs de las VMs que puede ver (los contadores son de toda la red).
             leases: leases
                 .into_iter()
+                .filter(|l| u.can(Priv::SysAudit, None) || u.can(Priv::VmAudit, Some(&l.vm)))
                 .map(|l| Lease {
                     ip: l.ip,
                     instance: l.instance,

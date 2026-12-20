@@ -7,11 +7,13 @@
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
+	import { can } from '#lib/session.svelte.ts';
 
 	let node = $state<NodeView>();
 	let error = $state<string | null>(null);
 
 	async function load() {
+		if (!can('Sys.Audit')) return;
 		try {
 			node = await api<NodeView>('GET', '/api/node');
 			error = null;
@@ -52,6 +54,9 @@
 	{#if node}<p class="text-sm text-slate-600">{node.info.hostname} · {formatQemu(node.info.qemu_version)} · kernel {node.info.kernel}</p>{/if}
 </div>
 <ErrorBanner message={error} />
+{#if !can('Sys.Audit')}
+	<p class="card">Tu usuario no tiene permiso para ver el estado del nodo. <a class="link" href="/vms">Ve a tus máquinas virtuales</a>.</p>
+{/if}
 {#if node && c}
 	<section aria-label="Nodo" class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
 		<div class="card flex flex-col gap-1">

@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, errorText, type AboutView, type UpgradeStarted } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import { can } from '#lib/session.svelte.ts';
 
 	let about = $state<AboutView>();
 	let error = $state<string | null>(null);
@@ -81,9 +82,11 @@
 					<a class="font-medium text-red-800 underline" href={about.release_url} target="_blank" rel="noopener noreferrer">Ver las novedades de la {about.latest}</a>.
 					Las VMs y los datos se conservan; las VMs en marcha siguen encendidas.
 				</p>
+				{#if can('Sys.Modify')}
 				<button type="button" class="btn btn-primary mt-2" onclick={upgrade} disabled={upgrading !== null}>
 					{upgrading ? `Actualizando a la ${upgrading}…` : `Actualizar a la ${about.latest}`}
 				</button>
+				{/if}
 				{#if upgrading}
 					<p class="mt-2" role="status">
 						Descargando, comprobando e instalando el paquete. El servidor se reiniciará y esta página se recargará sola.

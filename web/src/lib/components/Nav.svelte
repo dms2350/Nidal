@@ -4,18 +4,22 @@
 	import { onMount } from 'svelte';
 	import { api, type AboutView } from '#lib/api/client.ts';
 	import logo from '#lib/assets/favicon.svg';
+	import { can } from '#lib/session.svelte.ts';
+	import type { Priv } from '#lib/api/client.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
-	const links = [
+	const all: { href: string; label: string; need?: Priv }[] = [
 		{ href: '/', label: 'Panel' },
 		{ href: '/vms', label: 'VMs' },
-		{ href: '/images', label: 'Imágenes' },
-		{ href: '/storage', label: 'Discos' },
+		{ href: '/images', label: 'Imágenes', need: 'Datastore.Audit' },
+		{ href: '/storage', label: 'Discos', need: 'Datastore.Audit' },
 		{ href: '/backups', label: 'Copias' },
 		{ href: '/network', label: 'Redes' },
 		{ href: '/tasks', label: 'Tareas' },
+		{ href: '/users', label: 'Usuarios', need: 'User.Modify' },
 		{ href: '/about', label: 'Acerca de' }
 	];
+	let links = $derived(all.filter((l) => !l.need || can(l.need)));
 	let update = $state(false);
 	// Solo en móvil: en pantallas anchas el menú está siempre a la vista.
 	let open = $state(false);
@@ -79,7 +83,7 @@
 		{/each}
 	</nav>
 	<div class="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-sm">
-		<span class="truncate text-slate-600">{username}</span>
+		<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title="Mi cuenta">{username}</a>
 		<button type="button" onclick={onlogout} class="btn">Salir</button>
 	</div>
 </aside>

@@ -7,6 +7,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
+	import { can } from '#lib/session.svelte.ts';
 
 	let vms = $state<Instance[]>([]);
 	let loaded = $state(false);
@@ -38,13 +39,13 @@
 
 <div class="mb-4 flex items-center justify-between gap-2">
 	<h1>Máquinas virtuales</h1>
-	<a href="/vms/new" class="btn btn-primary">Crear VM</a>
+	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">Crear VM</a>{/if}
 </div>
 <ErrorBanner message={error} />
 {#if loaded && vms.length === 0}
 	<div class="card empty mt-3">
 		<p>No hay máquinas virtuales todavía.</p>
-		<a href="/vms/new" class="btn btn-primary">Crear VM</a>
+		{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">Crear VM</a>{/if}
 	</div>
 {:else}
 	<div class="card table-wrap mt-3">

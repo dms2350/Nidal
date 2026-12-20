@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, ApiError, errorText, type Instance } from '#lib/api/client.ts';
+	import { can } from '#lib/session.svelte.ts';
 
 	let {
 		vm,
@@ -26,6 +27,8 @@
 
 	let st = $derived(vm.observed_state);
 	let alive = $derived(st === 'running' || st === 'paused');
+	let power = $derived(can('VM.PowerMgmt', vm.id));
+	let allocate = $derived(can('VM.Allocate', vm.id));
 	const path = (action: string) => `/api/instances/${vm.id}/${action}`;
 
 	async function run(action: string, body?: unknown) {
@@ -63,23 +66,24 @@
 </script>
 
 {#snippet primary()}
-	{#if st === 'stopped'}
+	{#if power && st === 'stopped'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('start')}>Arrancar</button>
-	{:else if st === 'running'}
+	{:else if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop')}>Apagar</button>
-	{:else if st === 'paused'}
+	{:else if power && st === 'paused'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('resume')}>Reanudar</button>
 	{/if}
 {/snippet}
 
 {#snippet secondary()}
-	{#if st === 'running'}
+	{#if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>Pausar</button>
 	{/if}
-	{#if alive}
+	{#if power && alive}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop', { force: true })}>Forzar apagado</button>
 	{/if}
-	<button
+	{#if allocate}
+		<button
 		type="button"
 		class="btn btn-sm btn-danger"
 		disabled={busy}
@@ -87,7 +91,8 @@
 			typed = '';
 			deleteDialog?.showModal();
 		}}>Borrar</button
-	>
+		>
+	{/if}
 {/snippet}
 
 <svelte:window
@@ -104,6 +109,7 @@
 {#if compact}
 	<div class="flex items-center gap-1">
 		{@render primary()}
+		{#if power || allocate}
 		<details
 			bind:this={menu}
 			ontoggle={(e) => {
@@ -117,6 +123,7 @@
 				{@render secondary()}
 			</div>
 		</details>
+		{/if}
 	</div>
 {:else}
 	<div class="flex flex-wrap gap-1">
