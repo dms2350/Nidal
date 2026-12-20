@@ -80,6 +80,10 @@ fn is_mac(s: &str) -> bool {
             .all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// TRIM: lo que el invitado libera (fstrim, o discard en el montaje) se devuelve al qcow2, y los
+/// bloques escritos a cero se liberan igual.
+const DISCARD: &str = "discard=unmap,detect-zeroes=unmap";
+
 fn nic_device(m: NicModel) -> &'static str {
     match m {
         NicModel::Virtio => "virtio-net-pci",
@@ -162,11 +166,11 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-device".into(),
         "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0".into(),
         "-drive".into(),
-        format!("file={disk},if=none,id=disk0,format=qcow2"),
+        format!("file={disk},if=none,id=disk0,format=qcow2,{DISCARD}"),
         "-device".into(),
         // SATA: el AHCI integrado de q35; los puertos 0 y 1 son de los CD.
         match cfg.disk_bus {
-            DiskBus::Virtio => "virtio-blk-pci,drive=disk0,bootindex=1".into(),
+            DiskBus::Virtio => "virtio-blk-pci,drive=disk0,iothread=io0,bootindex=1".into(),
             DiskBus::Sata => "ide-hd,drive=disk0,bus=ide.2,bootindex=1".into(),
         },
         "-netdev".into(),
@@ -177,6 +181,10 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "virtio-rng-pci".into(),
     ]
     .into();
+    // Un hilo de E/S por disco virtio: su E/S no compite con la CPU virtual ni con los otros discos.
+    if cfg.disk_bus == DiskBus::Virtio {
+        a.extend(["-object".into(), "iothread,id=io0".into()]);
+    }
 
     for (slot, p) in &cfg.data_disks {
         // ide.3 a ide.5: los puertos AHCI que quedan tras los CD (0, 1) y el sistema (2).
@@ -189,13 +197,16 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         let p = path("data_disk", p)?;
         a.extend([
             "-drive".into(),
-            format!("file={p},if=none,id=disk{slot},format=qcow2"),
+            format!("file={p},if=none,id=disk{slot},format=qcow2,{DISCARD}"),
             "-device".into(),
             match cfg.disk_bus {
-                DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot}"),
+                DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot},iothread=io{slot}"),
                 DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}", slot + 2),
             },
         ]);
+        if cfg.disk_bus == DiskBus::Virtio {
+            a.extend(["-object".into(), format!("iothread,id=io{slot}")]);
+        }
     }
 
     for (n, (tap, mac, model)) in cfg.extra_nics.iter().enumerate() {
@@ -295,9 +306,11 @@ mod tests {
         c.data_disks = vec![(1, "/var/lib/nidal/instances/X/disk1.qcow2".into())];
         let args = qemu_args(&c).unwrap();
         assert!(args.contains(
-            &"file=/var/lib/nidal/instances/X/disk1.qcow2,if=none,id=disk1,format=qcow2".to_owned()
+            &"file=/var/lib/nidal/instances/X/disk1.qcow2,if=none,id=disk1,format=qcow2,discard=unmap,detect-zeroes=unmap"
+                .to_owned()
         ));
-        assert!(args.contains(&"virtio-blk-pci,drive=disk1".to_owned()));
+        assert!(args.contains(&"virtio-blk-pci,drive=disk1,iothread=io1".to_owned()));
+        assert!(args.contains(&"iothread,id=io1".to_owned()));
         c.disk_bus = DiskBus::Sata;
         assert!(
             qemu_args(&c)
@@ -337,6 +350,8 @@ mod tests {
                 .iter()
                 .any(|a| a.starts_with("virtio-blk-pci,drive=disk0"))
         );
+        // El AHCI no admite iothread.
+        assert!(!args.iter().any(|a| a.starts_with("iothread")));
     }
 
     #[test]
