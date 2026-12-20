@@ -10,10 +10,10 @@ use anyhow::Context;
 use futures_util::TryStreamExt;
 use nidal_common::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery, ConsoleStream,
-    DhcpHost, DownloadSpec, HostCounters, HostInfo, IMPORT_PATH, ISO_PATH, ImageInfo, InstanceSpec,
-    LiveResize, NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo,
-    SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE, VmCounters,
-    VmFileQuery, VmFirewall,
+    DhcpHost, DownloadSpec, HostCounters, HostInfo, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo,
+    ImageQuery, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState, Progress,
+    RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH,
+    VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -85,6 +85,31 @@ impl RemoteNode {
             .send()
             .await;
         decode(res).await
+    }
+
+    /// `GET` de un fichero con su tamaño en la cabecera `VM_FILE_SIZE`.
+    async fn download(
+        &self,
+        path: &str,
+        q: impl serde::Serialize,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        let res = self
+            .client
+            .get(self.url(path))
+            .query(&q)
+            .send()
+            .await
+            .context("el nodo no responde")?;
+        if !res.status().is_success() {
+            return Err(error_of(res).await);
+        }
+        let size = res
+            .headers()
+            .get(VM_FILE_SIZE)
+            .and_then(|h| h.to_str().ok()?.parse().ok())
+            .context("el nodo no dio el tamaño del fichero")?;
+        let body = res.bytes_stream().map_err(std::io::Error::other);
+        Ok((size, Box::new(tokio_util::io::StreamReader::new(body))))
     }
 }
 
@@ -318,23 +343,17 @@ impl NodeApi for RemoteNode {
             file: file.to_owned(),
             max_bytes: None,
         };
-        let res = self
-            .client
-            .get(self.url(VM_FILE_PATH))
-            .query(&q)
-            .send()
-            .await
-            .context("el nodo no responde")?;
-        if !res.status().is_success() {
-            return Err(error_of(res).await);
-        }
-        let size = res
-            .headers()
-            .get(VM_FILE_SIZE)
-            .and_then(|h| h.to_str().ok()?.parse().ok())
-            .context("el nodo no dio el tamaño del fichero")?;
-        let body = res.bytes_stream().map_err(std::io::Error::other);
-        Ok((size, Box::new(tokio_util::io::StreamReader::new(body))))
+        self.download(VM_FILE_PATH, q).await
+    }
+
+    async fn read_image(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        let q = ImageQuery {
+            name: name.to_owned(),
+        };
+        self.download(IMAGE_PATH, q).await
     }
 
     async fn write_vm_file(

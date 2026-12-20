@@ -385,6 +385,18 @@ impl NodeApi for FakeNode {
         Ok(n)
     }
 
+    async fn read_image(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        self.record("read_image");
+        if !guard(&self.images).iter().any(|i| i.name == name) {
+            anyhow::bail!("la imagen {name} no existe");
+        }
+        let data = name.as_bytes().to_vec();
+        Ok((data.len() as u64, Box::new(std::io::Cursor::new(data))))
+    }
+
     async fn stage_import(
         &self,
         mut data: Box<dyn AsyncRead + Send + Unpin>,

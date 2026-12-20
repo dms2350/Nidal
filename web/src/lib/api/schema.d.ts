@@ -261,6 +261,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/images/{name}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copia una imagen del nodo local a otro nodo. */
+        post: operations["copy_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances": {
         parameters: {
             query?: never;
@@ -1047,6 +1064,10 @@ export interface components {
          * @enum {string}
          */
         ConsoleKind: "serial" | "vnc";
+        CopyRequest: {
+            /** @description Nodo de destino (`GET /api/nodes`). */
+            node: string;
+        };
         /** @description Cuerpo de `POST /api/instances`. */
         CreateInstanceRequest: {
             /** @description Encenderla al arrancar el host; por defecto sí. */
@@ -1219,6 +1240,8 @@ export interface components {
             /** @description Una instancia la usa como disco base o en una ranura de CD. */
             in_use: boolean;
             name: string;
+            /** @description Nodos que la tienen (solo se rellena en el listado; si un nodo no responde, no sale). */
+            nodes: string[];
             /** Format: int64 */
             size_bytes: number;
         };
@@ -2214,6 +2237,54 @@ export interface operations {
                 content?: never;
             };
             /** @description Una instancia la usa */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    copy_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre de la imagen */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarea `image_copy` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La imagen o el nodo no existen */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo ya tiene la imagen */
             409: {
                 headers: {
                     [name: string]: unknown;

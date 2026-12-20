@@ -428,8 +428,8 @@ pub async fn store_iso<R: AsyncRead + Unpin>(
     Ok(n)
 }
 
-/// Borra una imagen (`images/<nombre>` si es ISO, `images/<nombre>.qcow2` si no). Idempotente.
-pub async fn delete_image(data_dir: &Path, name: &str) -> Result<(), StorageError> {
+/// Fichero de una imagen: `images/<nombre>` si es ISO, `images/<nombre>.qcow2` si no.
+fn image_file(data_dir: &Path, name: &str) -> Result<PathBuf, StorageError> {
     if !is_image_name(name) {
         return Err(ImageError::InvalidName.into());
     }
@@ -438,7 +438,21 @@ pub async fn delete_image(data_dir: &Path, name: &str) -> Result<(), StorageErro
     } else {
         format!("{name}.qcow2")
     };
-    match tokio::fs::remove_file(data_dir.join("images").join(file)).await {
+    Ok(data_dir.join("images").join(file))
+}
+
+/// Abre una imagen para copiarla a otro nodo.
+pub async fn open_image(
+    data_dir: &Path,
+    name: &str,
+) -> Result<(u64, tokio::fs::File), StorageError> {
+    let f = tokio::fs::File::open(image_file(data_dir, name)?).await?;
+    Ok((f.metadata().await?.len(), f))
+}
+
+/// Borra una imagen. Idempotente.
+pub async fn delete_image(data_dir: &Path, name: &str) -> Result<(), StorageError> {
+    match tokio::fs::remove_file(image_file(data_dir, name)?).await {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
@@ -617,6 +631,14 @@ mod tests {
             ("alpine.iso", ImageFormat::Iso, n)
         );
         assert_eq!(files(&tmp.path().join("images")), ["alpine.iso"]);
+        let (size, mut f) = open_image(tmp.path(), "alpine.iso").await.unwrap();
+        let mut back = vec![];
+        tokio::io::AsyncReadExt::read_to_end(&mut f, &mut back)
+            .await
+            .unwrap();
+        assert_eq!((size, back), (n, iso.to_vec()));
+        assert!(open_image(tmp.path(), "../etc/passwd").await.is_err());
+        assert!(open_image(tmp.path(), "nada.iso").await.is_err());
     }
 
     #[tokio::test]

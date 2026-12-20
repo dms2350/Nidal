@@ -354,6 +354,14 @@ mod tests {
         r.read_to_end(&mut back).await.unwrap();
         assert_eq!((size, back.as_slice()), (4, &b"vars"[..]));
         assert!(remote.read_vm_file(id, "seed.iso").await.is_err());
+        // Imágenes: se leen para copiarlas a otro nodo.
+        std::fs::create_dir_all(data.join("images")).unwrap();
+        std::fs::write(data.join("images").join("base.qcow2"), b"qcow").unwrap();
+        let (size, mut r) = remote.read_image("base").await.unwrap();
+        let mut back = vec![];
+        r.read_to_end(&mut back).await.unwrap();
+        assert_eq!((size, back.as_slice()), (4, &b"qcow"[..]));
+        assert!(remote.read_image("../x").await.is_err());
 
         let without = reqwest::Client::builder()
             .tls_certs_only([root])

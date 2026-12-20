@@ -555,6 +555,16 @@ impl NodeApi for Agent {
             .map_err(image_err)
     }
 
+    async fn read_image(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        let (size, f) = storage::open_image(&self.data_dir, name)
+            .await
+            .map_err(image_err)?;
+        Ok((size, Box::new(f)))
+    }
+
     async fn stage_import(
         &self,
         data: Box<dyn AsyncRead + Send + Unpin>,

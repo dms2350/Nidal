@@ -32,6 +32,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_images))
         .routes(routes!(download_iso))
         .routes(routes!(delete_image))
+        .routes(routes!(copy_image))
         .merge(upload)
 }
 
@@ -43,12 +44,13 @@ pub struct ImageView {
     size_bytes: i64,
     /// Una instancia la usa como disco base o en una ranura de CD.
     in_use: bool,
+    /// Nodos que la tienen (solo se rellena en el listado; si un nodo no responde, no sale).
+    nodes: Vec<String>,
 }
 
 async fn fetch_images(s: &AppState, only: Option<&str>) -> Result<Vec<ImageView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
-    let rows = sqlx::query_as!(
-        ImageView,
+    let rows = sqlx::query!(
         r#"SELECT i.id AS "id!", i.name AS "name!", i.format AS "format!", i.size_bytes AS "size_bytes!",
                   EXISTS (SELECT 1 FROM instances x WHERE x.image_id = i.id OR x.cdrom0_image_id = i.id OR x.cdrom1_image_id = i.id) AS "in_use!: bool"
            FROM images i WHERE i.project_id = ? AND (? IS NULL OR i.name = ?) ORDER BY i.name"#,
@@ -58,7 +60,39 @@ async fn fetch_images(s: &AppState, only: Option<&str>) -> Result<Vec<ImageView>
     )
     .fetch_all(&s.pool)
     .await?;
-    Ok(rows)
+    Ok(rows
+        .into_iter()
+        .map(|r| ImageView {
+            id: r.id,
+            name: r.name,
+            format: r.format,
+            size_bytes: r.size_bytes,
+            in_use: r.in_use,
+            nodes: vec![],
+        })
+        .collect())
+}
+
+/// Rellena `nodes`: las filas son las del nodo local (`sync_images`); a los demás se les pregunta.
+// shortcut: una imagen que solo está en un nodo remoto no sale en el listado; si hace falta,
+// añadir sus filas aquí.
+async fn fill_nodes(s: &AppState, images: &mut [ImageView]) {
+    for (id, node) in s.all_nodes() {
+        let names: Vec<String> = if id == "local" {
+            images.iter().map(|i| i.name.clone()).collect()
+        } else {
+            match node.list_images().await {
+                Ok(l) => l.into_iter().map(|i| i.name).collect(),
+                Err(e) => {
+                    tracing::warn!("el nodo {id} no lista sus imágenes: {e:#}");
+                    continue;
+                }
+            }
+        };
+        for i in images.iter_mut().filter(|i| names.contains(&i.name)) {
+            i.nodes.push(id.clone());
+        }
+    }
 }
 
 #[utoipa::path(get, path = "/api/images", responses(
@@ -78,7 +112,70 @@ async fn list_images(
     if !configures_a_vm {
         u.require(Priv::DatastoreAudit, None)?;
     }
-    Ok(Json(fetch_images(&s, None).await?))
+    let mut images = fetch_images(&s, None).await?;
+    fill_nodes(&s, &mut images).await;
+    Ok(Json(images))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CopyRequest {
+    /// Nodo de destino (`GET /api/nodes`).
+    node: String,
+}
+
+#[utoipa::path(post, path = "/api/images/{name}/copy", params(("name" = String, Path, description = "Nombre de la imagen")),
+    request_body = CopyRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `image_copy` en curso"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "La imagen o el nodo no existen"),
+    (status = 409, description = "El nodo ya tiene la imagen"),
+))]
+/// Copia una imagen del nodo local a otro nodo.
+async fn copy_image(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+    Json(req): Json<CopyRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
+    if !exists(&s, &name).await? {
+        return Err(ApiError::NotFound(format!("imagen {name} no encontrada")));
+    }
+    let dest = s.nodes.read().unwrap().get(&req.node).cloned();
+    let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {} no existe", req.node)))?;
+    if dest.list_images().await?.iter().any(|i| i.name == name) {
+        return Err(ApiError::Conflict(format!(
+            "el nodo {} ya tiene la imagen {name}",
+            req.node
+        )));
+    }
+    let src = s.node.clone();
+    let id = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "image_copy",
+        Some(&name.clone()),
+        move |progress| {
+            Box::pin(async move {
+                let (size, data) = src.read_image(&name).await?;
+                if is_iso_name(&name) {
+                    dest.store_iso(&name, data, size).await?;
+                } else {
+                    // La importación valida el qcow2 (sin disco base) como si se subiera.
+                    let token = dest.stage_import(data, size).await?;
+                    dest.import_disk(token, &name, progress).await?;
+                }
+                Ok(())
+            })
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: id.to_string(),
+        }),
+    ))
 }
 
 fn field(field: &'static str, message: &str) -> ApiError {
@@ -503,5 +600,52 @@ mod tests {
         let (st, _) = app.call("DELETE", "/api/images/otra.iso", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
         assert!(app.node.calls().contains(&"delete_image".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn copy_sends_the_image_to_another_node_and_lists_where_it_is() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        put(&app, "alpine.iso", b"CD001".to_vec()).await;
+        let app = &app;
+        let copy = |image: &'static str, node: &'static str| async move {
+            let path = format!("/api/images/{image}/copy");
+            app.call("POST", &path, Some(json!({"node": node}))).await
+        };
+        assert_eq!(copy("nada", "n2").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(copy("debian-13", "nada").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(copy("debian-13", "local").await.0, StatusCode::CONFLICT);
+
+        for image in ["debian-13", "alpine.iso"] {
+            let (st, v) = copy(image, "n2").await;
+            assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+            let task = task_status(app, v["task_id"].as_str().unwrap()).await;
+            assert_eq!(
+                (task["status"].as_str(), task["kind"].as_str()),
+                (Some("succeeded"), Some("image_copy")),
+                "{task}"
+            );
+        }
+        let calls = other.calls();
+        assert!(
+            calls.contains(&"import_disk".to_owned()),
+            "qcow2: importada"
+        );
+        assert!(calls.contains(&"store_iso".to_owned()), "ISO: guardada");
+        assert_eq!(copy("debian-13", "n2").await.0, StatusCode::CONFLICT);
+
+        let (_, list) = app.call("GET", "/api/images", None).await;
+        let nodes: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["nodes"].clone())
+            .collect();
+        assert!(nodes.iter().all(|n| *n == json!(["local", "n2"])), "{list}");
     }
 }

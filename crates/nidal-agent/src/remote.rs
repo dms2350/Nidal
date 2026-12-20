@@ -14,9 +14,9 @@ use axum::{
 use futures_util::TryStreamExt;
 use hyper_util::rt::TokioIo;
 use nidal_common::{
-    CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMPORT_PATH, ISO_PATH, NodeApi,
-    Progress, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE,
-    VmFileQuery,
+    CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMAGE_PATH, IMPORT_PATH,
+    ISO_PATH, ImageQuery, NodeApi, Progress, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery,
+    VM_FILE_PATH, VM_FILE_SIZE, VmFileQuery,
 };
 use serde_json::{Value, to_value as v};
 use tokio::sync::mpsc;
@@ -29,6 +29,7 @@ pub fn router(node: Arc<dyn NodeApi>) -> Router {
         .route(IMPORT_PATH, post(stage_import))
         .route(CONSOLE_PATH, get(console))
         .route(VM_FILE_PATH, get(read_vm_file).post(write_vm_file))
+        .route(IMAGE_PATH, get(read_image))
         .with_state(node)
 }
 
@@ -135,6 +136,17 @@ async fn read_vm_file(
     Query(q): Query<VmFileQuery>,
 ) -> Response {
     match node.read_vm_file(q.id, &q.file).await {
+        Ok((size, data)) => (
+            [(VM_FILE_SIZE, size.to_string())],
+            Body::from_stream(tokio_util::io::ReaderStream::new(data)),
+        )
+            .into_response(),
+        Err(e) => reply(Err(e)),
+    }
+}
+
+async fn read_image(State(node): State<Arc<dyn NodeApi>>, Query(q): Query<ImageQuery>) -> Response {
+    match node.read_image(&q.name).await {
         Ok((size, data)) => (
             [(VM_FILE_SIZE, size.to_string())],
             Body::from_stream(tokio_util::io::ReaderStream::new(data)),

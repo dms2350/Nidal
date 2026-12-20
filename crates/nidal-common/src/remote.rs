@@ -44,6 +44,14 @@ pub struct VmFileQuery {
     pub max_bytes: Option<u64>,
 }
 
+/// `GET` del fichero de una imagen (`NodeApi::read_image`), con el tamaño en `VM_FILE_SIZE`.
+pub const IMAGE_PATH: &str = "/node/v1/image";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageQuery {
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ConsoleQuery {
     pub id: Uuid,

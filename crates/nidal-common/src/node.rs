@@ -161,6 +161,12 @@ pub trait NodeApi: Send + Sync {
         data: Box<dyn AsyncRead + Send + Unpin>,
         max_bytes: u64,
     ) -> anyhow::Result<u64>;
+    /// Abre el fichero de la imagen `name` para copiarla a otro nodo; devuelve su tamaño y su
+    /// contenido. Si no existe es un error.
+    async fn read_image(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)>;
 }
 
 /// Ficheros de una VM que se copian al migrarla: sus discos y las variables UEFI.

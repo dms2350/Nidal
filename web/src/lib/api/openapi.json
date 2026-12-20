@@ -555,6 +555,54 @@
         }
       }
     },
+    "/api/images/{name}/copy": {
+      "post": {
+        "summary": "Copia una imagen del nodo local a otro nodo.",
+        "operationId": "copy_image",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la imagen",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `image_copy` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "La imagen o el nodo no existen"
+          },
+          "409": {
+            "description": "El nodo ya tiene la imagen"
+          }
+        }
+      }
+    },
     "/api/instances": {
       "get": {
         "operationId": "list_instances",
@@ -2595,6 +2643,18 @@
           "vnc"
         ]
       },
+      "CopyRequest": {
+        "type": "object",
+        "required": [
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "Nodo de destino (`GET /api/nodes`)."
+          }
+        }
+      },
       "CreateInstanceRequest": {
         "type": "object",
         "description": "Cuerpo de `POST /api/instances`.",
@@ -3115,7 +3175,8 @@
           "name",
           "format",
           "size_bytes",
-          "in_use"
+          "in_use",
+          "nodes"
         ],
         "properties": {
           "format": {
@@ -3130,6 +3191,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nodos que la tienen (solo se rellena en el listado; si un nodo no responde, no sale)."
           },
           "size_bytes": {
             "type": "integer",
