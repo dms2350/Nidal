@@ -1301,7 +1301,7 @@ export interface components {
          */
         Priv: "Sys.Audit" | "Sys.Modify" | "User.Modify" | "VM.Audit" | "VM.Console" | "VM.PowerMgmt" | "VM.Config" | "VM.Allocate" | "VM.Snapshot" | "VM.Backup" | "Datastore.Audit" | "Datastore.Allocate";
         /**
-         * @description Rol predefinido, con los nombres y el reparto de Proxmox VE.
+         * @description Rol predefinido.
          * @enum {string}
          */
         Role: "Administrator" | "VMAdmin" | "VMUser" | "Auditor" | "DatastoreAdmin";

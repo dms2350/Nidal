@@ -86,7 +86,7 @@
 
 <h1 class="mb-4">Usuarios</h1>
 <p class="mb-3 max-w-3xl text-sm text-slate-600">
-	Cada usuario recibe roles para todo el nodo o para una VM concreta, como en Proxmox. Lo que se asigna para todo el nodo vale también para las VMs que se creen después. Un usuario sin roles puede entrar pero no ve nada.
+	Cada usuario recibe roles para todo el nodo o para una VM concreta. Lo que se asigna para todo el nodo vale también para las VMs que se creen después. Un usuario sin roles puede entrar pero no ve nada.
 </p>
 <ErrorBanner message={error} />
 

@@ -3467,7 +3467,7 @@
       },
       "Role": {
         "type": "string",
-        "description": "Rol predefinido, con los nombres y el reparto de Proxmox VE.",
+        "description": "Rol predefinido.",
         "enum": [
           "Administrator",
           "VMAdmin",

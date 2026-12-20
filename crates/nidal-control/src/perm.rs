@@ -1,4 +1,4 @@
-//! Privilegios y roles al estilo Proxmox. Los roles son fijos; a cada usuario se le asignan para
+//! Privilegios y roles. Los roles son fijos; a cada usuario se le asignan para
 //! todo el nodo o para una VM concreta, y sus privilegios son la unión de lo asignado.
 
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,7 @@ impl Priv {
     }
 }
 
-/// Rol predefinido, con los nombres y el reparto de Proxmox VE.
+/// Rol predefinido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum Role {
     /// Todo.
@@ -151,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn names_match_proxmox() {
+    fn names_are_stable() {
         assert_eq!(
             serde_json::to_string(&VmPowerMgmt).unwrap(),
             "\"VM.PowerMgmt\""
