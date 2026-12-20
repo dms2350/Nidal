@@ -63,7 +63,7 @@ pub fn sha256_hex(s: &str) -> String {
         .collect()
 }
 
-fn random_hex(bytes: usize) -> Result<String, ApiError> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String, ApiError> {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf).map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())

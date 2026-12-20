@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod ca;
 pub mod db;
 pub mod error;
 pub mod metrics;
@@ -91,6 +92,8 @@ pub struct AppState {
     pub update_check: Arc<api::about::UpdateCheck>,
     /// URL a la que se envía un POST JSON cuando falla una tarea (copias incluidas).
     pub notify_webhook: Option<String>,
+    /// CA que firma los certificados de los nodos que se unen; sin ella no se admiten nodos.
+    pub ca: Option<Arc<ca::ControlCa>>,
 }
 
 impl AppState {
@@ -111,6 +114,7 @@ impl AppState {
             lan_bridge: "br0".into(),
             update_check: Arc::default(),
             notify_webhook: None,
+            ca: None,
         }
     }
 

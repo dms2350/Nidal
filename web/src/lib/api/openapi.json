@@ -1775,6 +1775,61 @@
         }
       }
     },
+    "/api/nodes/join": {
+      "post": {
+        "summary": "Une un nodo. Sin sesión: lo autoriza el token, que se consume aunque luego falle algo\ndel nodo (nombre repetido), para que no se pueda probar con él una y otra vez.",
+        "operationId": "join_node",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Token no válido, caducado o ya usado"
+          },
+          "409": {
+            "description": "Ya hay un nodo con ese nombre o el control no tiene CA"
+          }
+        }
+      }
+    },
+    "/api/nodes/tokens": {
+      "post": {
+        "operationId": "create_join_token",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinToken"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          }
+        }
+      }
+    },
     "/api/roles": {
       "get": {
         "operationId": "list_roles",
@@ -3267,6 +3322,71 @@
           "static",
           "observed"
         ]
+      },
+      "JoinRequest": {
+        "type": "object",
+        "required": [
+          "token",
+          "name",
+          "url",
+          "csr"
+        ],
+        "properties": {
+          "csr": {
+            "type": "string",
+            "description": "CSR PEM con la clave del agente y sus SAN."
+          },
+          "name": {
+            "type": "string",
+            "description": "Nombre del nodo (como un hostname)."
+          },
+          "token": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "URL HTTPS de su agente (`nidal-server --agent-only`)."
+          }
+        }
+      },
+      "JoinResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "cert",
+          "ca"
+        ],
+        "properties": {
+          "ca": {
+            "type": "string",
+            "description": "CA del control: `--client-ca` del agente."
+          },
+          "cert": {
+            "type": "string",
+            "description": "Certificado del agente firmado por la CA del control."
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "JoinToken": {
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos Unix."
+          },
+          "token": {
+            "type": "string",
+            "description": "Se muestra una sola vez; sirve para un único `nidal node join`."
+          }
+        }
       },
       "Lease": {
         "type": "object",

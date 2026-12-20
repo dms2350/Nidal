@@ -233,7 +233,8 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert!(spec["paths"]["/api/instances"].is_object());
 
-        let public = ["/api/health", "/api/auth/login"];
+        // `/api/nodes/join` lo autoriza el token de un solo uso del cuerpo.
+        let public = ["/api/health", "/api/auth/login", "/api/nodes/join"];
         let mut checked = 0;
         for (path, item) in spec["paths"].as_object().unwrap() {
             for method in item.as_object().unwrap().keys() {

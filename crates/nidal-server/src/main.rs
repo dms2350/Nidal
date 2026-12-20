@@ -135,6 +135,15 @@ async fn main() -> anyhow::Result<()> {
         max_import_bytes: cfg.max_import_gb << 30,
         allow_private_downloads: cfg.allow_private_downloads,
     };
+    let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
+    // Una instalación sin `tls/ca-key.pem` sigue funcionando, solo que sin unir nodos.
+    state.ca = match nidal_control::ca::ControlCa::load(&cfg.data_dir) {
+        Ok(ca) => Some(Arc::new(ca)),
+        Err(e) => {
+            tracing::warn!("sin CA del control, no se podrán unir nodos: {e:#}");
+            None
+        }
+    };
 
     // Crea el bridge y el NAT, sincroniza imágenes y arranca las VMs que deben estar encendidas.
     reconcile::reconcile(&state, true).await.map_err(|e| {
@@ -146,7 +155,6 @@ async fn main() -> anyhow::Result<()> {
     nidal_control::api::backups::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
 
-    let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
     let tls = RustlsConfig::from_config(Arc::new(tls::server_config(&files, None)?));
     serve(
         cfg.listen,

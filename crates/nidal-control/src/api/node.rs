@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::State;
 use nidal_common::{DEFAULT_PROJECT_ID, HostCounters, HostInfo};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::instances::parse_cidr;
 use crate::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, now, random_hex, sha256_hex};
 use crate::error::ApiError;
 use crate::perm::Priv;
 
@@ -20,6 +20,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_node))
         .routes(routes!(list_nodes))
+        .routes(routes!(create_join_token))
+        .routes(routes!(join_node))
         .routes(routes!(list_networks))
         .routes(routes!(list_volumes))
 }
@@ -80,6 +82,141 @@ async fn list_nodes(
     .fetch_all(&s.pool)
     .await?;
     Ok(Json(rows))
+}
+
+/// Validez de un token para unir un nodo.
+const JOIN_TOKEN_TTL_SECS: i64 = 3600;
+
+#[derive(Serialize, ToSchema)]
+pub struct JoinToken {
+    /// Se muestra una sola vez; sirve para un único `nidal node join`.
+    pub token: String,
+    /// Segundos Unix.
+    pub expires_at: i64,
+}
+
+#[utoipa::path(post, path = "/api/nodes/tokens", responses(
+    (status = 201, body = JoinToken),
+    (status = 403, description = "Falta Sys.Modify"),
+))]
+async fn create_join_token(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<(axum::http::StatusCode, Json<JoinToken>), ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let token = format!("nidaljoin_{}", random_hex(32)?);
+    let expires_at = now() + JOIN_TOKEN_TTL_SECS;
+    sqlx::query("DELETE FROM node_tokens WHERE expires_at <= ?")
+        .bind(now())
+        .execute(&s.pool)
+        .await?;
+    sqlx::query("INSERT INTO node_tokens (token_hash, expires_at) VALUES (?, ?)")
+        .bind(sha256_hex(&token))
+        .bind(expires_at)
+        .execute(&s.pool)
+        .await?;
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(JoinToken { token, expires_at }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct JoinRequest {
+    pub token: String,
+    /// Nombre del nodo (como un hostname).
+    pub name: String,
+    /// URL HTTPS de su agente (`nidal-server --agent-only`).
+    pub url: String,
+    /// CSR PEM con la clave del agente y sus SAN.
+    pub csr: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct JoinResponse {
+    pub id: String,
+    /// Certificado del agente firmado por la CA del control.
+    pub cert: String,
+    /// CA del control: `--client-ca` del agente.
+    pub ca: String,
+}
+
+/// Une un nodo. Sin sesión: lo autoriza el token, que se consume aunque luego falle algo
+/// del nodo (nombre repetido), para que no se pueda probar con él una y otra vez.
+#[utoipa::path(post, path = "/api/nodes/join", request_body = JoinRequest, responses(
+    (status = 201, body = JoinResponse),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Token no válido, caducado o ya usado"),
+    (status = 409, description = "Ya hay un nodo con ese nombre o el control no tiene CA"),
+))]
+async fn join_node(
+    State(s): State<AppState>,
+    Json(req): Json<JoinRequest>,
+) -> Result<(axum::http::StatusCode, Json<JoinResponse>), ApiError> {
+    let used = sqlx::query("DELETE FROM node_tokens WHERE token_hash = ? AND expires_at > ?")
+        .bind(sha256_hex(&req.token))
+        .bind(now())
+        .execute(&s.pool)
+        .await?
+        .rows_affected();
+    if used != 1 {
+        return Err(ApiError::Unauthorized);
+    }
+    let mut errors = vec![];
+    if !nidal_common::is_hostname(&req.name) {
+        errors.push(nidal_common::FieldError {
+            field: "name",
+            message: "debe ser un hostname: minúsculas, dígitos y guiones".into(),
+        });
+    }
+    let url_ok = reqwest::Url::parse(&req.url)
+        .is_ok_and(|u| u.scheme() == "https" && u.host().is_some() && u.path() == "/");
+    if !url_ok {
+        errors.push(nidal_common::FieldError {
+            field: "url",
+            message: "debe ser https://host:puerto".into(),
+        });
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::Validation(errors));
+    }
+    let ca = s.ca.as_ref().ok_or_else(|| {
+        ApiError::Conflict("el control no tiene CA (falta tls/ca-key.pem)".into())
+    })?;
+    let cert = ca.sign_node(&req.name, &req.csr).map_err(|e| {
+        ApiError::Validation(vec![nidal_common::FieldError {
+            field: "csr",
+            message: format!("{e:#}"),
+        }])
+    })?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let inserted = sqlx::query(
+        "INSERT INTO nodes (id, name, url, cert_fingerprint, created_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&req.name)
+    .bind(req.url.trim_end_matches('/'))
+    .bind(&cert.fingerprint)
+    .bind(now())
+    .execute(&s.pool)
+    .await;
+    match inserted {
+        Err(e)
+            if e.as_database_error()
+                .is_some_and(|d| d.is_unique_violation()) =>
+        {
+            return Err(ApiError::Conflict(format!("ya hay un nodo {}", req.name)));
+        }
+        r => r?,
+    };
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(JoinResponse {
+            id,
+            cert: cert.pem,
+            ca: ca.pem.clone(),
+        }),
+    ))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -202,6 +339,66 @@ mod tests {
 
     use crate::testutil::{TEST_KEY, TestApp};
 
+    #[tokio::test]
+    async fn join_token_works_once_and_expires() {
+        let mut app = TestApp::new().await;
+        app.state.ca = Some(std::sync::Arc::new(
+            crate::ca::ControlCa::generate().unwrap(),
+        ));
+        app.router = crate::router(app.state.clone());
+        let key = rcgen::KeyPair::generate().unwrap();
+        let csr = rcgen::CertificateParams::new(vec!["nodo2.lan".to_owned()])
+            .unwrap()
+            .serialize_request(&key)
+            .unwrap()
+            .pem()
+            .unwrap();
+        let join = |token: &str, name: &str| json!({"token": token, "name": name, "url": "https://nodo2.lan:8007", "csr": csr});
+
+        let (st, v) = app.call("POST", "/api/nodes/tokens", None).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let token = v["token"].as_str().unwrap().to_owned();
+
+        let (st, _, v) = app
+            .raw("POST", "/api/nodes/join", None, Some(join(&token, "nodo2")))
+            .await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        assert!(v["cert"].as_str().unwrap().contains("BEGIN CERTIFICATE"));
+        assert_eq!(v["ca"], app.state.ca.as_ref().unwrap().pem.as_str());
+        let (_, nodes) = app.call("GET", "/api/nodes", None).await;
+        assert_eq!(nodes[1]["url"], "https://nodo2.lan:8007");
+
+        // Repetido.
+        let (st, _, _) = app
+            .raw("POST", "/api/nodes/join", None, Some(join(&token, "nodo3")))
+            .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+        // Caducado.
+        let (_, v) = app.call("POST", "/api/nodes/tokens", None).await;
+        let old = v["token"].as_str().unwrap().to_owned();
+        sqlx::query("UPDATE node_tokens SET expires_at = 0")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, _, _) = app
+            .raw("POST", "/api/nodes/join", None, Some(join(&old, "nodo3")))
+            .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+        // Nombre repetido con un token bueno: 409.
+        let (_, v) = app.call("POST", "/api/nodes/tokens", None).await;
+        let t = v["token"].as_str().unwrap().to_owned();
+        let (st, _, _) = app
+            .raw("POST", "/api/nodes/join", None, Some(join(&t, "nodo2")))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+
+        // Sin Sys.Modify no se crean tokens.
+        let (_, other) = app.user_with_token("ana").await;
+        let (st, _) = app.call_as(&other, "POST", "/api/nodes/tokens", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
     #[tokio::test]
     async fn node_networks_and_volumes_report_db_and_node_data() {
         let app = TestApp::new().await;

@@ -1928,6 +1928,7 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
  "nidal-common",
+ "rcgen",
  "reqwest",
  "serde",
  "serde_json",
@@ -1942,6 +1943,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "x509-parser",
 ]
 
 [[package]]

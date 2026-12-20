@@ -18,7 +18,7 @@ const KEY_PREFIXES: [&str; 4] = ["ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-", "sk-
 const MAX_KEY_LEN: usize = 8192;
 
 /// `^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`
-fn is_hostname(s: &str) -> bool {
+pub fn is_hostname(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
         && b.len() <= 63

@@ -709,6 +709,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Une un nodo. Sin sesión: lo autoriza el token, que se consume aunque luego falle algo
+         *     del nodo (nombre repetido), para que no se pueda probar con él una y otra vez.
+         */
+        post: operations["join_node"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_join_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/roles": {
         parameters: {
             query?: never;
@@ -1242,6 +1278,31 @@ export interface components {
          * @enum {string}
          */
         IpSource: "assigned" | "static" | "observed";
+        JoinRequest: {
+            /** @description CSR PEM con la clave del agente y sus SAN. */
+            csr: string;
+            /** @description Nombre del nodo (como un hostname). */
+            name: string;
+            token: string;
+            /** @description URL HTTPS de su agente (`nidal-server --agent-only`). */
+            url: string;
+        };
+        JoinResponse: {
+            /** @description CA del control: `--client-ca` del agente. */
+            ca: string;
+            /** @description Certificado del agente firmado por la CA del control. */
+            cert: string;
+            id: string;
+        };
+        JoinToken: {
+            /**
+             * Format: int64
+             * @description Segundos Unix.
+             */
+            expires_at: number;
+            /** @description Se muestra una sola vez; sirve para un único `nidal node join`. */
+            token: string;
+        };
         Lease: {
             instance: string;
             /** @description `null` en una red puente: la IP la da el DHCP de la red física. */
@@ -3471,6 +3532,76 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    join_node: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinResponse"];
+                };
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Token no válido, caducado o ya usado */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya hay un nodo con ese nombre o el control no tiene CA */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_join_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinToken"];
+                };
+            };
+            /** @description Falta Sys.Modify */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
