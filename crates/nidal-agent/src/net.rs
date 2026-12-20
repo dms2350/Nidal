@@ -241,6 +241,11 @@ pub async fn ensure_host_dhcp_accept(bridge: &str) -> Result<(), NetError> {
 }
 
 async fn apply_nat(cidr: &str) -> Result<(), NetError> {
+    nft_apply(&nat_script(cidr)).await
+}
+
+/// Aplica un guion de nft en una sola transacción.
+pub(crate) async fn nft_apply(script: &str) -> Result<(), NetError> {
     let mut child = Command::new("nft")
         .args(["-f", "-"])
         .stdin(Stdio::piped())
@@ -248,7 +253,7 @@ async fn apply_nat(cidr: &str) -> Result<(), NetError> {
         .stderr(Stdio::piped())
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(nat_script(cidr).as_bytes()).await?;
+        stdin.write_all(script.as_bytes()).await?;
     }
     let out = child.wait_with_output().await?;
     if !out.status.success() {

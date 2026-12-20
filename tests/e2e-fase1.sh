@@ -63,6 +63,20 @@ printf '[e2e] 5. SSH listo en %.2f s (límite %s s)\n' "$secs" "$MAX_SECS"
 log "6. salida a Internet"
 ssh_vm getent hosts deb.debian.org >/dev/null || fail "la VM no resuelve deb.debian.org"
 
+log "6b. cortafuegos de la VM"
+TOKEN="$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' "$NIDAL_CONFIG")"
+fw() {
+  curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -X PUT -d "$1" "$SERVER_URL/api/instances/e2e/firewall" >/dev/null
+}
+fw '{"enabled": true, "rules": [{"action": "accept", "proto": "icmp"}]}'
+! ssh_vm true 2>/dev/null || fail "SSH entra con el cortafuegos sin regla para el 22"
+ping -c1 -W2 "$IP" >/dev/null || fail "el ping permitido no pasa"
+fw '{"enabled": true, "rules": [{"action": "accept", "proto": "tcp", "port": "22"}]}'
+wait_ssh "$(now)" 10 >/dev/null || fail "SSH no entra con el 22 permitido"
+ssh_vm getent hosts deb.debian.org >/dev/null || fail "con cortafuegos la VM no sale a Internet"
+fw '{"enabled": false, "rules": []}'
+
 log "7. el servidor cae y la VM sigue"
 up1="$(ssh_vm cut -d. -f1 /proc/uptime)"
 kill -TERM "$SERVER_PID"; wait "$SERVER_PID" || true; SERVER_PID=""

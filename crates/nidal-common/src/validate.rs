@@ -316,6 +316,55 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
+/// `22` o `8000-8100` → (desde, hasta), con 1 ≤ desde ≤ hasta.
+pub fn parse_ports(s: &str) -> Option<(u16, u16)> {
+    let (a, b) = s.split_once('-').unwrap_or((s, s));
+    let (a, b): (u16, u16) = (a.parse().ok()?, b.parse().ok()?);
+    (a >= 1 && a <= b).then_some((a, b))
+}
+
+/// `192.168.1.0/24` o una IP sola (`/32`) → (dirección, prefijo).
+pub fn parse_cidr4(s: &str) -> Option<(Ipv4Addr, u8)> {
+    let (ip, len) = s.split_once('/').unwrap_or((s, "32"));
+    let len: u8 = len.parse().ok()?;
+    (len <= 32).then_some((ip.parse().ok()?, len))
+}
+
+pub const MAX_FW_RULES: usize = 100;
+
+/// Errores de un cortafuegos (campo `rules`, con el número de regla en el mensaje).
+pub fn firewall_errors(fw: &crate::Firewall) -> Vec<FieldError> {
+    let mut errs = vec![];
+    let mut bad = |message: String| {
+        errs.push(FieldError {
+            field: "rules",
+            message,
+        })
+    };
+    if fw.rules.len() > MAX_FW_RULES {
+        bad(format!("como mucho {MAX_FW_RULES} reglas"));
+    }
+    for (i, r) in fw.rules.iter().enumerate() {
+        let n = i + 1;
+        if let Some(p) = r.port.as_deref().filter(|p| !p.is_empty()) {
+            if !matches!(r.proto, crate::FwProto::Tcp | crate::FwProto::Udp) {
+                bad(format!("regla {n}: el puerto solo vale con tcp o udp"));
+            } else if parse_ports(p).is_none() {
+                bad(format!("regla {n}: puerto 1-65535 o rango como 8000-8100"));
+            }
+        }
+        if let Some(s) = r.source.as_deref().filter(|s| !s.is_empty())
+            && parse_cidr4(s).is_none()
+        {
+            bad(format!("regla {n}: origen IPv4 como 192.168.1.0/24"));
+        }
+        if r.comment.chars().count() > 100 {
+            bad(format!("regla {n}: comentario de hasta 100 caracteres"));
+        }
+    }
+    errs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +597,49 @@ mod tests {
         for t in ["", "-x", "a b", "a_b", &"a".repeat(33)] {
             assert!(!is_tag(t), "{t:?}");
         }
+    }
+
+    #[test]
+    fn firewall_rules() {
+        use crate::{Firewall, FirewallRule, FwAction, FwProto};
+        assert_eq!(parse_ports("22"), Some((22, 22)));
+        assert_eq!(parse_ports("8000-8100"), Some((8000, 8100)));
+        for bad in ["0", "9-8", "65536", "a", "1-", "-1", "1-2-3"] {
+            assert_eq!(parse_ports(bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse_cidr4("10.0.0.0/8"),
+            Some((Ipv4Addr::new(10, 0, 0, 0), 8))
+        );
+        assert_eq!(
+            parse_cidr4("1.2.3.4"),
+            Some((Ipv4Addr::new(1, 2, 3, 4), 32))
+        );
+        for bad in ["10.0.0.0/33", "::1", "x", "1.2.3.4/"] {
+            assert_eq!(parse_cidr4(bad), None, "{bad}");
+        }
+        let rule = |proto, port: &str, source: &str| FirewallRule {
+            action: FwAction::Accept,
+            proto,
+            port: Some(port.into()),
+            source: Some(source.into()),
+            comment: String::new(),
+        };
+        let ok = Firewall {
+            enabled: true,
+            rules: vec![
+                rule(FwProto::Tcp, "22", "192.168.1.0/24"),
+                rule(FwProto::Icmp, "", ""),
+            ],
+        };
+        assert!(firewall_errors(&ok).is_empty());
+        let bad = Firewall {
+            enabled: true,
+            rules: vec![rule(FwProto::Icmp, "22", ""), rule(FwProto::Udp, "0", "x")],
+        };
+        let errs = firewall_errors(&bad);
+        assert_eq!(errs.len(), 3, "{errs:?}");
+        assert!(errs[0].message.starts_with("regla 1"));
     }
 
     #[test]

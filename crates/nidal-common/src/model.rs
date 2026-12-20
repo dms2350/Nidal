@@ -441,3 +441,51 @@ pub struct BackupJobRequest {
 fn yes() -> bool {
     true
 }
+
+/// Qué hace una regla del cortafuegos con el tráfico que coincide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FwAction {
+    Accept,
+    Drop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FwProto {
+    Any,
+    Tcp,
+    Udp,
+    /// ICMP e ICMPv6 (ping).
+    Icmp,
+}
+
+/// Regla de entrada: tráfico que llega a la VM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FirewallRule {
+    pub action: FwAction,
+    pub proto: FwProto,
+    /// Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos.
+    #[serde(default)]
+    pub port: Option<String>,
+    /// Red de origen IPv4 (`192.168.1.0/24` o una IP). Vacío = cualquiera.
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub comment: String,
+}
+
+/// Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan
+/// las reglas (en orden, gana la primera que coincide) y nada más.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Firewall {
+    pub enabled: bool,
+    pub rules: Vec<FirewallRule>,
+}
+
+/// Lo que el agente aplica: el cortafuegos activo de cada VM.
+#[derive(Debug, Clone)]
+pub struct VmFirewall {
+    pub id: Uuid,
+    pub rules: Vec<FirewallRule>,
+}

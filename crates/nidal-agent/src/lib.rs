@@ -8,6 +8,7 @@ pub mod backup;
 pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
+pub mod firewall;
 pub mod hotplug;
 pub mod import;
 pub mod metrics;
@@ -27,7 +28,8 @@ use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, is_iso_name, is_snapshot_name,
+    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall, is_iso_name,
+    is_snapshot_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -173,6 +175,10 @@ impl NodeApi for Agent {
 
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
         dhcp::set_hosts(&self.data_dir, hosts).await
+    }
+
+    async fn apply_firewall(&self, vms: &[VmFirewall]) -> anyhow::Result<()> {
+        Ok(firewall::apply(vms).await?)
     }
 
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {

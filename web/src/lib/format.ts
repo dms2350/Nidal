@@ -74,7 +74,8 @@ const ACTIONS: Record<string, string> = {
 	snapshot_revert: 'Volver a una instantánea',
 	snapshot_delete: 'Borrar instantánea',
 	backup: 'Copia de seguridad',
-	restore: 'Restaurar una copia'
+	restore: 'Restaurar una copia',
+	firewall: 'Cambiar el cortafuegos'
 };
 
 /** Nombre legible de una acción del historial. */

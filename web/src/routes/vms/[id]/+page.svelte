@@ -4,11 +4,13 @@
 	import { onMount } from 'svelte';
 	import {
 		api,
+		ApiError,
 		errorText,
 		type ImageView,
 		type Instance,
 		type InstanceEvent,
 		type BackupView,
+		type Firewall,
 		type InstanceSnapshot,
 		type NetworkView,
 		type RuntimeInfo
@@ -44,6 +46,10 @@
 	let snapDesc = $state('');
 	let snapBusy = $state(false);
 	let backups = $state<BackupView[]>([]);
+	let fw = $state<Firewall>({ enabled: false, rules: [] });
+	let fwSaved = $state('');
+	let fwErr = $state<string[]>([]);
+	let fwBusy = $state(false);
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -59,6 +65,7 @@
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
 			api<InstanceSnapshot[]>('GET', `/api/instances/${id}/snapshots`).then((x) => (snapshots = x), () => {});
 			api<BackupView[]>('GET', `/api/backups?instance=${id}`).then((x) => (backups = x), () => {});
+			if (!fwSaved) api<Firewall>('GET', `/api/instances/${id}/firewall`).then((x) => { fw = x; fwSaved = JSON.stringify(x); }, () => {});
 			// Puede tardar 2 s si el invitado no tiene Guest Agent: no bloquea el resto.
 			api<RuntimeInfo>('GET', `/api/instances/${id}/runtime`).then((r) => (runtime = r), () => {});
 		} catch (e) {
@@ -138,6 +145,31 @@
 	function deleteSnapshot(name: string) {
 		if (!confirm(`¿Borrar la instantánea «${name}»? El disco actual no cambia.`)) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
+	}
+
+	function addRule() {
+		fw.rules.push({ action: 'accept', proto: 'tcp', port: '', source: '', comment: '' });
+	}
+
+	function moveRule(i: number, d: number) {
+		const [r] = fw.rules.splice(i, 1);
+		fw.rules.splice(i + d, 0, r);
+	}
+
+	async function saveFirewall(e: SubmitEvent) {
+		e.preventDefault();
+		error = null;
+		fwErr = [];
+		if (fw.enabled && !fw.rules.some((r) => r.action === 'accept') && !confirm('Sin reglas de «Permitir», la VM no aceptará ninguna conexión de entrada (sí podrá salir). ¿Seguir?')) return;
+		fwBusy = true;
+		try {
+			fw = await api<Firewall>('PUT', `/api/instances/${vm!.id}/firewall`, fw);
+			fwSaved = JSON.stringify(fw);
+		} catch (e) {
+			if (e instanceof ApiError && e.fields.length) fwErr = e.fields.map((f) => f.message);
+			else fwErr = [errorText(e)];
+		}
+		fwBusy = false;
 	}
 
 	async function backupNow() {
@@ -365,6 +397,44 @@
 				<input id="snapdesc" class="input w-full" maxlength="500" bind:value={snapDesc} />
 			</div>
 			<button class="btn btn-primary" disabled={snapBusy || !snapName}>Crear instantánea</button>
+		</form>
+	</section>
+
+	<section class="card mt-4" aria-labelledby="fw-h">
+		<h2 id="fw-h">Cortafuegos</h2>
+		<p class="mb-2 text-sm text-slate-600">Filtra lo que <strong>entra</strong> a la VM; lo que ella abre hacia fuera siempre puede volver. Las reglas se miran en orden y gana la primera que coincide; lo demás se descarta.</p>
+		<form onsubmit={saveFirewall}>
+			<label class="mb-3 flex items-center gap-2"><input type="checkbox" bind:checked={fw.enabled} /> Activado</label>
+			{#if fw.rules.length}
+				<div class="table-wrap mb-2">
+					<table class="w-full text-sm">
+						<thead><tr class="text-left text-slate-600"><th class="py-1 pr-2 font-normal">Acción</th><th class="py-1 pr-2 font-normal">Protocolo</th><th class="py-1 pr-2 font-normal">Puerto</th><th class="py-1 pr-2 font-normal">Origen</th><th class="py-1 pr-2 font-normal">Comentario</th><th><span class="sr-only">Orden</span></th></tr></thead>
+						<tbody>
+							{#each fw.rules as r, i (i)}
+								<tr>
+									<td class="py-1 pr-2"><select class="input w-28" bind:value={r.action} aria-label="Acción de la regla {i + 1}"><option value="accept">Permitir</option><option value="drop">Bloquear</option></select></td>
+									<td class="py-1 pr-2"><select class="input w-32" bind:value={r.proto} aria-label="Protocolo de la regla {i + 1}"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">Ping (ICMP)</option><option value="any">Todo</option></select></td>
+									<td class="py-1 pr-2"><input class="input w-28" bind:value={r.port} disabled={r.proto !== 'tcp' && r.proto !== 'udp'} placeholder="todos" aria-label="Puerto de la regla {i + 1}" /></td>
+									<td class="py-1 pr-2"><input class="input w-40" bind:value={r.source} placeholder="cualquiera" aria-label="Origen de la regla {i + 1}" /></td>
+									<td class="py-1 pr-2"><input class="input" bind:value={r.comment} aria-label="Comentario de la regla {i + 1}" /></td>
+									<td class="py-1 whitespace-nowrap">
+										<button type="button" class="btn" disabled={i === 0} onclick={() => moveRule(i, -1)} aria-label="Subir la regla {i + 1}">↑</button>
+										<button type="button" class="btn" disabled={i === fw.rules.length - 1} onclick={() => moveRule(i, 1)} aria-label="Bajar la regla {i + 1}">↓</button>
+										<button type="button" class="btn btn-danger" onclick={() => fw.rules.splice(i, 1)} aria-label="Quitar la regla {i + 1}">Quitar</button>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+			{#each fwErr as m (m)}<p class="text-sm text-red-400">{m}</p>{/each}
+			<div class="mt-2 flex flex-wrap items-center gap-2">
+				<button type="button" class="btn" onclick={addRule}>Añadir regla</button>
+				<button class="btn btn-primary" disabled={fwBusy || JSON.stringify(fw) === fwSaved}>Guardar y aplicar</button>
+				{#if JSON.stringify(fw) !== fwSaved}<span class="text-sm text-amber-400">Cambios sin guardar</span>{/if}
+			</div>
+			<p class="mt-2 text-xs text-slate-600">Puerto: <code>22</code> o un rango <code>8000-8100</code>. Origen: una IP o red IPv4 como <code>192.168.1.0/24</code>.</p>
 		</form>
 	</section>
 

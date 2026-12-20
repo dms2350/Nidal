@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageError,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters,
+    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -35,6 +35,8 @@ pub struct FakeNode {
     pub calls: Mutex<Vec<String>>,
     /// Últimas reservas de DHCP recibidas.
     pub dhcp: Mutex<Vec<DhcpHost>>,
+    /// Último cortafuegos aplicado: (VM, número de reglas).
+    pub firewall: Mutex<Vec<(Uuid, usize)>>,
     /// Último cambio en caliente recibido.
     pub live_resize: Mutex<Option<LiveResize>>,
     /// El host tiene el bridge de la red `lan`.
@@ -111,6 +113,12 @@ impl NodeApi for FakeNode {
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
         self.record("set_dhcp_hosts");
         *guard(&self.dhcp) = hosts.to_vec();
+        Ok(())
+    }
+
+    async fn apply_firewall(&self, vms: &[VmFirewall]) -> anyhow::Result<()> {
+        self.record("apply_firewall");
+        *guard(&self.firewall) = vms.iter().map(|v| (v.id, v.rules.len())).collect();
         Ok(())
     }
 

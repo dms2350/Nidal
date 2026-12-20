@@ -33,6 +33,10 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
     if let Err(e) = sync_dhcp(s).await {
         error!("reservas de DHCP: {e:?}");
     }
+    // Antes de encender VMs: que ninguna arranque sin su cortafuegos.
+    if let Err(e) = crate::api::firewall::sync(s).await {
+        error!("cortafuegos: {e:?}");
+    }
     if let Err(e) = ensure_lan_network(s).await {
         error!("red lan: {e:?}");
     }

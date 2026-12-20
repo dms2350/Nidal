@@ -3,6 +3,7 @@
 pub mod about;
 pub mod backups;
 pub mod console;
+pub mod firewall;
 pub mod history;
 pub mod images;
 pub mod instances;
@@ -21,6 +22,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(history::routes())
         .merge(snapshots::routes())
         .merge(backups::routes())
+        .merge(firewall::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -846,6 +848,49 @@ mod tests {
             .call("DELETE", &format!("/api/backups/{bid}"), None)
             .await;
         assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+
+    /// Cortafuegos: valida, guarda limpio, aplica solo los activos y queda en el historial.
+    #[tokio::test]
+    async fn firewall_saved_validated_and_applied() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let (_, fw) = app.call("GET", "/api/instances/web/firewall", None).await;
+        assert_eq!(fw, json!({"enabled": false, "rules": []}));
+        let bad = json!({"enabled": true, "rules": [{"action": "accept", "proto": "icmp", "port": "22"}]});
+        let (st, v) = app
+            .call("PUT", "/api/instances/web/firewall", Some(bad))
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        let good = json!({"enabled": true, "rules": [
+            {"action": "accept", "proto": "tcp", "port": " 22 ", "source": "192.168.1.0/24", "comment": " ssh "},
+            {"action": "accept", "proto": "icmp", "port": ""}
+        ]});
+        let (st, v) = app
+            .call("PUT", "/api/instances/web/firewall", Some(good))
+            .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["rules"][0]["port"], "22");
+        assert_eq!(v["rules"][0]["comment"], "ssh");
+        assert_eq!(v["rules"][1]["port"], Value::Null);
+        let (_, fw) = app.call("GET", "/api/instances/web/firewall", None).await;
+        assert_eq!(fw, v);
+        let id: Uuid = app.call("GET", "/api/instances/web", None).await.1["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(*app.node.firewall.lock().unwrap(), [(id, 2)]);
+        let (_, ev) = app.call("GET", "/api/instances/web/events", None).await;
+        assert_eq!(ev[0]["action"], "firewall");
+        // Desactivado: el host deja de filtrar la VM pero las reglas se guardan.
+        let off = json!({"enabled": false, "rules": v["rules"]});
+        app.call("PUT", "/api/instances/web/firewall", Some(off))
+            .await;
+        assert!(app.node.firewall.lock().unwrap().is_empty());
+        let (_, fw) = app.call("GET", "/api/instances/web/firewall", None).await;
+        assert_eq!(fw["rules"].as_array().unwrap().len(), 2);
     }
 
     /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000.

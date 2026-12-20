@@ -357,6 +357,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/firewall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_firewall"];
+        put: operations["put_firewall"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/metrics": {
         parameters: {
             query?: never;
@@ -837,8 +853,33 @@ export interface components {
             sha256?: string | null;
             url: string;
         };
+        /**
+         * @description Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan
+         *     las reglas (en orden, gana la primera que coincide) y nada más.
+         */
+        Firewall: {
+            enabled: boolean;
+            rules: components["schemas"]["FirewallRule"][];
+        };
+        /** @description Regla de entrada: tráfico que llega a la VM. */
+        FirewallRule: {
+            action: components["schemas"]["FwAction"];
+            comment?: string;
+            /** @description Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos. */
+            port?: string | null;
+            proto: components["schemas"]["FwProto"];
+            /** @description Red de origen IPv4 (`192.168.1.0/24` o una IP). Vacío = cualquiera. */
+            source?: string | null;
+        };
         /** @enum {string} */
         Firmware: "bios" | "uefi";
+        /**
+         * @description Qué hace una regla del cortafuegos con el tráfico que coincide.
+         * @enum {string}
+         */
+        FwAction: "accept" | "drop";
+        /** @enum {string} */
+        FwProto: "any" | "tcp" | "udp" | "icmp";
         /** @description Respuesta de `GET /api/health`. */
         Health: {
             status: string;
@@ -2164,6 +2205,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InstanceEvent"][];
                 };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Firewall"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Firewall"];
+            };
+        };
+        responses: {
+            /** @description Guardado y aplicado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Firewall"];
+                };
+            };
+            /** @description Regla no válida */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Sin credenciales */
             401: {

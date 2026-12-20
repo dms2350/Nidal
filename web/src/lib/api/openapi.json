@@ -888,6 +888,84 @@
         }
       }
     },
+    "/api/instances/{id}/firewall": {
+      "get": {
+        "operationId": "get_firewall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Firewall"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_firewall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Firewall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Guardado y aplicado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Firewall"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla no válida"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/metrics": {
       "get": {
         "operationId": "instance_metrics",
@@ -2100,11 +2178,80 @@
           }
         }
       },
+      "Firewall": {
+        "type": "object",
+        "description": "Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan\nlas reglas (en orden, gana la primera que coincide) y nada más.",
+        "required": [
+          "enabled",
+          "rules"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirewallRule"
+            }
+          }
+        }
+      },
+      "FirewallRule": {
+        "type": "object",
+        "description": "Regla de entrada: tráfico que llega a la VM.",
+        "required": [
+          "action",
+          "proto"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/FwAction"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "port": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos."
+          },
+          "proto": {
+            "$ref": "#/components/schemas/FwProto"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Red de origen IPv4 (`192.168.1.0/24` o una IP). Vacío = cualquiera."
+          }
+        }
+      },
       "Firmware": {
         "type": "string",
         "enum": [
           "bios",
           "uefi"
+        ]
+      },
+      "FwAction": {
+        "type": "string",
+        "description": "Qué hace una regla del cortafuegos con el tráfico que coincide.",
+        "enum": [
+          "accept",
+          "drop"
+        ]
+      },
+      "FwProto": {
+        "type": "string",
+        "enum": [
+          "any",
+          "tcp",
+          "udp",
+          "icmp"
         ]
       },
       "Health": {

@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec,
     LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp, VmCounters,
+    VmFirewall,
 };
 
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
@@ -41,6 +42,8 @@ pub trait NodeApi: Send + Sync {
     async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()>;
     /// Reservas del DHCP de la red interna (todas: reemplaza las anteriores).
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()>;
+    /// Deja el cortafuegos de entrada de estas VMs (las demás, sin filtrar).
+    async fn apply_firewall(&self, vms: &[VmFirewall]) -> anyhow::Result<()>;
     /// ¿Existe en el host un bridge con ese nombre? (red `lan` en modo puente).
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool>;
     /// MAC → IPv4 que el host ha visto usar a cada VM (ARP); sirve en redes puente.

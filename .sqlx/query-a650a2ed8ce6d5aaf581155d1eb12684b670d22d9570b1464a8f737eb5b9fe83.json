@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT firewall AS \"f!\" FROM instances WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "f!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "firewall"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a650a2ed8ce6d5aaf581155d1eb12684b670d22d9570b1464a8f737eb5b9fe83"
+}
