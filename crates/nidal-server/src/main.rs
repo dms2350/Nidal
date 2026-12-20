@@ -56,6 +56,9 @@ struct Config {
     /// Permite descargar ISOs desde redes privadas (desactivado: protege de SSRF).
     #[arg(long, env = "NIDAL_ALLOW_PRIVATE_DOWNLOADS")]
     allow_private_downloads: bool,
+    /// URL que recibe un POST JSON cada vez que falla una tarea (descargas, copias...).
+    #[arg(long, env = "NIDAL_NOTIFY_WEBHOOK")]
+    notify_webhook: Option<String>,
     /// Imprime la especificación OpenAPI y sale (no toca la base de datos ni exige root).
     #[arg(long)]
     print_openapi: bool,
@@ -114,6 +117,7 @@ async fn main() -> anyhow::Result<()> {
     let dns = cfg.vm_dns.iter().map(ToString::to_string).collect();
     let mut state = AppState::new(pool, node, dns);
     state.lan_bridge = cfg.lan_bridge.clone();
+    state.notify_webhook = cfg.notify_webhook.clone();
     state.update_check = Arc::new(nidal_control::api::about::UpdateCheck::new(
         cfg.update_check,
     ));

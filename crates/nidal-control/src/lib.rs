@@ -85,6 +85,8 @@ pub struct AppState {
     pub lan_bridge: String,
     /// Consulta de la última versión publicada (página "Acerca de").
     pub update_check: Arc<api::about::UpdateCheck>,
+    /// URL a la que se envía un POST JSON cuando falla una tarea (copias incluidas).
+    pub notify_webhook: Option<String>,
 }
 
 impl AppState {
@@ -100,6 +102,7 @@ impl AppState {
             serial_in_use: Arc::default(),
             lan_bridge: "br0".into(),
             update_check: Arc::default(),
+            notify_webhook: None,
         }
     }
 }

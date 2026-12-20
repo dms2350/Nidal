@@ -110,7 +110,20 @@ impl Pending {
     }
 }
 
-async fn run(pool: SqlitePool, id: Uuid, job: BoxFuture, mut rx: mpsc::Receiver<Progress>) {
+/// Datos de la tarea para el aviso por webhook si falla.
+struct Notice {
+    webhook: Option<String>,
+    kind: String,
+    target_id: Option<String>,
+}
+
+async fn run(
+    pool: SqlitePool,
+    id: Uuid,
+    job: BoxFuture,
+    mut rx: mpsc::Receiver<Progress>,
+    notice: Notice,
+) {
     let sid = id.to_string();
     let mut job = job;
     let mut pending = Pending {
@@ -157,10 +170,41 @@ async fn run(pool: SqlitePool, id: Uuid, job: BoxFuture, mut rx: mpsc::Receiver<
             )
             .execute(&pool)
             .await
+            // Sin filas cambiadas la tarea ya estaba cerrada (cancelada a mano): no se avisa.
+            .inspect(|r| {
+                if r.rows_affected() == 1
+                    && let Some(url) = &notice.webhook
+                {
+                    let body = serde_json::json!({
+                        "event": "task_failed",
+                        "task_id": sid,
+                        "kind": notice.kind,
+                        "target_id": notice.target_id,
+                        "error": msg,
+                        "text": format!("Nidal: falló la tarea {} ({}): {msg}", notice.kind,
+                            notice.target_id.as_deref().unwrap_or("-")),
+                    });
+                    tokio::spawn(notify(url.clone(), body));
+                }
+            })
         }
     };
     if let Err(e) = done {
         error!(task = sid, "no se pudo cerrar la tarea: {e}");
+    }
+}
+
+/// Envía el aviso por POST JSON; un fallo solo queda en el log.
+async fn notify(url: String, body: serde_json::Value) {
+    let r = reqwest::Client::new()
+        .post(&url)
+        .timeout(Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status);
+    if let Err(e) = r {
+        error!("no se pudo enviar el aviso al webhook: {e}");
     }
 }
 
@@ -188,11 +232,16 @@ where
     let (tx, rx) = mpsc::channel(32);
     let fut = job(tx);
     let (pool, registry) = (s.pool.clone(), s.tasks.clone());
+    let notice = Notice {
+        webhook: s.notify_webhook.clone(),
+        kind: kind.to_string(),
+        target_id: target_id.map(str::to_string),
+    };
     let mut map = s.tasks.map();
     // El mapa queda bloqueado hasta insertar el AbortHandle: si el trabajo acaba al instante, su
     // `remove` espera y no deja una entrada huérfana.
     let handle = tokio::spawn(async move {
-        run(pool, id, fut, rx).await;
+        run(pool, id, fut, rx, notice).await;
         registry.map().remove(&id);
     });
     map.insert(id, handle.abort_handle());
@@ -307,6 +356,39 @@ mod tests {
             (v["status"].as_str(), v["error"].as_str()),
             (Some("failed"), Some("disco lleno"))
         );
+    }
+
+    #[tokio::test]
+    async fn failing_job_posts_to_the_webhook() {
+        let (tx, mut rx) = mpsc::channel::<Value>(1);
+        let hook = axum::Router::new().route(
+            "/hook",
+            axum::routing::post(move |axum::Json(v): axum::Json<Value>| async move {
+                tx.send(v).await.ok();
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, hook).await });
+
+        let mut app = TestApp::new().await;
+        app.state.notify_webhook = Some(format!("http://{addr}/hook"));
+        let id = spawn(&app.state, None, "backup", Some("vm1"), |_| {
+            Box::pin(async { anyhow::bail!("disco lleno") })
+        })
+        .await
+        .unwrap();
+        let v = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(v["event"], "task_failed");
+        assert_eq!(v["task_id"], id.to_string());
+        assert_eq!(
+            (v["kind"].as_str(), v["error"].as_str()),
+            (Some("backup"), Some("disco lleno"))
+        );
+        assert!(v["text"].as_str().unwrap().contains("vm1"));
     }
 
     #[tokio::test]

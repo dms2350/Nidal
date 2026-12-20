@@ -23,3 +23,8 @@
 # La página "Acerca de" consulta en GitHub si hay una versión nueva (cada 6 h).
 # Pon false para que el servidor no salga a Internet.
 #NIDAL_UPDATE_CHECK=true
+
+# Aviso cuando falla una tarea (descarga, importación, copia de seguridad...): el servidor envía
+# un POST JSON a esta URL con event, task_id, kind, target_id, error y un campo "text" legible
+# (sirve tal cual para webhooks de chat que lean "text", como Slack o Mattermost).
+#NIDAL_NOTIFY_WEBHOOK=https://ejemplo.local/hooks/nidal
