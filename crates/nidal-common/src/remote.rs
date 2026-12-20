@@ -2,18 +2,39 @@
 //!
 //! Un único `POST /node/v1/call` con la llamada en JSON; responde el resultado en JSON o un
 //! `RemoteError`. Las tareas largas van por `POST /node/v1/task` y responden NDJSON con
-//! líneas `TaskLine`. Faltan la consola y las subidas.
+//! líneas `TaskLine`. Las subidas (`ISO_PATH`, `IMPORT_PATH`) llevan el fichero en el cuerpo y
+//! los datos en la query (`UploadQuery`); la consola (`CONSOLE_PATH`, `ConsoleQuery`) es un
+//! `GET` con `Upgrade: nidal-console` que, tras el 101, deja los bytes en crudo.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    DhcpHost, DownloadSpec, ImageError, InstanceSpec, LiveResize, NetworkSpec, Progress,
-    ShutdownTimeout, SnapshotOp, VmFirewall,
+    ConsoleKind, DhcpHost, DownloadSpec, ImageError, InstanceSpec, LiveResize, NetworkSpec,
+    Progress, ShutdownTimeout, SnapshotOp, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
 pub const TASK_PATH: &str = "/node/v1/task";
+pub const ISO_PATH: &str = "/node/v1/iso";
+pub const IMPORT_PATH: &str = "/node/v1/import";
+pub const CONSOLE_PATH: &str = "/node/v1/console";
+/// Protocolo de la cabecera `Upgrade` de la consola.
+pub const CONSOLE_UPGRADE: &str = "nidal-console";
+
+/// Query de `ISO_PATH` (con `name`) y de `IMPORT_PATH` (sin él).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UploadQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub max_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ConsoleQuery {
+    pub id: Uuid,
+    pub kind: ConsoleKind,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "args", rename_all = "snake_case")]

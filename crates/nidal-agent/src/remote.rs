@@ -4,11 +4,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::{Json, Router, routing::post};
-use nidal_common::{CALL_PATH, Call, NodeApi, Progress, RemoteError, TASK_PATH, Task, TaskLine};
+use axum::{
+    Json, Router,
+    routing::{get, post},
+};
+use futures_util::TryStreamExt;
+use hyper_util::rt::TokioIo;
+use nidal_common::{
+    CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMPORT_PATH, ISO_PATH, NodeApi,
+    Progress, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery,
+};
 use serde_json::{Value, to_value as v};
 use tokio::sync::mpsc;
 
@@ -16,6 +24,9 @@ pub fn router(node: Arc<dyn NodeApi>) -> Router {
     Router::new()
         .route(CALL_PATH, post(call))
         .route(TASK_PATH, post(task))
+        .route(ISO_PATH, post(store_iso))
+        .route(IMPORT_PATH, post(stage_import))
+        .route(CONSOLE_PATH, get(console))
         .with_state(node)
 }
 
@@ -74,7 +85,11 @@ async fn run_task(
 }
 
 async fn call(State(node): State<Arc<dyn NodeApi>>, Json(c): Json<Call>) -> Response {
-    match dispatch(node.as_ref(), c).await {
+    reply(dispatch(node.as_ref(), c).await)
+}
+
+fn reply(r: anyhow::Result<Value>) -> Response {
+    match r {
         Ok(value) => Json(value).into_response(),
         Err(e) => {
             tracing::warn!("llamada remota fallida: {e:#}");
@@ -85,6 +100,63 @@ async fn call(State(node): State<Arc<dyn NodeApi>>, Json(c): Json<Call>) -> Resp
                 .into_response()
         }
     }
+}
+
+fn body_reader(body: Body) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
+    let stream = body.into_data_stream().map_err(std::io::Error::other);
+    Box::new(tokio_util::io::StreamReader::new(stream))
+}
+
+async fn store_iso(
+    State(node): State<Arc<dyn NodeApi>>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Response {
+    let Some(name) = q.name else {
+        return reply(Err(anyhow::anyhow!("falta el nombre de la ISO")));
+    };
+    let r = node.store_iso(&name, body_reader(body), q.max_bytes).await;
+    reply(r.and_then(|n| Ok(v(n)?)))
+}
+
+async fn stage_import(
+    State(node): State<Arc<dyn NodeApi>>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Response {
+    let r = node.stage_import(body_reader(body), q.max_bytes).await;
+    reply(r.and_then(|t| Ok(v(t)?)))
+}
+
+/// Abre la consola antes de responder (así los fallos llegan como `RemoteError`) y, tras el
+/// 101, copia bytes en ambos sentidos hasta que uno de los dos lados cierre.
+async fn console(
+    State(node): State<Arc<dyn NodeApi>>,
+    Query(q): Query<ConsoleQuery>,
+    mut req: Request,
+) -> Response {
+    let wants = req.headers().get("upgrade").and_then(|h| h.to_str().ok());
+    if !wants.is_some_and(|p| p.eq_ignore_ascii_case(CONSOLE_UPGRADE)) {
+        return (StatusCode::BAD_REQUEST, "falta Upgrade: nidal-console").into_response();
+    }
+    let mut stream = match node.open_console(q.id, q.kind).await {
+        Ok(s) => s,
+        Err(e) => return reply(Err(e)),
+    };
+    let upgrade = hyper::upgrade::on(&mut req);
+    tokio::spawn(async move {
+        match upgrade.await {
+            Ok(up) => {
+                let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(up), &mut stream).await;
+            }
+            Err(e) => tracing::warn!("la consola remota no pudo cambiar de protocolo: {e}"),
+        }
+    });
+    (
+        StatusCode::SWITCHING_PROTOCOLS,
+        [("connection", "upgrade"), ("upgrade", CONSOLE_UPGRADE)],
+    )
+        .into_response()
 }
 
 async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
@@ -164,6 +236,97 @@ mod tests {
             err,
             RemoteError::Image { .. } | RemoteError::Other { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn uploads_store_isos_and_stage_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = Arc::new(Agent::new(dir.path().join("data"), dir.path().join("run")));
+        let mut iso = vec![0u8; 40 << 10];
+        iso[0x8001..0x8006].copy_from_slice(b"CD001");
+        let post = |uri: String, body: Vec<u8>| {
+            let app = router(node.clone());
+            async move {
+                let req = Request::post(uri).body(Body::from(body)).unwrap();
+                let res = app.oneshot(req).await.unwrap();
+                let status = res.status();
+                let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                (status, serde_json::from_slice::<Value>(&body).unwrap())
+            }
+        };
+        let (status, body) = post(
+            format!("{ISO_PATH}?name=a.iso&max_bytes=1048576"),
+            iso.clone(),
+        )
+        .await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::OK, serde_json::json!(iso.len()))
+        );
+
+        let (status, body) = post(format!("{ISO_PATH}?name=a.iso&max_bytes=1048576"), iso).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(matches!(
+            serde_json::from_value(body).unwrap(),
+            RemoteError::Image { .. }
+        ));
+
+        let (status, body) = post(
+            format!("{IMPORT_PATH}?max_bytes=1048576"),
+            b"disco".to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_value::<uuid::Uuid>(body).unwrap();
+    }
+
+    /// La consola necesita un servidor de verdad: `oneshot` no hace el cambio de protocolo.
+    #[tokio::test]
+    async fn console_upgrades_and_bridges_bytes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4();
+        let vm = dir.path().join("run").join(id.to_string());
+        std::fs::create_dir_all(&vm).unwrap();
+        let serial = tokio::net::UnixListener::bind(vm.join("serial.sock")).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = serial.accept().await.unwrap();
+            let (mut r, mut w) = s.split();
+            tokio::io::copy(&mut r, &mut w).await.unwrap();
+        });
+        let node = Arc::new(Agent::new(dir.path().join("data"), dir.path().join("run")));
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        tokio::spawn(axum::serve(tcp, router(node)).into_future());
+
+        let client = reqwest::Client::new();
+        let url = |id: uuid::Uuid| format!("http://{addr}{CONSOLE_PATH}?id={id}&kind=serial");
+        let res = client
+            .get(url(id))
+            .header("connection", "upgrade")
+            .header("upgrade", CONSOLE_UPGRADE)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
+        let mut up = res.upgrade().await.unwrap();
+        up.write_all(b"hola").await.unwrap();
+        let mut buf = [0u8; 4];
+        up.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"hola");
+
+        let res = client
+            .get(url(uuid::Uuid::new_v4()))
+            .header("connection", "upgrade")
+            .header("upgrade", CONSOLE_UPGRADE)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let res = client.get(url(id)).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
