@@ -209,6 +209,7 @@ async fn join_node(
         }
         r => r?,
     };
+    s.load_remote_nodes().await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(JoinResponse {
@@ -367,6 +368,8 @@ mod tests {
         assert_eq!(v["ca"], app.state.ca.as_ref().unwrap().pem.as_str());
         let (_, nodes) = app.call("GET", "/api/nodes", None).await;
         assert_eq!(nodes[1]["url"], "https://nodo2.lan:8007");
+        let id = v["id"].as_str().unwrap();
+        assert!(app.state.nodes.read().unwrap().contains_key(id));
 
         // Repetido.
         let (st, _, _) = app

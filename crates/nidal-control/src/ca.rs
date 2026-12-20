@@ -14,6 +14,9 @@ pub struct ControlCa {
     issuer: Issuer<'static, KeyPair>,
     /// `ca.pem`: el nodo lo usa como `--client-ca` y para verificar al control.
     pub pem: String,
+    /// Cliente HTTPS hacia los agentes: se identifica con un certificado de cliente de esta CA
+    /// (emitido al arrancar, la clave no sale de memoria) y solo confía en esta CA.
+    pub client: reqwest::Client,
 }
 
 /// Certificado firmado para un nodo.
@@ -26,9 +29,24 @@ pub struct NodeCert {
 impl ControlCa {
     pub fn from_pem(ca_pem: &str, key_pem: &str) -> anyhow::Result<Self> {
         let issuer = Issuer::from_ca_cert_pem(ca_pem, KeyPair::from_pem(key_pem)?)?;
+        let key = KeyPair::generate()?;
+        let mut p = CertificateParams::new(Vec::<String>::new())?;
+        p.distinguished_name
+            .push(DnType::CommonName, "nidal-control");
+        p.is_ca = IsCa::ExplicitNoCa;
+        p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let cert = p.signed_by(&key, &issuer)?;
+        let client = reqwest::Client::builder()
+            .tls_certs_only([reqwest::Certificate::from_pem(ca_pem.as_bytes())?])
+            .identity(reqwest::Identity::from_pem(
+                format!("{}{}", cert.pem(), key.serialize_pem()).as_bytes(),
+            )?)
+            .build()?;
         Ok(ControlCa {
             issuer,
             pem: ca_pem.to_owned(),
+            client,
         })
     }
 

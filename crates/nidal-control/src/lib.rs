@@ -118,6 +118,26 @@ impl AppState {
         }
     }
 
+    /// Mete en `nodes` un [`remote::RemoteNode`] por cada nodo unido (fila de `nodes` con URL).
+    /// Sin CA no hay identidad con la que hablar a los agentes y no se carga ninguno.
+    pub async fn load_remote_nodes(&self) -> Result<(), sqlx::Error> {
+        let Some(ca) = &self.ca else {
+            return Ok(());
+        };
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, url FROM nodes WHERE url IS NOT NULL")
+                .fetch_all(&self.pool)
+                .await?;
+        let mut nodes = self.nodes.write().unwrap();
+        for (id, url) in rows {
+            nodes.insert(
+                id,
+                Arc::new(remote::RemoteNode::new(ca.client.clone(), url)),
+            );
+        }
+        Ok(())
+    }
+
     /// El nodo donde vive la instancia `id` (columna `instances.node_id`).
     pub async fn node_of(&self, id: Uuid) -> Result<Arc<dyn NodeApi>, error::ApiError> {
         let node_id: Option<String> =

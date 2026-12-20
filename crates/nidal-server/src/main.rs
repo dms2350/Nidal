@@ -144,6 +144,7 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
+    state.load_remote_nodes().await?;
 
     // Crea el bridge y el NAT, sincroniza imágenes y arranca las VMs que deben estar encendidas.
     reconcile::reconcile(&state, true).await.map_err(|e| {
@@ -249,23 +250,26 @@ mod tests {
     /// El agente responde por HTTPS solo a quien presenta un certificado de la CA del control.
     #[tokio::test]
     async fn agent_only_round_trip_requires_client_cert() {
-        use rcgen::{CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair};
-
         let dir = tempfile::tempdir().unwrap();
-        // CA del control y su certificado de cliente.
-        let ca_key = KeyPair::generate().unwrap();
-        let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
-        ca.is_ca = IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        let ca_pem = ca.self_signed(&ca_key).unwrap().pem();
-        let issuer = Issuer::new(ca, ca_key);
-        let client_key = KeyPair::generate().unwrap();
-        let mut client = CertificateParams::new(vec!["control".to_owned()]).unwrap();
-        client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-        let client_pem = client.signed_by(&client_key, &issuer).unwrap().pem();
+        // CA del control; el agente sirve con el certificado que firma al unirse (M5).
+        let ca = nidal_control::ca::ControlCa::generate().unwrap();
         let client_ca = dir.path().join("control-ca.pem");
-        std::fs::write(&client_ca, ca_pem).unwrap();
-
+        std::fs::write(&client_ca, &ca.pem).unwrap();
+        let node_key = rcgen::KeyPair::generate().unwrap();
+        let csr = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
+            .unwrap()
+            .serialize_request(&node_key)
+            .unwrap()
+            .pem()
+            .unwrap();
         let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("tls")).unwrap();
+        std::fs::write(
+            data.join("tls/cert.pem"),
+            ca.sign_node("n2", &csr).unwrap().pem,
+        )
+        .unwrap();
+        std::fs::write(data.join("tls/key.pem"), node_key.serialize_pem()).unwrap();
         let files = tls::ensure_tls(&data, &[]).unwrap();
         let tls = RustlsConfig::from_config(Arc::new(
             tls::server_config(&files, Some(&client_ca)).unwrap(),
@@ -280,17 +284,8 @@ mod tests {
         let port = handle.listening().await.unwrap().port();
         let url = format!("https://localhost:{port}{}", nidal_common::CALL_PATH);
 
-        let root = reqwest::Certificate::from_pem(&std::fs::read(data.join("tls/ca.pem")).unwrap())
-            .unwrap();
-        let identity = reqwest::Identity::from_pem(
-            format!("{client_pem}{}", client_key.serialize_pem()).as_bytes(),
-        )
-        .unwrap();
-        let with_cert = reqwest::Client::builder()
-            .tls_certs_only([root.clone()])
-            .identity(identity)
-            .build()
-            .unwrap();
+        let root = reqwest::Certificate::from_pem(ca.pem.as_bytes()).unwrap();
+        let with_cert = ca.client.clone();
         let images: Vec<nidal_common::ImageInfo> = with_cert
             .post(&url)
             .json(&nidal_common::Call::ListImages)
@@ -357,6 +352,24 @@ mod tests {
             .send()
             .await;
         assert!(res.is_err(), "sin certificado de cliente no debe responder");
+        // El certificado de un nodo (solo ServerAuth) no vale como cliente de otro agente.
+        let node_pem = std::fs::read_to_string(data.join("tls/cert.pem")).unwrap();
+        let as_node = reqwest::Client::builder()
+            .tls_certs_only([reqwest::Certificate::from_pem(ca.pem.as_bytes()).unwrap()])
+            .identity(
+                reqwest::Identity::from_pem(
+                    format!("{node_pem}{}", node_key.serialize_pem()).as_bytes(),
+                )
+                .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let res = as_node
+            .post(&url)
+            .json(&nidal_common::Call::ListImages)
+            .send()
+            .await;
+        assert!(res.is_err(), "un nodo no debe poder llamar a otro");
     }
 
     #[tokio::test]
