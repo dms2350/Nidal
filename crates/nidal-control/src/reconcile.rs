@@ -54,29 +54,37 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
     }
 
     // Solo al arrancar el host (no al reiniciar Nidal): enciende las VMs con inicio automático.
-    let host_booted = boot
-        && s.node.host_just_booted().await.unwrap_or_else(|e| {
-            error!("¿arrancó el host?: {e:#}");
-            false
-        });
-    let project = DEFAULT_PROJECT_ID.to_string();
+    // El host local solo arranca con el control (boot); uno remoto, en cualquier vuelta.
+    let mut booted = HashSet::new();
+    for (node_id, node) in s.all_nodes() {
+        if node_id == "local" && !boot {
+            continue;
+        }
+        match node.host_just_booted().await {
+            Ok(true) => {
+                booted.insert(node_id);
+            }
+            Ok(false) => {}
+            Err(e) => error!(node = %node_id, "¿arrancó el host?: {e:#}"),
+        }
+    }
     // En orden de arranque: al arrancar el host las VMs se encienden una tras otra en este orden.
-    let rows = sqlx::query!(
-        r#"SELECT id AS "id!", desired_state AS "desired!", autostart AS "autostart!: bool"
-           FROM instances WHERE project_id = ? ORDER BY start_order, created_at"#,
-        project
+    let rows: Vec<(String, String, bool, String)> = sqlx::query_as(
+        "SELECT id, desired_state, autostart, node_id FROM instances
+         WHERE project_id = ? ORDER BY start_order, created_at",
     )
+    .bind(DEFAULT_PROJECT_ID.to_string())
     .fetch_all(&s.pool)
     .await?;
     let mut known = HashSet::new();
-    for r in rows {
-        let Ok(id) = Uuid::parse_str(&r.id) else {
+    for (id, desired, autostart, node_id) in rows {
+        let Ok(id) = Uuid::parse_str(&id) else {
             continue;
         };
         known.insert(id);
-        let result = match from_db::<DesiredState>(&r.desired) {
+        let result = match from_db::<DesiredState>(&desired) {
             Ok(desired) => {
-                let autostart = host_booted.then_some(r.autostart);
+                let autostart = booted.contains(&node_id).then_some(autostart);
                 reconcile_one(s, id, desired, boot, autostart).await
             }
             Err(e) => Err(e),

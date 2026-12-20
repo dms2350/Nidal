@@ -230,6 +230,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_remote_host_reboot_starts_its_autostart_vms_without_restarting_the_control() {
+        let app = TestApp::new().await;
+        let mut ids = vec![];
+        for name in ["aqui", "alla"] {
+            let (_, v) = app
+                .call("POST", "/api/instances", Some(create_body(Some(name))))
+                .await;
+            ids.push(Uuid::parse_str(v["id"].as_str().unwrap()).unwrap());
+        }
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        sqlx::query("UPDATE instances SET node_id = 'n2' WHERE name = 'alla'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.node.set_state(ids[0], ObservedState::Stopped);
+        other.set_state(ids[1], ObservedState::Stopped);
+        app.node.started.lock().unwrap().clear();
+        // Los dos dirían que arrancaron, pero el local solo cuenta si el control también.
+        for n in [&app.node, &other] {
+            n.host_booted
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        assert_eq!(*other.started.lock().unwrap(), ["alla"]);
+        assert!(app.node.started.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn create_goes_to_the_requested_or_freest_node_with_the_image() {
         let app = TestApp::new().await;
         let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
