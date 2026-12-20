@@ -1183,6 +1183,8 @@ export interface components {
             nic_model: components["schemas"]["NicModel"];
             notes: string;
             observed_state: components["schemas"]["ObservedState"];
+            /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */
+            protection: boolean;
             /** Format: int32 */
             start_order: number;
             tags: string[];
@@ -1405,6 +1407,8 @@ export interface components {
             memory_mb?: number | null;
             /** @description Notas libres (cualquier estado de la VM). */
             notes?: string | null;
+            /** @description Protección contra borrado. */
+            protection?: boolean | null;
             /**
              * Format: int32
              * @description Orden de arranque con el host: menor antes.

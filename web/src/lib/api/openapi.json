@@ -3026,6 +3026,7 @@
           "tags",
           "autostart",
           "start_order",
+          "protection",
           "disk_bus",
           "nic_model",
           "extra_nics",
@@ -3138,6 +3139,10 @@
           },
           "observed_state": {
             "$ref": "#/components/schemas/ObservedState"
+          },
+          "protection": {
+            "type": "boolean",
+            "description": "Protegida contra borrado: no se puede borrar ni quitarle discos."
           },
           "start_order": {
             "type": "integer",
@@ -3774,6 +3779,13 @@
               "null"
             ],
             "description": "Notas libres (cualquier estado de la VM)."
+          },
+          "protection": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Protección contra borrado."
           },
           "start_order": {
             "type": [

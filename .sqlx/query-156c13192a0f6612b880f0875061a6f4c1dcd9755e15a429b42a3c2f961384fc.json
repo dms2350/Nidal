@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT protection AS \"p!: bool\" FROM instances WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "p!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "protection"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "156c13192a0f6612b880f0875061a6f4c1dcd9755e15a429b42a3c2f961384fc"
+}

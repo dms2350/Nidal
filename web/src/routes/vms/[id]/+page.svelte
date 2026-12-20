@@ -40,7 +40,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number } | null>(null);
+	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean } | null>(null);
 	let savedSettings = $state(false);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
@@ -63,7 +63,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			error = null;
 			metrics.loadVm(vm.id);
-			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order };
+			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -109,7 +109,8 @@
 				notes: s.notes,
 				tags: parseTags(s.tags),
 				autostart: s.autostart,
-				start_order: s.start_order
+				start_order: s.start_order,
+				protection: s.protection
 			});
 			settings = { ...s, tags: vm.tags.join(', ') };
 			savedSettings = true;
@@ -291,6 +292,10 @@
 					</div>
 				</div>
 				<p id="order-help" class="text-xs text-slate-600">Las de número menor se encienden antes.</p>
+				<label class="flex items-center gap-2 text-sm">
+					<input type="checkbox" bind:checked={settings.protection} aria-describedby="prot-help" /> Protegida contra borrado
+				</label>
+				<p id="prot-help" class="-mt-2 text-xs text-slate-600">Mientras esté marcada no se puede borrar la VM ni quitarle discos de datos.</p>
 				<div class="flex items-center gap-3">
 					<button class="btn btn-primary">Guardar</button>
 					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">Guardado</span>{/if}

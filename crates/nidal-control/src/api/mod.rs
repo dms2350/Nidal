@@ -1058,4 +1058,45 @@ mod tests {
             (&json!("sata"), &json!("e1000"))
         );
     }
+
+    /// Con la protección puesta no se borra la VM ni sus discos de datos.
+    #[tokio::test]
+    async fn protection_blocks_deleting_the_vm_and_its_disks() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, _) = app
+            .call(
+                "POST",
+                "/api/instances/web/disks",
+                Some(json!({"size_gb": 1})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (_, v) = app
+            .call(
+                "PATCH",
+                "/api/instances/web",
+                Some(json!({"protection": true})),
+            )
+            .await;
+        assert_eq!(v["protection"], true);
+        for (m, uri) in [
+            ("DELETE", "/api/instances/web"),
+            ("DELETE", "/api/instances/web/disks/1"),
+        ] {
+            let (st, v) = app.call(m, uri, None).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{uri}");
+            assert!(v["error"].as_str().unwrap().contains("protegida"));
+        }
+        app.call(
+            "PATCH",
+            "/api/instances/web",
+            Some(json!({"protection": false})),
+        )
+        .await;
+        let (st, _) = app.call("DELETE", "/api/instances/web", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
 }

@@ -82,7 +82,7 @@
 	{#if power && alive}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop', { force: true })}>Forzar apagado</button>
 	{/if}
-	{#if allocate}
+	{#if allocate && !vm.protection}
 		<button
 		type="button"
 		class="btn btn-sm btn-danger"

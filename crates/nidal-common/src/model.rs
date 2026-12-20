@@ -96,6 +96,8 @@ pub struct UpdateInstanceRequest {
     pub autostart: Option<bool>,
     /// Orden de arranque con el host: menor antes.
     pub start_order: Option<u32>,
+    /// Protección contra borrado.
+    pub protection: Option<bool>,
 }
 
 impl UpdateInstanceRequest {
@@ -133,6 +135,8 @@ pub struct Instance {
     pub tags: Vec<String>,
     pub autostart: bool,
     pub start_order: u32,
+    /// Protegida contra borrado: no se puede borrar ni quitarle discos.
+    pub protection: bool,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
     /// Tarjetas de red además de la principal.

@@ -108,6 +108,23 @@ pub(crate) async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))
 }
 
+/// 409 si la VM está protegida contra borrado.
+pub(crate) async fn ensure_unprotected(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let sid = id.to_string();
+    let protected = sqlx::query_scalar!(
+        r#"SELECT protection AS "p!: bool" FROM instances WHERE id = ?"#,
+        sid
+    )
+    .fetch_one(&s.pool)
+    .await?;
+    if protected {
+        return Err(ApiError::Conflict(
+            "la VM está protegida contra borrado: quita la protección primero".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Como `resolve`, comprobando el privilegio sobre la VM. Sin `VM.Audit` responde 404, como si
 /// no existiera, para no desvelar qué VMs hay.
 pub(crate) async fn resolve_as(
@@ -162,7 +179,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                   net.name AS "network!", net.kind AS "kind!", net.cidr AS "cidr!", net.gateway AS "net_gateway!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!",
                   i.notes AS "notes!", i.tags AS "tags!", i.autostart AS "autostart!: bool",
-                  i.start_order AS "start_order!: u32", i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!"
+                  i.protection AS "protection!: bool", i.start_order AS "start_order!: u32", i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -235,6 +252,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 tags: serde_json::from_str(&r.tags)
                     .map_err(|e| ApiError::Internal(e.to_string()))?,
                 autostart: r.autostart,
+                protection: r.protection,
                 start_order: r.start_order,
                 disk_bus: from_db(&r.disk_bus)?,
                 nic_model: from_db(&r.nic_model)?,
@@ -395,6 +413,7 @@ async fn update_instance(
         || req.tags.is_some()
         || req.autostart.is_some()
         || req.start_order.is_some()
+        || req.protection.is_some()
     {
         let tags = req
             .tags
@@ -405,12 +424,14 @@ async fn update_instance(
         let sid = id.to_string();
         let r = sqlx::query!(
             "UPDATE instances SET notes = COALESCE(?, notes), tags = COALESCE(?, tags),
-                                  autostart = COALESCE(?, autostart), start_order = COALESCE(?, start_order)
+                                  autostart = COALESCE(?, autostart), start_order = COALESCE(?, start_order),
+                                  protection = COALESCE(?, protection)
              WHERE id = ?",
             req.notes,
             tags,
             req.autostart,
             req.start_order,
+            req.protection,
             sid
         )
         .execute(&s.pool)
@@ -973,6 +994,7 @@ async fn delete_instance(
 ) -> Result<StatusCode, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
     let _guard = s.locks.lock(id).await;
+    ensure_unprotected(&s, id).await?;
     s.node.delete_instance(id).await?;
     let sid = id.to_string();
     sqlx::query!("DELETE FROM instances WHERE id = ?", sid)

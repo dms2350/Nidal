@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.disk_gb AS \"disk_gb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.mac AS \"mac!\", n.ip AS \"ip?\",\n                  n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.name AS \"network!\", net.kind AS \"kind!\", net.cidr AS \"cidr!\", net.gateway AS \"net_gateway!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\",\n                  i.notes AS \"notes!\", i.tags AS \"tags!\", i.autostart AS \"autostart!: bool\",\n                  i.start_order AS \"start_order!: u32\", i.disk_bus AS \"disk_bus!\", i.nic_model AS \"nic_model!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id AND n.slot = 0\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
+  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.disk_gb AS \"disk_gb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.mac AS \"mac!\", n.ip AS \"ip?\",\n                  n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.name AS \"network!\", net.kind AS \"kind!\", net.cidr AS \"cidr!\", net.gateway AS \"net_gateway!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\",\n                  i.notes AS \"notes!\", i.tags AS \"tags!\", i.autostart AS \"autostart!: bool\",\n                  i.protection AS \"protection!: bool\", i.start_order AS \"start_order!: u32\", i.disk_bus AS \"disk_bus!\", i.nic_model AS \"nic_model!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id AND n.slot = 0\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
   "describe": {
     "columns": [
       {
@@ -257,8 +257,19 @@
         }
       },
       {
-        "name": "start_order!: u32",
+        "name": "protection!: bool",
         "ordinal": 23,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "protection"
+          }
+        }
+      },
+      {
+        "name": "start_order!: u32",
+        "ordinal": 24,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -269,7 +280,7 @@
       },
       {
         "name": "disk_bus!",
-        "ordinal": 24,
+        "ordinal": 25,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -280,7 +291,7 @@
       },
       {
         "name": "nic_model!",
-        "ordinal": 25,
+        "ordinal": 26,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -319,8 +330,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "86accc6b75c5b9e5f2535324d28c97495485fd2439cfd7c2c8d9a0d79dccd831"
+  "hash": "d12d379c4393734f7ce67446e33e7bc2f9128dfd68986b8d84e1cf573b66a0f8"
 }

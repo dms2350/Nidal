@@ -143,6 +143,7 @@ async fn remove_disk(
         ));
     }
     let _guard = s.locks.lock(id).await;
+    crate::api::instances::ensure_unprotected(&s, id).await?;
     ensure_stopped(&s, id).await?;
     let r = remove(&s, id, slot).await;
     history::record(&s, id, Some(&u), "disk_remove", &r).await;
