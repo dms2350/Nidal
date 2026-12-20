@@ -167,7 +167,7 @@ async fn run(pool: SqlitePool, id: Uuid, job: BoxFuture, mut rx: mpsc::Receiver<
 /// Registra la tarea como `running` y ejecuta `job` en segundo plano. Devuelve su id.
 pub async fn spawn<F>(
     s: &AppState,
-    user_id: &str,
+    user_id: Option<&str>,
     kind: &str,
     target_id: Option<&str>,
     job: F,
@@ -266,13 +266,19 @@ mod tests {
     async fn successful_job_ends_succeeded_at_100() {
         let app = TestApp::new().await;
         let user = admin(&app).await;
-        let id = spawn(&app.state, &user, "iso_download", Some("x.iso"), |tx| {
-            Box::pin(async move {
-                tx.send(Progress::Log("hola".into())).await.ok();
-                tx.send(Progress::Percent(50)).await.ok();
-                Ok(())
-            })
-        })
+        let id = spawn(
+            &app.state,
+            Some(&user),
+            "iso_download",
+            Some("x.iso"),
+            |tx| {
+                Box::pin(async move {
+                    tx.send(Progress::Log("hola".into())).await.ok();
+                    tx.send(Progress::Percent(50)).await.ok();
+                    Ok(())
+                })
+            },
+        )
         .await
         .unwrap();
         let v = finished(&app, id).await;
@@ -291,7 +297,7 @@ mod tests {
     async fn failing_job_ends_failed_with_the_message() {
         let app = TestApp::new().await;
         let user = admin(&app).await;
-        let id = spawn(&app.state, &user, "disk_clone", None, |_| {
+        let id = spawn(&app.state, Some(&user), "disk_clone", None, |_| {
             Box::pin(async { anyhow::bail!("disco lleno") })
         })
         .await
@@ -315,7 +321,7 @@ mod tests {
             }
         }
         let d = dropped.clone();
-        let id = spawn(&app.state, &user, "iso_download", None, move |_tx| {
+        let id = spawn(&app.state, Some(&user), "iso_download", None, move |_tx| {
             Box::pin(async move {
                 let _guard = OnDrop(d);
                 std::future::pending::<()>().await;
@@ -363,7 +369,7 @@ mod tests {
     async fn log_written_to_the_db_stays_capped() {
         let app = TestApp::new().await;
         let user = admin(&app).await;
-        let id = spawn(&app.state, &user, "iso_download", None, |tx| {
+        let id = spawn(&app.state, Some(&user), "iso_download", None, |tx| {
             Box::pin(async move {
                 for i in 0..3000 {
                     tx.send(Progress::Log(format!("{i} {}", "x".repeat(60))))
@@ -383,7 +389,7 @@ mod tests {
     async fn boot_marks_running_tasks_as_interrupted() {
         let app = TestApp::new().await;
         let user = admin(&app).await;
-        let id = spawn(&app.state, &user, "iso_download", None, |_| {
+        let id = spawn(&app.state, Some(&user), "iso_download", None, |_| {
             Box::pin(std::future::pending())
         })
         .await

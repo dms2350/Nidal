@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT name AS \"name!\", vcpus AS \"vcpus!\", memory_mb AS \"memory_mb!\", disk_gb AS \"disk_gb!\"\n           FROM instances WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "vcpus!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "vcpus"
+          }
+        }
+      },
+      {
+        "name": "memory_mb!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "memory_mb"
+          }
+        }
+      },
+      {
+        "name": "disk_gb!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "disk_gb"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6fc68297ad2846011920277a64432cad3e29885ee0f95a21485fc276a628ca16"
+}

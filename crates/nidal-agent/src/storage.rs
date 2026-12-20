@@ -382,16 +382,18 @@ pub async fn delete_image(data_dir: &Path, name: &str) -> Result<(), StorageErro
 
 /// Borra los parciales que dejó un reinicio a mitad de una subida o descarga.
 pub async fn cleanup_partials(data_dir: &Path) -> Result<(), StorageError> {
-    let mut dir = match tokio::fs::read_dir(data_dir.join("images")).await {
-        Ok(d) => d,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.into()),
-    };
-    while let Some(entry) = dir.next_entry().await? {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') && name.contains(".part-") {
-            tokio::fs::remove_file(entry.path()).await?;
+    for sub in ["images", "backups"] {
+        let mut dir = match tokio::fs::read_dir(data_dir.join(sub)).await {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        while let Some(entry) = dir.next_entry().await? {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') && name.contains(".part-") {
+                tokio::fs::remove_file(entry.path()).await?;
+            }
         }
     }
     Ok(())

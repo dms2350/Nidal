@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT b.id AS \"id!\", b.instance_id AS \"instance_id?\", b.instance_name AS \"instance_name!\",\n                  b.created_at AS \"created_at!\", b.size_bytes AS \"size_bytes!\", j.name AS \"job?\",\n                  b.vcpus AS \"vcpus!: u32\", b.memory_mb AS \"memory_mb!: u32\", b.disk_gb AS \"disk_gb!: u32\"\n           FROM backups b LEFT JOIN backup_jobs j ON j.id = b.job_id\n           WHERE b.project_id = ? AND (? IS NULL OR b.instance_id = ?)\n           ORDER BY b.created_at DESC, b.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "instance_id?",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "name": "instance_name!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "instance_name"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "job?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backup_jobs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "vcpus!: u32",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "vcpus"
+          }
+        }
+      },
+      {
+        "name": "memory_mb!: u32",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "memory_mb"
+          }
+        }
+      },
+      {
+        "name": "disk_gb!: u32",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "disk_gb"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a102d3aab36f989c89b78c9c0c83d07c3883cd7f923431cb1f18b2d2d4568aea"
+}

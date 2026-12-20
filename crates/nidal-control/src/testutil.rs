@@ -359,6 +359,47 @@ impl NodeApi for FakeNode {
         self.add_image(name, ImageFormat::Qcow2, 1024);
         Ok(())
     }
+
+    async fn backup(
+        &self,
+        _id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        self.record(&format!("backup {file}"));
+        self.long_job(&progress).await?;
+        Ok(4096)
+    }
+
+    async fn restore_backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("restore {file}"));
+        if self.observe_state(id) != ObservedState::Stopped {
+            anyhow::bail!("apaga la VM antes de restaurar una copia");
+        }
+        self.long_job(&progress).await
+    }
+
+    async fn backup_to_image(
+        &self,
+        file: &str,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("backup_to_image {file}"));
+        self.long_job(&progress).await?;
+        self.add_image(name, ImageFormat::Qcow2, 1024);
+        Ok(())
+    }
+
+    async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
+        self.record(&format!("delete_backup {file}"));
+        Ok(())
+    }
 }
 
 pub const TEST_TOKEN: &str = "nidal_test_token";

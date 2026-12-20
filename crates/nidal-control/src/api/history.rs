@@ -31,9 +31,20 @@ pub async fn record<T>(
     action: &str,
     result: &Result<T, ApiError>,
 ) {
-    let (sid, at, user_id) = (id.to_string(), now(), user.map(|u| u.user_id.as_str()));
-    let project = DEFAULT_PROJECT_ID.to_string();
     let err = result.as_ref().err().map(ApiError::summary);
+    record_as(s, id, user.map(|u| u.user_id.as_str()), action, err).await;
+}
+
+/// Como `record`, con el id de usuario y el error ya en texto (tareas en segundo plano).
+pub async fn record_as(
+    s: &AppState,
+    id: Uuid,
+    user_id: Option<&str>,
+    action: &str,
+    err: Option<String>,
+) {
+    let (sid, at) = (id.to_string(), now());
+    let project = DEFAULT_PROJECT_ID.to_string();
     if let Err(e) = sqlx::query!(
         "INSERT INTO instance_events (project_id, instance_id, at, action, user_id, error) VALUES (?, ?, ?, ?, ?, ?)",
         project,

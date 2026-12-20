@@ -130,6 +130,7 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     reconcile::spawn_periodic(state.clone());
+    nidal_control::api::backups::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
 
     let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;

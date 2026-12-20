@@ -72,10 +72,26 @@ const ACTIONS: Record<string, string> = {
 	guest_shutdown: 'Apagada desde dentro',
 	snapshot: 'Crear instantánea',
 	snapshot_revert: 'Volver a una instantánea',
-	snapshot_delete: 'Borrar instantánea'
+	snapshot_delete: 'Borrar instantánea',
+	backup: 'Copia de seguridad',
+	restore: 'Restaurar una copia'
 };
 
 /** Nombre legible de una acción del historial. */
 export function actionLabel(action: string): string {
 	return ACTIONS[action] ?? action;
+}
+
+const TASK_KINDS: Record<string, string> = {
+	iso_download: 'Descarga de ISO',
+	disk_clone: 'Guardar disco',
+	disk_import: 'Importar disco',
+	backup: 'Copia de seguridad',
+	backup_job: 'Copias programadas',
+	restore: 'Restaurar copia',
+	backup_to_image: 'Copia a imagen'
+};
+
+export function taskLabel(kind: string): string {
+	return TASK_KINDS[kind] ?? kind;
 }

@@ -4,6 +4,7 @@
 //! el host (systemd, QMP, sistema de archivos).
 
 pub mod arp;
+pub mod backup;
 pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
@@ -490,6 +491,49 @@ impl NodeApi for Agent {
             .await
             .map_err(image_err)
     }
+
+    async fn backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let r = if systemd::is_active(id).await? {
+            backup::live(&self.data_dir, self.qmp(id).await?, file, progress).await
+        } else {
+            backup::offline(&self.data_dir, id, file, progress).await
+        };
+        r.map_err(image_err)
+    }
+
+    async fn restore_backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        if systemd::is_active(id).await? {
+            bail!("apaga la VM antes de restaurar una copia");
+        }
+        backup::restore(&self.data_dir, id, file, progress)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn backup_to_image(
+        &self,
+        file: &str,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        backup::to_image(&self.data_dir, file, name, progress)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
+        Ok(backup::delete(&self.data_dir, file).await?)
+    }
 }
 
 #[cfg(test)]
@@ -750,6 +794,33 @@ mod tests {
             .snapshot(id, SnapshotOp::Delete, "en-marcha")
             .await
             .unwrap();
+
+        // Copia en caliente (blockdev-backup): la VM sigue en marcha y QEMU suelta el temporal.
+        let (tx, mut rx) = mpsc::channel(64);
+        let seen = tokio::spawn(async move {
+            let mut n = 0;
+            while rx.recv().await.is_some() {
+                n += 1;
+            }
+            n
+        });
+        let size = agent.backup(id, "en-marcha.qcow2", tx).await.unwrap();
+        assert!(size > 0);
+        assert!(seen.await.unwrap() > 0, "sin avance");
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+        let blk = agent.qmp_cmd(id, "query-named-block-nodes").await.unwrap();
+        assert!(!blk.to_string().contains("nidal-backup"), "{blk}");
+        let left: Vec<_> = std::fs::read_dir(data.join("backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["en-marcha.qcow2"]);
+        assert!(
+            agent
+                .restore_backup(id, "en-marcha.qcow2", mpsc::channel(4).0)
+                .await
+                .is_err()
+        );
 
         let inserted = |slot: u8| {
             let agent = &agent;

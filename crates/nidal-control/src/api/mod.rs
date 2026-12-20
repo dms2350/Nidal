@@ -1,6 +1,7 @@
 //! API REST de recursos (todo en el proyecto `default`).
 
 pub mod about;
+pub mod backups;
 pub mod console;
 pub mod history;
 pub mod images;
@@ -19,6 +20,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(about::routes())
         .merge(history::routes())
         .merge(snapshots::routes())
+        .merge(backups::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -745,6 +747,105 @@ mod tests {
         );
         let (_, ev) = app.call("GET", "/api/instances/web/events", None).await;
         assert_eq!(ev[0]["action"], "snapshot_delete");
+    }
+
+    async fn finish(app: &TestApp, v: &Value) -> Value {
+        let task = v["task_id"].as_str().expect("task_id").to_owned();
+        for _ in 0..100 {
+            let (_, t) = app.call("GET", &format!("/api/tasks/{task}"), None).await;
+            if t["status"] != "running" {
+                return t;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("la tarea {task} no acaba");
+    }
+
+    /// Copias: a mano, restaurar (solo apagada), a imagen y programadas con poda.
+    #[tokio::test]
+    async fn backups_manual_restore_image_and_jobs() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let (st, v) = post(&app, "backup", None).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, list) = app.call("GET", "/api/backups?instance=web", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(list[0]["instance_name"], "web");
+        assert_eq!(list[0]["job"], Value::Null);
+        let bid = list[0]["id"].as_str().unwrap().to_owned();
+        let restore = format!("/api/backups/{bid}/restore");
+        let (st, _) = app.call("POST", &restore, None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "con la VM encendida no");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, v) = app.call("POST", &restore, None).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, ev) = app.call("GET", "/api/instances/web/events", None).await;
+        assert_eq!(ev[0]["action"], "restore");
+
+        let img = format!("/api/backups/{bid}/image");
+        let (st, _) = app.call("POST", &img, Some(json!({"name": "x.iso"}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, v) = app
+            .call("POST", &img, Some(json!({"name": "web-copia"})))
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (st, _) = app
+            .call("POST", &img, Some(json!({"name": "web-copia"})))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+
+        // Programada: valida, guarda 2 por VM y borra las viejas.
+        let bad = json!({"name": "noche", "days": [7], "time": "3:00", "keep_last": 0});
+        let (st, v) = app.call("POST", "/api/backup-jobs", Some(bad)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(v["fields"].as_array().unwrap().len(), 3, "{v}");
+        let job =
+            json!({"name": "noche", "days": [1, 2, 3, 4, 5], "time": "03:00", "keep_last": 2});
+        let (st, j) = app
+            .call("POST", "/api/backup-jobs", Some(job.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CREATED, "{j}");
+        assert_eq!(j["days"], json!([1, 2, 3, 4, 5]));
+        let (st, _) = app.call("POST", "/api/backup-jobs", Some(job)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let run = format!("/api/backup-jobs/{}/run", j["id"].as_str().unwrap());
+        for _ in 0..3 {
+            let (st, v) = app.call("POST", &run, None).await;
+            assert_eq!(st, StatusCode::ACCEPTED);
+            assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        }
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let by_job = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|b| b["job"] == "noche")
+            .count();
+        assert_eq!(by_job, 2, "{list}");
+        assert_eq!(list.as_array().unwrap().len(), 3, "la manual se queda");
+        assert_eq!(
+            app.node
+                .calls()
+                .iter()
+                .filter(|c| c.starts_with("delete_backup"))
+                .count(),
+            1
+        );
+        // Borrar la VM no borra sus copias; restaurar ya no puede.
+        app.call("DELETE", "/api/instances/web", None).await;
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 3);
+        assert_eq!(list[0]["instance_id"], Value::Null);
+        let (st, _) = app.call("POST", &restore, None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = app
+            .call("DELETE", &format!("/api/backups/{bid}"), None)
+            .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
     /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000.

@@ -11,6 +11,7 @@
 		{ href: '/vms', label: 'VMs' },
 		{ href: '/images', label: 'Imágenes' },
 		{ href: '/storage', label: 'Discos' },
+		{ href: '/backups', label: 'Copias' },
 		{ href: '/network', label: 'Redes' },
 		{ href: '/tasks', label: 'Tareas' },
 		{ href: '/about', label: 'Acerca de' }

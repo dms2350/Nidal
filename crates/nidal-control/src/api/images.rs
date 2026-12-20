@@ -189,7 +189,7 @@ async fn import_disk(
     let task_name = name.clone();
     let id = tasks::spawn(
         &s,
-        &u.user_id,
+        Some(&u.user_id),
         "disk_import",
         Some(&name),
         move |progress| {
@@ -261,7 +261,7 @@ async fn download_iso(
     let state = s.clone();
     let id = tasks::spawn(
         &s,
-        &u.user_id,
+        Some(&u.user_id),
         "iso_download",
         Some(&name),
         move |progress| {

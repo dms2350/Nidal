@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT instance_id AS \"instance_id?\", file AS \"file!\", disk_gb AS \"disk_gb!\" FROM backups WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "instance_id?",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "name": "file!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "name": "disk_gb!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "disk_gb"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "42873970a4b3ceab1e64466b0f76de83b6dd42c68117f42624450cfe0ef14731"
+}

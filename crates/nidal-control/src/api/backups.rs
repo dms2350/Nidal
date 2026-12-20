@@ -1,0 +1,741 @@
+//! Copias de seguridad: a mano o con tareas programadas (días de la semana y hora local del
+//! servidor), restaurar sobre la VM (apagada) o convertir una copia en imagen.
+
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use nidal_common::{
+    BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, FieldError, ObservedState,
+    Progress, is_image_name, is_iso_name,
+};
+use serde::Deserialize;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tracing::error;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::history;
+use crate::api::instances::resolve;
+use crate::api::tasks::TaskRef;
+use crate::auth::{AuthUser, now};
+use crate::error::ApiError;
+use crate::{AppState, reconcile, tasks};
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_backups))
+        .routes(routes!(backup_now))
+        .routes(routes!(delete_backup))
+        .routes(routes!(restore_backup))
+        .routes(routes!(backup_to_image))
+        .routes(routes!(list_jobs, create_job))
+        .routes(routes!(update_job, delete_job))
+        .routes(routes!(run_job_now))
+}
+
+/// Hora local del servidor de `ts`: día de la semana (0 = domingo), minuto del día y la marca
+/// `AAAAMMDD-HHMMSS` para los nombres de fichero.
+pub fn local_time(ts: i64) -> (u8, u32, String) {
+    let t = ts as libc::time_t;
+    // SAFETY: `tm` es una estructura de datos simple; localtime_r solo escribe en ella.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    let stamp = format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    );
+    (
+        tm.tm_wday as u8,
+        (tm.tm_hour * 60 + tm.tm_min) as u32,
+        stamp,
+    )
+}
+
+/// `HH:MM` → minuto del día.
+fn parse_time(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (s.len() == 5 && h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// ¿Toca la tarea? Hoy es día de copia, ya pasó la hora y no se ejecutó desde entonces.
+fn is_due(
+    days: i64,
+    at_minute: u32,
+    last_run: Option<i64>,
+    now: i64,
+    wday: u8,
+    minute: u32,
+) -> bool {
+    if days & (1 << wday) == 0 || minute < at_minute {
+        return false;
+    }
+    let slot = now - i64::from(minute - at_minute) * 60 - now.rem_euclid(60);
+    last_run.is_none_or(|t| t < slot)
+}
+
+// ---------------------------------------------------------------------------- copias
+
+#[derive(Deserialize, IntoParams)]
+struct BackupFilter {
+    /// UUID o nombre de una VM: solo sus copias.
+    instance: Option<String>,
+}
+
+async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
+    let project = DEFAULT_PROJECT_ID.to_string();
+    let rows = sqlx::query!(
+        r#"SELECT b.id AS "id!", b.instance_id AS "instance_id?", b.instance_name AS "instance_name!",
+                  b.created_at AS "created_at!", b.size_bytes AS "size_bytes!", j.name AS "job?",
+                  b.vcpus AS "vcpus!: u32", b.memory_mb AS "memory_mb!: u32", b.disk_gb AS "disk_gb!: u32"
+           FROM backups b LEFT JOIN backup_jobs j ON j.id = b.job_id
+           WHERE b.project_id = ? AND (? IS NULL OR b.instance_id = ?)
+           ORDER BY b.created_at DESC, b.id"#,
+        project,
+        only,
+        only
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            let id = |s: &str| Uuid::parse_str(s).map_err(|e| ApiError::Internal(e.to_string()));
+            Ok(BackupView {
+                id: id(&r.id)?,
+                instance_id: r.instance_id.as_deref().map(id).transpose()?,
+                instance_name: r.instance_name,
+                created_at: r.created_at,
+                size_bytes: r.size_bytes.max(0) as u64,
+                job: r.job,
+                vcpus: r.vcpus,
+                memory_mb: r.memory_mb,
+                disk_gb: r.disk_gb,
+            })
+        })
+        .collect()
+}
+
+struct BackupRow {
+    instance_id: Option<Uuid>,
+    file: String,
+    disk_gb: i64,
+}
+
+async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
+    let sid = id.to_string();
+    let r = sqlx::query!(
+        r#"SELECT instance_id AS "instance_id?", file AS "file!", disk_gb AS "disk_gb!" FROM backups WHERE id = ?"#,
+        sid
+    )
+    .fetch_optional(&s.pool)
+    .await?
+    .ok_or_else(|| ApiError::NotFound(format!("no existe la copia {id}")))?;
+    Ok(BackupRow {
+        instance_id: r
+            .instance_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|e| ApiError::Internal(e.to_string()))?,
+        file: r.file,
+        disk_gb: r.disk_gb,
+    })
+}
+
+/// Copia del disco de la VM, guardada en la tabla `backups`. La usan la API y las tareas
+/// programadas (`job`).
+pub async fn do_backup(
+    s: &AppState,
+    id: Uuid,
+    job: Option<Uuid>,
+    user_id: Option<&str>,
+    progress: mpsc::Sender<Progress>,
+) -> anyhow::Result<()> {
+    let sid = id.to_string();
+    let inst = sqlx::query!(
+        r#"SELECT name AS "name!", vcpus AS "vcpus!", memory_mb AS "memory_mb!", disk_gb AS "disk_gb!"
+           FROM instances WHERE id = ?"#,
+        sid
+    )
+    .fetch_one(&s.pool)
+    .await?;
+    let created = now();
+    let file = format!(
+        "{}-{}-{}.qcow2",
+        inst.name,
+        local_time(created).2,
+        &Uuid::new_v4().simple().to_string()[..6]
+    );
+    let r = s.node.backup(id, &file, progress).await;
+    history::record_as(
+        s,
+        id,
+        user_id,
+        "backup",
+        r.as_ref().err().map(|e| format!("{e:#}")),
+    )
+    .await;
+    let size = r?;
+    let (bid, project, job) = (
+        Uuid::new_v4().to_string(),
+        DEFAULT_PROJECT_ID.to_string(),
+        job.map(|j| j.to_string()),
+    );
+    let size = i64::try_from(size).unwrap_or(i64::MAX);
+    sqlx::query!(
+        "INSERT INTO backups (id, project_id, instance_id, instance_name, job_id, created_at, size_bytes, file, vcpus, memory_mb, disk_gb)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        bid, project, sid, inst.name, job, created, size, file, inst.vcpus, inst.memory_mb, inst.disk_gb
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok(())
+}
+
+/// Borra fichero y fila.
+async fn remove_backup(s: &AppState, id: Uuid, file: &str) -> Result<(), ApiError> {
+    s.node.delete_backup(file).await?;
+    let sid = id.to_string();
+    sqlx::query!("DELETE FROM backups WHERE id = ?", sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+/// Deja las `keep` copias más recientes de la VM hechas por la tarea.
+async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(), ApiError> {
+    let (si, sj) = (instance.to_string(), job.to_string());
+    let old = sqlx::query!(
+        r#"SELECT id AS "id!", file AS "file!" FROM backups WHERE instance_id = ? AND job_id = ?
+           ORDER BY created_at DESC, id LIMIT -1 OFFSET ?"#,
+        si,
+        sj,
+        keep
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    for b in old {
+        let id = Uuid::parse_str(&b.id).map_err(|e| ApiError::Internal(e.to_string()))?;
+        remove_backup(s, id, &b.file).await?;
+    }
+    Ok(())
+}
+
+fn accepted(id: Uuid) -> (StatusCode, Json<TaskRef>) {
+    (
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: id.to_string(),
+        }),
+    )
+}
+
+#[utoipa::path(get, path = "/api/backups", params(BackupFilter), responses(
+    (status = 200, body = Vec<BackupView>, description = "De la más reciente a la más antigua"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la VM del filtro"),
+))]
+async fn list_backups(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Query(f): Query<BackupFilter>,
+) -> Result<Json<Vec<BackupView>>, ApiError> {
+    let only = match f.instance {
+        Some(k) => Some(resolve(&s, &k).await?.to_string()),
+        None => None,
+    };
+    Ok(Json(fetch_backups(&s, only).await?))
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 202, body = TaskRef, description = "Tarea `backup`: con la VM encendida, sin pararla"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn backup_now(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let id = resolve(&s, &key).await?;
+    let (state, user, sid) = (s.clone(), u.user_id.clone(), id.to_string());
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "backup",
+        Some(&sid),
+        move |progress| {
+            Box::pin(async move { do_backup(&state, id, None, Some(&user), progress).await })
+        },
+    )
+    .await?;
+    Ok(accepted(task))
+}
+
+#[utoipa::path(delete, path = "/api/backups/{id}", params(("id" = Uuid, Path, description = "Copia")), responses(
+    (status = 204, description = "Borrada"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn delete_backup(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let b = fetch_backup(&s, id).await?;
+    remove_backup(&s, id, &b.file).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/api/backups/{id}/restore", params(("id" = Uuid, Path, description = "Copia")), responses(
+    (status = 202, body = TaskRef, description = "Tarea `restore`: el disco de la VM vuelve al de la copia"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la copia"),
+    (status = 409, description = "La VM ya no existe o no está apagada"),
+))]
+async fn restore_backup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let b = fetch_backup(&s, id).await?;
+    let vm = b.instance_id.ok_or_else(|| {
+        ApiError::Conflict(
+            "la VM de esta copia ya no existe: conviértela en imagen y crea una VM nueva".into(),
+        )
+    })?;
+    if s.node.observe(vm).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM antes de restaurar una copia".into(),
+        ));
+    }
+    let (state, user, sid) = (s.clone(), u.user_id.clone(), vm.to_string());
+    let target = sid.clone();
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "restore",
+        Some(&target),
+        move |progress| {
+            Box::pin(async move {
+                // Mientras se restaura, nadie enciende la VM.
+                let _guard = state.locks.lock(vm).await;
+                let r = async {
+                    if state.node.observe(vm).await? != ObservedState::Stopped {
+                        anyhow::bail!("apaga la VM antes de restaurar una copia");
+                    }
+                    state.node.restore_backup(vm, &b.file, progress).await?;
+                    // El disco restaurado no tiene instantáneas y vuelve a su tamaño de entonces.
+                    sqlx::query!("DELETE FROM instance_snapshots WHERE instance_id = ?", sid)
+                        .execute(&state.pool)
+                        .await?;
+                    sqlx::query!(
+                        "UPDATE instances SET disk_gb = ? WHERE id = ?",
+                        b.disk_gb,
+                        sid
+                    )
+                    .execute(&state.pool)
+                    .await?;
+                    anyhow::Ok(())
+                }
+                .await;
+                let err = r.as_ref().err().map(|e| format!("{e:#}"));
+                history::record_as(&state, vm, Some(&user), "restore", err).await;
+                r
+            })
+        },
+    )
+    .await?;
+    Ok(accepted(task))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct ToImageRequest {
+    /// Nombre de la imagen qcow2 resultante.
+    name: String,
+}
+
+#[utoipa::path(post, path = "/api/backups/{id}/image", params(("id" = Uuid, Path, description = "Copia")),
+    request_body = ToImageRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `backup_to_image`"),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la copia"),
+    (status = 409, description = "Ya hay una imagen con ese nombre"),
+))]
+async fn backup_to_image(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<ToImageRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    if !is_image_name(&req.name) || is_iso_name(&req.name) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: "letras, números, . _ - y que no acabe en .iso".into(),
+        }]));
+    }
+    let project = DEFAULT_PROJECT_ID.to_string();
+    let taken = sqlx::query_scalar!(
+        "SELECT count(*) FROM images WHERE project_id = ? AND name = ?",
+        project,
+        req.name
+    )
+    .fetch_one(&s.pool)
+    .await?;
+    if taken > 0 {
+        return Err(ApiError::Conflict(format!(
+            "ya hay una imagen llamada {}",
+            req.name
+        )));
+    }
+    let b = fetch_backup(&s, id).await?;
+    let state = s.clone();
+    let name = req.name.clone();
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "backup_to_image",
+        Some(&req.name),
+        move |progress| {
+            Box::pin(async move {
+                state.node.backup_to_image(&b.file, &name, progress).await?;
+                reconcile::sync_images(&state)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))
+            })
+        },
+    )
+    .await?;
+    Ok(accepted(task))
+}
+
+// ---------------------------------------------------------------------- tareas programadas
+
+fn days_mask(days: &[u8]) -> i64 {
+    days.iter().fold(0, |m, d| m | (1 << d))
+}
+
+fn mask_days(mask: i64) -> Vec<u8> {
+    (0..7).filter(|d| mask & (1 << d) != 0).collect()
+}
+
+async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiError> {
+    let mut errs = vec![];
+    let mut bad = |field: &'static str, message: &str| {
+        errs.push(FieldError {
+            field,
+            message: message.into(),
+        })
+    };
+    if req.name.trim().is_empty() || req.name.chars().count() > 64 {
+        bad("name", "de 1 a 64 caracteres");
+    }
+    if req.days.is_empty() || req.days.iter().any(|d| *d > 6) {
+        bad("days", "elige al menos un día (0 = domingo … 6 = sábado)");
+    }
+    if parse_time(&req.time).is_none() {
+        bad("time", "hora en formato HH:MM");
+    }
+    if !(1..=365).contains(&req.keep_last) {
+        bad("keep_last", "entre 1 y 365 copias");
+    }
+    for vm in &req.instances {
+        let sid = vm.to_string();
+        let n = sqlx::query_scalar!("SELECT count(*) FROM instances WHERE id = ?", sid)
+            .fetch_one(&s.pool)
+            .await?;
+        if n == 0 {
+            bad("instances", &format!("no existe la VM {vm}"));
+            break;
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(errs))
+    }
+}
+
+async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>, ApiError> {
+    let project = DEFAULT_PROJECT_ID.to_string();
+    let rows = sqlx::query!(
+        r#"SELECT id AS "id!", name AS "name!", days AS "days!", time AS "time!", instances AS "instances!",
+                  keep_last AS "keep_last!: u32", enabled AS "enabled!: bool", last_run_at AS "last_run_at?"
+           FROM backup_jobs WHERE project_id = ? AND (? IS NULL OR id = ?) ORDER BY name"#,
+        project,
+        only,
+        only
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            Ok(BackupJob {
+                id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
+                name: r.name,
+                days: mask_days(r.days),
+                time: r.time,
+                instances: serde_json::from_str(&r.instances)
+                    .map_err(|e| ApiError::Internal(e.to_string()))?,
+                keep_last: r.keep_last,
+                enabled: r.enabled,
+                last_run_at: r.last_run_at,
+            })
+        })
+        .collect()
+}
+
+async fn fetch_job(s: &AppState, id: Uuid) -> Result<BackupJob, ApiError> {
+    fetch_jobs(s, Some(id.to_string()))
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::NotFound(format!("no existe la tarea programada {id}")))
+}
+
+fn name_conflict(e: sqlx::Error) -> ApiError {
+    match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError::Conflict("ya hay una tarea programada con ese nombre".into())
+        }
+        _ => e.into(),
+    }
+}
+
+#[utoipa::path(get, path = "/api/backup-jobs", responses(
+    (status = 200, body = Vec<BackupJob>),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn list_jobs(
+    State(s): State<AppState>,
+    _u: AuthUser,
+) -> Result<Json<Vec<BackupJob>>, ApiError> {
+    Ok(Json(fetch_jobs(&s, None).await?))
+}
+
+#[utoipa::path(post, path = "/api/backup-jobs", request_body = BackupJobRequest, responses(
+    (status = 201, body = BackupJob),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 409, description = "Ya hay una con ese nombre"),
+))]
+async fn create_job(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Json(req): Json<BackupJobRequest>,
+) -> Result<(StatusCode, Json<BackupJob>), ApiError> {
+    validate_job(&s, &req).await?;
+    let id = Uuid::new_v4();
+    let (sid, project, t) = (id.to_string(), DEFAULT_PROJECT_ID.to_string(), now());
+    let (days, name) = (days_mask(&req.days), req.name.trim().to_owned());
+    let instances =
+        serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
+    // last_run_at = ahora: la primera copia es en la próxima hora programada, no al crearla.
+    sqlx::query!(
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sid, project, name, days, req.time, instances, req.keep_last, req.enabled, t, t
+    )
+    .execute(&s.pool)
+    .await
+    .map_err(name_conflict)?;
+    Ok((StatusCode::CREATED, Json(fetch_job(&s, id).await?)))
+}
+
+#[utoipa::path(put, path = "/api/backup-jobs/{id}", params(("id" = Uuid, Path, description = "Tarea programada")),
+    request_body = BackupJobRequest, responses(
+    (status = 200, body = BackupJob),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Ya hay otra con ese nombre"),
+))]
+async fn update_job(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<BackupJobRequest>,
+) -> Result<Json<BackupJob>, ApiError> {
+    fetch_job(&s, id).await?;
+    validate_job(&s, &req).await?;
+    let (sid, days, name) = (
+        id.to_string(),
+        days_mask(&req.days),
+        req.name.trim().to_owned(),
+    );
+    let instances =
+        serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
+    sqlx::query!(
+        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ? WHERE id = ?",
+        name, days, req.time, instances, req.keep_last, req.enabled, sid
+    )
+    .execute(&s.pool)
+    .await
+    .map_err(name_conflict)?;
+    Ok(Json(fetch_job(&s, id).await?))
+}
+
+#[utoipa::path(delete, path = "/api/backup-jobs/{id}", params(("id" = Uuid, Path, description = "Tarea programada")), responses(
+    (status = 204, description = "Borrada; sus copias se conservan"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn delete_job(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    fetch_job(&s, id).await?;
+    let sid = id.to_string();
+    sqlx::query!("DELETE FROM backup_jobs WHERE id = ?", sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/api/backup-jobs/{id}/run", params(("id" = Uuid, Path, description = "Tarea programada")), responses(
+    (status = 202, body = TaskRef, description = "Tarea `backup_job` con una copia por VM"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn run_job_now(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let job = fetch_job(&s, id).await?;
+    Ok(accepted(run_job(&s, job, Some(&u.user_id)).await?))
+}
+
+/// Lanza la tarea `backup_job`: copia, una tras otra, de cada VM de la tarea programada, y borra
+/// las que sobran. Un fallo en una VM no detiene las demás.
+pub async fn run_job(
+    s: &AppState,
+    job: BackupJob,
+    user_id: Option<&str>,
+) -> Result<Uuid, ApiError> {
+    let (sid, t) = (job.id.to_string(), now());
+    sqlx::query!(
+        "UPDATE backup_jobs SET last_run_at = ? WHERE id = ?",
+        t,
+        sid
+    )
+    .execute(&s.pool)
+    .await?;
+    let vms: Vec<(Uuid, String)> = {
+        let project = DEFAULT_PROJECT_ID.to_string();
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!", name AS "name!" FROM instances WHERE project_id = ? ORDER BY start_order, created_at"#,
+            project
+        )
+        .fetch_all(&s.pool)
+        .await?;
+        rows.into_iter()
+            .filter_map(|r| Some((Uuid::parse_str(&r.id).ok()?, r.name)))
+            .filter(|(id, _)| job.instances.is_empty() || job.instances.contains(id))
+            .collect()
+    };
+    let state = s.clone();
+    let user = user_id.map(str::to_owned);
+    tasks::spawn(s, user_id, "backup_job", Some(&sid), move |progress| {
+        Box::pin(async move {
+            let mut failed = 0;
+            for (i, (vm, name)) in vms.iter().enumerate() {
+                let _ = progress
+                    .send(Progress::Log(format!("{name}: copia en curso")))
+                    .await;
+                // El avance de cada copia no se mezcla con el del conjunto.
+                let (tx, mut rx) = mpsc::channel(16);
+                tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                let r = do_backup(&state, *vm, Some(job.id), user.as_deref(), tx).await;
+                let line = match &r {
+                    Ok(()) => {
+                        if let Err(e) = prune(&state, *vm, job.id, i64::from(job.keep_last)).await {
+                            format!("{name}: copia hecha; no se pudieron borrar las viejas: {e:?}")
+                        } else {
+                            format!("{name}: copia hecha")
+                        }
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        format!("{name}: falló: {e:#}")
+                    }
+                };
+                let _ = progress.send(Progress::Log(line)).await;
+                let pct = ((i + 1) * 100 / vms.len().max(1)) as u8;
+                let _ = progress.send(Progress::Percent(pct)).await;
+            }
+            if failed > 0 {
+                anyhow::bail!("fallaron {failed} de {} copias", vms.len());
+            }
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Lanza las tareas programadas a las que les toca.
+pub async fn run_due(s: &AppState, now: i64) -> Result<(), ApiError> {
+    let (wday, minute, _) = local_time(now);
+    for job in fetch_jobs(s, None).await? {
+        let at = parse_time(&job.time).unwrap_or(u32::MAX);
+        if job.enabled && is_due(days_mask(&job.days), at, job.last_run_at, now, wday, minute) {
+            run_job(s, job, None).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Comprueba cada minuto si toca alguna tarea programada.
+pub fn spawn_scheduler(state: AppState) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            if let Err(e) = run_due(&state, now()).await {
+                error!("copias programadas: {e:?}");
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_times_and_days() {
+        assert_eq!(parse_time("03:30"), Some(210));
+        assert_eq!(parse_time("23:59"), Some(1439));
+        for bad in ["24:00", "3:30", "03:60", "0330", "aa:bb"] {
+            assert_eq!(parse_time(bad), None, "{bad}");
+        }
+        assert_eq!(mask_days(days_mask(&[0, 3, 6])), [0, 3, 6]);
+    }
+
+    #[test]
+    fn due_once_per_day_after_the_time() {
+        // Lunes (1) 03:30:20, tarea los lunes a las 03:00.
+        let now = 1_000_000_040;
+        let (mon, at) = (1 << 1, 180);
+        let slot = now - 30 * 60 - 20;
+        assert!(is_due(mon, at, None, now, 1, 210));
+        assert!(is_due(mon, at, Some(slot - 1), now, 1, 210));
+        assert!(
+            !is_due(mon, at, Some(slot), now, 1, 210),
+            "ya se ejecutó hoy"
+        );
+        assert!(!is_due(mon, at, None, now, 1, 179), "todavía no es la hora");
+        assert!(!is_due(mon, at, None, now, 2, 210), "martes no toca");
+    }
+}

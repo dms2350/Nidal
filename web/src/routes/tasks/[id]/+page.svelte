@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
-	import { formatTime } from '#lib/format.ts';
+	import { formatTime, taskLabel } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let task = $state<TaskView>();
@@ -39,7 +39,7 @@
 <p class="mb-2"><a class="link" href="/tasks">← Tareas</a></p>
 <ErrorBanner message={error} />
 {#if task}
-	<h1 class="mb-3">{({ iso_download: 'Descarga de ISO', disk_clone: 'Guardar disco', disk_import: 'Importar disco' } as Record<string, string>)[task.kind] ?? task.kind}</h1>
+	<h1 class="mb-3">{taskLabel(task.kind)}</h1>
 	<div class="card flex flex-col gap-3">
 		<p>
 			Estado: <strong>{task.status === 'running' ? 'en curso' : task.status === 'succeeded' ? 'completada' : task.status === 'failed' ? 'fallida' : 'en cola'}</strong>

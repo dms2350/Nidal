@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.3.0"
+    "version": "0.3.1"
   },
   "paths": {
     "/api/about": {
@@ -104,6 +104,329 @@
           },
           "401": {
             "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/backup-jobs": {
+      "get": {
+        "operationId": "list_jobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackupJob"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "409": {
+            "description": "Ya hay una con ese nombre"
+          }
+        }
+      }
+    },
+    "/api/backup-jobs/{id}": {
+      "put": {
+        "operationId": "update_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tarea programada",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya hay otra con ese nombre"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tarea programada",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada; sus copias se conservan"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/backup-jobs/{id}/run": {
+      "post": {
+        "operationId": "run_job_now",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tarea programada",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `backup_job` con una copia por VM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/backups": {
+      "get": {
+        "operationId": "list_backups",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "path",
+            "description": "UUID o nombre de una VM: solo sus copias.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "De la más reciente a la más antigua",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackupView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM del filtro"
+          }
+        }
+      }
+    },
+    "/api/backups/{id}": {
+      "delete": {
+        "operationId": "delete_backup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Copia",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/backups/{id}/image": {
+      "post": {
+        "operationId": "backup_to_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Copia",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `backup_to_image`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la copia"
+          },
+          "409": {
+            "description": "Ya hay una imagen con ese nombre"
+          }
+        }
+      }
+    },
+    "/api/backups/{id}/restore": {
+      "post": {
+        "operationId": "restore_backup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Copia",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `restore`: el disco de la VM vuelve al de la copia",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la copia"
+          },
+          "409": {
+            "description": "La VM ya no existe o no está apagada"
           }
         }
       }
@@ -391,6 +714,40 @@
           },
           "409": {
             "description": "Reducir con la VM encendida, o el cambio en caliente falló"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/backup": {
+      "post": {
+        "operationId": "backup_now",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `backup`: con la VM encendida, sin pararla",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
           }
         }
       }
@@ -1379,6 +1736,165 @@
           }
         }
       },
+      "BackupJob": {
+        "type": "object",
+        "description": "Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de\nlas elegidas, guardando las `keep_last` más recientes de cada una.",
+        "required": [
+          "id",
+          "name",
+          "days",
+          "time",
+          "instances",
+          "keep_last",
+          "enabled"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Días de la semana, 0 = domingo … 6 = sábado."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Vacío = todas las VMs."
+          },
+          "keep_last": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "last_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "description": "`HH:MM`, hora local del servidor."
+          }
+        }
+      },
+      "BackupJobRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "days",
+          "time",
+          "keep_last"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "keep_last": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string"
+          }
+        }
+      },
+      "BackupView": {
+        "type": "object",
+        "description": "Copia de seguridad del disco de una VM (qcow2 comprimido en `backups/`).",
+        "required": [
+          "id",
+          "instance_name",
+          "created_at",
+          "size_bytes",
+          "vcpus",
+          "memory_mb",
+          "disk_gb"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "disk_gb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`None` si la VM ya no existe (la copia se puede convertir en imagen)."
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "job": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "La hizo una tarea programada (su nombre) o alguien a mano (`None`)."
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "vcpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "CdromRequest": {
         "type": "object",
         "properties": {
@@ -2334,6 +2850,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ToImageRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nombre de la imagen qcow2 resultante."
           }
         }
       },

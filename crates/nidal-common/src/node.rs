@@ -108,6 +108,29 @@ pub trait NodeApi: Send + Sync {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
+    /// Copia del disco de la VM (encendida o apagada) en `backups/<file>`; devuelve su tamaño.
+    async fn backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64>;
+    /// Vuelve el disco de una VM apagada al de la copia.
+    async fn restore_backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
+    /// Convierte una copia en la imagen qcow2 `name`.
+    async fn backup_to_image(
+        &self,
+        file: &str,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
+    /// Borra el fichero de una copia; si no existe no es un error.
+    async fn delete_backup(&self, file: &str) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.
     async fn clone_disk(
         &self,

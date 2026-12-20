@@ -392,3 +392,52 @@ pub enum SnapshotOp {
     Revert,
     Delete,
 }
+
+/// Copia de seguridad del disco de una VM (qcow2 comprimido en `backups/`).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BackupView {
+    pub id: Uuid,
+    /// `None` si la VM ya no existe (la copia se puede convertir en imagen).
+    pub instance_id: Option<Uuid>,
+    pub instance_name: String,
+    pub created_at: i64,
+    pub size_bytes: u64,
+    /// La hizo una tarea programada (su nombre) o alguien a mano (`None`).
+    pub job: Option<String>,
+    pub vcpus: u32,
+    pub memory_mb: u32,
+    pub disk_gb: u32,
+}
+
+/// Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
+/// las elegidas, guardando las `keep_last` más recientes de cada una.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BackupJob {
+    pub id: Uuid,
+    pub name: String,
+    /// Días de la semana, 0 = domingo … 6 = sábado.
+    pub days: Vec<u8>,
+    /// `HH:MM`, hora local del servidor.
+    pub time: String,
+    /// Vacío = todas las VMs.
+    pub instances: Vec<Uuid>,
+    pub keep_last: u32,
+    pub enabled: bool,
+    pub last_run_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BackupJobRequest {
+    pub name: String,
+    pub days: Vec<u8>,
+    pub time: String,
+    #[serde(default)]
+    pub instances: Vec<Uuid>,
+    pub keep_last: u32,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
+}

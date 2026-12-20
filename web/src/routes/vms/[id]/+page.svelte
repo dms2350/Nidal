@@ -8,13 +8,14 @@
 		type ImageView,
 		type Instance,
 		type InstanceEvent,
+		type BackupView,
 		type InstanceSnapshot,
 		type NetworkView,
 		type RuntimeInfo
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
-	import { actionLabel, formatIp, formatUptime, parseTags } from '#lib/format.ts';
+	import { actionLabel, formatBytes, formatIp, formatTime, formatUptime, parseTags } from '#lib/format.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
@@ -42,6 +43,7 @@
 	let snapName = $state('');
 	let snapDesc = $state('');
 	let snapBusy = $state(false);
+	let backups = $state<BackupView[]>([]);
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -56,6 +58,7 @@
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
 			api<InstanceSnapshot[]>('GET', `/api/instances/${id}/snapshots`).then((x) => (snapshots = x), () => {});
+			api<BackupView[]>('GET', `/api/backups?instance=${id}`).then((x) => (backups = x), () => {});
 			// Puede tardar 2 s si el invitado no tiene Guest Agent: no bloquea el resto.
 			api<RuntimeInfo>('GET', `/api/instances/${id}/runtime`).then((r) => (runtime = r), () => {});
 		} catch (e) {
@@ -135,6 +138,18 @@
 	function deleteSnapshot(name: string) {
 		if (!confirm(`¿Borrar la instantánea «${name}»? El disco actual no cambia.`)) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
+	}
+
+	async function backupNow() {
+		error = null;
+		snapBusy = true;
+		try {
+			const t = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`);
+			await goto(`/tasks/${t.task_id}`);
+		} catch (e) {
+			error = errorText(e);
+		}
+		snapBusy = false;
 	}
 
 	async function saveImage(e: SubmitEvent) {
@@ -351,6 +366,25 @@
 			</div>
 			<button class="btn btn-primary" disabled={snapBusy || !snapName}>Crear instantánea</button>
 		</form>
+	</section>
+
+	<section class="card mt-4" aria-labelledby="bk-h">
+		<h2 id="bk-h">Copias de seguridad</h2>
+		<p class="mb-2 text-sm text-slate-600">Copia completa y comprimida del disco, aparte de él: sirve aunque el disco se estropee o se borre la VM. Se hace sin apagarla.</p>
+		{#if backups.length}
+			<table class="mb-2 w-full text-sm">
+				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-4 font-normal">Fecha</th><th class="py-1 pr-4 font-normal">Tamaño</th><th class="py-1 font-normal">Origen</th></tr></thead>
+				<tbody>
+					{#each backups.slice(0, 5) as b (b.id)}
+						<tr><td class="py-1 pr-4 whitespace-nowrap">{formatTime(b.created_at)}</td><td class="py-1 pr-4">{formatBytes(b.size_bytes)}</td><td class="py-1">{b.job ?? 'a mano'}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
+		<div class="flex flex-wrap items-center gap-3">
+			<button type="button" class="btn btn-primary" disabled={snapBusy} onclick={backupNow}>Hacer copia ahora</button>
+			<a class="link text-sm" href="/backups">{backups.length > 1 ? `Ver las ${backups.length}, restaurar o programar` : backups.length ? 'Ver la copia, restaurar o programar' : 'Programar copias'}</a>
+		</div>
 	</section>
 
 	<section class="card mt-4" aria-label="Guardar como imagen">

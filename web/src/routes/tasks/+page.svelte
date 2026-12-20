@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
-	import { formatTime } from '#lib/format.ts';
+	import { formatTime, taskLabel } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let tasks = $state<TaskView[]>([]);
@@ -9,7 +9,6 @@
 	let error = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	const KINDS: Record<string, string> = { iso_download: 'Descarga de ISO', disk_clone: 'Guardar disco', disk_import: 'Importar disco' };
 	const STATUS: Record<string, string> = { queued: 'En cola', running: 'En curso', succeeded: 'Completada', failed: 'Fallida' };
 
 	async function load() {
@@ -40,7 +39,7 @@
 		<tbody>
 			{#each tasks as t (t.id)}
 				<tr>
-					<td><a class="link" href="/tasks/{t.id}">{KINDS[t.kind] ?? t.kind}</a></td>
+					<td><a class="link" href="/tasks/{t.id}">{taskLabel(t.kind)}</a></td>
 					<td>{t.target_id ?? '–'}</td>
 					<td>{STATUS[t.status] ?? t.status}{t.error ? ` (${t.error})` : ''}</td>
 					<td>{t.progress != null ? `${t.progress} %` : '–'}</td>

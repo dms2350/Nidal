@@ -896,7 +896,7 @@ async fn save_image(
     let (state, name) = (s.clone(), req.name.clone());
     let task = tasks::spawn(
         &s,
-        &u.user_id,
+        Some(&u.user_id),
         "disk_clone",
         Some(&id.to_string()),
         move |progress| {
