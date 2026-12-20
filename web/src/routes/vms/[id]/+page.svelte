@@ -13,6 +13,7 @@
 		type Firewall,
 		type InstanceSnapshot,
 		type NetworkView,
+		type NodeEntry,
 		type RuntimeInfo
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
@@ -25,6 +26,7 @@
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
 	import VncConsole from '#lib/components/VncConsole.svelte';
+	import { can } from '#lib/session.svelte.ts';
 
 	let vm = $state<Instance>();
 	let isos = $state<ImageView[]>([]);
@@ -35,6 +37,8 @@
 	let console_ = $state<'serial' | 'vnc' | null>(null);
 	let picked = $state<[string, string]>(['', '']);
 	let tplName = $state('');
+	let nodes = $state<NodeEntry[]>([]);
+	let migrateTo = $state('');
 	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
 	let runtime = $state<RuntimeInfo>();
 	let events = $state<InstanceEvent[]>([]);
@@ -219,8 +223,19 @@
 		}
 	}
 
+	async function migrate(e: SubmitEvent) {
+		e.preventDefault();
+		try {
+			const t = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/migrate`, { node: migrateTo });
+			await goto(`/tasks/${t.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
 	onMount(() => {
 		load();
+		api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
 		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
 		api<NetworkView[]>('GET', '/api/networks').then((n) => (networks = n), () => {});
 		const timer = setInterval(load, 5000);
@@ -559,6 +574,27 @@
 			<p class="text-sm text-slate-600">Para guardar el disco como imagen, apaga primero la VM.</p>
 		{/if}
 	</section>
+
+	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
+		<section class="card mt-4" aria-label="Migrar">
+			<h2>Migrar a otro nodo</h2>
+			{#if vm.observed_state === 'stopped'}
+				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
+					<div>
+						<label for="migrate-node" class="mb-1 block text-sm">Nodo de destino</label>
+						<select id="migrate-node" class="input" bind:value={migrateTo} required>
+							<option value="" disabled>Elige un nodo</option>
+							{#each nodes.filter((n) => n.id !== vm?.node) as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
+						</select>
+					</div>
+					<button class="btn btn-primary" disabled={!migrateTo}>Migrar</button>
+				</form>
+				<p class="mt-2 text-sm text-slate-600">Las copias de seguridad se quedan en el nodo actual. Una VM con instantáneas no se puede migrar.</p>
+			{:else}
+				<p class="text-sm text-slate-600">Para migrar la VM, apágala primero.</p>
+			{/if}
+		</section>
+	{/if}
 
 	<section class="card mt-4" aria-label="Consolas">
 		<h2>Consolas</h2>
