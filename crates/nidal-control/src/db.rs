@@ -92,8 +92,29 @@ fn harden(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// SHA-384 de la migración 12 publicada en la v0.3.4, antes de cambiar solo su comentario.
+const OLD_0012_CHECKSUM: &str = "381C4C3F7C42558435EDDD3248C7A5B9017F1ED9E70B713CA5225283A776C5A99FB7979CB429F19ECABA0BF4BBAFE4BC";
+
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    sqlx::migrate!("../../migrations").run(pool).await?;
+    let migrator = sqlx::migrate!("../../migrations");
+    // sqlx se niega a seguir si una migración aplicada cambió: las bases de la v0.3.4 pasan al
+    // checksum nuevo (el SQL es el mismo).
+    if let Some(m) = migrator.iter().find(|m| m.version == 12) {
+        let r = sqlx::query(
+            "UPDATE _sqlx_migrations SET checksum = ? WHERE version = 12 AND hex(checksum) = ?",
+        )
+        .bind(m.checksum.as_ref())
+        .bind(OLD_0012_CHECKSUM)
+        .execute(pool)
+        .await;
+        match r {
+            Err(sqlx::Error::Database(e)) if e.message().contains("no such table") => {}
+            r => {
+                r?;
+            }
+        }
+    }
+    migrator.run(pool).await?;
     Ok(())
 }
 
@@ -128,6 +149,25 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap()
+    }
+
+    /// Una base de la v0.3.4 guarda el checksum viejo de la migración 12 y sigue migrando.
+    #[tokio::test]
+    async fn old_checksum_of_migration_12_is_accepted() {
+        let pool = memory_pool().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = unhex(?) WHERE version = 12")
+            .bind(OLD_0012_CHECKSUM)
+            .execute(&pool)
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let hex: String =
+            sqlx::query_scalar("SELECT hex(checksum) FROM _sqlx_migrations WHERE version = 12")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_ne!(hex, OLD_0012_CHECKSUM);
     }
 
     #[tokio::test]

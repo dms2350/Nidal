@@ -1,4 +1,4 @@
--- Permisos al estilo Proxmox: un usuario recibe un rol (conjunto fijo de privilegios, definido en
+-- Permisos por roles: un usuario recibe un rol (conjunto fijo de privilegios, definido en
 -- el código) para todo el nodo (vm_id NULL, la ruta «/») o para una VM («/vms/<id>»).
 CREATE TABLE acl (
     id         INTEGER NOT NULL PRIMARY KEY,

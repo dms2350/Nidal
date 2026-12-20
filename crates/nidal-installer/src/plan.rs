@@ -193,7 +193,7 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
         ),
         write("Escribiendo /etc/hosts", "/etc/hosts", hosts, 0o644),
         // La IP del host va en el bridge br0 y la interfaz física queda dentro: así las VMs de la
-        // red lan salen a la red física como un equipo más (como vmbr0 en Proxmox).
+        // red lan salen a la red física como un equipo más.
         write(
             "Creando el puente br0",
             "/etc/systemd/network/10-br0.netdev",

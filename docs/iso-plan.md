@@ -64,7 +64,7 @@ Ola 7: T75
 
 ## 0. Decisiones de diseño que fija este plan
 
-1. **Dos sistemas dentro de una ISO (modelo Proxmox).** El *entorno live* (live-build) solo sirve para ejecutar el instalador. El *sistema destino* es un `rootfs.squashfs` aparte, construido con `mmdebstrap`, que ya lleva Debian 13, el kernel, el `.deb` de Nidal y todas sus dependencias instaladas. El instalador lo descomprime en el disco con `unsquashfs`. El destino nunca tiene restos del entorno live.
+1. **Dos sistemas dentro de una ISO.** El *entorno live* (live-build) solo sirve para ejecutar el instalador. El *sistema destino* es un `rootfs.squashfs` aparte, construido con `mmdebstrap`, que ya lleva Debian 13, el kernel, el `.deb` de Nidal y todas sus dependencias instaladas. El instalador lo descomprime en el disco con `unsquashfs`. El destino nunca tiene restos del entorno live.
 2. **Instalación sin red.** No hay repositorio apt dentro de la ISO. El único `.deb` suelto es `grub-cloud-amd64`, que se instala en el chroot del destino con el disco ya montado (ver 5).
 3. **Secure Boot sin firmar nada propio.** Se usan `shim-signed` y `grub-efi-amd64-signed` de Debian (cadena Microsoft UEFI CA → Debian) en la ISO (`lb config --uefi-secure-boot enable`) y en el disco. Nidal no tiene módulos de kernel, así que la cadena es entera de Debian.
 4. **Disposición del disco:** GPT con `1` BIOS boot de 1 MiB (tipo `21686148-6449-6E6F-744E-656564454649`), `2` ESP FAT32 de 512 MiB y `3` raíz ext4 con el resto. Sin swap, sin LVM y sin `/boot` aparte. `/var/lib/nidal` (DB, imágenes e instancias) vive en la raíz.
@@ -515,7 +515,7 @@ Ola 7: T75
 
 ## 7. Decisiones (aceptadas el 2026-12-17 tal como se recomiendan)
 
-- **D34. Base de la ISO.** Recomendado: **live-build para el entorno del instalador + rootfs propio (mmdebstrap → squashfs) que se vuelca al disco**. live-build resuelve lo difícil: ISO híbrida BIOS/UEFI con shim y GRUB firmados. El rootfs aparte deja el destino limpio (sin `live-boot`, sin el instalador y con el kernel dentro), que es el modelo de Proxmox. Descartados:
+- **D34. Base de la ISO.** Recomendado: **live-build para el entorno del instalador + rootfs propio (mmdebstrap → squashfs) que se vuelca al disco**. live-build resuelve lo difícil: ISO híbrida BIOS/UEFI con shim y GRUB firmados. El rootfs aparte deja el destino limpio (sin `live-boot`, sin el instalador y con el kernel dentro). Descartados:
   - **debian-installer con preseed:** su interfaz newt choca con la TUI ratatui que fija el roadmap, y el preseed es frágil;
   - **solo live-build copiando el propio sistema live** (estilo Calamares): hay que purgar los paquetes live, recuperar el kernel desde el medio y limpiar la identidad, y el live arrancaría `nidal-server`;
   - **debootstrap + ISO a mano con xorriso:** obliga a montar a mano la imagen EFI con shim y el GRUB de CD.

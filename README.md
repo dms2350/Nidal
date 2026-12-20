@@ -25,7 +25,7 @@ The web UI is in Spanish for now; an English translation is [open for contributi
 
 ## Where Nidal is going
 
-Proxmox VE is the reference for open-source virtualization, and that is the level Nidal is aiming for. It gets there step by step, on a lighter and modern foundation: one Rust binary, an API-first design and a small codebase anyone can read. Each release adds a piece and ships with its own installer ISO, tested end to end.
+Nidal aims to be a complete virtualization platform. It gets there step by step, on a lighter and modern foundation: one Rust binary, an API-first design and a small codebase anyone can read. Each release adds a piece and ships with its own installer ISO, tested end to end.
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
@@ -177,7 +177,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.2.3**: clearer installer: visible cursor in the active field, the cursor jumps to the field with an error, two-line key help, and DNS prefilled with the gateway when DHCP gives none.
 - **v0.2.4**: the installed console now uses the keyboard layout chosen in the installer (it always loaded the US layout, so passwords with symbols or ñ failed at the console).
 - **v0.2.5**: DHCP on the internal network (VMs installed from an ISO no longer need manual network setup), bridge mode with the `lan` network on `br0` (the installer creates it), vCPUs, RAM and disk growable while the VM runs, About page with a new-version notice, and fixes: the `tun` module is loaded at start, the VM table actions menu, and rounded B/s rates.
-- **v0.2.6**: the `lan` network shows each VM's MAC and the IP it is seen using (learned from its ARP traffic), and a VM on `lan` can get a fixed IP when created (cloud-init for cloud images; for an ISO the panel shows what to type in the installer). The README gets screenshots and a comparison with Proxmox VE.
+- **v0.2.6**: the `lan` network shows each VM's MAC and the IP it is seen using (learned from its ARP traffic), and a VM on `lan` can get a fixed IP when created (cloud-init for cloud images; for an ISO the panel shows what to type in the installer). The README gets screenshots.
 - **v0.2.7**: upgrade Nidal from the web UI: the About page has an *Upgrade* button that downloads the release `.deb`, checks it against `SHA256SUMS` and installs it with apt (VMs keep running). New versions are checked every hour instead of every 6.
 - **v0.2.8**: richer VM page and a left sidebar (hamburger menu on mobile): uptime, the IPs the guest reports through the QEMU Guest Agent, notes and tags, start at host boot with a boot order, and a per-VM history of actions (who, when, result).
 - **v0.3.0**: snapshots (live or with the VM off; revert with it off) and import from VMware and other hypervisors: upload an OVA, VMDK, VHDX, VHD, qcow2 or raw disk and it becomes an image (disks that point to other host files are refused). VMs can use a SATA disk and an Intel e1000 NIC for guests without virtio drivers, and disk images without SSH keys boot without cloud-init.

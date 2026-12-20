@@ -23,7 +23,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 ## Hacia dónde va Nidal
 
-Proxmox VE es la referencia de la virtualización de código abierto, y ese es el nivel al que apunta Nidal. Llega paso a paso, sobre una base más ligera y moderna: un solo binario en Rust, pensado desde la API y con un código pequeño que cualquiera puede leer. Cada versión añade una pieza y sale con su propia ISO de instalación, probada de punta a punta.
+Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso, sobre una base más ligera y moderna: un solo binario en Rust, pensado desde la API y con un código pequeño que cualquiera puede leer. Cada versión añade una pieza y sale con su propia ISO de instalación, probada de punta a punta.
 
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
@@ -165,7 +165,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.2.3**: instalador más claro: cursor visible en el campo activo, el cursor salta al campo con error, ayuda de teclas en dos líneas y DNS relleno con la puerta de enlace si el DHCP no da ninguno.
 - **v0.2.4**: la consola del sistema instalado usa el teclado elegido en el instalador (siempre cargaba el US y las contraseñas con símbolos o ñ fallaban en la consola).
 - **v0.2.5**: DHCP en la red interna (las VMs de ISO ya no necesitan configurar la red a mano), modo puente con la red `lan` sobre `br0` (el instalador lo crea), vCPU, RAM y disco ampliables con la VM encendida, página Acerca de con aviso de versión nueva, y arreglos: carga del módulo `tun` al arrancar, menú de acciones de la tabla de VMs y tasas en B/s redondeadas.
-- **v0.2.6**: la red `lan` muestra la MAC de cada VM y la IP que usa en la red (aprendida de su tráfico ARP), y una VM en `lan` puede recibir una IP fija al crearla (cloud-init en imágenes cloud; con una ISO el panel dice qué poner en el instalador). El README gana capturas y una comparación con Proxmox VE.
+- **v0.2.6**: la red `lan` muestra la MAC de cada VM y la IP que usa en la red (aprendida de su tráfico ARP), y una VM en `lan` puede recibir una IP fija al crearla (cloud-init en imágenes cloud; con una ISO el panel dice qué poner en el instalador). El README gana capturas.
 - **v0.2.7**: actualizar Nidal desde el panel: la página Acerca de tiene un botón *Actualizar* que descarga el `.deb` de la release, lo comprueba contra `SHA256SUMS` y lo instala con apt (las VMs siguen encendidas). Las versiones nuevas se comprueban cada hora en vez de cada 6.
 - **v0.2.8**: ficha de la VM más completa y menú lateral (con hamburguesa en móvil): tiempo encendida, IPs que informa el invitado con el QEMU Guest Agent, notas y etiquetas, encendido al arrancar el host con orden de arranque e historial de acciones por VM (quién, cuándo, resultado).
 - **v0.3.0**: instantáneas (con la VM encendida o apagada; volver, con ella apagada) e importación desde VMware y otros hipervisores: subes un disco OVA, VMDK, VHDX, VHD, qcow2 o raw y queda como imagen (se rechazan los discos que apuntan a otros ficheros del host). Las VMs pueden usar disco SATA y tarjeta Intel e1000 para sistemas sin drivers virtio, y las imágenes de disco sin claves SSH arrancan sin cloud-init.

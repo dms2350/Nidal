@@ -17,7 +17,6 @@ Construir un **plano de gestión de virtualización ligero y seguro en memoria**
 
 | Proyecto | Qué ofrece | Por qué Nidal |
 | ----- | ----- | ----- |
-| Proxmox VE | Completo, maduro, HA, Ceph | Stack heredado (Perl/ExtJS), UI densa, API secundaria a la UI. |
 | Incus (fork de LXD, Go) | VMs + contenedores, API REST, clúster, proyectos | El competidor más cercano. Nidal apuesta por una UX tipo nube más simple, foco solo en VMs y un único binario en Rust. |
 | Cockpit + libvirt | Ligero, ya instalado en muchas distros | No es multinodo ni multi-tenant; depende de libvirt. |
 | OpenNebula / OpenStack | Nube privada completa | Demasiado pesado para homelab o VPS pequeño. |
