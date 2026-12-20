@@ -202,6 +202,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_node_gets_network_dhcp_and_firewall_of_its_own_vms() {
+        let app = TestApp::new().await;
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id = v["id"].as_str().unwrap().to_owned();
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        sqlx::query("UPDATE instances SET node_id = 'n2' WHERE id = ?")
+            .bind(&id)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        assert_eq!(other.dhcp.lock().unwrap().len(), 1);
+        assert!(app.node.dhcp.lock().unwrap().is_empty());
+        let calls = other.calls();
+        assert!(calls.contains(&"ensure_network".to_owned()));
+        assert!(calls.contains(&"apply_firewall".to_owned()));
+    }
+
+    #[tokio::test]
     async fn create_goes_to_the_requested_or_freest_node_with_the_image() {
         let app = TestApp::new().await;
         let other = std::sync::Arc::new(crate::testutil::FakeNode::default());

@@ -29,7 +29,15 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
     }
     let mut net = db::default_network(&s.pool).await?;
     net.dns = s.vm_dns.clone();
-    s.node.ensure_network(&net).await?;
+    for (node_id, node) in s.all_nodes() {
+        if let Err(e) = node.ensure_network(&net).await {
+            // Sin la red del nodo local no se sigue; un nodo remoto caído no frena a los demás.
+            if node_id == "local" {
+                return Err(e.into());
+            }
+            error!(node = %node_id, "red por defecto: {e:#}");
+        }
+    }
     if let Err(e) = sync_dhcp(s).await {
         error!("reservas de DHCP: {e:?}");
     }
@@ -78,13 +86,15 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         }
     }
 
-    match s.node.list_live().await {
-        Ok(live) => {
-            for id in live.into_iter().filter(|id| !known.contains(id)) {
-                warn!(%id, "unidad huérfana (no está en la base de datos); no se toca");
+    for (node_id, node) in s.all_nodes() {
+        match node.list_live().await {
+            Ok(live) => {
+                for id in live.into_iter().filter(|id| !known.contains(id)) {
+                    warn!(%id, node = %node_id, "unidad huérfana (no está en la base de datos); no se toca");
+                }
             }
+            Err(e) => error!(node = %node_id, "list_live: {e:#}"),
         }
-        Err(e) => error!("list_live: {e:#}"),
     }
     Ok(())
 }
@@ -161,27 +171,34 @@ async fn ensure_lan_network(s: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Envía al nodo las reservas de DHCP de la red interna: una por NIC con IP asignada.
+/// Envía a cada nodo las reservas de DHCP de la red interna de sus VMs: una por NIC con IP.
+/// Un nodo que falla no impide enviar a los demás; se devuelve el último error.
 pub(crate) async fn sync_dhcp(s: &AppState) -> Result<(), ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
-    let rows = sqlx::query!(
-        r#"SELECT n.mac AS "mac!", n.ip AS "ip!", i.name AS "name!"
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT i.node_id, n.mac, n.ip, i.name
            FROM nics n JOIN instances i ON i.id = n.instance_id JOIN networks net ON net.id = n.network_id
-           WHERE net.project_id = ? AND net.kind = 'nat' AND n.ip IS NOT NULL ORDER BY n.ip"#,
-        project
+           WHERE net.project_id = ? AND net.kind = 'nat' AND n.ip IS NOT NULL ORDER BY n.ip",
     )
+    .bind(project)
     .fetch_all(&s.pool)
     .await?;
-    let hosts: Vec<DhcpHost> = rows
-        .into_iter()
-        .map(|r| DhcpHost {
-            mac: r.mac,
-            ip: r.ip,
-            name: r.name,
-        })
-        .collect();
-    s.node.set_dhcp_hosts(&hosts).await?;
-    Ok(())
+    let mut result = Ok(());
+    for (node_id, node) in s.all_nodes() {
+        let hosts: Vec<DhcpHost> = rows
+            .iter()
+            .filter(|r| r.0 == node_id)
+            .map(|(_, mac, ip, name)| DhcpHost {
+                mac: mac.clone(),
+                ip: ip.clone(),
+                name: name.clone(),
+            })
+            .collect();
+        if let Err(e) = node.set_dhcp_hosts(&hosts).await {
+            result = Err(ApiError::from(e));
+        }
+    }
+    result
 }
 
 /// Upsert de las imágenes del disco; borra las que ya no existen y ninguna instancia usa.

@@ -22,28 +22,42 @@ fn parse(raw: &str) -> Result<Firewall, ApiError> {
     serde_json::from_str(raw).map_err(|e| ApiError::Internal(format!("cortafuegos guardado: {e}")))
 }
 
-/// Aplica en el host el cortafuegos de todas las VMs que lo tienen activo.
+/// Aplica en cada nodo el cortafuegos de sus VMs que lo tienen activo. Un nodo que falla no
+/// impide aplicarlo en los demás; se devuelve el último error.
 pub async fn sync(s: &AppState) -> Result<(), ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
-    let rows = sqlx::query!(
-        r#"SELECT id AS "id!", firewall AS "firewall!" FROM instances WHERE project_id = ? ORDER BY created_at"#,
-        project
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT node_id, id, firewall FROM instances WHERE project_id = ? ORDER BY created_at",
     )
+    .bind(project)
     .fetch_all(&s.pool)
     .await?;
     let mut vms = vec![];
-    for r in rows {
-        let fw = parse(&r.firewall)?;
+    for (node_id, id, raw) in rows {
+        let fw = parse(&raw)?;
         if fw.enabled {
-            let id = Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?;
-            vms.push(VmFirewall {
-                id,
-                rules: fw.rules,
-            });
+            let id = Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))?;
+            vms.push((
+                node_id,
+                VmFirewall {
+                    id,
+                    rules: fw.rules,
+                },
+            ));
         }
     }
-    s.node.apply_firewall(&vms).await?;
-    Ok(())
+    let mut result = Ok(());
+    for (node_id, node) in s.all_nodes() {
+        let mine: Vec<VmFirewall> = vms
+            .iter()
+            .filter(|(n, _)| *n == node_id)
+            .map(|(_, v)| v.clone())
+            .collect();
+        if let Err(e) = node.apply_firewall(&mine).await {
+            result = Err(ApiError::from(e));
+        }
+    }
+    result
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}/firewall", params(("id" = String, Path, description = "UUID o nombre")), responses(

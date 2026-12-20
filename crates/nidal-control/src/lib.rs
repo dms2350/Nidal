@@ -138,6 +138,19 @@ impl AppState {
         Ok(())
     }
 
+    /// Todos los nodos (el local incluido), por id; copia para no tener el cerrojo en un await.
+    pub fn all_nodes(&self) -> Vec<(String, Arc<dyn NodeApi>)> {
+        let mut v: Vec<_> = self
+            .nodes
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(id, n)| (id.clone(), n.clone()))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+
     /// El nodo donde vive la instancia `id` (columna `instances.node_id`).
     pub async fn node_of(&self, id: Uuid) -> Result<Arc<dyn NodeApi>, error::ApiError> {
         let node_id: Option<String> =
