@@ -163,7 +163,7 @@
 			<thead><tr><th>Rol</th><th>Privilegios</th></tr></thead>
 			<tbody>
 				{#each roles as r (r.role)}
-					<tr><td>{r.role}</td><td class="text-sm">{r.privileges.join(', ')}</td></tr>
+					<tr><td>{r.role}</td><td class="text-sm">{r.role === 'Administrator' ? 'Todos' : r.privileges.join(', ')}</td></tr>
 				{/each}
 			</tbody>
 		</table>

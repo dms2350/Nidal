@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.3.3).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.3.4).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
@@ -31,7 +31,7 @@ Proxmox VE es la referencia de la virtualización de código abierto, y ese es e
 | Almacenamiento | Archivos qcow2 | LVM-thin y después más tipos |
 | Red | NAT con DHCP, puente a la red local y cortafuegos de entrada por VM | VLANs y reglas para todo el centro de datos |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
-| Usuarios | Un administrador y tokens de API | Proyectos con roles y cuotas |
+| Usuarios | Usuarios con roles al estilo Proxmox (para todo el nodo o por VM) y tokens de API | Proyectos con cuotas e inicio de sesión externo (LDAP) |
 | Escala | Un nodo | Clústeres de varios nodos |
 
 **Con qué está hecho:** Rust (`tokio`, `axum`, `sqlx`, `rustls` con intercambio de claves poscuántico), SQLite, QEMU/KVM controlado por QMP como unidades de systemd, bridges de Linux con `nftables` y `dnsmasq`, `cloud-init`, y una interfaz web en SvelteKit + Tailwind (xterm.js, noVNC) dentro del binario.
@@ -84,7 +84,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.3.3-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.3.4-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -117,6 +117,7 @@ Imágenes cloud: `sudo bash scripts/fetch-image.sh /var/lib/nidal` descarga y ve
 - **Recursos en caliente**: con la VM encendida puedes añadir vCPU, RAM (en bloques de 128 MiB) y disco sin reiniciarla; el sistema invitado activa la CPU y la RAM nuevas (Windows y la mayoría de Linux actuales lo hacen solos). Reducir CPU o RAM exige apagarla. Las VMs arrancadas con una versión anterior a la 0.2.5 necesitan un apagado y encendido una vez.
 - Página **Acerca de** con la versión instalada; si hay una más nueva en GitHub se marca en rojo y se instala con un botón (el `.deb` se comprueba contra el `SHA256SUMS` de la release; el detalle en `journalctl -u nidal-upgrade`). `NIDAL_UPDATE_CHECK=false` desactiva la consulta.
 - API REST con OpenAPI (`/api/openapi.json`), solo HTTPS, cookie de sesión o tokens de API revocables; se comprueba `Origin` con la cookie.
+- **Usuarios y permisos** como en Proxmox: roles con privilegios finos (VM.PowerMgmt, VM.Console, VM.Config…) para todo el nodo o para una VM; cada usuario ve solo lo suyo.
 - TLS poscuántico: se prefiere el intercambio de claves híbrido X25519 + ML-KEM-768 (con respaldo clásico para clientes antiguos), lo que protege el tráfico grabado frente a un descifrado cuántico futuro.
 - Reconciliación al arrancar y cada 30 s entre la base de datos y lo que corre de verdad en el host.
 
@@ -171,7 +172,8 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.3.1**: copias de seguridad. Copias completas y comprimidas del disco de cada VM en `/var/lib/nidal/backups`, hechas sin pararla (`blockdev-backup` de QEMU). A mano o con tareas programadas (días de la semana, hora del servidor, todas las VMs o las elegidas, guardando las N últimas). Restaurar sobre la VM (apagada) o convertir una copia en imagen para levantar otra VM, aunque la original se haya borrado. Nueva página Copias y una sección en cada VM.
 - **v0.3.2**: cortafuegos de entrada por VM. Reglas en orden (permitir o bloquear; TCP, UDP, ping o todo; puerto o rango; red de origen IPv4) y, si está activo, se descarta lo demás; las respuestas a lo que abre la VM siempre vuelven. Se aplica con nftables en el bridge (tabla `bridge nidal_fw`), así que vale igual en la red NAT y en el puente a la LAN, y está puesto antes de que arranquen las VMs al encender el host.
 - **v0.3.3**: varias tarjetas de red y discos por VM. Hasta 7 tarjetas además de la principal, cada una con su red (NAT o LAN) y modelo (virtio o e1000); en la red NAT reciben IP reservada en el DHCP, el cortafuegos las cubre todas y las métricas suman su tráfico. Hasta 3 discos de datos vacíos además del disco del sistema, en el mismo bus (virtio o SATA); son independientes y no entran en instantáneas ni copias. Ambos se añaden y quitan con la VM apagada.
-- **Fase 3**: LVM-thin, copias fuera del host, proyectos con RBAC y cuotas, reglas de cortafuegos para todo el centro de datos.
+- **v0.3.4**: usuarios y permisos al estilo Proxmox. Privilegios finos (VM.PowerMgmt, VM.Console, VM.Config, VM.Snapshot, VM.Backup, Datastore.Allocate, Sys.Audit y más) agrupados en roles fijos (Administrator, VMAdmin, VMUser, Auditor y DatastoreAdmin), que se asignan para todo el nodo o para una sola VM. Cada usuario solo ve las VMs sobre las que tiene permisos, y el menú y los botones siguen sus privilegios. Nueva página Usuarios (alta, borrar, cambiar contraseña y asignar roles) y Mi cuenta para cambiar la propia contraseña; los usuarios que ya había siguen siendo administradores. También tarjetas de red Intel e1000e y VMware vmxnet3 (el driver que ya traen las VMs importadas de ESXi).
+- **Fase 3**: LVM-thin, copias fuera del host, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
 - **Fase 4**: multinodo.
 
 ## Licencia

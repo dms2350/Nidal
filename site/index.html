@@ -98,7 +98,7 @@
 					<tr><th scope="row">Storage</th><td>qcow2 files</td><td>LVM-thin, then more backends</td></tr>
 					<tr><th scope="row">Networking</th><td>NAT with DHCP, bridge to the LAN and an inbound firewall per VM</td><td>VLANs and datacenter-wide rules</td></tr>
 					<tr><th scope="row">Backups</th><td>Live and scheduled backups with retention, restore, backup to image</td><td>Off-host targets (NFS, S3)</td></tr>
-					<tr><th scope="row">Users</th><td>One admin, API tokens</td><td>Projects with roles and quotas</td></tr>
+					<tr><th scope="row">Users</th><td>Users with Proxmox-style roles (node-wide or per VM) and API tokens</td><td>Projects with quotas and external sign-in (LDAP)</td></tr>
 					<tr><th scope="row">Scale</th><td>One node</td><td>Clusters of several nodes</td></tr>
 				</tbody>
 			</table>
@@ -109,7 +109,7 @@
 			<div class="grid">
 				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
 				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
-				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage, off-host backups, projects with roles and quotas, and datacenter-wide firewall rules.</p></div>
+				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage, off-host backups, projects with quotas, and datacenter-wide firewall rules.</p></div>
 				<div class="card"><h3>Phase 4</h3><p>Multi-node: several servers managed together from one panel.</p></div>
 			</div>
 		</section>
