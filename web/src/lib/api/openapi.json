@@ -2646,6 +2646,13 @@
               }
             ]
           },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen."
+          },
           "ssh_keys": {
             "type": "array",
             "items": {

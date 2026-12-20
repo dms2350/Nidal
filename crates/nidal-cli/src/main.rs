@@ -384,6 +384,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         autostart: None,
         disk_bus: None,
         nic_model: None,
+        node: None,
     })
 }
 

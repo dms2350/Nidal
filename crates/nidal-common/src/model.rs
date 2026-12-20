@@ -78,6 +78,9 @@ pub struct CreateInstanceRequest {
     /// Por defecto virtio; e1000 o vmxnet3 para sistemas sin drivers virtio.
     #[serde(default)]
     pub nic_model: Option<NicModel>,
+    /// Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen.
+    #[serde(default)]
+    pub node: Option<String>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se

@@ -202,6 +202,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_goes_to_the_requested_or_freest_node_with_the_image() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        let mut body = create_body(Some("a"));
+        body["node"] = json!("nada");
+        let (st, _) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        body["node"] = json!("n2");
+        let (st, _) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::CONFLICT, "n2 no tiene la imagen");
+        // Sin nodo pedido y sin la imagen en n2, se queda en el local.
+        let (st, _) = app
+            .call("POST", "/api/instances", Some(create_body(Some("b"))))
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert!(!other.calls().contains(&"create_instance".to_owned()));
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let node: String = sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
+            .bind(v["id"].as_str().unwrap())
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(node, "n2");
+        assert!(other.calls().contains(&"create_instance".to_owned()));
+    }
+
+    #[tokio::test]
     async fn stop_timeout_is_409_until_forced() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))

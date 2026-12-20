@@ -386,6 +386,7 @@ mod tests {
             autostart: None,
             disk_bus: None,
             nic_model: None,
+            node: None,
         }
     }
 

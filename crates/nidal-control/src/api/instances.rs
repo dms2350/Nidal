@@ -75,6 +75,61 @@ pub(crate) fn pick_ip(cidr: &str, gateway: &str, used: &[String]) -> Option<Ipv4
         .find(|ip| ip.to_string() != gateway && !used.contains(&ip.to_string()))
 }
 
+/// El nodo con más memoria libre; a igualdad, el local y luego el primero por nombre.
+pub(crate) fn pick_node(free: &[(String, u64)]) -> Option<&str> {
+    free.iter()
+        .max_by_key(|(id, mem)| (*mem, id == "local", std::cmp::Reverse(id)))
+        .map(|(id, _)| id.as_str())
+}
+
+/// ¿Tiene el nodo la imagen y la ISO extra que pide la VM?
+async fn has_images(node: &dyn nidal_common::NodeApi, req: &CreateInstanceRequest) -> bool {
+    let Ok(imgs) = node.list_images().await else {
+        return false;
+    };
+    let has = |n: &str| imgs.iter().any(|i| i.name == n);
+    has(&req.image) && req.extra_iso.as_deref().is_none_or(has)
+}
+
+/// Nodo donde se crea la VM: el pedido o, sin él, el de más memoria libre con la imagen.
+/// Las imágenes de la base de datos son las del nodo local; a los demás se les pregunta.
+async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String, ApiError> {
+    let nodes: Vec<_> = s
+        .nodes
+        .read()
+        .unwrap()
+        .iter()
+        .map(|(id, n)| (id.clone(), n.clone()))
+        .collect();
+    if let Some(want) = &req.node {
+        let (id, node) = nodes
+            .iter()
+            .find(|(id, _)| id == want)
+            .ok_or_else(|| ApiError::NotFound(format!("el nodo {want} no existe")))?;
+        if id != "local" && !has_images(node.as_ref(), req).await {
+            return Err(ApiError::Conflict(format!(
+                "el nodo {want} no tiene la imagen {}",
+                req.image
+            )));
+        }
+        return Ok(id.clone());
+    }
+    if nodes.len() == 1 {
+        return Ok("local".into());
+    }
+    // shortcut: pregunta a los nodos uno tras otro; con muchos nodos, hacerlo en paralelo.
+    let mut free = Vec::new();
+    for (id, node) in nodes {
+        if id != "local" && !has_images(node.as_ref(), req).await {
+            continue;
+        }
+        if let Ok(h) = node.host_sample().await {
+            free.push((id, h.mem_available));
+        }
+    }
+    Ok(pick_node(&free).unwrap_or("local").to_owned())
+}
+
 pub(crate) fn random_mac() -> Result<String, ApiError> {
     let mut b = [0u8; 3];
     getrandom::fill(&mut b).map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -640,6 +695,7 @@ async fn create_instance(
     let autostart = req.autostart.unwrap_or(true);
     let disk_bus = to_db(&req.disk_bus.unwrap_or_default());
     let nic_model = to_db(&req.nic_model.unwrap_or_default());
+    let node_id = choose_node(&s, &req).await?;
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
@@ -728,6 +784,11 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
+        sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+            .bind(&node_id)
+            .bind(&sid)
+            .execute(&mut *tx)
+            .await?;
         let (vol_id, nic_id) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         let (vol_path, vol_size) = (
             format!("instances/{sid}/disk0.qcow2"),
@@ -751,7 +812,7 @@ async fn create_instance(
     let _guard = s.locks.lock(id).await;
     let started = async {
         let spec = load_spec(&s, id).await?;
-        s.node.create_instance(&spec).await?;
+        s.node_of(id).await?.create_instance(&spec).await?;
         // Antes de arrancar: una VM de ISO pide DHCP nada más encenderse.
         sync_dhcp_logged(&s).await;
         boot(&s, &spec).await?;
@@ -1051,6 +1112,20 @@ async fn delete_instance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pick_node_prefers_free_memory_then_local() {
+        let f = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
+            v.iter().map(|(a, b)| ((*a).to_owned(), *b)).collect()
+        };
+        assert_eq!(pick_node(&f(&[("local", 4), ("n2", 8)])), Some("n2"));
+        assert_eq!(
+            pick_node(&f(&[("n2", 4), ("local", 4), ("a", 4)])),
+            Some("local")
+        );
+        assert_eq!(pick_node(&f(&[("n3", 4), ("n2", 4)])), Some("n2"));
+        assert_eq!(pick_node(&[]), None);
+    }
 
     #[test]
     fn ipam_skips_gateway_and_used() {

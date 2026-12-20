@@ -1053,6 +1053,8 @@ export interface components {
             /** @description Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física). */
             network?: string | null;
             nic_model?: components["schemas"]["NicModel"] | null;
+            /** @description Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen. */
+            node?: string | null;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
             /** @description Usuario de la VM; por defecto `nidal`. */

@@ -79,7 +79,7 @@ impl FakeNode {
         guard(&self.calls).push(call.to_owned());
     }
 
-    fn add_image(&self, name: &str, format: ImageFormat, size_bytes: u64) {
+    pub fn add_image(&self, name: &str, format: ImageFormat, size_bytes: u64) {
         let path = format!("/images/{name}").into();
         guard(&self.images).push(ImageInfo {
             name: name.to_owned(),
