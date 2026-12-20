@@ -3114,7 +3114,8 @@
           "disk_bus",
           "nic_model",
           "extra_nics",
-          "data_disks"
+          "data_disks",
+          "node"
         ],
         "properties": {
           "autostart": {
@@ -3234,6 +3235,10 @@
           },
           "nic_model": {
             "$ref": "#/components/schemas/NicModel"
+          },
+          "node": {
+            "type": "string",
+            "description": "Id del nodo donde vive (`local` en el nodo del plano de control)."
           },
           "notes": {
             "type": "string"

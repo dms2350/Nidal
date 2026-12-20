@@ -8,6 +8,7 @@
 		type ImageView,
 		type Instance,
 		type NetworkView,
+		type NodeEntry,
 		type NodeView
 	} from '#lib/api/client.ts';
 	import { buildRequest, DEFAULT_ISO_DISK_GB, suggestExtraIso, validateForm, type CreateForm } from '#lib/create.ts';
@@ -15,12 +16,13 @@
 
 	const STEPS = ['Origen', 'Recursos', 'Acceso', 'Revisión'];
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, node: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
 
 	let step = $state(0);
 	let images = $state<ImageView[]>([]);
 	let hostCpus = $state(64);
 	let networks = $state<NetworkView[]>([]);
+	let nodes = $state<NodeEntry[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let serverFields = $state<Record<string, string>>({});
@@ -39,7 +41,8 @@
 		ip: '',
 		gateway: '',
 		diskBus: 'virtio',
-		nicModel: 'virtio'
+		nicModel: 'virtio',
+		node: ''
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -63,6 +66,8 @@
 			hostCpus = node.info.cpus;
 			networks = nets.filter((n) => n.available);
 			form.extraIso = suggestExtraIso(imgs);
+			// Sin Sys.Audit no se ven los nodos: el servidor elige.
+			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -202,6 +207,17 @@
 			</p>
 			{#if serverFields.network}<p class="mt-1 text-sm text-red-800">{serverFields.network}</p>{/if}
 		</div>
+		{#if nodes.length > 1}
+			<div>
+				<label for="node" class="mb-1 block text-sm font-medium">Nodo</label>
+				<select id="node" class="input" bind:value={form.node} aria-describedby="node-help">
+					<option value="">Automático</option>
+					{#each nodes as n (n.id)}<option value={n.id}>{n.name} ({n.instances} VMs)</option>{/each}
+				</select>
+				<p id="node-help" class="mt-1 text-sm text-slate-600">En automático va al nodo con más memoria libre que tenga la imagen. Un nodo remoto necesita tener la imagen.</p>
+				{#if serverFields.node}<p class="mt-1 text-sm text-red-800">{serverFields.node}</p>{/if}
+			</div>
+		{/if}
 		{#if network?.kind === 'bridge'}
 			<fieldset class="grid gap-2 sm:grid-cols-2">
 				<legend class="mb-1 text-sm font-medium">IP fija (opcional)</legend>
@@ -257,6 +273,7 @@
 			<dt class="text-slate-600">Nombre</dt><dd>{form.name.trim() || '(automático)'}</dd>
 			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()} · disco {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · red {form.nicModel}</dd>
 			<dt class="text-slate-600">Red</dt><dd>{form.network}{#if form.ip.trim()} · IP fija {form.ip.trim()}, puerta de enlace {form.gateway.trim()}{/if}</dd>
+			{#if nodes.length > 1}<dt class="text-slate-600">Nodo</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? 'automático'}</dd>{/if}
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">Claves SSH</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
 			{:else}

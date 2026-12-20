@@ -1243,6 +1243,8 @@ export interface components {
             name: string;
             network: string;
             nic_model: components["schemas"]["NicModel"];
+            /** @description Id del nodo donde vive (`local` en el nodo del plano de control). */
+            node: string;
             notes: string;
             observed_state: components["schemas"]["ObservedState"];
             /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */

@@ -31,6 +31,8 @@ export type Role = S['Role'];
 export type UserView = S['UserView'];
 export type GrantView = S['GrantView'];
 export type RoleView = S['RoleView'];
+export type NodeEntry = S['NodeEntry'];
+export type JoinToken = S['JoinToken'];
 
 export interface FieldError {
 	field: string;

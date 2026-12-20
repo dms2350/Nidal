@@ -150,6 +150,8 @@ pub struct Instance {
     /// `memory_mb`, el cambio está pendiente y se aplica al apagarla y encenderla.
     pub booted_vcpus: Option<u32>,
     pub booted_memory_mb: Option<u32>,
+    /// Id del nodo donde vive (`local` en el nodo del plano de control).
+    pub node: String,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).

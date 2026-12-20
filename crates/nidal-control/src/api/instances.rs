@@ -235,7 +235,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                   i.desired_state AS "desired!", i.observed_state AS "observed!",
                   i.notes AS "notes!", i.tags AS "tags!", i.autostart AS "autostart!: bool",
                   i.protection AS "protection!: bool", i.start_order AS "start_order!: u32", i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!",
-                  i.booted_vcpus AS "booted_vcpus?: u32", i.booted_memory_mb AS "booted_memory_mb?: u32"
+                  i.booted_vcpus AS "booted_vcpus?: u32", i.booted_memory_mb AS "booted_memory_mb?: u32", i.node_id AS "node!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -317,6 +317,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 start_order: r.start_order,
                 disk_bus: from_db(&r.disk_bus)?,
                 nic_model: from_db(&r.nic_model)?,
+                node: r.node,
             })
         })
         .collect()

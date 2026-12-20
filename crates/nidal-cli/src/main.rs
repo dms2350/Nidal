@@ -63,7 +63,7 @@ enum NodeCmd {
 
 #[derive(Debug, Subcommand)]
 enum VmCmd {
-    Create(CreateArgs),
+    Create(Box<CreateArgs>),
     List,
     Start {
         vm: String,
@@ -112,6 +112,9 @@ struct CreateArgs {
     /// Puerta de enlace de la IP fija (p. ej. 192.168.1.1).
     #[arg(long, requires = "ip")]
     gateway: Option<String>,
+    /// Nodo donde crearla; por defecto, el de más memoria libre con la imagen.
+    #[arg(long)]
+    node: Option<String>,
 }
 
 fn parse_firmware(s: &str) -> Result<Firmware, String> {
@@ -384,7 +387,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         autostart: None,
         disk_bus: None,
         nic_model: None,
-        node: None,
+        node: args.node,
     })
 }
 
@@ -393,7 +396,7 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
     match cmd {
         VmCmd::Create(args) => {
             let home = PathBuf::from(std::env::var_os("HOME").context("HOME no está definido")?);
-            let req = create_request(args, &home)?;
+            let req = create_request(*args, &home)?;
             let user = req.user.clone().unwrap_or_else(|| "nidal".into());
             let vm: Instance = check(
                 api.req(Method::POST, "/api/instances")
@@ -480,7 +483,7 @@ mod tests {
             panic!("no es vm create")
         };
         assert_eq!(
-            args,
+            *args,
             CreateArgs {
                 image: "debian-13".into(),
                 vcpus: 2,
@@ -494,6 +497,7 @@ mod tests {
                 network: None,
                 ip: None,
                 gateway: None,
+                node: None,
             }
         );
         assert!(
@@ -536,6 +540,7 @@ mod tests {
             network: None,
             ip: None,
             gateway: None,
+            node: None,
         };
         // sin clave por defecto no falla: lo decide el servidor según la imagen
         assert!(

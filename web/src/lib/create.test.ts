@@ -15,7 +15,8 @@ const base: CreateForm = {
 	ip: '',
 	gateway: '',
 	diskBus: 'virtio',
-	nicModel: 'virtio'
+	nicModel: 'virtio',
+	node: ''
 };
 
 describe('buildRequest', () => {
@@ -25,6 +26,8 @@ describe('buildRequest', () => {
 		expect(r).not.toHaveProperty('extra_iso');
 		expect(r).toMatchObject({ name: 'web', image: 'debian-13', vcpus: 2, memory_mb: 1024, disk_gb: null, network: null });
 		expect(buildRequest({ ...base, network: 'lan' }).network).toBe('lan');
+		expect(r.node).toBeNull();
+		expect(buildRequest({ ...base, node: 'n2' }).node).toBe('n2');
 		expect(buildRequest({ ...base, network: 'lan', ip: ' 192.168.1.50/24 ', gateway: '192.168.1.1' })).toMatchObject({
 			ip: '192.168.1.50/24',
 			gateway: '192.168.1.1'

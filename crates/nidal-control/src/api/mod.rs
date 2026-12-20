@@ -260,6 +260,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(node, "n2");
+        assert_eq!(v["node"], "n2", "la API dice dónde vive");
         assert!(other.calls().contains(&"create_instance".to_owned()));
     }
 

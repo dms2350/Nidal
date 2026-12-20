@@ -15,6 +15,7 @@
 		{ href: '/storage', label: 'Discos', need: 'Datastore.Audit' },
 		{ href: '/backups', label: 'Copias' },
 		{ href: '/network', label: 'Redes' },
+		{ href: '/nodes', label: 'Nodos', need: 'Sys.Audit' },
 		{ href: '/tasks', label: 'Tareas' },
 		{ href: '/users', label: 'Usuarios', need: 'User.Modify' },
 		{ href: '/about', label: 'Acerca de' }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.disk_gb AS \"disk_gb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.mac AS \"mac!\", n.ip AS \"ip?\",\n                  n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.name AS \"network!\", net.kind AS \"kind!\", net.cidr AS \"cidr!\", net.gateway AS \"net_gateway!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\",\n                  i.notes AS \"notes!\", i.tags AS \"tags!\", i.autostart AS \"autostart!: bool\",\n                  i.protection AS \"protection!: bool\", i.start_order AS \"start_order!: u32\", i.disk_bus AS \"disk_bus!\", i.nic_model AS \"nic_model!\",\n                  i.booted_vcpus AS \"booted_vcpus?: u32\", i.booted_memory_mb AS \"booted_memory_mb?: u32\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id AND n.slot = 0\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
+  "query": "SELECT i.id AS \"id!\", i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.disk_gb AS \"disk_gb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", n.mac AS \"mac!\", n.ip AS \"ip?\",\n                  n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.name AS \"network!\", net.kind AS \"kind!\", net.cidr AS \"cidr!\", net.gateway AS \"net_gateway!\",\n                  i.desired_state AS \"desired!\", i.observed_state AS \"observed!\",\n                  i.notes AS \"notes!\", i.tags AS \"tags!\", i.autostart AS \"autostart!: bool\",\n                  i.protection AS \"protection!: bool\", i.start_order AS \"start_order!: u32\", i.disk_bus AS \"disk_bus!\", i.nic_model AS \"nic_model!\",\n                  i.booted_vcpus AS \"booted_vcpus?: u32\", i.booted_memory_mb AS \"booted_memory_mb?: u32\", i.node_id AS \"node!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id AND n.slot = 0\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)\n           ORDER BY i.created_at, i.name",
   "describe": {
     "columns": [
       {
@@ -321,6 +321,17 @@
             "name": "booted_memory_mb"
           }
         }
+      },
+      {
+        "name": "node!",
+        "ordinal": 29,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "node_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -355,8 +366,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "c329682c6b982a13f62a74978cecb09389285398ad24c6c747af4679fa455118"
+  "hash": "e9133535cddd0b5cc6e8b14ec58fe5716e508329280f9dd74e9290eff0739517"
 }

@@ -17,6 +17,8 @@ export interface CreateForm {
 	/** SATA y e1000: para discos importados sin drivers virtio (Windows de VMware). */
 	diskBus: 'virtio' | 'sata';
 	nicModel: NicModel;
+	/** Id del nodo; vacío = lo elige el servidor (el de más memoria libre con la imagen). */
+	node: string;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -36,6 +38,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		gateway: f.gateway.trim() || null,
 		disk_bus: f.diskBus,
 		nic_model: f.nicModel,
+		node: f.node || null,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {

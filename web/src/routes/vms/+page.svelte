@@ -12,6 +12,8 @@
 	let vms = $state<Instance[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
+	// La columna de nodo solo tiene sentido con VMs fuera del nodo local.
+	let multi = $derived(vms.some((v) => v.node !== 'local'));
 
 	async function load() {
 		try {
@@ -52,7 +54,7 @@
 		<table>
 			<thead>
 				<tr>
-					<th>Nombre</th><th>Estado</th><th>IP</th><th>vCPU</th><th>RAM</th><th>Imagen</th><th>CPU</th><th>Acciones</th>
+					<th>Nombre</th><th>Estado</th><th>IP</th><th>vCPU</th><th>RAM</th><th>Imagen</th>{#if multi}<th>Nodo</th>{/if}<th>CPU</th><th>Acciones</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -64,6 +66,7 @@
 						<td>{vm.vcpus}</td>
 						<td>{vm.memory_mb} MiB</td>
 						<td>{vm.image}</td>
+						{#if multi}<td>{vm.node}</td>{/if}
 						<td class="w-32">
 							{#if metrics.vms[vm.id]?.length && vm.observed_state === 'running'}
 								{@const cpu = metrics.vms[vm.id].at(-1)!.cpu_pct}
