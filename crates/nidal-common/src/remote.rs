@@ -1,17 +1,19 @@
 //! Llamadas del `NodeApi` entre el plano de control y un nodo secundario (`--agent-only`).
 //!
 //! Un único `POST /node/v1/call` con la llamada en JSON; responde el resultado en JSON o un
-//! `RemoteError`. Faltan los métodos con flujo (consola, subidas y tareas con progreso).
+//! `RemoteError`. Las tareas largas van por `POST /node/v1/task` y responden NDJSON con
+//! líneas `TaskLine`. Faltan la consola y las subidas.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    DhcpHost, ImageError, InstanceSpec, LiveResize, NetworkSpec, ShutdownTimeout, SnapshotOp,
-    VmFirewall,
+    DhcpHost, DownloadSpec, ImageError, InstanceSpec, LiveResize, NetworkSpec, Progress,
+    ShutdownTimeout, SnapshotOp, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
+pub const TASK_PATH: &str = "/node/v1/task";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "args", rename_all = "snake_case")]
@@ -69,6 +71,28 @@ pub enum Call {
         name: String,
     },
     DeleteBackup(String),
+}
+
+/// Métodos del `NodeApi` que informan de su avance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "method", content = "args", rename_all = "snake_case")]
+pub enum Task {
+    DownloadIso(DownloadSpec),
+    ImportDisk { token: Uuid, name: String },
+    Backup { id: Uuid, file: String },
+    RestoreBackup { id: Uuid, file: String },
+    BackupToImage { file: String, name: String },
+    CloneDisk { id: Uuid, image: String },
+}
+
+/// Una línea de la respuesta de una `Task`: avances y, al final, `Done` o `Error`.
+/// `bytes` lleva el tamaño que devuelven `download_iso` y `backup`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskLine {
+    Progress(Progress),
+    Done { bytes: Option<u64> },
+    Error(RemoteError),
 }
 
 /// Error de una llamada remota: conserva los tipos que el control recupera con `downcast_ref`.
@@ -138,5 +162,14 @@ mod tests {
         );
         let e = back(anyhow::anyhow!("fuera").context("dentro"));
         assert_eq!(e.to_string(), "dentro: fuera");
+
+        for line in [
+            TaskLine::Progress(Progress::Percent(40)),
+            TaskLine::Done { bytes: Some(7) },
+            TaskLine::Error(RemoteError::ShutdownTimeout),
+        ] {
+            let json = serde_json::to_string(&line).unwrap();
+            assert_eq!(serde_json::from_str::<TaskLine>(&json).unwrap(), line);
+        }
     }
 }

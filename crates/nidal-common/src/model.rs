@@ -380,7 +380,7 @@ pub struct HostInfo {
 }
 
 /// Descarga de una ISO por URL (la valida el control y la vuelve a comprobar el agente).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadSpec {
     pub url: String,
     pub name: String,
@@ -391,7 +391,8 @@ pub struct DownloadSpec {
 }
 
 /// Avance de una operación larga.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Progress {
     Percent(u8),
     Bytes(u64),
