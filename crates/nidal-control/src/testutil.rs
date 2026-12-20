@@ -55,6 +55,8 @@ pub struct FakeNode {
     pub fail_download: AtomicBool,
     /// `download_iso` y `clone_disk` esperan a `release` (para probar cancelaciones).
     pub slow_download: AtomicBool,
+    /// Ficheros de cada VM (`read_vm_file` y `write_vm_file`); sin entrada se lee el nombre.
+    pub vm_files: Mutex<HashMap<(Uuid, String), Vec<u8>>>,
     pub release: Notify,
     ticks: AtomicU64,
 }
@@ -350,6 +352,37 @@ impl NodeApi for FakeNode {
         self.long_job(&progress).await?;
         self.add_image(image, ImageFormat::Qcow2, 1024);
         Ok(())
+    }
+
+    async fn read_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        self.record("read_vm_file");
+        let data = guard(&self.vm_files)
+            .get(&(id, file.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| file.as_bytes().to_vec());
+        Ok((data.len() as u64, Box::new(std::io::Cursor::new(data))))
+    }
+
+    async fn write_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64> {
+        self.record("write_vm_file");
+        let mut buf = vec![];
+        data.take(max_bytes + 1).read_to_end(&mut buf).await?;
+        if buf.len() as u64 > max_bytes {
+            return Err(ImageError::TooLarge.into());
+        }
+        let n = buf.len() as u64;
+        guard(&self.vm_files).insert((id, file.to_owned()), buf);
+        Ok(n)
     }
 
     async fn stage_import(

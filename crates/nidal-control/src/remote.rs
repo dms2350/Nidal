@@ -12,7 +12,8 @@ use nidal_common::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery, ConsoleStream,
     DhcpHost, DownloadSpec, HostCounters, HostInfo, IMPORT_PATH, ISO_PATH, ImageInfo, InstanceSpec,
     LiveResize, NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo,
-    SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VmCounters, VmFirewall,
+    SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE, VmCounters,
+    VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -72,7 +73,7 @@ impl RemoteNode {
     async fn upload<T: DeserializeOwned>(
         &self,
         path: &str,
-        q: UploadQuery,
+        q: impl serde::Serialize,
         data: Box<dyn AsyncRead + Send + Unpin>,
     ) -> anyhow::Result<T> {
         let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(data));
@@ -305,5 +306,49 @@ impl NodeApi for RemoteNode {
         let image = image.to_owned();
         self.task(Task::CloneDisk { id, image }, progress).await?;
         Ok(())
+    }
+
+    async fn read_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        let q = VmFileQuery {
+            id,
+            file: file.to_owned(),
+            max_bytes: None,
+        };
+        let res = self
+            .client
+            .get(self.url(VM_FILE_PATH))
+            .query(&q)
+            .send()
+            .await
+            .context("el nodo no responde")?;
+        if !res.status().is_success() {
+            return Err(error_of(res).await);
+        }
+        let size = res
+            .headers()
+            .get(VM_FILE_SIZE)
+            .and_then(|h| h.to_str().ok()?.parse().ok())
+            .context("el nodo no dio el tamaño del fichero")?;
+        let body = res.bytes_stream().map_err(std::io::Error::other);
+        Ok((size, Box::new(tokio_util::io::StreamReader::new(body))))
+    }
+
+    async fn write_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64> {
+        let q = VmFileQuery {
+            id,
+            file: file.to_owned(),
+            max_bytes: Some(max_bytes),
+        };
+        self.upload(VM_FILE_PATH, q, data).await
     }
 }

@@ -30,6 +30,20 @@ pub struct UploadQuery {
     pub max_bytes: u64,
 }
 
+/// Ficheros de una VM (`NodeApi::read_vm_file` con `GET`, `write_vm_file` con `POST` y el
+/// fichero en el cuerpo). El `GET` da el tamaño en la cabecera `VM_FILE_SIZE`.
+pub const VM_FILE_PATH: &str = "/node/v1/vm-file";
+pub const VM_FILE_SIZE: &str = "x-nidal-size";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VmFileQuery {
+    pub id: Uuid,
+    pub file: String,
+    /// Solo al escribir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ConsoleQuery {
     pub id: Uuid,

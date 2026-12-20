@@ -265,6 +265,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migrate_copies_the_files_and_moves_the_vm_to_the_other_node() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        let migrate = |node: &'static str| {
+            app.call(
+                "POST",
+                "/api/instances/web/migrate",
+                Some(json!({"node": node})),
+            )
+        };
+        assert_eq!(migrate("nada").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(migrate("local").await.0, StatusCode::CONFLICT, "ya está");
+        app.node.set_state(id, ObservedState::Running);
+        assert_eq!(migrate("n2").await.0, StatusCode::CONFLICT, "en marcha");
+        app.node.set_state(id, ObservedState::Stopped);
+        assert_eq!(migrate("n2").await.0, StatusCode::CONFLICT, "sin la imagen");
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        app.node
+            .vm_files
+            .lock()
+            .unwrap()
+            .insert((id, "disk0.qcow2".into()), b"raiz".to_vec());
+
+        let (st, v) = migrate("n2").await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        let task_id = v["task_id"].as_str().unwrap();
+        let mut task = Value::Null;
+        for _ in 0..200 {
+            (_, task) = app
+                .call("GET", &format!("/api/tasks/{task_id}"), None)
+                .await;
+            if task["status"] != "running" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            (task["status"].as_str(), task["kind"].as_str()),
+            (Some("succeeded"), Some("vm_migrate")),
+            "{task}"
+        );
+        let copied = other
+            .vm_files
+            .lock()
+            .unwrap()
+            .get(&(id, "disk0.qcow2".into()))
+            .cloned();
+        assert_eq!(copied.as_deref(), Some(&b"raiz"[..]));
+        assert!(other.calls().contains(&"create_instance".to_owned()));
+        assert!(app.node.calls().contains(&"delete_instance".to_owned()));
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(v["node"], "n2");
+        // Las acciones van ya al nodo nuevo.
+        post(&app, "start", None).await;
+        assert!(other.calls().contains(&"start".to_owned()));
+    }
+
+    #[tokio::test]
     async fn stop_timeout_is_409_until_forced() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))

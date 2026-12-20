@@ -145,4 +145,45 @@ pub trait NodeApi: Send + Sync {
         image: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
+    /// Abre un fichero (`is_vm_file`) de una VM apagada para copiarlo a otro nodo; devuelve su
+    /// tamaño y su contenido. `disk0.qcow2` sale aplanado, sin disco base ni instantáneas.
+    async fn read_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)>;
+    /// Sustituye un fichero (`is_vm_file`) de una VM apagada ya creada en este nodo; devuelve los
+    /// bytes escritos. Más de `max_bytes` es `ImageError::TooLarge`.
+    async fn write_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64>;
+}
+
+/// Ficheros de una VM que se copian al migrarla: sus discos y las variables UEFI.
+pub fn is_vm_file(name: &str) -> bool {
+    name == "OVMF_VARS.fd"
+        || (0..=crate::MAX_DATA_DISKS).any(|slot| name == format!("disk{slot}.qcow2"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn vm_files_are_disks_and_uefi_vars_only() {
+        for ok in ["disk0.qcow2", "disk3.qcow2", "OVMF_VARS.fd"] {
+            assert!(super::is_vm_file(ok), "{ok}");
+        }
+        for bad in [
+            "disk4.qcow2",
+            "seed.iso",
+            "../disk0.qcow2",
+            "disk0.qcow2/x",
+            "",
+        ] {
+            assert!(!super::is_vm_file(bad), "{bad}");
+        }
+    }
 }

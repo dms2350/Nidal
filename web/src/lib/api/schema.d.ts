@@ -421,6 +421,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
+         *     origen.
+         */
+        post: operations["migrate_instance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/nics": {
         parameters: {
             query?: never;
@@ -1325,6 +1345,10 @@ export interface components {
             vm_privileges: {
                 [key: string]: components["schemas"]["Priv"][];
             };
+        };
+        MigrateRequest: {
+            /** @description Nodo de destino (`GET /api/nodes`). */
+            node: string;
         };
         NetworkView: {
             /** @description En una red puente: si el bridge existe ahora en el host. */
@@ -2787,6 +2811,54 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    migrate_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrateRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarea `vm_migrate` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM o el nodo no existen */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM no está parada, tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

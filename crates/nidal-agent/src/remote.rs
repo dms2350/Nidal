@@ -15,7 +15,8 @@ use futures_util::TryStreamExt;
 use hyper_util::rt::TokioIo;
 use nidal_common::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMPORT_PATH, ISO_PATH, NodeApi,
-    Progress, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery,
+    Progress, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE,
+    VmFileQuery,
 };
 use serde_json::{Value, to_value as v};
 use tokio::sync::mpsc;
@@ -27,6 +28,7 @@ pub fn router(node: Arc<dyn NodeApi>) -> Router {
         .route(ISO_PATH, post(store_iso))
         .route(IMPORT_PATH, post(stage_import))
         .route(CONSOLE_PATH, get(console))
+        .route(VM_FILE_PATH, get(read_vm_file).post(write_vm_file))
         .with_state(node)
 }
 
@@ -126,6 +128,34 @@ async fn stage_import(
 ) -> Response {
     let r = node.stage_import(body_reader(body), q.max_bytes).await;
     reply(r.and_then(|t| Ok(v(t)?)))
+}
+
+async fn read_vm_file(
+    State(node): State<Arc<dyn NodeApi>>,
+    Query(q): Query<VmFileQuery>,
+) -> Response {
+    match node.read_vm_file(q.id, &q.file).await {
+        Ok((size, data)) => (
+            [(VM_FILE_SIZE, size.to_string())],
+            Body::from_stream(tokio_util::io::ReaderStream::new(data)),
+        )
+            .into_response(),
+        Err(e) => reply(Err(e)),
+    }
+}
+
+async fn write_vm_file(
+    State(node): State<Arc<dyn NodeApi>>,
+    Query(q): Query<VmFileQuery>,
+    body: Body,
+) -> Response {
+    let Some(max_bytes) = q.max_bytes else {
+        return reply(Err(anyhow::anyhow!("falta max_bytes")));
+    };
+    let r = node
+        .write_vm_file(q.id, &q.file, body_reader(body), max_bytes)
+        .await;
+    reply(r.and_then(|n| Ok(v(n)?)))
 }
 
 /// Abre la consola antes de responder (así los fallos llegan como `RemoteError`) y, tras el

@@ -210,6 +210,70 @@ pub(crate) async fn convert(
     Ok(())
 }
 
+/// Abre `instances/<id>/<file>` para copiarlo a otro nodo. `disk0.qcow2` se aplana antes en un
+/// temporal que se borra en cuanto está abierto (el descriptor sigue valiendo). El llamador
+/// valida `file` y comprueba que la unidad está inactiva.
+/// shortcut: aplanar no informa de su avance; si un disco grande tarda, pasarle el `progress`.
+pub async fn open_vm_file(
+    data_dir: &Path,
+    id: Uuid,
+    file: &str,
+) -> Result<(u64, tokio::fs::File), StorageError> {
+    let dir = instance_dir(data_dir, id);
+    let f = if file == "disk0.qcow2" {
+        let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
+        // Sin receptor: los avances se descartan sin esperar.
+        let (tx, _) = mpsc::channel(1);
+        let flat = convert(
+            &[
+                "-O".as_ref(),
+                "qcow2".as_ref(),
+                dir.join(file).as_os_str(),
+                tmp.as_os_str(),
+            ],
+            tx,
+        )
+        .await;
+        let f = tokio::fs::File::open(&tmp).await;
+        let _ = tokio::fs::remove_file(&tmp).await;
+        flat?;
+        f?
+    } else {
+        tokio::fs::File::open(dir.join(file)).await?
+    };
+    Ok((f.metadata().await?.len(), f))
+}
+
+/// Sustituye `instances/<id>/<file>` por `data` (vía un temporal). La VM tiene que existir.
+pub async fn write_vm_file(
+    data_dir: &Path,
+    id: Uuid,
+    file: &str,
+    data: Box<dyn AsyncRead + Send + Unpin>,
+    max_bytes: u64,
+) -> Result<u64, StorageError> {
+    let dir = instance_dir(data_dir, id);
+    if !tokio::fs::try_exists(&dir).await? {
+        return Err(std::io::Error::other("la VM no existe en este nodo").into());
+    }
+    let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
+    let r = async {
+        let mut out = tokio::fs::File::create(&tmp).await?;
+        let n = tokio::io::copy(&mut data.take(max_bytes + 1), &mut out).await?;
+        if n > max_bytes {
+            return Err(ImageError::TooLarge.into());
+        }
+        out.sync_all().await?;
+        tokio::fs::rename(&tmp, dir.join(file)).await?;
+        Ok(n)
+    }
+    .await;
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    r
+}
+
 /// Guarda el disco de una VM parada como imagen qcow2 plana (`images/<name>.qcow2`).
 /// El llamador comprueba que la unidad está inactiva.
 pub async fn clone_disk(
@@ -649,6 +713,59 @@ mod tests {
         assert_eq!(parse_convert_progress("(0.00/100%)"), Some(0));
         assert_eq!(parse_convert_progress("basura"), None);
         assert_eq!(parse_convert_progress("(150.00/100%)"), None);
+    }
+
+    #[tokio::test]
+    async fn vm_files_travel_flattened_to_another_data_dir() {
+        if !have_qemu_img() {
+            return;
+        }
+        let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let id = Uuid::new_v4();
+        let dir = instance_dir(src.path(), id);
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let base = make_base(src.path(), "base.qcow2", "64M").await;
+        create_disk(&base, &dir.join("disk0.qcow2"), 1)
+            .await
+            .unwrap();
+        std::fs::write(dir.join("OVMF_VARS.fd"), b"vars").unwrap();
+
+        // sin la VM creada en el destino no se escribe nada
+        let (_, f) = open_vm_file(src.path(), id, "OVMF_VARS.fd").await.unwrap();
+        assert!(
+            write_vm_file(dst.path(), id, "OVMF_VARS.fd", Box::new(f), 10)
+                .await
+                .is_err()
+        );
+        tokio::fs::create_dir_all(instance_dir(dst.path(), id))
+            .await
+            .unwrap();
+
+        let (size, f) = open_vm_file(src.path(), id, "disk0.qcow2").await.unwrap();
+        let n = write_vm_file(dst.path(), id, "disk0.qcow2", Box::new(f), size)
+            .await
+            .unwrap();
+        assert_eq!(n, size);
+        let disk = instance_dir(dst.path(), id).join("disk0.qcow2");
+        let out = qemu_img(&["info".as_ref(), "--output=json".as_ref(), disk.as_os_str()])
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert!(v.get("backing-filename").is_none(), "{v}");
+        assert_eq!(v["virtual-size"], GIB);
+
+        // demasiado grande: error y sin temporales
+        let (_, f) = open_vm_file(src.path(), id, "OVMF_VARS.fd").await.unwrap();
+        let e = write_vm_file(dst.path(), id, "OVMF_VARS.fd", Box::new(f), 3).await;
+        assert!(matches!(e, Err(StorageError::Image(ImageError::TooLarge))));
+        let mut names: Vec<_> = std::fs::read_dir(instance_dir(dst.path(), id))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["disk0.qcow2"]);
+        // el temporal del origen tampoco queda
+        assert!(std::fs::read_dir(&dir).unwrap().count() == 2);
     }
 
     #[tokio::test]

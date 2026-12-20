@@ -41,6 +41,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(resume_instance))
         .routes(routes!(set_cdrom))
         .routes(routes!(save_image))
+        .routes(routes!(migrate_instance))
 }
 
 fn project() -> String {
@@ -1086,6 +1087,144 @@ async fn save_image(
             task_id: task.to_string(),
         }),
     ))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct MigrateRequest {
+    /// Nodo de destino (`GET /api/nodes`).
+    node: String,
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/migrate", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = MigrateRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `vm_migrate` en curso"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "La VM o el nodo no existen"),
+    (status = 409, description = "La VM no está parada, tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"),
+))]
+/// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
+/// origen.
+// shortcut: las copias de seguridad se quedan en el nodo de origen; para restaurarlas tras
+// migrar habrá que moverlas también.
+async fn migrate_instance(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+    Json(req): Json<MigrateRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
+    let dest = s.nodes.read().unwrap().get(&req.node).cloned();
+    let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {} no existe", req.node)))?;
+    let sid = id.to_string();
+    let current: String =
+        sqlx::query_scalar("SELECT COALESCE(node_id, 'local') FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
+    if current == req.node {
+        return Err(ApiError::Conflict(format!(
+            "la VM ya está en el nodo {}",
+            req.node
+        )));
+    }
+    if super::snapshots::count(&s, id).await? > 0 {
+        return Err(ApiError::Conflict(
+            "borra las instantáneas antes de migrar: el disco viaja aplanado".into(),
+        ));
+    }
+    let src = s.node_of(id).await?;
+    if src.observe(id).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict("la instancia debe estar parada".into()));
+    }
+    let spec = load_spec(&s, id).await?;
+    let images = dest.list_images().await?;
+    let wanted = std::iter::once(&spec.image).chain(spec.cdroms.iter().flatten());
+    if let Some(missing) = wanted
+        .into_iter()
+        .find(|n| !images.iter().any(|i| &i.name == *n))
+    {
+        return Err(ApiError::Conflict(format!(
+            "el nodo {} no tiene la imagen {missing}",
+            req.node
+        )));
+    }
+    let disks = crate::api::disks::data_disks(&s, Some(&sid))
+        .await?
+        .remove(&sid)
+        .unwrap_or_default();
+    let (state, to) = (s.clone(), req.node.clone());
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "vm_migrate",
+        Some(&sid),
+        move |progress| {
+            Box::pin(async move {
+                // Mientras copia, nadie arranca la VM.
+                let _guard = state.locks.lock(id).await;
+                let moved = async {
+                    copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
+                    sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+                        .bind(&to)
+                        .bind(id.to_string())
+                        .execute(&state.pool)
+                        .await?;
+                    anyhow::Ok(())
+                }
+                .await;
+                if moved.is_err() {
+                    let _ = dest.delete_instance(id).await;
+                    return moved;
+                }
+                // Ya vive en el destino: si falla, en el origen solo quedan ficheros huérfanos.
+                if let Err(e) = src.delete_instance(id).await {
+                    tracing::warn!("no se pudo borrar la VM {id} del nodo de origen: {e:#}");
+                }
+                sync_dhcp_logged(&state).await;
+                Ok(())
+            })
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: task.to_string(),
+        }),
+    ))
+}
+
+/// Crea la VM en `dest` y le copia de `src` los discos y, con UEFI, sus variables.
+async fn copy_vm(
+    src: &dyn nidal_common::NodeApi,
+    dest: &dyn nidal_common::NodeApi,
+    spec: &InstanceSpec,
+    disks: &[nidal_common::DataDiskView],
+    progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
+) -> anyhow::Result<()> {
+    use nidal_common::Progress;
+    if src.observe(spec.id).await? != ObservedState::Stopped {
+        anyhow::bail!("la instancia debe estar parada");
+    }
+    dest.create_instance(spec).await?;
+    let mut files = vec!["disk0.qcow2".to_owned()];
+    for d in disks {
+        dest.create_data_disk(spec.id, d.slot, d.size_gb).await?;
+        files.push(format!("disk{}.qcow2", d.slot));
+    }
+    if spec.firmware == Firmware::Uefi {
+        files.push("OVMF_VARS.fd".into());
+    }
+    for (i, file) in files.iter().enumerate() {
+        let _ = progress
+            .send(Progress::Log(format!("copiando {file}")))
+            .await;
+        let (size, data) = src.read_vm_file(spec.id, file).await?;
+        dest.write_vm_file(spec.id, file, data, size).await?;
+        let pct = (i + 1) * 100 / files.len();
+        let _ = progress.send(Progress::Percent(pct as u8)).await;
+    }
+    Ok(())
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(

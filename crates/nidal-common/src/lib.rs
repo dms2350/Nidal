@@ -6,10 +6,10 @@ mod remote;
 mod validate;
 
 pub use model::*;
-pub use node::{ConsoleStream, ImageError, NodeApi, ShutdownTimeout};
+pub use node::{ConsoleStream, ImageError, NodeApi, ShutdownTimeout, is_vm_file};
 pub use remote::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMPORT_PATH, ISO_PATH,
-    RemoteError, TASK_PATH, Task, TaskLine, UploadQuery,
+    RemoteError, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE, VmFileQuery,
 };
 pub use validate::{
     FieldError, MAX_FW_RULES, download_url, firewall_errors, is_hostname, is_image_name,

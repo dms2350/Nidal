@@ -30,7 +30,7 @@ use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, NetworkSpec, NodeApi,
     ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
-    is_iso_name, is_snapshot_name, nic_tap_name,
+    is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -518,6 +518,39 @@ impl NodeApi for Agent {
             bail!("la instancia está en ejecución; detenla antes de clonar su disco");
         }
         storage::clone_disk(&self.data_dir, id, image, progress)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn read_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+    ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        if !is_vm_file(file) {
+            bail!("fichero de VM no válido: {file:?}");
+        }
+        if systemd::is_active(id).await? {
+            bail!("apaga la VM antes de migrarla");
+        }
+        let (size, f) = storage::open_vm_file(&self.data_dir, id, file).await?;
+        Ok((size, Box::new(f)))
+    }
+
+    async fn write_vm_file(
+        &self,
+        id: Uuid,
+        file: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64> {
+        if !is_vm_file(file) {
+            bail!("fichero de VM no válido: {file:?}");
+        }
+        if systemd::is_active(id).await? {
+            bail!("la VM está encendida en este nodo");
+        }
+        storage::write_vm_file(&self.data_dir, id, file, data, max_bytes)
             .await
             .map_err(image_err)
     }

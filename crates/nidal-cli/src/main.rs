@@ -74,6 +74,13 @@ enum VmCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Migración en frío a otro nodo (la VM tiene que estar parada).
+    Migrate {
+        vm: String,
+        /// Nodo de destino (su id, como en la página de nodos).
+        #[arg(long)]
+        node: String,
+    },
     Delete {
         vm: String,
     },
@@ -452,6 +459,16 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .json(&json!({"force": force}));
             check(req.send().await?).await?;
             println!("{vm}: detenida");
+        }
+        VmCmd::Migrate { vm, node } => {
+            let req = api
+                .req(Method::POST, &format!("{}/migrate", vm_path(&vm)?))
+                .json(&json!({"node": node}));
+            let task: Value = check(req.send().await?).await?.json().await?;
+            println!(
+                "{vm}: migrando a {node} (tarea {})",
+                task["task_id"].as_str().unwrap_or("?")
+            );
         }
         VmCmd::Delete { vm } => {
             check(api.req(Method::DELETE, &vm_path(&vm)?).send().await?).await?;

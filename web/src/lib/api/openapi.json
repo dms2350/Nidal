@@ -1094,6 +1094,54 @@
         }
       }
     },
+    "/api/instances/{id}/migrate": {
+      "post": {
+        "summary": "Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del\norigen.",
+        "operationId": "migrate_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `vm_migrate` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "La VM o el nodo no existen"
+          },
+          "409": {
+            "description": "La VM no está parada, tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/nics": {
       "post": {
         "operationId": "add_nic",
@@ -3467,6 +3515,18 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "MigrateRequest": {
+        "type": "object",
+        "required": [
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "Nodo de destino (`GET /api/nodes`)."
           }
         }
       },

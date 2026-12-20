@@ -341,6 +341,19 @@ mod tests {
             .open_console(uuid::Uuid::new_v4(), nidal_common::ConsoleKind::Serial)
             .await;
         assert!(other.is_err());
+        // Ficheros de VM (M8): se escriben en el nodo y se leen de vuelta.
+        std::fs::create_dir_all(data.join("instances").join(id.to_string())).unwrap();
+        let vars = Box::new(&b"vars"[..]);
+        let n = remote
+            .write_vm_file(id, "OVMF_VARS.fd", vars, 10)
+            .await
+            .unwrap();
+        assert_eq!(n, 4);
+        let (size, mut r) = remote.read_vm_file(id, "OVMF_VARS.fd").await.unwrap();
+        let mut back = vec![];
+        r.read_to_end(&mut back).await.unwrap();
+        assert_eq!((size, back.as_slice()), (4, &b"vars"[..]));
+        assert!(remote.read_vm_file(id, "seed.iso").await.is_err());
 
         let without = reqwest::Client::builder()
             .tls_certs_only([root])
