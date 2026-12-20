@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.3.2).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.3.3).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
@@ -29,7 +29,7 @@ Proxmox VE is the reference for open-source virtualization, and that is the leve
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots and import from VMware (OVA/VMDK) | Templates and several disks and NICs per VM |
+| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM and import from VMware (OVA/VMDK) | Templates and storage migration |
 | Storage | qcow2 files | LVM-thin, then more backends |
 | Networking | NAT with DHCP, bridge to the LAN and an inbound firewall per VM | VLANs and datacenter-wide rules |
 | Backups | Live and scheduled backups with retention, restore, backup to image | Off-host targets (NFS, S3) |
@@ -86,7 +86,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.3.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.3.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -182,6 +182,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.3.0**: snapshots (live or with the VM off; revert with it off) and import from VMware and other hypervisors: upload an OVA, VMDK, VHDX, VHD, qcow2 or raw disk and it becomes an image (disks that point to other host files are refused). VMs can use a SATA disk and an Intel e1000 NIC for guests without virtio drivers, and disk images without SSH keys boot without cloud-init.
 - **v0.3.1**: backups. Full, compressed copies of a VM's disk in `/var/lib/nidal/backups`, taken without stopping it (QEMU `blockdev-backup`). Back up a VM by hand or with scheduled jobs (days of the week, server time, all VMs or chosen ones, keep the last N). Restore over the VM (stopped), or turn a backup into an image to bring up a new VM, even when the original was deleted. New Backups page and a section in each VM.
 - **v0.3.2**: inbound firewall per VM. Ordered rules (allow or block; TCP, UDP, ping or all; port or range; IPv4 source network) and, when it is on, everything else is dropped; replies to what the VM opens always get back. Applied with nftables on the bridge (`bridge nidal_fw` table), so it works the same on the NAT network and on the bridge to the LAN, and it is in place before VMs start when the host boots.
+- **v0.3.3**: several NICs and disks per VM. Up to 7 NICs besides the main one, each on its own network (NAT or LAN) and model (virtio or e1000); on the NAT network they get a reserved DHCP address, the firewall covers all of them and metrics add up their traffic. Up to 3 empty data disks besides the system disk, on the same bus (virtio or SATA); like in VMware they are independent and left out of snapshots and backups. Both are added and removed with the VM stopped.
 - **Phase 3**: LVM-thin, off-host backups, projects with RBAC and quotas, datacenter-wide firewall rules.
 - **Phase 4**: multi-node.
 
