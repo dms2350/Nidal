@@ -19,6 +19,7 @@ use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::perm::Priv;
 use crate::{reconcile, tasks};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -66,8 +67,17 @@ async fn fetch_images(s: &AppState, only: Option<&str>) -> Result<Vec<ImageView>
 ))]
 async fn list_images(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Result<Json<Vec<ImageView>>, ApiError> {
+    // Quien configura alguna VM necesita ver las ISOs para su CD-ROM, aunque no tenga
+    // Datastore.Audit para todo el nodo.
+    let configures_a_vm = u
+        .grants
+        .iter()
+        .any(|g| g.role.privs().contains(&Priv::VmConfig));
+    if !configures_a_vm {
+        u.require(Priv::DatastoreAudit, None)?;
+    }
     Ok(Json(fetch_images(&s, None).await?))
 }
 
@@ -108,11 +118,12 @@ async fn exists(s: &AppState, name: &str) -> Result<bool, ApiError> {
 ))]
 async fn upload_iso(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(name): Path<String>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<(StatusCode, Json<ImageView>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
     if !is_iso_name(&name) {
         return Err(field(
             "name",
@@ -159,6 +170,7 @@ async fn import_disk(
     headers: HeaderMap,
     body: Body,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
     if !is_image_name(&name) || is_iso_name(&name) {
         return Err(field(
             "name",
@@ -230,6 +242,7 @@ async fn download_iso(
     u: AuthUser,
     Json(req): Json<DownloadRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
     let url = download_url(&req.url, s.limits.allow_private_downloads)
         .map_err(|e| ApiError::Validation(vec![e]))?;
     let name = req.name.clone().or_else(|| {
@@ -290,9 +303,10 @@ async fn download_iso(
 ))]
 async fn delete_image(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(name): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
     let image = fetch_images(&s, Some(&name))
         .await?
         .pop()

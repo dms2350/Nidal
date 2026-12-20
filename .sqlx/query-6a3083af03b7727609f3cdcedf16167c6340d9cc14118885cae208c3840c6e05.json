@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO acl (project_id, user_id, vm_id, role) VALUES (?, ?, NULL, 'Administrator')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6a3083af03b7727609f3cdcedf16167c6340d9cc14118885cae208c3840c6e05"
+}

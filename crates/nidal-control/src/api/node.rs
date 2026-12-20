@@ -14,6 +14,7 @@ use super::instances::parse_cidr;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -34,7 +35,8 @@ pub struct NodeView {
     (status = 200, body = NodeView),
     (status = 401, description = "Sin credenciales"),
 ))]
-async fn get_node(State(s): State<AppState>, _u: AuthUser) -> Result<Json<NodeView>, ApiError> {
+async fn get_node(State(s): State<AppState>, u: AuthUser) -> Result<Json<NodeView>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
     let project = DEFAULT_PROJECT_ID.to_string();
     let rows = sqlx::query!(
         r#"SELECT observed_state AS "state!", COUNT(*) AS "n!: i64" FROM instances WHERE project_id = ? GROUP BY observed_state"#,
@@ -141,8 +143,9 @@ pub struct VolumeView {
 ))]
 async fn list_volumes(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Result<Json<Vec<VolumeView>>, ApiError> {
+    u.require(Priv::DatastoreAudit, None)?;
     let project = DEFAULT_PROJECT_ID.to_string();
     let rows = sqlx::query_as!(
         VolumeView,

@@ -23,6 +23,7 @@ use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
+use crate::perm::Priv;
 use crate::{reconcile, tasks};
 
 const DEFAULT_DISK_GB: u32 = 10;
@@ -105,6 +106,23 @@ pub(crate) async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
     };
     let id = found.ok_or_else(|| ApiError::NotFound(format!("instancia {key} no encontrada")))?;
     Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// Como `resolve`, comprobando el privilegio sobre la VM. Sin `VM.Audit` responde 404, como si
+/// no existiera, para no desvelar qué VMs hay.
+pub(crate) async fn resolve_as(
+    s: &AppState,
+    u: &AuthUser,
+    key: &str,
+    p: Priv,
+) -> Result<Uuid, ApiError> {
+    let id = resolve(s, key).await?;
+    let sid = id.to_string();
+    if !u.can(Priv::VmAudit, Some(&sid)) {
+        return Err(ApiError::NotFound(format!("instancia {key} no encontrada")));
+    }
+    u.require(p, Some(&sid))?;
+    Ok(id)
 }
 
 /// Id de una imagen que debe ser una ISO: 404 si no existe, 400 si es otro formato.
@@ -328,9 +346,11 @@ pub async fn refresh(
 ))]
 async fn list_instances(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Result<Json<Vec<Instance>>, ApiError> {
-    Ok(Json(fetch_instances(&s, None).await?))
+    let mut all = fetch_instances(&s, None).await?;
+    all.retain(|i| u.can(Priv::VmAudit, Some(&i.id.to_string())));
+    Ok(Json(all))
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(
@@ -340,10 +360,12 @@ async fn list_instances(
 ))]
 async fn get_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
-    Ok(Json(fetch_instance(&s, resolve(&s, &key).await?).await?))
+    Ok(Json(
+        fetch_instance(&s, resolve_as(&s, &u, &key, Priv::VmAudit).await?).await?,
+    ))
 }
 
 #[utoipa::path(patch, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")),
@@ -361,7 +383,7 @@ async fn update_instance(
     Json(req): Json<UpdateInstanceRequest>,
 ) -> Result<Json<Instance>, ApiError> {
     validate_update(&req).map_err(ApiError::Validation)?;
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     if req.changes_resources() {
         let r = update_resources(&s, id, &req).await;
@@ -505,6 +527,7 @@ async fn create_instance(
     u: AuthUser,
     Json(req): Json<CreateInstanceRequest>,
 ) -> Result<(StatusCode, Json<Instance>), ApiError> {
+    u.require(Priv::VmAllocate, None)?;
     validate(&req).map_err(ApiError::Validation)?;
     let project = project();
     let img = sqlx::query!(
@@ -698,7 +721,7 @@ async fn start_instance(
     u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         if s.node.observe(id).await? != ObservedState::Stopped {
@@ -736,7 +759,7 @@ async fn stop_instance(
     body: Option<Json<StopRequest>>,
 ) -> Result<Json<Instance>, ApiError> {
     let force = body.is_some_and(|Json(b)| b.force);
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         if force {
@@ -767,7 +790,7 @@ async fn pause_instance(
     u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         s.node.pause(id).await?;
@@ -789,7 +812,7 @@ async fn resume_instance(
     u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         s.node.resume(id).await?;
@@ -827,7 +850,7 @@ async fn set_cdrom(
             message: "la ranura debe ser 0 o 1".into(),
         }]));
     }
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         let iso = match &req.iso {
@@ -893,7 +916,8 @@ async fn save_image(
             message: "nombre de imagen no válido (letras, números, . _ -; sin .iso)".into(),
         }]));
     }
-    let id = resolve(&s, &key).await?;
+    u.require(Priv::DatastoreAllocate, None)?;
+    let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
     let project = project();
     let taken = sqlx::query_scalar!(
         r#"SELECT 1 AS "x!: i64" FROM images WHERE project_id = ? AND name = ?"#,
@@ -944,10 +968,10 @@ async fn save_image(
 ))]
 async fn delete_instance(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
     let _guard = s.locks.lock(id).await;
     s.node.delete_instance(id).await?;
     let sid = id.to_string();

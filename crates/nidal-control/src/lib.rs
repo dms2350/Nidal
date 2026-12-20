@@ -5,6 +5,7 @@ pub mod auth;
 pub mod db;
 pub mod error;
 pub mod metrics;
+pub mod perm;
 pub mod reconcile;
 pub mod tasks;
 #[cfg(test)]

@@ -20,10 +20,11 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::history;
-use crate::api::instances::resolve;
+use crate::api::instances::resolve_as;
 use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
+use crate::perm::Priv;
 use crate::{AppState, reconcile, tasks};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -247,14 +248,22 @@ fn accepted(id: Uuid) -> (StatusCode, Json<TaskRef>) {
 ))]
 async fn list_backups(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Query(f): Query<BackupFilter>,
 ) -> Result<Json<Vec<BackupView>>, ApiError> {
     let only = match f.instance {
-        Some(k) => Some(resolve(&s, &k).await?.to_string()),
+        Some(k) => Some(resolve_as(&s, &u, &k, Priv::VmAudit).await?.to_string()),
         None => None,
     };
-    Ok(Json(fetch_backups(&s, only).await?))
+    let mut all = fetch_backups(&s, only).await?;
+    // Sin Datastore.Audit, solo las copias de las VMs que puede ver.
+    if !u.can(Priv::DatastoreAudit, None) {
+        all.retain(|b| {
+            b.instance_id
+                .is_some_and(|id| u.can(Priv::VmAudit, Some(&id.to_string())))
+        });
+    }
+    Ok(Json(all))
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID o nombre")), responses(
@@ -267,7 +276,7 @@ async fn backup_now(
     u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmBackup).await?;
     let (state, user, sid) = (s.clone(), u.user_id.clone(), id.to_string());
     let task = tasks::spawn(
         &s,
@@ -289,9 +298,10 @@ async fn backup_now(
 ))]
 async fn delete_backup(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
     let b = fetch_backup(&s, id).await?;
     remove_backup(&s, id, &b.file).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -314,6 +324,11 @@ async fn restore_backup(
             "la VM de esta copia ya no existe: conviértela en imagen y crea una VM nueva".into(),
         )
     })?;
+    let svm = vm.to_string();
+    if !u.can(Priv::VmAudit, Some(&svm)) {
+        return Err(ApiError::NotFound("copia no encontrada".into()));
+    }
+    u.require(Priv::VmBackup, Some(&svm))?;
     if s.node.observe(vm).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
             "apaga la VM antes de restaurar una copia".into(),
@@ -379,6 +394,7 @@ async fn backup_to_image(
     Path(id): Path<Uuid>,
     Json(req): Json<ToImageRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
     if !is_image_name(&req.name) || is_iso_name(&req.name) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
@@ -518,8 +534,9 @@ fn name_conflict(e: sqlx::Error) -> ApiError {
 ))]
 async fn list_jobs(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Result<Json<Vec<BackupJob>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
     Ok(Json(fetch_jobs(&s, None).await?))
 }
 
@@ -531,9 +548,10 @@ async fn list_jobs(
 ))]
 async fn create_job(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Json(req): Json<BackupJobRequest>,
 ) -> Result<(StatusCode, Json<BackupJob>), ApiError> {
+    u.require(Priv::SysModify, None)?;
     validate_job(&s, &req).await?;
     let id = Uuid::new_v4();
     let (sid, project, t) = (id.to_string(), DEFAULT_PROJECT_ID.to_string(), now());
@@ -562,10 +580,11 @@ async fn create_job(
 ))]
 async fn update_job(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(id): Path<Uuid>,
     Json(req): Json<BackupJobRequest>,
 ) -> Result<Json<BackupJob>, ApiError> {
+    u.require(Priv::SysModify, None)?;
     fetch_job(&s, id).await?;
     validate_job(&s, &req).await?;
     let (sid, days, name) = (
@@ -592,9 +611,10 @@ async fn update_job(
 ))]
 async fn delete_job(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
     fetch_job(&s, id).await?;
     let sid = id.to_string();
     sqlx::query!("DELETE FROM backup_jobs WHERE id = ?", sid)
@@ -613,6 +633,7 @@ async fn run_job_now(
     u: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::SysModify, None)?;
     let job = fetch_job(&s, id).await?;
     Ok(accepted(run_job(&s, job, Some(&u.user_id)).await?))
 }

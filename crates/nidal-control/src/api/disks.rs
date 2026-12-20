@@ -15,9 +15,10 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::resolve;
+use crate::api::instances::resolve_as;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -80,7 +81,7 @@ async fn add_disk(
             message: "debe estar entre 1 y 2048".into(),
         }]));
     }
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     ensure_stopped(&s, id).await?;
     let r = add(&s, id, req.size_gb).await;
@@ -135,7 +136,7 @@ async fn remove_disk(
     u: AuthUser,
     Path((key, slot)): Path<(String, u8)>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     if slot == 0 {
         return Err(ApiError::Conflict(
             "el disco del sistema no se puede quitar".into(),

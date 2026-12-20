@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::{from_db, pick_ip, random_mac, resolve, to_db};
+use crate::api::instances::{from_db, pick_ip, random_mac, resolve_as, to_db};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::perm::Priv;
 use crate::reconcile;
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -98,7 +99,7 @@ async fn add_nic(
     Path(key): Path<String>,
     Json(req): Json<AddNicRequest>,
 ) -> Result<(StatusCode, Json<ExtraNicView>), ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     ensure_stopped(&s, id).await?;
     let r = add(&s, id, &req).await;
@@ -191,7 +192,7 @@ async fn remove_nic(
     u: AuthUser,
     Path((key, slot)): Path<(String, u8)>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     if slot == 0 {
         return Err(ApiError::Conflict(
             "la tarjeta principal no se puede quitar".into(),

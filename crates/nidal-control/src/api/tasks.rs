@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::perm::Priv;
 use crate::tasks;
 
 const DEFAULT_LIMIT: i64 = 50;
@@ -62,9 +63,11 @@ struct ListParams {
 ))]
 async fn list_tasks(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Query(p): Query<ListParams>,
 ) -> Result<Json<Vec<TaskView>>, ApiError> {
+    // Sin Sys.Audit, cada uno ve solo sus tareas.
+    let all = u.can(Priv::SysAudit, None);
     let (project, limit) = (
         DEFAULT_PROJECT_ID.to_string(),
         p.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT),
@@ -73,8 +76,11 @@ async fn list_tasks(
         r#"SELECT t.id AS "id!", t.kind AS "kind!", t.target_id, t.status AS "status!", t.progress,
                   t.error, u.username AS "user?", t.created_at AS "created_at!", t.started_at, t.finished_at
            FROM tasks t LEFT JOIN users u ON u.id = t.user_id
-           WHERE t.project_id = ? ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?"#,
+           WHERE t.project_id = ? AND (? OR t.user_id = ?)
+           ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?"#,
         project,
+        all,
+        u.user_id,
         limit
     )
     .fetch_all(&s.pool)
@@ -109,18 +115,21 @@ fn parse_id(id: &str) -> Result<Uuid, ApiError> {
 ))]
 async fn get_task(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<TaskView>, ApiError> {
+    let all = u.can(Priv::SysAudit, None);
     let (sid, project) = (parse_id(&id)?.to_string(), DEFAULT_PROJECT_ID.to_string());
     let r = sqlx::query!(
         r#"SELECT t.id AS "id!", t.kind AS "kind!", t.target_id, t.status AS "status!", t.progress,
                   t.error, u.username AS "user?", t.created_at AS "created_at!", t.started_at, t.finished_at,
                   t.log AS "log!"
            FROM tasks t LEFT JOIN users u ON u.id = t.user_id
-           WHERE t.id = ? AND t.project_id = ?"#,
+           WHERE t.id = ? AND t.project_id = ? AND (? OR t.user_id = ?)"#,
         sid,
-        project
+        project,
+        all,
+        u.user_id
     )
     .fetch_optional(&s.pool)
     .await?
@@ -152,11 +161,16 @@ async fn cancel_task(
     Path(id): Path<String>,
 ) -> Result<Json<TaskView>, ApiError> {
     let uuid = parse_id(&id)?;
-    let exists = sqlx::query_scalar!(r#"SELECT 1 AS "x!: i64" FROM tasks WHERE id = ?"#, id)
+    let owner = sqlx::query_scalar!(r#"SELECT user_id FROM tasks WHERE id = ?"#, id)
         .fetch_optional(&s.pool)
-        .await?;
-    if exists.is_none() {
-        return Err(ApiError::NotFound(format!("tarea {id} no encontrada")));
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("tarea {id} no encontrada")))?;
+    // Cada uno cancela las suyas; las de otros, con Sys.Modify.
+    if owner.as_deref() != Some(u.user_id.as_str()) {
+        if !u.can(Priv::SysAudit, None) {
+            return Err(ApiError::NotFound(format!("tarea {id} no encontrada")));
+        }
+        u.require(Priv::SysModify, None)?;
     }
     if !tasks::cancel(&s, uuid).await? {
         return Err(ApiError::Conflict("la tarea ya terminó".into()));

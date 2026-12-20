@@ -9,9 +9,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::api::instances::resolve;
+use crate::api::instances::resolve_as;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 /// Entradas que devuelve el historial (las más recientes).
 const HISTORY_LIMIT: i64 = 100;
@@ -68,10 +69,10 @@ pub async fn record_as(
 ))]
 async fn list_events(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Vec<InstanceEvent>>, ApiError> {
-    let sid = resolve(&s, &key).await?.to_string();
+    let sid = resolve_as(&s, &u, &key, Priv::VmAudit).await?.to_string();
     let rows = sqlx::query_as!(
         InstanceEvent,
         r#"SELECT e.at AS "at!", e.action AS "action!", u.username AS "user?", e.error AS "error?"
@@ -92,9 +93,9 @@ async fn list_events(
 ))]
 async fn get_runtime(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<RuntimeInfo>, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
     Ok(Json(s.node.runtime_info(id).await?))
 }

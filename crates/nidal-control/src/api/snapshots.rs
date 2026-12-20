@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::resolve;
+use crate::api::instances::resolve_as;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
@@ -66,10 +67,10 @@ async fn not_found(s: &AppState, id: Uuid, name: &str) -> Result<(), ApiError> {
 ))]
 async fn list_snapshots(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Vec<InstanceSnapshot>>, ApiError> {
-    let sid = resolve(&s, &key).await?.to_string();
+    let sid = resolve_as(&s, &u, &key, Priv::VmAudit).await?.to_string();
     let rows = sqlx::query_as!(
         InstanceSnapshot,
         r#"SELECT name AS "name!", description AS "description!", created_at AS "created_at!",
@@ -112,7 +113,7 @@ async fn create_snapshot(
     if !errs.is_empty() {
         return Err(ApiError::Validation(errs));
     }
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         if exists(&s, id, &req.name).await? {
@@ -162,7 +163,7 @@ async fn revert_snapshot(
     u: AuthUser,
     Path((key, name)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         not_found(&s, id, &name).await?;
@@ -192,7 +193,7 @@ async fn delete_snapshot(
     u: AuthUser,
     Path((key, name)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         not_found(&s, id, &name).await?;

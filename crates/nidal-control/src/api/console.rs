@@ -16,10 +16,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use super::instances::resolve;
+use super::instances::resolve_as;
 use crate::AppState;
 use crate::auth::{AuthUser, now, same_origin};
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(console))
@@ -73,7 +74,7 @@ async fn console(
     if !same_origin(&headers, &uri) {
         return Err(ApiError::Forbidden("origen no permitido".into()));
     }
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &user, &key, Priv::VmConsole).await?;
     if !matches!(
         s.node.observe(id).await?,
         ObservedState::Running | ObservedState::Paused

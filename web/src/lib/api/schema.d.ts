@@ -693,6 +693,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks": {
         parameters: {
             query?: never;
@@ -773,6 +789,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_users"];
+        put?: never;
+        post: operations["create_user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_user"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}/grants/{grant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_grant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/volumes": {
         parameters: {
             query?: never;
@@ -807,6 +903,11 @@ export interface components {
              * @description 1 a 2048.
              */
             size_gb: number;
+        };
+        AddGrant: {
+            role: components["schemas"]["Role"];
+            /** @description UUID o nombre de la VM; sin ella, para todo el nodo. */
+            vm?: string | null;
         };
         AddNicRequest: {
             model?: components["schemas"]["NicModel"];
@@ -914,6 +1015,10 @@ export interface components {
         CreateToken: {
             name: string;
         };
+        CreateUser: {
+            password: string;
+            username: string;
+        };
         DataDiskView: {
             /** Format: int32 */
             size_gb: number;
@@ -978,6 +1083,15 @@ export interface components {
         FwAction: "accept" | "drop";
         /** @enum {string} */
         FwProto: "any" | "tcp" | "udp" | "icmp";
+        /** @description Rol asignado a un usuario. */
+        GrantView: {
+            /** Format: int64 */
+            id: number;
+            role: components["schemas"]["Role"];
+            /** @description VM a la que se limita; sin ella vale para todo el nodo. */
+            vm_id?: string | null;
+            vm_name?: string | null;
+        };
         /** @description Respuesta de `GET /api/health`. */
         Health: {
             status: string;
@@ -1113,7 +1227,13 @@ export interface components {
         };
         Me: {
             id: string;
+            /** @description Privilegios para todo el nodo (valen también para cada VM). */
+            privileges: components["schemas"]["Priv"][];
             username: string;
+            /** @description Privilegios de más en VMs concretas, por id de VM. */
+            vm_privileges: {
+                [key: string]: components["schemas"]["Priv"][];
+            };
         };
         NetworkView: {
             /** @description En una red puente: si el bridge existe ahora en el host. */
@@ -1174,6 +1294,21 @@ export interface components {
              */
             ts: number;
         };
+        /**
+         * @description Privilegio fino. Los de sistema, usuarios y almacenamiento solo cuentan si se asignan para todo
+         *     el nodo; los de VM, también por VM.
+         * @enum {string}
+         */
+        Priv: "Sys.Audit" | "Sys.Modify" | "User.Modify" | "VM.Audit" | "VM.Console" | "VM.PowerMgmt" | "VM.Config" | "VM.Allocate" | "VM.Snapshot" | "VM.Backup" | "Datastore.Audit" | "Datastore.Allocate";
+        /**
+         * @description Rol predefinido, con los nombres y el reparto de Proxmox VE.
+         * @enum {string}
+         */
+        Role: "Administrator" | "VMAdmin" | "VMUser" | "Auditor" | "DatastoreAdmin";
+        RoleView: {
+            privileges: components["schemas"]["Priv"][];
+            role: components["schemas"]["Role"];
+        };
         /** @description Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`). */
         RuntimeInfo: {
             /** @description ¿Respondió el QEMU Guest Agent del invitado? */
@@ -1189,6 +1324,9 @@ export interface components {
         SaveImageRequest: {
             /** @description Nombre de la imagen qcow2 resultante. */
             name: string;
+        };
+        SetPassword: {
+            password: string;
         };
         /** @description Lo que recibe cada cliente SSE. */
         Snapshot: {
@@ -1280,6 +1418,13 @@ export interface components {
         UpgradeStarted: {
             /** @description Versión que se está instalando. */
             version: string;
+        };
+        UserView: {
+            /** Format: int64 */
+            created_at: number;
+            grants: components["schemas"]["GrantView"][];
+            id: string;
+            username: string;
         };
         VolumeView: {
             base_image?: string | null;
@@ -3268,6 +3413,32 @@ export interface operations {
             };
         };
     };
+    list_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleView"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_tasks: {
         parameters: {
             query?: never;
@@ -3463,6 +3634,297 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_users: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserView"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUser"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserView"];
+                };
+            };
+            /** @description Nombre o contraseña no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrado, con sus sesiones, tokens y permisos */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No puedes borrarte a ti mismo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddGrant"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el usuario o la VM */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya lo tiene */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+                /** @description ID del permiso */
+                grant: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No puedes quitarte tu propio rol de administrador */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPassword"];
+            };
+        };
+        responses: {
+            /** @description Cambiada; se cierran las sesiones del usuario salvo la tuya */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contraseña no válida */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Otro usuario sin User.Modify */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

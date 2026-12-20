@@ -13,6 +13,7 @@ pub mod nics;
 pub mod node;
 pub mod snapshots;
 pub mod tasks;
+pub mod users;
 
 use utoipa_axum::router::OpenApiRouter;
 
@@ -32,6 +33,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(metrics::routes())
         .merge(node::routes())
         .merge(console::routes())
+        .merge(users::routes())
 }
 
 #[cfg(test)]

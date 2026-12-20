@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!\", a.user_id, a.role, a.vm_id, i.name AS \"vm_name?\"\n           FROM acl a LEFT JOIN instances i ON i.id = a.vm_id ORDER BY a.vm_id IS NOT NULL, i.name, a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "acl",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "acl",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "acl",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "vm_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "acl",
+            "name": "vm_id"
+          }
+        }
+      },
+      {
+        "name": "vm_name?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "49cfd17f99462b5144d411a5113ed0066ecd56e5ff79a481b6436f533f9ed780"
+}

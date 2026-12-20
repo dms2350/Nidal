@@ -517,6 +517,51 @@ impl TestApp {
         (st, v)
     }
 
+    /// Petición con otro token (de otro usuario).
+    pub async fn call_as(
+        &self,
+        token: &str,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let (st, _, v) = self
+            .raw(
+                method,
+                uri,
+                Some(("authorization", &format!("Bearer {token}"))),
+                body,
+            )
+            .await;
+        (st, v)
+    }
+
+    /// Crea un usuario por la API y le da un token de API; devuelve (id, token).
+    pub async fn user_with_token(&self, username: &str) -> (String, String) {
+        let (st, v) = self
+            .call(
+                "POST",
+                "/api/users",
+                Some(serde_json::json!({"username": username, "password": "contraseña"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let id = v["id"].as_str().unwrap().to_owned();
+        let token = format!("nidal_{username}");
+        sqlx::query(
+            "INSERT INTO api_tokens (id, project_id, user_id, name, token_hash, created_at)
+             VALUES (?, ?, ?, 'test', ?, 0)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(nidal_common::DEFAULT_PROJECT_ID.to_string())
+        .bind(&id)
+        .bind(auth::sha256_hex(&token))
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        (id, token)
+    }
+
     /// Petición con el token de prueba y un cuerpo binario (subidas).
     pub async fn call_raw(&self, method: &str, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
         let req = Request::builder()

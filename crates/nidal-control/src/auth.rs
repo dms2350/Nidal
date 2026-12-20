@@ -1,5 +1,6 @@
 //! Autenticación: argon2id, sesiones por cookie y tokens de API opacos.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,6 +25,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiError;
+use crate::perm::{self, Grant, Priv};
 
 pub const SESSION_COOKIE: &str = "nidal_session";
 const SESSION_SECS: i64 = 43_200;
@@ -93,6 +95,14 @@ pub async fn bootstrap_admin(pool: &SqlitePool, password: Option<String>) -> any
     )
     .execute(pool)
     .await?;
+    let project = DEFAULT_PROJECT_ID.to_string();
+    sqlx::query!(
+        "INSERT INTO acl (project_id, user_id, vm_id, role) VALUES (?, ?, NULL, 'Administrator')",
+        project,
+        id
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -119,11 +129,46 @@ pub fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
     }
 }
 
-/// Usuario autenticado por `Authorization: Bearer` o por la cookie de sesión.
+/// Usuario autenticado por `Authorization: Bearer` o por la cookie de sesión, con sus permisos.
 pub struct AuthUser {
     pub user_id: String,
     /// Caducidad de la sesión (segundos Unix); `None` con un token de API.
     pub expires_at: Option<i64>,
+    pub grants: Vec<Grant>,
+}
+
+impl AuthUser {
+    /// ¿Tiene el privilegio, para todo el nodo (`vm` = `None`) o para esa VM?
+    pub fn can(&self, p: Priv, vm: Option<&str>) -> bool {
+        perm::allows(&self.grants, p, vm)
+    }
+
+    /// Como `can`, con 403 si falta.
+    pub fn require(&self, p: Priv, vm: Option<&str>) -> Result<(), ApiError> {
+        if self.can(p, vm) {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden(format!(
+                "te falta el permiso {}",
+                crate::api::instances::to_db(&p)
+            )))
+        }
+    }
+}
+
+/// Roles asignados al usuario.
+pub async fn load_grants(pool: &SqlitePool, user_id: &str) -> Result<Vec<Grant>, ApiError> {
+    sqlx::query!("SELECT vm_id, role FROM acl WHERE user_id = ?", user_id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|r| {
+            Ok(Grant {
+                vm: r.vm_id,
+                role: crate::api::instances::from_db(&r.role)?,
+            })
+        })
+        .collect()
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -154,6 +199,7 @@ impl FromRequestParts<AppState> for AuthUser {
             .execute(pool)
             .await?;
             return Ok(AuthUser {
+                grants: load_grants(pool, &row.user_id).await?,
                 user_id: row.user_id,
                 expires_at: None,
             });
@@ -176,6 +222,7 @@ impl FromRequestParts<AppState> for AuthUser {
         .await?
         .ok_or(ApiError::Unauthorized)?;
         Ok(AuthUser {
+            grants: load_grants(pool, &row.user_id).await?,
             user_id: row.user_id,
             expires_at: Some(row.expires_at),
         })
@@ -269,6 +316,10 @@ async fn logout(
 struct Me {
     id: String,
     username: String,
+    /// Privilegios para todo el nodo (valen también para cada VM).
+    privileges: Vec<Priv>,
+    /// Privilegios de más en VMs concretas, por id de VM.
+    vm_privileges: BTreeMap<String, Vec<Priv>>,
 }
 
 #[utoipa::path(get, path = "/api/auth/me", responses(
@@ -279,9 +330,25 @@ async fn me(State(s): State<AppState>, u: AuthUser) -> Result<Json<Me>, ApiError
     let r = sqlx::query!("SELECT id, username FROM users WHERE id = ?", u.user_id)
         .fetch_one(&s.pool)
         .await?;
+    let privileges: Vec<Priv> = Priv::ALL.into_iter().filter(|p| u.can(*p, None)).collect();
+    let mut vm_privileges: BTreeMap<String, Vec<Priv>> = BTreeMap::new();
+    for g in &u.grants {
+        if let Some(vm) = &g.vm {
+            let set = vm_privileges.entry(vm.clone()).or_default();
+            for p in g.role.privs() {
+                if p.per_vm() && !privileges.contains(p) && !set.contains(p) {
+                    set.push(*p);
+                }
+            }
+            set.sort();
+        }
+    }
+    vm_privileges.retain(|_, v| !v.is_empty());
     Ok(Json(Me {
         id: r.id,
         username: r.username,
+        privileges,
+        vm_privileges,
     }))
 }
 

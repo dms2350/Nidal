@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT 1 AS \"x!: i64\" FROM tasks WHERE id = ?",
+  "query": "SELECT 1 AS \"x!: i64\" FROM users WHERE username = ?",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "1b5c1c7100c060955a0bee367780286aa7f276931d0b77bb24d1392510e546e2"
+  "hash": "eddd332556ff33919034e59386360ad77f3ce51d2ee61ed4258a94cb4a8633e4"
 }

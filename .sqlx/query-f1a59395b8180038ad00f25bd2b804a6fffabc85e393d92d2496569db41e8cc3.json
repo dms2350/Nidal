@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id!\", t.kind AS \"kind!\", t.target_id, t.status AS \"status!\", t.progress,\n                  t.error, u.username AS \"user?\", t.created_at AS \"created_at!\", t.started_at, t.finished_at,\n                  t.log AS \"log!\"\n           FROM tasks t LEFT JOIN users u ON u.id = t.user_id\n           WHERE t.id = ? AND t.project_id = ?",
+  "query": "SELECT t.id AS \"id!\", t.kind AS \"kind!\", t.target_id, t.status AS \"status!\", t.progress,\n                  t.error, u.username AS \"user?\", t.created_at AS \"created_at!\", t.started_at, t.finished_at\n           FROM tasks t LEFT JOIN users u ON u.id = t.user_id\n           WHERE t.project_id = ? AND (? OR t.user_id = ?)\n           ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -112,21 +112,10 @@
             "name": "finished_at"
           }
         }
-      },
-      {
-        "name": "log!",
-        "ordinal": 10,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "tasks",
-            "name": "log"
-          }
-        }
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 4
     },
     "nullable": [
       false,
@@ -138,9 +127,8 @@
       true,
       false,
       true,
-      true,
-      false
+      true
     ]
   },
-  "hash": "a686e8327913d44876d61c15ac9904566e590a77a4a8b5c39b604e339f6273e5"
+  "hash": "f1a59395b8180038ad00f25bd2b804a6fffabc85e393d92d2496569db41e8cc3"
 }

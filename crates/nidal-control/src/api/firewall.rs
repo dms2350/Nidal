@@ -9,9 +9,10 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::resolve;
+use crate::api::instances::resolve_as;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(get_firewall, put_firewall))
@@ -52,10 +53,10 @@ pub async fn sync(s: &AppState) -> Result<(), ApiError> {
 ))]
 async fn get_firewall(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Firewall>, ApiError> {
-    let sid = resolve(&s, &key).await?.to_string();
+    let sid = resolve_as(&s, &u, &key, Priv::VmAudit).await?.to_string();
     let raw = sqlx::query_scalar!(
         r#"SELECT firewall AS "f!" FROM instances WHERE id = ?"#,
         sid
@@ -78,7 +79,7 @@ async fn put_firewall(
     Path(key): Path<String>,
     Json(mut fw): Json<Firewall>,
 ) -> Result<Json<Firewall>, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     for r in &mut fw.rules {
         r.port = r
             .port

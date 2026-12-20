@@ -16,6 +16,7 @@ use nidal_common::VERSION;
 
 use crate::AppState;
 use crate::error::ApiError;
+use crate::perm::Priv;
 
 const LATEST_URL: &str = "https://api.github.com/repos/dms2350/Nidal/releases/latest";
 pub const RELEASES_URL: &str = "https://github.com/dms2350/Nidal/releases";
@@ -146,8 +147,9 @@ pub struct UpgradeStarted {
 ))]
 async fn start_upgrade(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Result<(StatusCode, Json<UpgradeStarted>), ApiError> {
+    u.require(Priv::SysModify, None)?;
     let latest = s.update_check.latest().await.ok_or_else(|| {
         ApiError::Conflict("no se pudo consultar la última versión publicada".into())
     })?;

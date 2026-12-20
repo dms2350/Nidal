@@ -10,11 +10,12 @@ use tokio::sync::broadcast::error::RecvError;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::instances::resolve;
+use super::instances::resolve_as;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::metrics::{HostPoint, Point, Snapshot};
+use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -27,8 +28,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
     (status = 200, body = Vec<HostPoint>, description = "Hasta 1 h, un punto cada 5 s"),
     (status = 401, description = "Sin credenciales"),
 ))]
-async fn node_metrics(State(s): State<AppState>, _u: AuthUser) -> Json<Vec<HostPoint>> {
-    Json(s.metrics.host_history())
+async fn node_metrics(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<HostPoint>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    Ok(Json(s.metrics.host_history()))
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}/metrics", params(("id" = String, Path, description = "UUID o nombre")), responses(
@@ -38,10 +43,10 @@ async fn node_metrics(State(s): State<AppState>, _u: AuthUser) -> Json<Vec<HostP
 ))]
 async fn instance_metrics(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Vec<Point>>, ApiError> {
-    let id = resolve(&s, &key).await?;
+    let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
     Ok(Json(s.metrics.vm_history(id)))
 }
 
@@ -52,16 +57,29 @@ async fn instance_metrics(
 ))]
 async fn metrics_stream(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     // Se suscribe antes de responder: no se pierde la primera ronda.
     let rx = s.metrics.subscribe();
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+    // Cada usuario ve el host solo con Sys.Audit, y solo las VMs que puede ver.
+    let full = u.can(Priv::SysAudit, None) && u.can(Priv::VmAudit, None);
+    let stream = futures_util::stream::unfold((rx, u), move |(mut rx, u)| async move {
         loop {
             match rx.recv().await {
                 Ok(snap) => {
-                    if let Ok(ev) = Event::default().event("metrics").json_data(&*snap) {
-                        return Some((Ok(ev), rx));
+                    let ev = Event::default().event("metrics");
+                    let ev = if full {
+                        ev.json_data(&*snap)
+                    } else {
+                        let mut mine = (*snap).clone();
+                        if !u.can(Priv::SysAudit, None) {
+                            mine.host = None;
+                        }
+                        mine.vms.retain(|id, _| u.can(Priv::VmAudit, Some(id)));
+                        ev.json_data(&mine)
+                    };
+                    if let Ok(ev) = ev {
+                        return Some((Ok(ev), (rx, u)));
                     }
                 }
                 Err(RecvError::Lagged(_)) => {}
