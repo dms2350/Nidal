@@ -891,7 +891,7 @@ export interface components {
             /** Format: int64 */
             finished_at?: number | null;
             id: string;
-            /** @description `iso_download` o `disk_clone`. */
+            /** @description `iso_download`, `disk_clone` o `disk_import`. */
             kind: string;
             /** @description Solo en el detalle. */
             log?: string | null;
