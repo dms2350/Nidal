@@ -713,7 +713,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Reducir con la VM encendida, o el cambio en caliente falló"
+            "description": "El cambio en caliente falló"
           }
         }
       }
@@ -3035,6 +3035,23 @@
         "properties": {
           "autostart": {
             "type": "boolean"
+          },
+          "booted_memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "booted_vcpus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "CPU y RAM que tiene la VM en marcha (`null` si está apagada). Si difieren de `vcpus` y\n`memory_mb`, el cambio está pendiente y se aplica al apagarla y encenderla.",
+            "minimum": 0
           },
           "cdroms": {
             "type": "array",

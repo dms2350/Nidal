@@ -250,8 +250,10 @@
 			<dt class="text-slate-600">IP</dt><dd>{formatIp(vm)}</dd>
 			<dt class="text-slate-600">MAC</dt><dd class="font-mono">{vm.mac}</dd>
 			<dt class="text-slate-600">Imagen</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
-			<dt class="text-slate-600">vCPU</dt><dd>{vm.vcpus}</dd>
-			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
+			<dt class="text-slate-600">vCPU</dt>
+			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} al reiniciar</span>{:else}{vm.vcpus}{/if}</dd>
+			<dt class="text-slate-600">RAM</dt>
+			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB al reiniciar</span>{:else}{vm.memory_mb} MiB{/if}</dd>
 			<dt class="text-slate-600">Disco</dt><dd>{vm.disk_gb} GiB</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
 			<dt class="text-slate-600">Disco y red</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
@@ -313,11 +315,11 @@
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveResources}>
 				<div>
 					<label for="vcpus" class="mb-1 block text-sm">vCPU</label>
-					<input id="vcpus" type="number" class="input w-24" min={live ? vm.vcpus : 1} max="64" bind:value={editing.vcpus} required />
+					<input id="vcpus" type="number" class="input w-24" min="1" max="64" bind:value={editing.vcpus} required />
 				</div>
 				<div>
 					<label for="mem" class="mb-1 block text-sm">RAM (MiB)</label>
-					<input id="mem" type="number" class="input w-32" min={live ? vm.memory_mb : 256} max="262144" step={live ? 128 : 256} bind:value={editing.memory_mb} required />
+					<input id="mem" type="number" class="input w-32" min="256" max="262144" step="128" bind:value={editing.memory_mb} required />
 				</div>
 				<div>
 					<label for="disk" class="mb-1 block text-sm">Disco (GiB, solo crece)</label>
@@ -327,7 +329,7 @@
 				<button type="button" class="btn" onclick={() => (editing = null)}>Cancelar</button>
 			</form>
 			{#if live}
-				<p class="mt-2 text-sm text-slate-600">Con la VM encendida solo se puede aumentar (la RAM en bloques de 128 MiB) y se aplica al momento, sin reiniciar. El sistema invitado debe activar la CPU y la RAM nuevas: Windows y la mayoría de Linux actuales lo hacen solos. Para reducir, apaga la VM.</p>
+				<p class="mt-2 text-sm text-slate-600">Con la VM encendida, aumentar se aplica al momento, sin reiniciar (la RAM en bloques de 128 MiB); el sistema invitado debe activar la CPU y la RAM nuevas: Windows y la mayoría de Linux actuales lo hacen solos. Reducir queda pendiente y se aplica al apagar y encender la VM.</p>
 			{/if}
 			{#if editing.disk_gb > vm.disk_gb}
 				<p class="mt-2 text-sm">Al agrandar el disco, amplía después la partición desde el sistema invitado.</p>

@@ -143,6 +143,10 @@ pub struct Instance {
     pub extra_nics: Vec<ExtraNicView>,
     /// Discos de datos (independientes: no entran en instantáneas ni copias).
     pub data_disks: Vec<DataDiskView>,
+    /// CPU y RAM que tiene la VM en marcha (`null` si está apagada). Si difieren de `vcpus` y
+    /// `memory_mb`, el cambio está pendiente y se aplica al apagarla y encenderla.
+    pub booted_vcpus: Option<u32>,
+    pub booted_memory_mb: Option<u32>,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).

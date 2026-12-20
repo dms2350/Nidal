@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT booted_vcpus AS \"v?: u32\", booted_memory_mb AS \"m?: u32\" FROM instances WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "v?: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "booted_vcpus"
+          }
+        }
+      },
+      {
+        "name": "m?: u32",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "booted_memory_mb"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "317da487cb1c06e9167b3d3ee749aeb7a22d85fb492e51cb5277e8c7e02ee523"
+}

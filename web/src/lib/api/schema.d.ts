@@ -1151,6 +1151,14 @@ export interface components {
         /** @description Instancia tal como la devuelve la API. */
         Instance: {
             autostart: boolean;
+            /** Format: int32 */
+            booted_memory_mb?: number | null;
+            /**
+             * Format: int32
+             * @description CPU y RAM que tiene la VM en marcha (`null` si está apagada). Si difieren de `vcpus` y
+             *     `memory_mb`, el cambio está pendiente y se aplica al apagarla y encenderla.
+             */
+            booted_vcpus?: number | null;
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
             /** @description Discos de datos (independientes: no entran en instantáneas ni copias). */
@@ -2291,7 +2299,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Reducir con la VM encendida, o el cambio en caliente falló */
+            /** @description El cambio en caliente falló */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -399,16 +399,24 @@ mod tests {
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
         let patch = |body: Value| app.call("PATCH", "/api/instances/web", Some(body));
-        // En marcha: reducir no, la RAM en bloques de 128 MiB, y lo que aumenta va al nodo en caliente.
-        assert_eq!(patch(json!({"vcpus": 1})).await.0, StatusCode::CONFLICT);
+        // En marcha: reducir, o la RAM fuera de bloques de 128 MiB, queda pendiente del reinicio.
+        let (st, v) = patch(json!({"vcpus": 1, "memory_mb": 2100})).await;
+        assert_eq!(st, StatusCode::OK);
         assert_eq!(
-            patch(json!({"memory_mb": 2100})).await.0,
-            StatusCode::BAD_REQUEST
+            (v["vcpus"].as_u64(), v["booted_vcpus"].as_u64()),
+            (Some(1), Some(2))
         );
+        assert_eq!(v["booted_memory_mb"].as_u64(), Some(2048));
+        assert!(app.node.live_resize.lock().unwrap().is_none());
+        // Lo que aumenta sobre lo que tiene la VM en marcha va al nodo en caliente.
         let (st, v) = patch(json!({"vcpus": 3, "memory_mb": 2304, "disk_gb": 20})).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(
             (v["vcpus"].as_u64(), v["memory_mb"].as_u64()),
+            (Some(3), Some(2304))
+        );
+        assert_eq!(
+            (v["booted_vcpus"].as_u64(), v["booted_memory_mb"].as_u64()),
             (Some(3), Some(2304))
         );
         assert_eq!(

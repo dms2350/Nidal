@@ -90,7 +90,7 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
 }
 
 async fn start(s: &AppState, id: Uuid) -> Result<(), ApiError> {
-    Ok(s.node.start(&load_spec(s, id).await?).await?)
+    crate::api::instances::boot(s, &load_spec(s, id).await?).await
 }
 
 /// `autostart`: `Some` solo si el host acaba de arrancar (si la VM tiene inicio automático).

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE instances SET booted_vcpus = COALESCE(?, booted_vcpus),\n                                          booted_memory_mb = COALESCE(?, booted_memory_mb)\n                     WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "13c9b7dc0ec3ee54729cca68430d2c0d56b21b4f89ee1ee2f8d32ed41c2d3a6c"
+}

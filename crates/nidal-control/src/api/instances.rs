@@ -179,7 +179,8 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                   net.name AS "network!", net.kind AS "kind!", net.cidr AS "cidr!", net.gateway AS "net_gateway!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!",
                   i.notes AS "notes!", i.tags AS "tags!", i.autostart AS "autostart!: bool",
-                  i.protection AS "protection!: bool", i.start_order AS "start_order!: u32", i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!"
+                  i.protection AS "protection!: bool", i.start_order AS "start_order!: u32", i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!",
+                  i.booted_vcpus AS "booted_vcpus?: u32", i.booted_memory_mb AS "booted_memory_mb?: u32"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -224,7 +225,12 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 .into_iter()
                 .map(|(v, _)| v)
                 .collect();
+            let observed: ObservedState = from_db(&r.observed)?;
+            // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
+            let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
             Ok(Instance {
+                booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
+                booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
                 ip_prefix,
                 gateway,
                 extra_nics,
@@ -247,7 +253,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 mac: r.mac,
                 network: r.network,
                 desired_state: from_db(&r.desired)?,
-                observed_state: from_db(&r.observed)?,
+                observed_state: observed,
                 notes: r.notes,
                 tags: serde_json::from_str(&r.tags)
                     .map_err(|e| ApiError::Internal(e.to_string()))?,
@@ -392,7 +398,7 @@ async fn get_instance(
     (status = 400, description = "Valores fuera de rango o disco más pequeño que el actual"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "Reducir con la VM encendida, o el cambio en caliente falló"),
+    (status = 409, description = "El cambio en caliente falló"),
 ))]
 async fn update_instance(
     State(s): State<AppState>,
@@ -444,7 +450,38 @@ async fn update_instance(
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
-/// CPU, RAM y disco: con la VM apagada se guardan para el próximo arranque; encendida, en caliente.
+/// CPU y RAM con que arrancó la VM; las de la DB si arrancó antes de que se apuntaran.
+async fn booted(s: &AppState, id: Uuid, current: &Instance) -> Result<(u32, u32), ApiError> {
+    let sid = id.to_string();
+    let r = sqlx::query!(
+        r#"SELECT booted_vcpus AS "v?: u32", booted_memory_mb AS "m?: u32" FROM instances WHERE id = ?"#,
+        sid
+    )
+    .fetch_one(&s.pool)
+    .await?;
+    Ok((
+        r.v.unwrap_or(current.vcpus),
+        r.m.unwrap_or(current.memory_mb),
+    ))
+}
+
+/// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes.
+pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiError> {
+    s.node.start(spec).await?;
+    let sid = spec.id.to_string();
+    sqlx::query!(
+        "UPDATE instances SET booted_vcpus = ?, booted_memory_mb = ? WHERE id = ?",
+        spec.vcpus,
+        spec.memory_mb,
+        sid
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok(())
+}
+
+/// CPU, RAM y disco: con la VM apagada se guardan para el próximo arranque; encendida, lo que se
+/// pueda en caliente y el resto queda pendiente del reinicio.
 async fn update_resources(
     s: &AppState,
     id: Uuid,
@@ -480,23 +517,14 @@ async fn update_resources(
             }
         }
         ObservedState::Running => {
-            if vcpus < current.vcpus || memory_mb < current.memory_mb {
-                return Err(ApiError::Conflict(
-                    "con la VM encendida solo se puede aumentar; apágala para reducir CPU o RAM"
-                        .into(),
-                ));
-            }
-            if (memory_mb - current.memory_mb) % MEM_STEP_MB != 0 {
-                return Err(ApiError::Validation(vec![FieldError {
-                    field: "memory_mb",
-                    message: format!(
-                        "con la VM encendida la RAM crece en múltiplos de {MEM_STEP_MB} MiB"
-                    ),
-                }]));
-            }
+            // Se compara con lo que tiene la VM en marcha, no con lo guardado: puede haber cambios
+            // pendientes. Lo que no se aplica en caliente (reducir, RAM fuera de bloque) espera
+            // al próximo arranque.
+            let (b_vcpus, b_mem) = booted(s, id, &current).await?;
             let change = LiveResize {
-                vcpus: (vcpus > current.vcpus).then_some(vcpus),
-                memory_mb: (memory_mb > current.memory_mb).then_some(memory_mb),
+                vcpus: (vcpus > b_vcpus).then_some(vcpus),
+                memory_mb: (memory_mb > b_mem && (memory_mb - b_mem) % MEM_STEP_MB == 0)
+                    .then_some(memory_mb),
                 disk_gb: (disk_gb > current.disk_gb).then_some(disk_gb),
             };
             // shortcut: si falla a medias (p. ej. CPU sí, RAM no) la DB no cambia y el próximo
@@ -506,6 +534,17 @@ async fn update_resources(
                     .resize_live(id, &change)
                     .await
                     .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+                let sid = id.to_string();
+                sqlx::query!(
+                    "UPDATE instances SET booted_vcpus = COALESCE(?, booted_vcpus),
+                                          booted_memory_mb = COALESCE(?, booted_memory_mb)
+                     WHERE id = ?",
+                    change.vcpus,
+                    change.memory_mb,
+                    sid
+                )
+                .execute(&s.pool)
+                .await?;
             }
         }
         other => {
@@ -714,7 +753,7 @@ async fn create_instance(
         s.node.create_instance(&spec).await?;
         // Antes de arrancar: una VM de ISO pide DHCP nada más encenderse.
         sync_dhcp_logged(&s).await;
-        s.node.start(&spec).await?;
+        boot(&s, &spec).await?;
         refresh(&s, id, Some(DesiredState::Running)).await
     }
     .await;
@@ -750,7 +789,7 @@ async fn start_instance(
                 "la instancia ya está en ejecución".into(),
             ));
         }
-        s.node.start(&load_spec(&s, id).await?).await?;
+        boot(&s, &load_spec(&s, id).await?).await?;
         refresh(&s, id, Some(DesiredState::Running)).await
     }
     .await;
