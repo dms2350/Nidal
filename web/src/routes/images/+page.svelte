@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { api, ApiError, errorText, type ImageView } from '#lib/api/client.ts';
+	import { api, ApiError, errorText, type ImageView, type NodeEntry } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { diskNameFromFile, isDiskImageName, isIsoName, isoNameFromUrl } from '#lib/upload.ts';
 	import { upload } from '#lib/stores/upload.svelte.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let images = $state<ImageView[]>([]);
+	let nodes = $state<NodeEntry[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 
@@ -30,7 +31,10 @@
 		}
 		loaded = true;
 	}
-	onMount(load);
+	onMount(() => {
+		load();
+		api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
+	});
 	// La subida pudo terminar mientras se estaba en otra página.
 	$effect(() => {
 		if (upload.finished) load();
@@ -84,6 +88,18 @@
 		}
 	}
 
+	const nodeName = (id: string) => nodes.find((n) => n.id === id)?.name ?? id;
+
+	async function copyTo(img: ImageView, node: string) {
+		error = null;
+		try {
+			const t = await api<{ task_id: string }>('POST', `/api/images/${encodeURIComponent(img.name)}/copy`, { node });
+			await goto(`/tasks/${t.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
 	async function remove(img: ImageView) {
 		if (!confirm(`¿Borrar la imagen ${img.name}?`)) return;
 		try {
@@ -105,7 +121,7 @@
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>Nombre</th><th>Formato</th><th>Tamaño</th><th>En uso</th><th></th></tr></thead>
+		<thead><tr><th>Nombre</th><th>Formato</th><th>Tamaño</th><th>En uso</th>{#if nodes.length > 1}<th>Nodos</th>{/if}<th></th></tr></thead>
 		<tbody>
 			{#each images as img (img.id)}
 				<tr>
@@ -113,10 +129,19 @@
 					<td>{img.format === 'iso' ? 'ISO' : 'qcow2'}</td>
 					<td>{formatBytes(img.size_bytes)}</td>
 					<td>{img.in_use ? 'Sí' : 'No'}</td>
-					<td><button type="button" class="btn btn-danger" onclick={() => remove(img)} aria-label="Borrar {img.name}">Borrar</button></td>
+					{#if nodes.length > 1}<td>{img.nodes.map(nodeName).join(', ')}</td>{/if}
+					<td><div class="flex gap-2">
+						{#if nodes.some((n) => !img.nodes.includes(n.id))}
+							<select class="input" aria-label="Copiar {img.name} a otro nodo" onchange={(e) => copyTo(img, e.currentTarget.value)}>
+								<option value="" selected disabled>Copiar a…</option>
+								{#each nodes.filter((n) => !img.nodes.includes(n.id)) as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
+							</select>
+						{/if}
+						<button type="button" class="btn btn-danger" onclick={() => remove(img)} aria-label="Borrar {img.name}">Borrar</button>
+					</div></td>
 				</tr>
 			{:else}
-				<tr><td colspan="5" class="text-center text-slate-600">{loaded ? 'No hay imágenes. Sube una ISO o descarga una por URL aquí abajo.' : 'Cargando…'}</td></tr>
+				<tr><td colspan={nodes.length > 1 ? 6 : 5} class="text-center text-slate-600">{loaded ? 'No hay imágenes. Sube una ISO o descarga una por URL aquí abajo.' : 'Cargando…'}</td></tr>
 			{/each}
 		</tbody>
 	</table>
