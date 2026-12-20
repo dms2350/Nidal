@@ -100,7 +100,7 @@ curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Cont
 nidal vm start e2e
 wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió tras start"
 ssh_vm 'cat /sys/class/net/*/address' | grep -qx "$MAC2" || fail "la VM no ve la segunda tarjeta ($MAC2)"
-ssh_vm lsblk -bdno SIZE | grep -qx 1073741824 || fail "la VM no ve el disco de datos de 1 GiB"
+ssh_vm lsblk -bdno SIZE | grep -qw 1073741824 || fail "la VM no ve el disco de datos de 1 GiB"
 ip -o link | grep -q "nv$(echo "$ID" | tr -d - | cut -c1-12)1" || fail "no existe el tap de la segunda tarjeta"
 
 log "9. delete"
