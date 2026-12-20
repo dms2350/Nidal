@@ -66,6 +66,12 @@ struct Config {
     /// y sin tocar el directorio de ejecución. Lo usa el instalador de la ISO.
     #[arg(long)]
     init_only: bool,
+    /// Nodo secundario: solo expone las llamadas del agente por mTLS, sin web ni base de datos.
+    #[arg(long, env = "NIDAL_AGENT_ONLY", requires = "client_ca")]
+    agent_only: bool,
+    /// CA que firma los certificados de cliente aceptados en `--agent-only` (la del control).
+    #[arg(long, env = "NIDAL_CLIENT_CA")]
+    client_ca: Option<PathBuf>,
 }
 
 /// Crea `data_dir` y la base de datos, y el admin si no hay usuarios.
@@ -94,6 +100,9 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     info!(?cfg, "configuración efectiva");
+    if cfg.agent_only {
+        return run_agent_only(&cfg).await;
+    }
 
     let pool = init_data(&cfg.data_dir, std::env::var("NIDAL_ADMIN_PASSWORD").ok()).await?;
     if cfg.init_only {
@@ -138,8 +147,36 @@ async fn main() -> anyhow::Result<()> {
     metrics::spawn_collector(state.clone());
 
     let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
-    let tls = RustlsConfig::from_config(std::sync::Arc::new(tls::server_config(&files)?));
+    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(&files, None)?));
+    serve(
+        cfg.listen,
+        tls,
+        nidal_control::router(state).fallback(web::serve),
+    )
+    .await
+}
 
+/// Nodo secundario: el agente detrás de mTLS. La red y las VMs las ordena el control.
+async fn run_agent_only(cfg: &Config) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&cfg.data_dir)?;
+    std::fs::create_dir_all(&cfg.run_dir).with_context(|| {
+        format!(
+            "no se pudo crear {} (¿se ejecuta como root?)",
+            cfg.run_dir.display()
+        )
+    })?;
+    let node = Arc::new(Agent::new(cfg.data_dir.clone(), cfg.run_dir.clone()));
+    node.watch_arp();
+    node.cleanup_partials().await?;
+    let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
+    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(
+        &files,
+        cfg.client_ca.as_deref(),
+    )?));
+    serve(cfg.listen, tls, nidal_agent::remote::router(node)).await
+}
+
+async fn serve(listen: SocketAddr, tls: RustlsConfig, app: axum::Router) -> anyhow::Result<()> {
     let handle = Handle::new();
     tokio::spawn({
         let handle = handle.clone();
@@ -149,14 +186,10 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    info!("nidal-server escuchando en https://{}", cfg.listen);
-    axum_server::bind_rustls(cfg.listen, tls)
+    info!("nidal-server escuchando en https://{listen}");
+    axum_server::bind_rustls(listen, tls)
         .handle(handle)
-        .serve(
-            nidal_control::router(state)
-                .fallback(web::serve)
-                .into_make_service(),
-        )
+        .serve(app.into_make_service())
         .await?;
     Ok(())
 }
@@ -195,6 +228,84 @@ mod tests {
         assert_eq!(c.tls_san, ["a.example", "b.example"]);
         assert!(Config::try_parse_from(["nidal-server", "--vm-dns", "nope"]).is_err());
         assert!(Config::try_parse_from(["nidal-server", "--max-iso-gb", "0"]).is_err());
+    }
+
+    #[test]
+    fn agent_only_needs_client_ca() {
+        assert!(Config::try_parse_from(["nidal-server", "--agent-only"]).is_err());
+        let c = Config::try_parse_from(["nidal-server", "--agent-only", "--client-ca", "/x.pem"])
+            .unwrap();
+        assert!(c.agent_only);
+    }
+
+    /// El agente responde por HTTPS solo a quien presenta un certificado de la CA del control.
+    #[tokio::test]
+    async fn agent_only_round_trip_requires_client_cert() {
+        use rcgen::{CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair};
+
+        let dir = tempfile::tempdir().unwrap();
+        // CA del control y su certificado de cliente.
+        let ca_key = KeyPair::generate().unwrap();
+        let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca.is_ca = IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca_pem = ca.self_signed(&ca_key).unwrap().pem();
+        let issuer = Issuer::new(ca, ca_key);
+        let client_key = KeyPair::generate().unwrap();
+        let mut client = CertificateParams::new(vec!["control".to_owned()]).unwrap();
+        client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let client_pem = client.signed_by(&client_key, &issuer).unwrap().pem();
+        let client_ca = dir.path().join("control-ca.pem");
+        std::fs::write(&client_ca, ca_pem).unwrap();
+
+        let data = dir.path().join("data");
+        let files = tls::ensure_tls(&data, &[]).unwrap();
+        let tls = RustlsConfig::from_config(Arc::new(
+            tls::server_config(&files, Some(&client_ca)).unwrap(),
+        ));
+        let node = Arc::new(Agent::new(data.clone(), dir.path().join("run")));
+        let handle = Handle::<SocketAddr>::new();
+        tokio::spawn(
+            axum_server::bind_rustls("127.0.0.1:0".parse().unwrap(), tls)
+                .handle(handle.clone())
+                .serve(nidal_agent::remote::router(node).into_make_service()),
+        );
+        let port = handle.listening().await.unwrap().port();
+        let url = format!("https://localhost:{port}{}", nidal_common::CALL_PATH);
+
+        let root = reqwest::Certificate::from_pem(&std::fs::read(data.join("tls/ca.pem")).unwrap())
+            .unwrap();
+        let identity = reqwest::Identity::from_pem(
+            format!("{client_pem}{}", client_key.serialize_pem()).as_bytes(),
+        )
+        .unwrap();
+        let with_cert = reqwest::Client::builder()
+            .tls_certs_only([root.clone()])
+            .identity(identity)
+            .build()
+            .unwrap();
+        let images: Vec<nidal_common::ImageInfo> = with_cert
+            .post(&url)
+            .json(&nidal_common::Call::ListImages)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(images.is_empty());
+
+        let without = reqwest::Client::builder()
+            .tls_certs_only([root])
+            .build()
+            .unwrap();
+        let res = without
+            .post(&url)
+            .json(&nidal_common::Call::ListImages)
+            .send()
+            .await;
+        assert!(res.is_err(), "sin certificado de cliente no debe responder");
     }
 
     #[tokio::test]

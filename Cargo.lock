@@ -1877,6 +1877,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "tracing",
  "uuid",
 ]
@@ -1964,8 +1965,10 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "nidal-agent",
+ "nidal-common",
  "nidal-control",
  "rcgen",
+ "reqwest",
  "rust-embed",
  "rustls",
  "serde_json",

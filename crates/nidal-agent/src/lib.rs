@@ -16,6 +16,7 @@ pub mod net;
 pub mod qemu;
 pub mod qga;
 pub mod qmp;
+pub mod remote;
 pub mod storage;
 pub mod systemd;
 pub mod upgrade;

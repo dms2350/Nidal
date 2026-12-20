@@ -150,7 +150,11 @@ pub fn ensure_tls(data_dir: &Path, extra_sans: &[String]) -> anyhow::Result<TlsF
 /// Configuración TLS del servidor. El intercambio de claves híbrido poscuántico
 /// (X25519 + ML-KEM-768) va primero y fijado aquí, no por los defaults de rustls,
 /// contra "capturar ahora, descifrar después". Los clásicos quedan para clientes antiguos.
-pub fn server_config(files: &TlsFiles) -> anyhow::Result<rustls::ServerConfig> {
+/// Con `client_ca` (modo `--agent-only`) exige un certificado de cliente firmado por esa CA.
+pub fn server_config(
+    files: &TlsFiles,
+    client_ca: Option<&Path>,
+) -> anyhow::Result<rustls::ServerConfig> {
     use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 
@@ -164,10 +168,25 @@ pub fn server_config(files: &TlsFiles) -> anyhow::Result<rustls::ServerConfig> {
     };
     let certs = CertificateDer::pem_file_iter(&files.cert)?.collect::<Result<Vec<_>, _>>()?;
     let key = PrivateKeyDer::from_pem_file(&files.key)?;
-    let mut cfg = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(provider))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)?;
+    let provider = std::sync::Arc::new(provider);
+    let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?;
+    let builder = match client_ca {
+        None => builder.with_no_client_auth(),
+        Some(ca) => {
+            let mut roots = rustls::RootCertStore::empty();
+            for c in CertificateDer::pem_file_iter(ca)
+                .with_context(|| format!("no se pudo leer {}", ca.display()))?
+            {
+                roots.add(c?)?;
+            }
+            let verifier =
+                rustls::server::WebPkiClientVerifier::builder_with_provider(roots.into(), provider)
+                    .build()?;
+            builder.with_client_cert_verifier(verifier)
+        }
+    };
+    let mut cfg = builder.with_single_cert(certs, key)?;
     // Lo mismo que ponía `RustlsConfig::from_pem_file`.
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(cfg)
@@ -228,7 +247,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let files = ensure_tls(tmp.path(), &[]).unwrap();
-        let server_cfg = server_config(&files).unwrap();
+        let server_cfg = server_config(&files, None).unwrap();
         assert_eq!(
             server_cfg.crypto_provider().kx_groups[0].name(),
             rustls::NamedGroup::X25519MLKEM768

@@ -2,10 +2,12 @@
 
 mod model;
 mod node;
+mod remote;
 mod validate;
 
 pub use model::*;
 pub use node::{ConsoleStream, ImageError, NodeApi, ShutdownTimeout};
+pub use remote::{CALL_PATH, Call, RemoteError};
 pub use validate::{
     FieldError, MAX_FW_RULES, download_url, firewall_errors, is_image_name, is_iso_name,
     is_public_ip, is_snapshot_name, parse_cidr4, parse_ports, validate, validate_download_url,

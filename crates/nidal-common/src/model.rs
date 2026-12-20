@@ -234,7 +234,7 @@ pub struct NicSpec {
 pub const MEM_STEP_MB: u32 = 128;
 
 /// Valores nuevos (solo los que aumentan) para una VM en marcha.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveResize {
     pub vcpus: Option<u32>,
     pub memory_mb: Option<u32>,
@@ -462,7 +462,7 @@ pub struct CreateSnapshotRequest {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapshotOp {
     Create,
     /// Vuelve el disco al estado de la instantánea (solo con la VM apagada).
@@ -561,7 +561,7 @@ pub struct Firewall {
 }
 
 /// Lo que el agente aplica: el cortafuegos activo de cada VM.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VmFirewall {
     pub id: Uuid,
     pub rules: Vec<FirewallRule>,

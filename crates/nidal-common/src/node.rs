@@ -19,7 +19,7 @@ use crate::{
 pub struct ShutdownTimeout;
 
 /// Errores de imagen que el control traduce a códigos HTTP (se recuperan con `downcast_ref`).
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ImageError {
     #[error("nombre de imagen no válido")]
     InvalidName,
