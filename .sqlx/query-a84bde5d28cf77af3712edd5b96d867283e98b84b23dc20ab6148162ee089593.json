@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "a84bde5d28cf77af3712edd5b96d867283e98b84b23dc20ab6148162ee089593"
+}

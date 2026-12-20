@@ -851,6 +851,97 @@
         }
       }
     },
+    "/api/instances/{id}/disks": {
+      "post": {
+        "operationId": "add_disk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDiskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Creado vacío; la VM lo verá al encenderla",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDiskView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Tamaño fuera de rango"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM"
+          },
+          "409": {
+            "description": "VM encendida o sin hueco (máximo 3)"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/disks/{slot}": {
+      "delete": {
+        "operationId": "remove_disk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "description": "1 a 3; el disco del sistema (0) no se quita",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrado con sus datos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "VM encendida"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/events": {
       "get": {
         "operationId": "list_events",
@@ -1902,6 +1993,20 @@
           }
         }
       },
+      "AddDiskRequest": {
+        "type": "object",
+        "required": [
+          "size_gb"
+        ],
+        "properties": {
+          "size_gb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 a 2048.",
+            "minimum": 0
+          }
+        }
+      },
       "AddNicRequest": {
         "type": "object",
         "required": [
@@ -2238,6 +2343,26 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "DataDiskView": {
+        "type": "object",
+        "required": [
+          "slot",
+          "size_gb"
+        ],
+        "properties": {
+          "size_gb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "slot": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 a 3 (el 0 es el disco del sistema).",
+            "minimum": 0
           }
         }
       },
@@ -2589,7 +2714,8 @@
           "start_order",
           "disk_bus",
           "nic_model",
-          "extra_nics"
+          "extra_nics",
+          "data_disks"
         ],
         "properties": {
           "autostart": {
@@ -2604,6 +2730,13 @@
               ]
             },
             "description": "Dos ranuras de CD (nombres de ISO); `null` si está vacía."
+          },
+          "data_disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataDiskView"
+            },
+            "description": "Discos de datos (independientes: no entran en instantáneas ni copias)."
           },
           "desired_state": {
             "$ref": "#/components/schemas/DesiredState"

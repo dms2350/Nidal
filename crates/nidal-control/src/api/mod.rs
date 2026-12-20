@@ -3,6 +3,7 @@
 pub mod about;
 pub mod backups;
 pub mod console;
+pub mod disks;
 pub mod firewall;
 pub mod history;
 pub mod images;
@@ -25,6 +26,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(backups::routes())
         .merge(firewall::routes())
         .merge(nics::routes())
+        .merge(disks::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -942,6 +944,79 @@ mod tests {
         assert!(!app.node.dhcp.lock().unwrap().iter().any(|h| h.ip == ip));
         let (st, _) = app.call("DELETE", "/api/instances/web/nics/1", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    /// Discos de datos: solo con la VM apagada, hasta 3, y el agente los recibe en la especificación.
+    #[tokio::test]
+    async fn data_disks_added_and_removed_while_stopped() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let disk = json!({"size_gb": 20});
+        let (st, _) = app
+            .call("POST", "/api/instances/web/disks", Some(disk.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "la VM está encendida");
+        post(&app, "stop", None).await;
+        let (st, _) = app
+            .call(
+                "POST",
+                "/api/instances/web/disks",
+                Some(json!({"size_gb": 0})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        for slot in 1..=3 {
+            let (st, v) = app
+                .call("POST", "/api/instances/web/disks", Some(disk.clone()))
+                .await;
+            assert_eq!(
+                (st, v["slot"].as_u64()),
+                (StatusCode::CREATED, Some(slot)),
+                "{v}"
+            );
+        }
+        let (st, _) = app
+            .call("POST", "/api/instances/web/disks", Some(disk.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "solo 3");
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(vm["data_disks"][1], json!({"slot": 2, "size_gb": 20}));
+        let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!(spec.data_disks, [1, 2, 3]);
+        // Agrandar el disco del sistema no toca los de datos.
+        app.call("PATCH", "/api/instances/web", Some(json!({"disk_gb": 30})))
+            .await;
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(
+            (
+                vm["disk_gb"].as_u64(),
+                vm["data_disks"][0]["size_gb"].as_u64()
+            ),
+            (Some(30), Some(20))
+        );
+        let (st, _) = app.call("DELETE", "/api/instances/web/disks/0", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = app.call("DELETE", "/api/instances/web/disks/2", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert!(
+            app.node
+                .calls
+                .lock()
+                .unwrap()
+                .contains(&"delete_data_disk 2".to_owned())
+        );
+        let (st, v) = app
+            .call("POST", "/api/instances/web/disks", Some(disk))
+            .await;
+        assert_eq!(
+            (st, v["slot"].as_u64()),
+            (StatusCode::CREATED, Some(2)),
+            "reutiliza el hueco"
+        );
     }
 
     /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000.

@@ -137,6 +137,8 @@ pub struct Instance {
     pub nic_model: NicModel,
     /// Tarjetas de red además de la principal.
     pub extra_nics: Vec<ExtraNicView>,
+    /// Discos de datos (independientes: no entran en instantáneas ni copias).
+    pub data_disks: Vec<DataDiskView>,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).
@@ -150,6 +152,22 @@ pub struct ExtraNicView {
     pub ip: Option<String>,
     pub model: NicModel,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DataDiskView {
+    /// 1 a 3 (el 0 es el disco del sistema).
+    pub slot: u8,
+    pub size_gb: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct AddDiskRequest {
+    /// 1 a 2048.
+    pub size_gb: u32,
+}
+
+/// Como mucho 3 discos de datos: con SATA, el AHCI de q35 tiene 6 puertos (2 CD y el sistema).
+pub const MAX_DATA_DISKS: u8 = 3;
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct AddNicRequest {
@@ -235,6 +253,9 @@ pub struct InstanceSpec {
     pub nic_model: NicModel,
     #[serde(default)]
     pub extra_nics: Vec<ExtraNic>,
+    /// Huecos (1 a 3) de los discos de datos: `disk<N>.qcow2` en el directorio de la VM.
+    #[serde(default)]
+    pub data_disks: Vec<u8>,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

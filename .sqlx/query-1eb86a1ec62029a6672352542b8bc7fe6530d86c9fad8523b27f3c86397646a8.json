@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT instance_id AS \"instance_id!\", slot AS \"slot!: u8\", size_bytes AS \"size_bytes!: i64\"\n           FROM volumes WHERE project_id = ? AND slot > 0 AND (? IS NULL OR instance_id = ?)\n           ORDER BY instance_id, slot",
+  "describe": {
+    "columns": [
+      {
+        "name": "instance_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "volumes",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "name": "slot!: u8",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "volumes",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "volumes",
+            "name": "size_bytes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1eb86a1ec62029a6672352542b8bc7fe6530d86c9fad8523b27f3c86397646a8"
+}

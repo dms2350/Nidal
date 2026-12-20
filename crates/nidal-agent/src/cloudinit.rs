@@ -116,6 +116,7 @@ mod tests {
             disk_bus: Default::default(),
             nic_model: Default::default(),
             extra_nics: vec![],
+            data_disks: vec![],
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

@@ -341,6 +341,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_disk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{id}/disks/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_disk"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/events": {
         parameters: {
             query?: never;
@@ -769,6 +801,13 @@ export interface components {
             update_available: boolean;
             version: string;
         };
+        AddDiskRequest: {
+            /**
+             * Format: int32
+             * @description 1 a 2048.
+             */
+            size_gb: number;
+        };
         AddNicRequest: {
             model?: components["schemas"]["NicModel"];
             /** @description Red: `default` (NAT) o `lan`. */
@@ -874,6 +913,15 @@ export interface components {
         };
         CreateToken: {
             name: string;
+        };
+        DataDiskView: {
+            /** Format: int32 */
+            size_gb: number;
+            /**
+             * Format: int32
+             * @description 1 a 3 (el 0 es el disco del sistema).
+             */
+            slot: number;
         };
         /** @enum {string} */
         DesiredState: "running" | "stopped";
@@ -991,6 +1039,8 @@ export interface components {
             autostart: boolean;
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
+            /** @description Discos de datos (independientes: no entran en instantáneas ni copias). */
+            data_disks: components["schemas"]["DataDiskView"][];
             desired_state: components["schemas"]["DesiredState"];
             disk_bus: components["schemas"]["DiskBus"];
             /** Format: int32 */
@@ -2229,6 +2279,105 @@ export interface operations {
                 content?: never;
             };
             /** @description La VM no está en ejecución o la consola serie ya está en uso */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDiskRequest"];
+            };
+        };
+        responses: {
+            /** @description Creado vacío; la VM lo verá al encenderla */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataDiskView"];
+                };
+            };
+            /** @description Tamaño fuera de rango */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VM encendida o sin hueco (máximo 3) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description 1 a 3; el disco del sistema (0) no se quita */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrado con sus datos */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VM encendida */
             409: {
                 headers: {
                     [name: string]: unknown;

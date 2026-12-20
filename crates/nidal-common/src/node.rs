@@ -94,6 +94,10 @@ pub trait NodeApi: Send + Sync {
     async fn delete_image(&self, name: &str) -> anyhow::Result<()>;
     /// Agranda el disco de una VM parada; `qemu-img` se niega a reducirlo.
     async fn resize_disk(&self, id: Uuid, size_gb: u32) -> anyhow::Result<()>;
+    /// Crea el disco de datos vacío `disk<slot>.qcow2` de una VM parada.
+    async fn create_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()>;
+    /// Borra el disco de datos de una VM parada; si no existe no es un error.
+    async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
     /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
     /// Instantánea del disco: crear y borrar valen en caliente; volver, solo con la VM apagada.

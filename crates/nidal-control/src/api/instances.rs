@@ -160,6 +160,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     .fetch_all(&s.pool)
     .await?;
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
+    let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
         s.node.observed_ips().await.unwrap_or_else(|e| {
@@ -192,6 +193,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 ip_prefix,
                 gateway,
                 extra_nics,
+                data_disks: disks.remove(&r.id).unwrap_or_default(),
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,
@@ -281,6 +283,13 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             bridge: r.bridge,
         },
         extra_nics: crate::api::nics::extra_nic_specs(s, id).await?,
+        data_disks: crate::api::disks::data_disks(s, Some(&sid))
+            .await?
+            .remove(&sid)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| d.slot)
+            .collect(),
         user: r.cloud_user,
         ssh_keys: serde_json::from_str(&r.ssh_keys)
             .map_err(|e| ApiError::Internal(e.to_string()))?,
@@ -474,7 +483,7 @@ async fn update_resources(
     .execute(&mut *tx)
     .await?;
     sqlx::query!(
-        "UPDATE volumes SET size_bytes = ? WHERE instance_id = ?",
+        "UPDATE volumes SET size_bytes = ? WHERE instance_id = ? AND slot = 0",
         size_bytes,
         sid
     )

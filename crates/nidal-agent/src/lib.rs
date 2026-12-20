@@ -27,9 +27,9 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
-    ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall, is_iso_name,
-    is_snapshot_name, nic_tap_name,
+    ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, NetworkSpec, NodeApi,
+    ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
+    is_iso_name, is_snapshot_name, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -125,6 +125,11 @@ impl Agent {
             mac: spec.nic.mac.clone(),
             disk_bus: spec.disk_bus,
             nic_model: spec.nic_model,
+            data_disks: spec
+                .data_disks
+                .iter()
+                .map(|&s| data_disk_path(&self.data_dir, id, s).map(|p| (s, p)))
+                .collect::<anyhow::Result<_>>()?,
             extra_nics: spec
                 .extra_nics
                 .iter()
@@ -163,6 +168,14 @@ fn image_err(e: storage::StorageError) -> anyhow::Error {
         storage::StorageError::Image(i) => i.into(),
         e => e.into(),
     }
+}
+
+/// Ruta del disco de datos `slot` (1 a 3); el agente corre como root, así que se valida.
+fn data_disk_path(data_dir: &Path, id: Uuid, slot: u8) -> anyhow::Result<PathBuf> {
+    if !(1..=MAX_DATA_DISKS).contains(&slot) {
+        bail!("disco de datos {slot} fuera de rango");
+    }
+    Ok(storage::instance_dir(data_dir, id).join(format!("disk{slot}.qcow2")))
 }
 
 async fn wait_for_socket(path: &Path) -> anyhow::Result<()> {
@@ -439,6 +452,28 @@ impl NodeApi for Agent {
         Ok(storage::resize_disk(&self.data_dir, id, size_gb).await?)
     }
 
+    async fn create_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
+        let disk = data_disk_path(&self.data_dir, id, slot)?;
+        if systemd::is_active(id).await? {
+            bail!("apaga la VM antes de añadirle un disco");
+        }
+        if disk.exists() {
+            bail!("la VM ya tiene el disco {slot}");
+        }
+        Ok(storage::create_blank_disk(&disk, size_gb).await?)
+    }
+
+    async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        let disk = data_disk_path(&self.data_dir, id, slot)?;
+        if systemd::is_active(id).await? {
+            bail!("apaga la VM antes de quitarle un disco");
+        }
+        match tokio::fs::remove_file(&disk).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
         // El agente corre como root: el nombre acaba en la línea de comandos de qemu-img.
         if !is_snapshot_name(name) {
@@ -626,6 +661,7 @@ mod tests {
             disk_bus: Default::default(),
             nic_model: Default::default(),
             extra_nics: vec![],
+            data_disks: vec![],
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -751,6 +787,7 @@ mod tests {
             disk_bus: nidal_common::DiskBus::Sata,
             nic_model: nidal_common::NicModel::E1000,
             extra_nics: vec![],
+            data_disks: vec![],
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

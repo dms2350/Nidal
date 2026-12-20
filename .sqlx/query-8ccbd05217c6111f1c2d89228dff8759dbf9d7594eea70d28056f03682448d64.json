@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT slot AS \"slot!: u8\" FROM volumes WHERE instance_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "slot!: u8",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "volumes",
+            "name": "slot"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8ccbd05217c6111f1c2d89228dff8759dbf9d7594eea70d28056f03682448d64"
+}

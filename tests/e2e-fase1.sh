@@ -91,13 +91,16 @@ log "8. stop y start"
 nidal vm stop e2e
 ID="$(ls "$WORK/instances")"
 [ "$(systemctl is-active "nidal-vm-$ID" || true)" != active ] || fail "la unidad sigue activa tras stop"
-log "8b. segunda tarjeta de red (con la VM apagada)"
+log "8b. segunda tarjeta de red y disco de datos (con la VM apagada)"
 MAC2="$(curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -X POST -d '{"network": "default"}' "$SERVER_URL/api/instances/e2e/nics" | sed -n 's/.*"mac": *"\([^"]*\)".*/\1/p')"
 [ -n "$MAC2" ] || fail "no se añadió la segunda tarjeta"
+curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -X POST -d '{"size_gb": 1}' "$SERVER_URL/api/instances/e2e/disks" >/dev/null || fail "no se añadió el disco de datos"
 nidal vm start e2e
 wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió tras start"
-ssh_vm cat /sys/class/net/*/address | grep -qx "$MAC2" || fail "la VM no ve la segunda tarjeta ($MAC2)"
+ssh_vm 'cat /sys/class/net/*/address' | grep -qx "$MAC2" || fail "la VM no ve la segunda tarjeta ($MAC2)"
+ssh_vm lsblk -bdno SIZE | grep -qx 1073741824 || fail "la VM no ve el disco de datos de 1 GiB"
 ip -o link | grep -q "nv$(echo "$ID" | tr -d - | cut -c1-12)1" || fail "no existe el tap de la segunda tarjeta"
 
 log "9. delete"

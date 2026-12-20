@@ -31,6 +31,8 @@ pub struct QemuConfig {
     pub mac: String,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
+    /// Discos de datos: (hueco 1 a 3, ruta), en el mismo bus que el del sistema.
+    pub data_disks: Vec<(u8, PathBuf)>,
     /// Tarjetas adicionales: (tap, mac, modelo).
     pub extra_nics: Vec<(String, String, NicModel)>,
     pub qmp_sock: PathBuf,
@@ -174,6 +176,26 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
     ]
     .into();
 
+    for (slot, p) in &cfg.data_disks {
+        // ide.3 a ide.5: los puertos AHCI que quedan tras los CD (0, 1) y el sistema (2).
+        if !(1..=3).contains(slot) {
+            return Err(QemuError::InvalidValue {
+                field: "data_disks",
+                value: slot.to_string(),
+            });
+        }
+        let p = path("data_disk", p)?;
+        a.extend([
+            "-drive".into(),
+            format!("file={p},if=none,id=disk{slot},format=qcow2"),
+            "-device".into(),
+            match cfg.disk_bus {
+                DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot}"),
+                DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}", slot + 2),
+            },
+        ]);
+    }
+
     for (n, (tap, mac, model)) in cfg.extra_nics.iter().enumerate() {
         let tap = text("tap", tap)?;
         if !is_mac(mac) {
@@ -248,6 +270,7 @@ mod tests {
             mac: "52:54:00:12:34:56".into(),
             disk_bus: DiskBus::Virtio,
             nic_model: NicModel::Virtio,
+            data_disks: vec![],
             extra_nics: vec![],
             qmp_sock: "/run/nidal/X/qmp.sock".into(),
             serial_sock: "/run/nidal/X/serial.sock".into(),
@@ -262,6 +285,25 @@ mod tests {
         c.seed = None;
         c.cdroms[0] = Some("/var/lib/nidal/images/alpine-virt.iso".into());
         insta::assert_snapshot!(qemu_args(&c).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn data_disks_follow_the_system_disk_bus() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.data_disks = vec![(1, "/var/lib/nidal/instances/X/disk1.qcow2".into())];
+        let args = qemu_args(&c).unwrap();
+        assert!(args.contains(
+            &"file=/var/lib/nidal/instances/X/disk1.qcow2,if=none,id=disk1,format=qcow2".to_owned()
+        ));
+        assert!(args.contains(&"virtio-blk-pci,drive=disk1".to_owned()));
+        c.disk_bus = DiskBus::Sata;
+        assert!(
+            qemu_args(&c)
+                .unwrap()
+                .contains(&"ide-hd,drive=disk1,bus=ide.3".to_owned())
+        );
+        c.data_disks[0].0 = 4;
+        assert!(qemu_args(&c).is_err());
     }
 
     #[test]

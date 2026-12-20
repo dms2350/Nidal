@@ -77,7 +77,9 @@ const ACTIONS: Record<string, string> = {
 	restore: 'Restaurar una copia',
 	firewall: 'Cambiar el cortafuegos',
 	nic_add: 'Añadir tarjeta de red',
-	nic_remove: 'Quitar tarjeta de red'
+	nic_remove: 'Quitar tarjeta de red',
+	disk_add: 'Añadir disco',
+	disk_remove: 'Quitar disco'
 };
 
 /** Nombre legible de una acción del historial. */

@@ -51,6 +51,7 @@
 	let fwErr = $state<string[]>([]);
 	let fwBusy = $state(false);
 	let nicNet = $state('default');
+	let diskGb = $state(10);
 	let nicModel = $state<'virtio' | 'e1000'>('virtio');
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
@@ -147,6 +148,16 @@
 	function deleteSnapshot(name: string) {
 		if (!confirm(`¿Borrar la instantánea «${name}»? El disco actual no cambia.`)) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
+	}
+
+	function addDisk(e: SubmitEvent) {
+		e.preventDefault();
+		snapAction(() => api('POST', `/api/instances/${vm!.id}/disks`, { size_gb: diskGb }));
+	}
+
+	function removeDisk(slot: number) {
+		if (!confirm(`¿Quitar el disco ${slot} de ${vm!.name}? Se borran sus datos y no se pueden recuperar.`)) return;
+		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/disks/${slot}`));
 	}
 
 	function addNic(e: SubmitEvent) {
@@ -369,6 +380,31 @@
 				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>Expulsar</button>
 			</div>
 		{/each}
+	</section>
+
+	<section class="card mt-4" aria-labelledby="disk-h">
+		<h2 id="disk-h">Discos</h2>
+		<table class="mt-2 w-full text-sm">
+			<thead><tr class="text-left text-slate-600"><th>N.º</th><th>Tamaño</th><th>Tipo</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+			<tbody>
+				<tr><td>0</td><td>{vm.disk_gb} GiB</td><td>sistema (entra en instantáneas y copias)</td><td></td></tr>
+				{#each vm.data_disks as d (d.slot)}
+					<tr>
+						<td>{d.slot}</td><td>{d.size_gb} GiB</td><td>datos, independiente</td>
+						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeDisk(d.slot)}>Quitar</button></td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		<p class="mt-2 text-sm text-slate-600">Los discos de datos son independientes, como en VMware: no entran en las instantáneas ni en las copias de seguridad.</p>
+		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addDisk}>
+			<div>
+				<label for="disk-gb" class="block text-sm">Tamaño (GiB)</label>
+				<input id="disk-gb" class="input w-28" type="number" min="1" max="2048" required bind:value={diskGb} />
+			</div>
+			<button class="btn" disabled={alive || snapBusy || vm.data_disks.length >= 3}>Añadir disco</button>
+			{#if alive}<p class="text-sm text-slate-600">Apaga la VM para añadir o quitar discos.</p>{/if}
+		</form>
 	</section>
 
 	<section class="card mt-4" aria-labelledby="nic-h">
