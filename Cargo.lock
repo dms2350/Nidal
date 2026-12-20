@@ -1892,6 +1892,7 @@ dependencies = [
  "anyhow",
  "clap",
  "nidal-common",
+ "rcgen",
  "reqwest",
  "rpassword",
  "serde",

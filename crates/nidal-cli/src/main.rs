@@ -33,6 +33,32 @@ enum Cmd {
     /// Gestión de máquinas virtuales.
     #[command(subcommand)]
     Vm(VmCmd),
+    /// Nodos de un plano de control.
+    #[command(subcommand)]
+    Node(NodeCmd),
+}
+
+#[derive(Debug, Subcommand)]
+enum NodeCmd {
+    /// Une este host a un control. Luego: `nidal-server --agent-only --client-ca
+    /// <data-dir>/tls/control-ca.pem`.
+    Join {
+        /// URL del control (p. ej. https://control:8443).
+        control: String,
+        /// Token de un solo uso creado en el control.
+        token: String,
+        /// Nombre del nodo (como un hostname).
+        #[arg(long)]
+        name: String,
+        /// URL HTTPS con la que el control llegará a este agente (https://host:puerto).
+        #[arg(long)]
+        url: String,
+        /// CA del control (`<data-dir>/tls/ca.pem` del control).
+        #[arg(long)]
+        ca_cert: PathBuf,
+        #[arg(long, default_value = "/var/lib/nidal")]
+        data_dir: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -112,7 +138,94 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             user,
         } => login(server, ca_cert, user).await,
         Cmd::Vm(cmd) => vm(cmd).await,
+        Cmd::Node(NodeCmd::Join {
+            control,
+            token,
+            name,
+            url,
+            ca_cert,
+            data_dir,
+        }) => node_join(control, token, name, url, ca_cert, data_dir).await,
     }
+}
+
+/// Clave del agente y su CSR, con el host de `url` como único SAN.
+struct NodeKey {
+    host: String,
+    csr: String,
+    key: String,
+}
+
+fn node_key(url: &str) -> anyhow::Result<NodeKey> {
+    let host = reqwest::Url::parse(url)
+        .context("URL del agente no válida")?
+        .host_str()
+        .context("la URL del agente no tiene host")?
+        .trim_matches(['[', ']'])
+        .to_owned();
+    let key = rcgen::KeyPair::generate()?;
+    let csr = rcgen::CertificateParams::new(vec![host.clone()])
+        .context("host no válido para un certificado")?
+        .serialize_request(&key)?
+        .pem()?;
+    Ok(NodeKey {
+        host,
+        csr,
+        key: key.serialize_pem(),
+    })
+}
+
+/// Escribe el certificado firmado, la clave (0600) y la CA del control en `<data_dir>/tls`.
+/// También `tls/sans` con el host: si `NIDAL_TLS_SAN` lo trae, el servidor no re-emite el
+/// certificado con una CA local.
+fn write_node_tls(data_dir: &Path, k: &NodeKey, cert: &str, ca: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = data_dir.join("tls");
+    std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
+    let key_path = dir.join("key.pem");
+    // Se borra antes: `mode` no cambia los permisos de un fichero que ya existe.
+    let _ = std::fs::remove_file(&key_path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&key_path)?
+        .write_all(k.key.as_bytes())?;
+    std::fs::write(dir.join("cert.pem"), cert)?;
+    std::fs::write(dir.join("control-ca.pem"), ca)?;
+    std::fs::write(dir.join("sans"), &k.host)?;
+    Ok(())
+}
+
+async fn node_join(
+    control: String,
+    token: String,
+    name: String,
+    url: String,
+    ca_cert: PathBuf,
+    data_dir: PathBuf,
+) -> anyhow::Result<()> {
+    let k = node_key(&url)?;
+    let res = check(
+        client(&ca_cert)?
+            .post(format!("{}/api/nodes/join", control.trim_end_matches('/')))
+            .json(&json!({"token": token, "name": name, "url": url, "csr": k.csr}))
+            .send()
+            .await
+            .context("no se pudo conectar con el control")?,
+    )
+    .await?;
+    let body: Value = res.json().await?;
+    let (Some(cert), Some(ca)) = (body["cert"].as_str(), body["ca"].as_str()) else {
+        bail!("respuesta del control sin cert o ca");
+    };
+    write_node_tls(&data_dir, &k, cert, ca)?;
+    println!(
+        "Nodo {name} unido. Arranca el agente:\n  nidal-server --agent-only --client-ca {}",
+        data_dir.join("tls/control-ca.pem").display()
+    );
+    Ok(())
 }
 
 fn client(ca: &Path) -> anyhow::Result<Client> {
@@ -436,6 +549,66 @@ mod tests {
         assert_eq!(
             create_request(args(vec![]), home.path()).unwrap().ssh_keys,
             vec!["ssh-rsa AAAA a@b"]
+        );
+    }
+
+    #[test]
+    fn node_join_writes_key_csr_and_tls_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let cli = Cli::try_parse_from([
+            "nidal",
+            "node",
+            "join",
+            "https://control:8443",
+            "nidaljoin_x",
+            "--name",
+            "n2",
+            "--url",
+            "https://10.0.0.2:8443",
+            "--ca-cert",
+            "/ca.pem",
+        ])
+        .unwrap();
+        let Cmd::Node(NodeCmd::Join { data_dir, .. }) = cli.command else {
+            panic!("no es node join")
+        };
+        assert_eq!(data_dir, PathBuf::from("/var/lib/nidal"));
+
+        let k = node_key("https://[::1]:8443").unwrap();
+        assert_eq!(k.host, "::1");
+        let k = node_key("https://nodo2.lan:8443").unwrap();
+        assert_eq!(k.host, "nodo2.lan");
+        let csr = rcgen::CertificateSigningRequestParams::from_pem(&k.csr).unwrap();
+        assert!(matches!(
+            &csr.params.subject_alt_names[..],
+            [rcgen::SanType::DnsName(n)] if n.as_str() == "nodo2.lan"
+        ));
+        assert!(node_key("no es url").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let tls = dir.path().join("tls");
+        std::fs::create_dir(&tls).unwrap();
+        std::fs::write(tls.join("key.pem"), "vieja").unwrap();
+        std::fs::set_permissions(tls.join("key.pem"), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        write_node_tls(dir.path(), &k, "CERT", "CA").unwrap();
+        let key = tls.join("key.pem");
+        assert_eq!(std::fs::read_to_string(&key).unwrap(), k.key);
+        assert_eq!(
+            std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::read_to_string(tls.join("cert.pem")).unwrap(),
+            "CERT"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tls.join("control-ca.pem")).unwrap(),
+            "CA"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tls.join("sans")).unwrap(),
+            "nodo2.lan"
         );
     }
 
