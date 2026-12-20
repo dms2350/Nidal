@@ -19,6 +19,7 @@ use crate::perm::Priv;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_node))
+        .routes(routes!(list_nodes))
         .routes(routes!(list_networks))
         .routes(routes!(list_volumes))
 }
@@ -49,6 +50,36 @@ async fn get_node(State(s): State<AppState>, u: AuthUser) -> Result<Json<NodeVie
         counters: s.node.host_sample().await?,
         instances: rows.into_iter().map(|r| (r.state, r.n)).collect(),
     }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NodeEntry {
+    pub id: String,
+    pub name: String,
+    /// URL del agente remoto; `null` en el nodo local.
+    pub url: Option<String>,
+    /// Número de VMs que viven en el nodo.
+    pub instances: i64,
+}
+
+#[utoipa::path(get, path = "/api/nodes", responses(
+    (status = 200, body = Vec<NodeEntry>),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn list_nodes(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<NodeEntry>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let rows = sqlx::query_as!(
+        NodeEntry,
+        r#"SELECT n.id AS "id!", n.name, n.url,
+                  (SELECT COUNT(*) FROM instances i WHERE i.node_id = n.id) AS "instances!: i64"
+           FROM nodes n ORDER BY n.id = 'local' DESC, n.name"#
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    Ok(Json(rows))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -182,6 +213,13 @@ mod tests {
         assert_eq!(v["info"]["hostname"], "fake");
         assert_eq!(v["counters"]["mem_total"], 8u64 << 30);
         assert_eq!(v["instances"]["running"], 1);
+
+        let (st, v) = app.call("GET", "/api/nodes", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            v,
+            json!([{"id": "local", "name": "local", "url": null, "instances": 1}])
+        );
 
         let (st, v) = app.call("GET", "/api/networks", None).await;
         assert_eq!(st, StatusCode::OK);

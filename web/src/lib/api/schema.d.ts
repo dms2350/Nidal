@@ -693,6 +693,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_nodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/roles": {
         parameters: {
             query?: never;
@@ -1271,6 +1287,17 @@ export interface components {
          * @enum {string}
          */
         NicModel: "virtio" | "e1000" | "e1000e" | "vmxnet3";
+        NodeEntry: {
+            id: string;
+            /**
+             * Format: int64
+             * @description Número de VMs que viven en el nodo.
+             */
+            instances: number;
+            name: string;
+            /** @description URL del agente remoto; `null` en el nodo local. */
+            url?: string | null;
+        };
         NodeView: {
             counters: components["schemas"]["HostCounters"];
             info: components["schemas"]["HostInfo"];
@@ -3414,6 +3441,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HostPoint"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_nodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeEntry"][];
                 };
             };
             /** @description Sin credenciales */

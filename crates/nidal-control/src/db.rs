@@ -201,7 +201,8 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        let exempt = ["projects", "users", "sessions", "_sqlx_migrations"];
+        // Los nodos son del clúster, no de un proyecto.
+        let exempt = ["projects", "users", "sessions", "nodes", "_sqlx_migrations"];
         let mut checked = 0;
         for t in tables.iter().filter(|t| !exempt.contains(&t.as_str())) {
             let has: i64 = sqlx::query_scalar(

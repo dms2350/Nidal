@@ -1753,6 +1753,28 @@
         }
       }
     },
+    "/api/nodes": {
+      "get": {
+        "operationId": "list_nodes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
     "/api/roles": {
       "get": {
         "operationId": "list_roles",
@@ -3386,6 +3408,34 @@
           "e1000e",
           "vmxnet3"
         ]
+      },
+      "NodeEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "instances"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "instances": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Número de VMs que viven en el nodo."
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "URL del agente remoto; `null` en el nodo local."
+          }
+        }
       },
       "NodeView": {
         "type": "object",

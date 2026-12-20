@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT n.id AS \"id!\", n.name, n.url,\n                  (SELECT COUNT(*) FROM instances i WHERE i.node_id = n.id) AS \"instances!: i64\"\n           FROM nodes n ORDER BY n.id = 'local' DESC, n.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nodes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nodes",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "instances!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "b2cafb0033afe315a822d5a24be42554936638b7a6f710e0e4abca1978dcb27c"
+}
