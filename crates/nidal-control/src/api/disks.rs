@@ -53,7 +53,7 @@ pub(crate) async fn data_disks(
 }
 
 async fn ensure_stopped(s: &AppState, id: Uuid) -> Result<(), ApiError> {
-    if s.node.observe(id).await? != ObservedState::Stopped {
+    if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
             "apaga la VM para cambiar sus discos".into(),
         ));
@@ -102,7 +102,10 @@ async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiEr
         .ok_or_else(|| {
             ApiError::Conflict(format!("como mucho {MAX_DATA_DISKS} discos de datos"))
         })?;
-    s.node.create_data_disk(id, slot, size_gb).await?;
+    s.node_of(id)
+        .await?
+        .create_data_disk(id, slot, size_gb)
+        .await?;
     let (vol_id, path, bytes) = (
         Uuid::new_v4().to_string(),
         format!("instances/{sid}/disk{slot}.qcow2"),
@@ -116,7 +119,7 @@ async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiEr
     .await;
     if let Err(e) = saved {
         // Sin fila en la DB el fichero quedaría huérfano.
-        let _ = s.node.delete_data_disk(id, slot).await;
+        let _ = s.node_of(id).await?.delete_data_disk(id, slot).await;
         return Err(e.into());
     }
     Ok(DataDiskView { slot, size_gb })
@@ -161,7 +164,7 @@ async fn remove(s: &AppState, id: Uuid, slot: u8) -> Result<(), ApiError> {
     .fetch_optional(&s.pool)
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene el disco {slot}")))?;
-    s.node.delete_data_disk(id, slot).await?;
+    s.node_of(id).await?.delete_data_disk(id, slot).await?;
     sqlx::query!("DELETE FROM volumes WHERE id = ?", found)
         .execute(&s.pool)
         .await?;

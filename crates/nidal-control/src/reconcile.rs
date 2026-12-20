@@ -106,7 +106,7 @@ async fn reconcile_one(
     let Some(_guard) = s.locks.try_lock(id) else {
         return Ok(());
     };
-    let observed = s.node.observe(id).await?;
+    let observed = s.node_of(id).await?.observe(id).await?;
     let mut new_desired = None;
     match (desired, observed, autostart) {
         (_, ObservedState::Stopped, Some(true)) => {

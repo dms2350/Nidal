@@ -122,8 +122,8 @@ async fn create_snapshot(
                 req.name
             )));
         }
-        let running = s.node.observe(id).await? != ObservedState::Stopped;
-        s.node.snapshot(id, SnapshotOp::Create, &req.name).await?;
+        let running = s.node_of(id).await?.observe(id).await? != ObservedState::Stopped;
+        s.node_of(id).await?.snapshot(id, SnapshotOp::Create, &req.name).await?;
         let snap = InstanceSnapshot {
             name: req.name.clone(),
             description: req.description.clone(),
@@ -167,12 +167,15 @@ async fn revert_snapshot(
     let _guard = s.locks.lock(id).await;
     let r = async {
         not_found(&s, id, &name).await?;
-        if s.node.observe(id).await? != ObservedState::Stopped {
+        if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
             return Err(ApiError::Conflict(
                 "apaga la VM antes de volver a una instantánea".into(),
             ));
         }
-        s.node.snapshot(id, SnapshotOp::Revert, &name).await?;
+        s.node_of(id)
+            .await?
+            .snapshot(id, SnapshotOp::Revert, &name)
+            .await?;
         Ok(())
     }
     .await;
@@ -197,7 +200,10 @@ async fn delete_snapshot(
     let _guard = s.locks.lock(id).await;
     let r = async {
         not_found(&s, id, &name).await?;
-        s.node.snapshot(id, SnapshotOp::Delete, &name).await?;
+        s.node_of(id)
+            .await?
+            .snapshot(id, SnapshotOp::Delete, &name)
+            .await?;
         let sid = id.to_string();
         sqlx::query!(
             "DELETE FROM instance_snapshots WHERE instance_id = ? AND name = ?",

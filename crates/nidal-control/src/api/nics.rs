@@ -78,7 +78,7 @@ pub(crate) async fn extra_nic_specs(s: &AppState, id: Uuid) -> Result<Vec<ExtraN
 /// Los cambios de tarjetas solo con la VM apagada.
 // shortcut: sin conexión en caliente (device_add de QMP); añadirla si hace falta sin parar la VM.
 async fn ensure_stopped(s: &AppState, id: Uuid) -> Result<(), ApiError> {
-    if s.node.observe(id).await? != ObservedState::Stopped {
+    if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
             "apaga la VM para cambiar sus tarjetas de red".into(),
         ));

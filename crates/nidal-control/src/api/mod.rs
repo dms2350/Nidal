@@ -170,6 +170,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn vm_actions_go_to_the_node_it_lives_on() {
+        let app = TestApp::new().await;
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        app.call(
+            "POST",
+            "/api/instances/web/stop",
+            Some(json!({"force": true})),
+        )
+        .await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        sqlx::query("UPDATE instances SET node_id = 'n2' WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let local_starts = app.node.calls().iter().filter(|c| *c == "start").count();
+        let (st, _) = app.call("POST", "/api/instances/web/start", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(other.calls().contains(&"start".to_owned()));
+        let now = app.node.calls().iter().filter(|c| *c == "start").count();
+        assert_eq!(now, local_starts);
+    }
+
+    #[tokio::test]
     async fn stop_timeout_is_409_until_forced() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))

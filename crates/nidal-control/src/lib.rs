@@ -12,7 +12,7 @@ pub mod tasks;
 pub mod testutil;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use axum::{Json, Router, routing::get};
 use nidal_common::{Health, NodeApi, VERSION};
@@ -72,7 +72,10 @@ impl Default for Limits {
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
+    /// El nodo local: imágenes, redes, métricas y lo que no es de una VM concreta.
     pub node: Arc<dyn NodeApi>,
+    /// Todos los nodos por id (`local` incluido); las VMs se manejan con [`AppState::node_of`].
+    pub nodes: Arc<RwLock<HashMap<String, Arc<dyn NodeApi>>>>,
     pub locks: Arc<Locks>,
     /// DNS que reciben las VMs.
     pub vm_dns: Vec<String>,
@@ -93,6 +96,10 @@ impl AppState {
     pub fn new(pool: SqlitePool, node: Arc<dyn NodeApi>, vm_dns: Vec<String>) -> Self {
         AppState {
             pool,
+            nodes: Arc::new(RwLock::new(HashMap::from([(
+                "local".to_owned(),
+                node.clone(),
+            )]))),
             node,
             locks: Arc::default(),
             vm_dns,
@@ -104,6 +111,23 @@ impl AppState {
             update_check: Arc::default(),
             notify_webhook: None,
         }
+    }
+
+    /// El nodo donde vive la instancia `id` (columna `instances.node_id`).
+    pub async fn node_of(&self, id: Uuid) -> Result<Arc<dyn NodeApi>, error::ApiError> {
+        let node_id: Option<String> =
+            sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&self.pool)
+                .await?;
+        // Sin fila (creación o borrado a medias) se usa el local, que es donde se crean hoy.
+        let node_id = node_id.unwrap_or_else(|| "local".to_owned());
+        self.nodes
+            .read()
+            .unwrap()
+            .get(&node_id)
+            .cloned()
+            .ok_or_else(|| error::ApiError::Internal(format!("nodo desconocido: {node_id}")))
     }
 }
 

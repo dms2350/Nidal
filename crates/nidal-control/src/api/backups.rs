@@ -179,9 +179,10 @@ pub async fn do_backup(
     );
     // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
     // cambios de disco a medias; las demás acciones esperan a que acabe.
+    let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let r = {
         let _guard = s.locks.lock(id).await;
-        s.node.backup(id, &file, progress).await
+        node.backup(id, &file, progress).await
     };
     history::record_as(
         s,
@@ -334,7 +335,8 @@ async fn restore_backup(
         return Err(ApiError::NotFound("copia no encontrada".into()));
     }
     u.require(Priv::VmBackup, Some(&svm))?;
-    if s.node.observe(vm).await? != ObservedState::Stopped {
+    let node = s.node_of(vm).await?;
+    if node.observe(vm).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
             "apaga la VM antes de restaurar una copia".into(),
         ));
@@ -351,10 +353,10 @@ async fn restore_backup(
                 // Mientras se restaura, nadie enciende la VM.
                 let _guard = state.locks.lock(vm).await;
                 let r = async {
-                    if state.node.observe(vm).await? != ObservedState::Stopped {
+                    if node.observe(vm).await? != ObservedState::Stopped {
                         anyhow::bail!("apaga la VM antes de restaurar una copia");
                     }
-                    state.node.restore_backup(vm, &b.file, progress).await?;
+                    node.restore_backup(vm, &b.file, progress).await?;
                     // El disco restaurado no tiene instantáneas y vuelve a su tamaño de entonces.
                     sqlx::query!("DELETE FROM instance_snapshots WHERE instance_id = ?", sid)
                         .execute(&state.pool)

@@ -97,5 +97,5 @@ async fn get_runtime(
     Path(key): Path<String>,
 ) -> Result<Json<RuntimeInfo>, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
-    Ok(Json(s.node.runtime_info(id).await?))
+    Ok(Json(s.node_of(id).await?.runtime_info(id).await?))
 }

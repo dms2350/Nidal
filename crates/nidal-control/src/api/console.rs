@@ -76,7 +76,7 @@ async fn console(
     }
     let id = resolve_as(&s, &user, &key, Priv::VmConsole).await?;
     if !matches!(
-        s.node.observe(id).await?,
+        s.node_of(id).await?.observe(id).await?,
         ObservedState::Running | ObservedState::Paused
     ) {
         return Err(ApiError::Conflict("la VM no está en ejecución".into()));
@@ -89,7 +89,7 @@ async fn console(
         ConsoleKind::Vnc => None,
     };
     // Antes de la actualización: los errores salen como códigos HTTP y no como un cierre mudo.
-    let stream = s.node.open_console(id, kind).await?;
+    let stream = s.node_of(id).await?.open_console(id, kind).await?;
     let deadline = user
         .expires_at
         .map(|t| Duration::from_secs(u64::try_from(t - now()).unwrap_or(0)));

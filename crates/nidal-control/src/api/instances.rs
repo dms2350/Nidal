@@ -351,7 +351,7 @@ pub async fn refresh(
     id: Uuid,
     desired: Option<DesiredState>,
 ) -> Result<(), ApiError> {
-    let observed = to_db(&s.node.observe(id).await?);
+    let observed = to_db(&s.node_of(id).await?.observe(id).await?);
     let (sid, desired) = (id.to_string(), desired.map(|d| to_db(&d)));
     sqlx::query!(
         "UPDATE instances SET observed_state = ?, desired_state = COALESCE(?, desired_state) WHERE id = ?",
@@ -467,7 +467,7 @@ async fn booted(s: &AppState, id: Uuid, current: &Instance) -> Result<(u32, u32)
 
 /// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes.
 pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiError> {
-    s.node.start(spec).await?;
+    s.node_of(spec.id).await?.start(spec).await?;
     let sid = spec.id.to_string();
     sqlx::query!(
         "UPDATE instances SET booted_vcpus = ?, booted_memory_mb = ? WHERE id = ?",
@@ -487,7 +487,7 @@ async fn update_resources(
     id: Uuid,
     req: &UpdateInstanceRequest,
 ) -> Result<(), ApiError> {
-    let observed = s.node.observe(id).await?;
+    let observed = s.node_of(id).await?.observe(id).await?;
     let current = fetch_instance(s, id).await?;
     let disk_gb = req.disk_gb.unwrap_or(current.disk_gb);
     if disk_gb < current.disk_gb {
@@ -513,7 +513,7 @@ async fn update_resources(
         // CPU y RAM los lee el próximo arranque desde la DB.
         ObservedState::Stopped => {
             if disk_gb > current.disk_gb {
-                s.node.resize_disk(id, disk_gb).await?;
+                s.node_of(id).await?.resize_disk(id, disk_gb).await?;
             }
         }
         ObservedState::Running => {
@@ -530,7 +530,8 @@ async fn update_resources(
             // shortcut: si falla a medias (p. ej. CPU sí, RAM no) la DB no cambia y el próximo
             // arranque vuelve a lo guardado; reintentar completa lo que faltó.
             if change != LiveResize::default() {
-                s.node
+                s.node_of(id)
+                    .await?
                     .resize_live(id, &change)
                     .await
                     .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
@@ -759,7 +760,7 @@ async fn create_instance(
     .await;
     if let Err(e) = started {
         // Compensación: nada de lo creado debe quedar a medias.
-        let _ = s.node.delete_instance(id).await;
+        let _ = s.node_of(id).await?.delete_instance(id).await;
         sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
             .execute(&s.pool)
             .await?;
@@ -784,7 +785,7 @@ async fn start_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
-        if s.node.observe(id).await? != ObservedState::Stopped {
+        if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
             return Err(ApiError::Conflict(
                 "la instancia ya está en ejecución".into(),
             ));
@@ -823,8 +824,8 @@ async fn stop_instance(
     let _guard = s.locks.lock(id).await;
     let r = async {
         if force {
-            s.node.destroy(id).await?;
-        } else if let Err(e) = s.node.shutdown(id, STOP_TIMEOUT).await {
+            s.node_of(id).await?.destroy(id).await?;
+        } else if let Err(e) = s.node_of(id).await?.shutdown(id, STOP_TIMEOUT).await {
             return Err(if e.downcast_ref::<ShutdownTimeout>().is_some() {
                 ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
             } else {
@@ -853,7 +854,7 @@ async fn pause_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
-        s.node.pause(id).await?;
+        s.node_of(id).await?.pause(id).await?;
         refresh(&s, id, None).await
     }
     .await;
@@ -875,7 +876,7 @@ async fn resume_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
-        s.node.resume(id).await?;
+        s.node_of(id).await?.resume(id).await?;
         refresh(&s, id, None).await
     }
     .await;
@@ -919,10 +920,13 @@ async fn set_cdrom(
         };
         // Con la VM viva el cambio es inmediato; parada, se aplica en el próximo arranque.
         if matches!(
-            s.node.observe(id).await?,
+            s.node_of(id).await?.observe(id).await?,
             ObservedState::Running | ObservedState::Paused
         ) {
-            s.node.change_cdrom(id, slot, req.iso.as_deref()).await?;
+            s.node_of(id)
+                .await?
+                .change_cdrom(id, slot, req.iso.as_deref())
+                .await?;
         }
         let sid = id.to_string();
         if slot == 0 {
@@ -992,7 +996,8 @@ async fn save_image(
             req.name
         )));
     }
-    if s.node.observe(id).await? != ObservedState::Stopped {
+    let node = s.node_of(id).await?;
+    if node.observe(id).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict("la instancia debe estar parada".into()));
     }
     let (state, name) = (s.clone(), req.name.clone());
@@ -1005,7 +1010,7 @@ async fn save_image(
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
                 let _guard = state.locks.lock(id).await;
-                state.node.clone_disk(id, &name, progress).await?;
+                node.clone_disk(id, &name, progress).await?;
                 reconcile::sync_images(&state)
                     .await
                     .map_err(|e| anyhow::anyhow!("{e:?}"))
@@ -1034,7 +1039,7 @@ async fn delete_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
     let _guard = s.locks.lock(id).await;
     ensure_unprotected(&s, id).await?;
-    s.node.delete_instance(id).await?;
+    s.node_of(id).await?.delete_instance(id).await?;
     let sid = id.to_string();
     sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
         .execute(&s.pool)
