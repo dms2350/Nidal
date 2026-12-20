@@ -149,6 +149,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            README.md
+            README.es.md
+            scripts/release-notes.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           pattern: nidal-*
@@ -170,18 +177,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           iso="$(ls nidal-*-amd64.iso)"
-          cat > notes.md <<NOTES
-          ISO instalable (Debian 13, UEFI con Secure Boot y BIOS) y paquete \`.deb\` de Nidal ${TAG}.
-
-          Verificar la descarga:
-
-          \`\`\`
-          sha256sum -c SHA256SUMS --ignore-missing
-          gh attestation verify ${iso} -R ${REPO}
-          \`\`\`
-
-          Instalación: ver el README.
-          NOTES
+          bash ../scripts/release-notes.sh "$TAG" "$iso" "$REPO" > notes.md
           pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
           gh release create "$TAG" -R "$REPO" --title "Nidal ${TAG}" --notes-file notes.md "${pre[@]}" \
             "$iso" nidal_*.deb SHA256SUMS
