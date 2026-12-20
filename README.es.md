@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.3.4).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.3.5).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
@@ -84,7 +84,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.3.4-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.3.5-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -174,6 +174,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.3.2**: cortafuegos de entrada por VM. Reglas en orden (permitir o bloquear; TCP, UDP, ping o todo; puerto o rango; red de origen IPv4) y, si está activo, se descarta lo demás; las respuestas a lo que abre la VM siempre vuelven. Se aplica con nftables en el bridge (tabla `bridge nidal_fw`), así que vale igual en la red NAT y en el puente a la LAN, y está puesto antes de que arranquen las VMs al encender el host.
 - **v0.3.3**: varias tarjetas de red y discos por VM. Hasta 7 tarjetas además de la principal, cada una con su red (NAT o LAN) y modelo (virtio o e1000); en la red NAT reciben IP reservada en el DHCP, el cortafuegos las cubre todas y las métricas suman su tráfico. Hasta 3 discos de datos vacíos además del disco del sistema, en el mismo bus (virtio o SATA); son independientes y no entran en instantáneas ni copias. Ambos se añaden y quitan con la VM apagada.
 - **v0.3.4**: usuarios y permisos por roles. Privilegios finos (VM.PowerMgmt, VM.Console, VM.Config, VM.Snapshot, VM.Backup, Datastore.Allocate, Sys.Audit y más) agrupados en roles fijos (Administrator, VMAdmin, VMUser, Auditor y DatastoreAdmin), que se asignan para todo el nodo o para una sola VM. Cada usuario solo ve las VMs sobre las que tiene permisos, y el menú y los botones siguen sus privilegios. Nueva página Usuarios (alta, borrar, cambiar contraseña y asignar roles) y Mi cuenta para cambiar la propia contraseña; los usuarios que ya había siguen siendo administradores. También tarjetas de red Intel e1000e y VMware vmxnet3 (el driver que ya traen las VMs importadas de ESXi).
+- **v0.3.5**: discos y VMs más seguros. Todos los discos pasan TRIM/discard (lo que libera el invitado vuelve al host) y cada disco virtio tiene su propio hilo de E/S. Una VM puede protegerse contra el borrado (no se puede borrar ni quitarle discos de datos hasta desmarcar la casilla). Reducir CPU o RAM con la VM encendida queda como cambio pendiente y se aplica en el próximo arranque, y la ficha lo muestra. La copia en caliente bloquea la VM para que nada la toque a medias. Las tareas fallidas (descargas, importaciones, copias) pueden avisarse a un webhook con `NIDAL_NOTIFY_WEBHOOK`.
 - **Fase 3**: LVM-thin, copias fuera del host, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
 - **Fase 4**: multinodo.
 
