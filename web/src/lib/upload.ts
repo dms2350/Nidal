@@ -15,16 +15,37 @@ export function isoNameFromUrl(url: string): string {
 	}
 }
 
-/** Sube una ISO con progreso (fetch no lo da). `abort()` cancela la subida. */
-export function uploadIso(name: string, file: File, onProgress: (pct: number) => void) {
+/** Misma regla que `is_image_name` del servidor, sin `.iso`: nombre de un disco importado. */
+export function isDiskImageName(name: string): boolean {
+	return name.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.endsWith('.iso');
+}
+
+/** `Windows Server 2019.ova` → `windows-server-2019`: nombre propuesto para un disco importado. */
+export function diskNameFromFile(file: string): string {
+	return file
+		.replace(/\.(vmdk|ova|vhdx|vhd|qcow2|img|raw)$/i, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/g, '-')
+		.replace(/^[^a-z0-9]+/, '')
+		.slice(0, 64);
+}
+
+/** Sube un fichero con progreso (fetch no lo da) y devuelve la respuesta JSON. `abort()` la cancela. */
+export function uploadFile(url: string, file: File, onProgress: (pct: number) => void) {
 	const xhr = new XMLHttpRequest();
-	const done = new Promise<void>((resolve, reject) => {
-		xhr.open('PUT', `/api/isos/${encodeURIComponent(name)}`);
+	const done = new Promise<unknown>((resolve, reject) => {
+		xhr.open('PUT', url);
 		xhr.withCredentials = true;
 		xhr.setRequestHeader('content-type', 'application/octet-stream');
 		xhr.upload.onprogress = (e) => e.lengthComputable && onProgress((e.loaded / e.total) * 100);
 		xhr.onload = () => {
-			if (xhr.status >= 200 && xhr.status < 300) return resolve();
+			if (xhr.status >= 200 && xhr.status < 300) {
+				try {
+					return resolve(JSON.parse(xhr.responseText));
+				} catch {
+					return resolve(null);
+				}
+			}
 			let msg = xhr.statusText;
 			try {
 				msg = JSON.parse(xhr.responseText).error ?? msg;

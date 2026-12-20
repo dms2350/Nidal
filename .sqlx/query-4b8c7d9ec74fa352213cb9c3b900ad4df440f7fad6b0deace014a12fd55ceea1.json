@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM instance_snapshots WHERE instance_id = ? AND name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4b8c7d9ec74fa352213cb9c3b900ad4df440f7fad6b0deace014a12fd55ceea1"
+}

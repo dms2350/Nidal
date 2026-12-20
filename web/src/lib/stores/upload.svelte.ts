@@ -1,7 +1,7 @@
 // La subida vive aquí y no en la página: al navegar dentro de la app sigue y su progreso se ve en
 // el aviso del layout. Una recarga completa sí la corta (por eso el aviso de `beforeunload`).
 import { errorText } from '#lib/api/client.ts';
-import { uploadIso } from '#lib/upload.ts';
+import { uploadFile } from '#lib/upload.ts';
 
 class UploadStore {
 	name = $state<string | null>(null);
@@ -15,21 +15,24 @@ class UploadStore {
 		return this.name !== null;
 	}
 
-	/** Lanza la subida; resuelve `true` si terminó bien. Solo una a la vez. */
-	async start(name: string, file: File): Promise<boolean> {
-		if (this.active) return false;
+	/**
+	 * Lanza la subida (`/api/isos/<name>` o, con `url`, otra ruta); resuelve la respuesta si terminó
+	 * bien o `null` si no. Solo una a la vez.
+	 */
+	async start(name: string, file: File, url = `/api/isos/${encodeURIComponent(name)}`): Promise<unknown> {
+		if (this.active) return null;
 		this.name = name;
 		this.progress = 0;
 		this.error = null;
-		const up = uploadIso(name, file, (p) => (this.progress = p));
+		const up = uploadFile(url, file, (p) => (this.progress = p));
 		this.#abort = up.abort;
 		try {
-			await up.done;
+			const res = await up.done;
 			this.finished++;
-			return true;
+			return res ?? {};
 		} catch (e) {
 			this.error = `${name}: ${errorText(e)}`;
-			return false;
+			return null;
 		} finally {
 			this.name = null;
 			this.#abort = null;

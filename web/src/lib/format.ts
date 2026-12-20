@@ -69,7 +69,10 @@ const ACTIONS: Record<string, string> = {
 	settings: 'Cambiar notas o arranque',
 	cdrom: 'Cambiar CD',
 	autostart: 'Inicio automático',
-	guest_shutdown: 'Apagada desde dentro'
+	guest_shutdown: 'Apagada desde dentro',
+	snapshot: 'Crear instantánea',
+	snapshot_revert: 'Volver a una instantánea',
+	snapshot_delete: 'Borrar instantánea'
 };
 
 /** Nombre legible de una acción del historial. */

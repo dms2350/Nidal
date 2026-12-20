@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at, autostart, disk_bus, nic_model)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 16
+    },
+    "nullable": []
+  },
+  "hash": "92a84777206ab9ee6e6a6bb9c757e6beef001dbcbdac8c90a0be57395c6d2c64"
+}

@@ -7,7 +7,8 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header::CONTENT_LENGTH};
 use futures_util::TryStreamExt;
 use nidal_common::{
-    DEFAULT_PROJECT_ID, DownloadSpec, FieldError, ImageError, download_url, is_iso_name,
+    DEFAULT_PROJECT_ID, DownloadSpec, FieldError, ImageError, download_url, is_image_name,
+    is_iso_name,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -24,6 +25,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     // Sin el límite por defecto, y solo en la subida: el tope lo aplica el agente mientras escribe.
     let upload = OpenApiRouter::new()
         .routes(routes!(upload_iso))
+        .routes(routes!(import_disk))
         .layer(DefaultBodyLimit::disable());
     OpenApiRouter::new()
         .routes(routes!(list_images))
@@ -82,7 +84,10 @@ fn image_error(e: anyhow::Error) -> ApiError {
         Some(ImageError::InvalidName) => field("name", "nombre de imagen no válido"),
         Some(ImageError::NotAnIso) => field("body", "el contenido no es una ISO (ISO 9660 o UDF)"),
         Some(ImageError::AlreadyExists) => ApiError::Conflict("la imagen ya existe".into()),
-        Some(ImageError::TooLarge) => ApiError::TooLarge("la ISO supera el tamaño máximo".into()),
+        Some(ImageError::TooLarge) => {
+            ApiError::TooLarge("el fichero supera el tamaño máximo".into())
+        }
+        Some(ImageError::BadDisk(m)) => field("body", m),
         None => e.into(),
     }
 }
@@ -133,6 +138,75 @@ async fn upload_iso(
     Ok((
         StatusCode::CREATED,
         Json(image.ok_or_else(|| ApiError::Internal("la ISO subida no quedó registrada".into()))?),
+    ))
+}
+
+#[utoipa::path(put, path = "/api/images/import/{name}",
+    params(("name" = String, Path, description = "Nombre de la imagen qcow2 resultante")),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream",
+        description = "Disco de VMware (VMDK u OVA), Hyper-V (VHDX o VHD), qcow2 o raw"),
+    responses(
+        (status = 202, body = TaskRef, description = "Tarea `disk_import`: convierte el disco a qcow2"),
+        (status = 400, description = "Nombre no válido o fichero vacío"),
+        (status = 401, description = "Sin credenciales"),
+        (status = 409, description = "Ya existe"),
+        (status = 413, description = "Supera el tamaño máximo"),
+))]
+async fn import_disk(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    if !is_image_name(&name) || is_iso_name(&name) {
+        return Err(field(
+            "name",
+            "nombre no válido: letras, números, . _ - y que no acabe en .iso",
+        ));
+    }
+    if exists(&s, &name).await? {
+        return Err(ApiError::Conflict(format!("la imagen {name} ya existe")));
+    }
+    let max = s.limits.max_import_bytes;
+    let declared = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > max) {
+        return Err(ApiError::TooLarge(
+            "el disco supera el tamaño máximo (NIDAL_MAX_IMPORT_GB)".into(),
+        ));
+    }
+    let reader =
+        tokio_util::io::StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
+    let token = s
+        .node
+        .stage_import(Box::new(reader), max)
+        .await
+        .map_err(image_error)?;
+    let state = s.clone();
+    let task_name = name.clone();
+    let id = tasks::spawn(
+        &s,
+        &u.user_id,
+        "disk_import",
+        Some(&name),
+        move |progress| {
+            Box::pin(async move {
+                state.node.import_disk(token, &task_name, progress).await?;
+                reconcile::sync_images(&state)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))
+            })
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: id.to_string(),
+        }),
     ))
 }
 

@@ -144,7 +144,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                   net.name AS "network!", net.kind AS "kind!", net.cidr AS "cidr!", net.gateway AS "net_gateway!",
                   i.desired_state AS "desired!", i.observed_state AS "observed!",
                   i.notes AS "notes!", i.tags AS "tags!", i.autostart AS "autostart!: bool",
-                  i.start_order AS "start_order!: u32"
+                  i.start_order AS "start_order!: u32", i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -208,6 +208,8 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                     .map_err(|e| ApiError::Internal(e.to_string()))?,
                 autostart: r.autostart,
                 start_order: r.start_order,
+                disk_bus: from_db(&r.disk_bus)?,
+                nic_model: from_db(&r.nic_model)?,
             })
         })
         .collect()
@@ -229,7 +231,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
                   c0.name AS "cdrom0?", c1.name AS "cdrom1?", i.disk_gb AS "disk_gb!: u32",
                   i.cloud_user AS "cloud_user!", i.ssh_keys AS "ssh_keys!",
                   n.mac AS "mac!", n.ip AS "ip?", n.prefix AS "nic_prefix?: i64", n.gateway AS "nic_gateway?",
-                  net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!"
+                  net.cidr AS "cidr!", net.gateway AS "gateway!", net.bridge AS "bridge!",
+                  i.disk_bus AS "disk_bus!", i.nic_model AS "nic_model!"
            FROM instances i
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -258,6 +261,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         image: r.image,
         image_format: from_db(&r.image_format)?,
         cdroms: [r.cdrom0, r.cdrom1],
+        disk_bus: from_db(&r.disk_bus)?,
+        nic_model: from_db(&r.nic_model)?,
         disk_gb: r.disk_gb,
         nic: NicSpec {
             mac: r.mac,
@@ -396,6 +401,12 @@ async fn update_resources(
             ),
         }]));
     }
+    // qemu-img no agranda un qcow2 con instantáneas internas.
+    if disk_gb > current.disk_gb && super::snapshots::count(s, id).await? > 0 {
+        return Err(ApiError::Conflict(
+            "borra las instantáneas de la VM antes de agrandar su disco".into(),
+        ));
+    }
     let (vcpus, memory_mb) = (
         req.vcpus.unwrap_or(current.vcpus),
         req.memory_mb.unwrap_or(current.memory_mb),
@@ -488,11 +499,12 @@ async fn create_instance(
     .ok_or_else(|| ApiError::NotFound(format!("imagen {} no encontrada", req.image)))?;
     let image_id = img.id;
     let from_iso = from_db::<ImageFormat>(&img.format)? == ImageFormat::Iso;
-    // Una imagen cloud no tiene otro acceso que las claves SSH.
-    if !from_iso && req.ssh_keys.is_empty() {
+    // Sin claves, una imagen de disco arranca sin cloud-init (p. ej. un disco importado de
+    // VMware): la IP fija en la red local la aplicaría cloud-init, así que no se puede pedir.
+    if !from_iso && req.ssh_keys.is_empty() && req.ip.is_some() {
         return Err(ApiError::Validation(vec![FieldError {
-            field: "ssh_keys",
-            message: "se necesita al menos una clave SSH".into(),
+            field: "ip",
+            message: "sin claves SSH no hay cloud-init que aplique la IP fija: añade una clave o configura la IP dentro de la VM".into(),
         }]));
     }
     let extra_iso_id = match &req.extra_iso {
@@ -524,6 +536,8 @@ async fn create_instance(
     let ssh_keys = serde_json::to_string(keys).map_err(|e| ApiError::Internal(e.to_string()))?;
     let created = now();
     let autostart = req.autostart.unwrap_or(true);
+    let disk_bus = to_db(&req.disk_bus.unwrap_or_default());
+    let nic_model = to_db(&req.nic_model.unwrap_or_default());
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
@@ -606,9 +620,9 @@ async fn create_instance(
         }
 
         sqlx::query!(
-            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at, autostart)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?)",
-            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, cdrom0_id, extra_iso_id, created, autostart
+            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at, autostart, disk_bus, nic_model)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?, ?, ?)",
+            sid, project, name, req.vcpus, req.memory_mb, firmware, image_id, disk_gb, user, ssh_keys, cdrom0_id, extra_iso_id, created, autostart, disk_bus, nic_model
         )
         .execute(&mut *tx)
         .await?;

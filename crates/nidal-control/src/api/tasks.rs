@@ -33,7 +33,7 @@ pub struct TaskRef {
 #[derive(Serialize, ToSchema)]
 pub struct TaskView {
     id: String,
-    /// `iso_download` o `disk_clone`.
+    /// `iso_download`, `disk_clone` o `disk_import`.
     kind: String,
     target_id: Option<String>,
     /// `queued`, `running`, `succeeded` o `failed`.

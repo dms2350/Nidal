@@ -43,6 +43,8 @@ impl Locks {
 pub struct Limits {
     /// Tamaño máximo de una ISO subida o descargada.
     pub max_iso_bytes: u64,
+    /// Tamaño máximo de un disco subido para importar (VMDK, OVA...).
+    pub max_import_bytes: u64,
     /// Permite que las descargas por URL apunten a redes privadas (desactivado por defecto).
     pub allow_private_downloads: bool,
 }
@@ -51,6 +53,7 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             max_iso_bytes: 16 << 30,
+            max_import_bytes: 256 << 30,
             allow_private_downloads: false,
         }
     }

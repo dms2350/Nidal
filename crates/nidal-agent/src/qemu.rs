@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use nidal_common::{DiskBus, NicModel};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareCfg {
     Bios,
@@ -27,6 +29,8 @@ pub struct QemuConfig {
     pub cdroms: [Option<PathBuf>; 2],
     pub tap: String,
     pub mac: String,
+    pub disk_bus: DiskBus,
+    pub nic_model: NicModel,
     pub qmp_sock: PathBuf,
     pub serial_sock: PathBuf,
     /// Canal del QEMU Guest Agent (si el invitado lo tiene instalado).
@@ -147,11 +151,22 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-drive".into(),
         format!("file={disk},if=none,id=disk0,format=qcow2"),
         "-device".into(),
-        "virtio-blk-pci,drive=disk0,bootindex=1".into(),
+        // SATA: el AHCI integrado de q35; los puertos 0 y 1 son de los CD.
+        match cfg.disk_bus {
+            DiskBus::Virtio => "virtio-blk-pci,drive=disk0,bootindex=1".into(),
+            DiskBus::Sata => "ide-hd,drive=disk0,bus=ide.2,bootindex=1".into(),
+        },
         "-netdev".into(),
         format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
         "-device".into(),
-        format!("virtio-net-pci,netdev=net0,mac={}", cfg.mac),
+        format!(
+            "{},netdev=net0,mac={}",
+            match cfg.nic_model {
+                NicModel::Virtio => "virtio-net-pci",
+                NicModel::E1000 => "e1000",
+            },
+            cfg.mac
+        ),
         "-device".into(),
         "virtio-rng-pci".into(),
     ]
@@ -212,6 +227,8 @@ mod tests {
             cdroms: [None, None],
             tap: "nv123456789abc".into(),
             mac: "52:54:00:12:34:56".into(),
+            disk_bus: DiskBus::Virtio,
+            nic_model: NicModel::Virtio,
             qmp_sock: "/run/nidal/X/qmp.sock".into(),
             serial_sock: "/run/nidal/X/serial.sock".into(),
             qga_sock: "/run/nidal/X/qga.sock".into(),
@@ -225,6 +242,20 @@ mod tests {
         c.seed = None;
         c.cdroms[0] = Some("/var/lib/nidal/images/alpine-virt.iso".into());
         insta::assert_snapshot!(qemu_args(&c).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn sata_disk_and_e1000_nic_for_imported_guests() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        (c.disk_bus, c.nic_model) = (DiskBus::Sata, NicModel::E1000);
+        let args = qemu_args(&c).unwrap();
+        assert!(args.contains(&"ide-hd,drive=disk0,bus=ide.2,bootindex=1".to_owned()));
+        assert!(args.contains(&"e1000,netdev=net0,mac=52:54:00:12:34:56".to_owned()));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("virtio-blk-pci,drive=disk0"))
+        );
     }
 
     #[test]

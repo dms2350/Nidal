@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isIsoName, isoNameFromUrl } from './upload';
+import { diskNameFromFile, isDiskImageName, isIsoName, isoNameFromUrl } from './upload';
 
 describe('isoNameFromUrl', () => {
 	it('toma el último segmento sin consulta ni fragmento', () => {
@@ -21,5 +21,18 @@ describe('isIsoName (misma regla que is_iso_name)', () => {
 	it('rechaza el resto', () => {
 		for (const n of ['', 'a.txt', '.a.iso', '../a.iso', 'a/b.iso', 'a b.iso', 'A.ISO', `${'a'.repeat(61)}.iso`])
 			expect(isIsoName(n)).toBe(false);
+	});
+});
+
+describe('discos importados', () => {
+	it('propone un nombre válido a partir del fichero', () => {
+		expect(diskNameFromFile('Windows Server 2019.ova')).toBe('windows-server-2019');
+		expect(diskNameFromFile('_web-01-disk1.VMDK')).toBe('web-01-disk1');
+		expect(isDiskImageName(diskNameFromFile('Ñandú (copia).vhdx'))).toBe(true);
+	});
+
+	it('rechaza nombres que no admite el servidor', () => {
+		expect(isDiskImageName('web-01')).toBe(true);
+		for (const n of ['', '-a', 'a b', 'x.iso', 'a'.repeat(65)]) expect(isDiskImageName(n)).toBe(false);
 	});
 });

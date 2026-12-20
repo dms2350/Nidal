@@ -8,6 +8,7 @@ pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
 pub mod hotplug;
+pub mod import;
 pub mod metrics;
 pub mod net;
 pub mod qemu;
@@ -25,7 +26,7 @@ use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RuntimeInfo, ShutdownTimeout, VmCounters, is_iso_name,
+    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, is_iso_name, is_snapshot_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -115,10 +116,12 @@ impl Agent {
             max_memory_mb: hotplug::max_memory_mb(spec.memory_mb, host_mb),
             firmware,
             disk: idir.join("disk0.qcow2"),
-            seed: (spec.image_format == ImageFormat::Qcow2).then(|| idir.join("seed.iso")),
+            seed: spec.uses_cloud_init().then(|| idir.join("seed.iso")),
             cdroms,
             tap: spec.tap_name(),
             mac: spec.nic.mac.clone(),
+            disk_bus: spec.disk_bus,
+            nic_model: spec.nic_model,
             qmp_sock: rdir.join("qmp.sock"),
             serial_sock: rdir.join("serial.sock"),
             qga_sock: rdir.join("qga.sock"),
@@ -240,7 +243,9 @@ impl NodeApi for Agent {
                 storage::create_blank_disk(&dir.join("disk0.qcow2"), spec.disk_gb).await?;
             } else {
                 storage::create_disk(&base, &dir.join("disk0.qcow2"), spec.disk_gb).await?;
-                cloudinit::build_seed(spec, &dir.join("seed.iso")).await?;
+                if spec.uses_cloud_init() {
+                    cloudinit::build_seed(spec, &dir.join("seed.iso")).await?;
+                }
             }
             if spec.firmware == Firmware::Uefi {
                 storage::copy_ovmf_vars(&dir.join("OVMF_VARS.fd")).await?;
@@ -418,6 +423,26 @@ impl NodeApi for Agent {
         Ok(storage::resize_disk(&self.data_dir, id, size_gb).await?)
     }
 
+    async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
+        // El agente corre como root: el nombre acaba en la línea de comandos de qemu-img.
+        if !is_snapshot_name(name) {
+            bail!("nombre de instantánea no válido");
+        }
+        if !systemd::is_active(id).await? {
+            return Ok(storage::snapshot(&self.data_dir, id, op, name).await?);
+        }
+        // shortcut: sin congelar los sistemas de ficheros con el Guest Agent (guest-fsfreeze), la
+        // instantánea en caliente queda como tras un corte de luz; añadirlo cuando haya copias de seguridad.
+        let cmd = match op {
+            SnapshotOp::Create => "blockdev-snapshot-internal-sync",
+            SnapshotOp::Delete => "blockdev-snapshot-delete-internal-sync",
+            SnapshotOp::Revert => bail!("apaga la VM antes de volver a una instantánea"),
+        };
+        let args = serde_json::json!({ "device": "disk0", "name": name });
+        self.qmp(id).await?.execute(cmd, Some(args)).await?;
+        Ok(())
+    }
+
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
         if !systemd::is_active(id).await? {
             bail!("la VM no está en ejecución");
@@ -441,6 +466,27 @@ impl NodeApi for Agent {
             bail!("la instancia está en ejecución; detenla antes de clonar su disco");
         }
         storage::clone_disk(&self.data_dir, id, image, progress)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn stage_import(
+        &self,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<Uuid> {
+        import::stage(&self.data_dir, data, max_bytes)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn import_disk(
+        &self,
+        token: Uuid,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        import::import(&self.data_dir, token, name, progress)
             .await
             .map_err(image_err)
     }
@@ -518,6 +564,8 @@ mod tests {
             image: "debian-13".into(),
             image_format: ImageFormat::Qcow2,
             cdroms: [None, None],
+            disk_bus: Default::default(),
+            nic_model: Default::default(),
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -639,6 +687,9 @@ mod tests {
             image: "min.iso".into(),
             image_format: ImageFormat::Iso,
             cdroms: [Some("min.iso".into()), None],
+            // Como un Windows importado de VMware: SATA y e1000.
+            disk_bus: nidal_common::DiskBus::Sata,
+            nic_model: nidal_common::NicModel::E1000,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),
@@ -672,6 +723,33 @@ mod tests {
         );
         assert!(!rt.guest_agent && rt.guest_ips.is_empty(), "{rt:?}");
         assert!(agent.vm_run_dir(id).join("qga.sock").exists());
+
+        // Instantáneas en caliente (QMP) sobre el disco SATA; volver exige la VM apagada.
+        agent
+            .snapshot(id, SnapshotOp::Create, "en-marcha")
+            .await
+            .unwrap();
+        assert!(
+            agent
+                .snapshot(id, SnapshotOp::Revert, "en-marcha")
+                .await
+                .is_err()
+        );
+        let blk = agent.qmp_cmd(id, "query-block").await.unwrap();
+        let disk0 = blk
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["device"] == "disk0")
+            .unwrap();
+        assert_eq!(
+            disk0["inserted"]["image"]["snapshots"][0]["name"], "en-marcha",
+            "{disk0}"
+        );
+        agent
+            .snapshot(id, SnapshotOp::Delete, "en-marcha")
+            .await
+            .unwrap();
 
         let inserted = |slot: u8| {
             let agent = &agent;

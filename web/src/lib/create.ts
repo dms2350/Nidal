@@ -14,6 +14,9 @@ export interface CreateForm {
 	/** IP fija con prefijo y puerta de enlace (solo red puente); vacías = DHCP del router. */
 	ip: string;
 	gateway: string;
+	/** SATA y e1000: para discos importados sin drivers virtio (Windows de VMware). */
+	diskBus: 'virtio' | 'sata';
+	nicModel: 'virtio' | 'e1000';
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -31,6 +34,8 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		network: f.network || null,
 		ip: f.ip.trim() || null,
 		gateway: f.gateway.trim() || null,
+		disk_bus: f.diskBus,
+		nic_model: f.nicModel,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {
@@ -65,8 +70,9 @@ export function validateForm(f: CreateForm, hostCpus: number): FieldError[] {
 	else if (gw && !ip) bad('ip', 'falta la IP fija');
 	if (f.source === 'cloud') {
 		const keys = f.sshKeys.split('\n').map((k) => k.trim()).filter(Boolean);
-		if (keys.length === 0) bad('ssh_keys', 'una imagen cloud necesita al menos una clave SSH');
-		else if (!keys.every((k) => /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-|sk-)/.test(k)))
+		// Sin claves no hay cloud-init (discos importados): la IP fija no se aplicaría.
+		if (keys.length === 0 && ip) bad('ip', 'sin claves SSH no hay cloud-init que aplique la IP fija');
+		else if (keys.length && !keys.every((k) => /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-|sk-)/.test(k)))
 			bad('ssh_keys', 'una clave por línea, empezando por ssh-ed25519, ssh-rsa, ecdsa-sha2- o sk-');
 	}
 	return errs;

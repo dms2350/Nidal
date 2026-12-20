@@ -12,6 +12,7 @@ export type AboutView = S['AboutView'];
 export type UpgradeStarted = S['UpgradeStarted'];
 export type RuntimeInfo = S['RuntimeInfo'];
 export type InstanceEvent = S['InstanceEvent'];
+export type InstanceSnapshot = S['InstanceSnapshot'];
 export type Point = S['Point'];
 export type HostPoint = S['HostPoint'];
 export type Snapshot = S['Snapshot'];

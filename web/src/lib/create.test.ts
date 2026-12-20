@@ -13,7 +13,9 @@ const base: CreateForm = {
 	extraIso: 'virtio-win.iso',
 	network: '',
 	ip: '',
-	gateway: ''
+	gateway: '',
+	diskBus: 'virtio',
+	nicModel: 'virtio'
 };
 
 describe('buildRequest', () => {
@@ -62,8 +64,9 @@ describe('validateForm', () => {
 		expect(fields({ ...base, diskGb: 5000 })).toEqual(['disk_gb']);
 		expect(fields({ ...base, image: '' })).toEqual(['image']);
 	});
-	it('cloud exige claves válidas; ISO no', () => {
-		expect(fields({ ...base, sshKeys: '\n ' })).toEqual(['ssh_keys']);
+	it('claves opcionales (disco importado) pero válidas; sin claves no hay IP fija', () => {
+		expect(fields({ ...base, sshKeys: '\n ' })).toEqual([]);
+		expect(fields({ ...base, sshKeys: '', ip: '192.168.1.50/24', gateway: '192.168.1.1' })).toEqual(['ip']);
 		expect(fields({ ...base, sshKeys: 'password123' })).toEqual(['ssh_keys']);
 		expect(fields({ ...base, source: 'iso', sshKeys: '' })).toEqual([]);
 	});

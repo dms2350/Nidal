@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", i.disk_gb AS \"disk_gb!: u32\",\n                  i.cloud_user AS \"cloud_user!\", i.ssh_keys AS \"ssh_keys!\",\n                  n.mac AS \"mac!\", n.ip AS \"ip?\", n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.cidr AS \"cidr!\", net.gateway AS \"gateway!\", net.bridge AS \"bridge!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.id = ?",
+  "query": "SELECT i.name AS \"name!\", i.vcpus AS \"vcpus!: u32\", i.memory_mb AS \"memory_mb!: u32\",\n                  i.firmware AS \"firmware!\", img.name AS \"image!\", img.format AS \"image_format!\",\n                  c0.name AS \"cdrom0?\", c1.name AS \"cdrom1?\", i.disk_gb AS \"disk_gb!: u32\",\n                  i.cloud_user AS \"cloud_user!\", i.ssh_keys AS \"ssh_keys!\",\n                  n.mac AS \"mac!\", n.ip AS \"ip?\", n.prefix AS \"nic_prefix?: i64\", n.gateway AS \"nic_gateway?\",\n                  net.cidr AS \"cidr!\", net.gateway AS \"gateway!\", net.bridge AS \"bridge!\",\n                  i.disk_bus AS \"disk_bus!\", i.nic_model AS \"nic_model!\"\n           FROM instances i\n           JOIN images img ON img.id = i.image_id\n           LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id\n           LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id\n           JOIN nics n ON n.instance_id = i.id\n           JOIN networks net ON net.id = n.network_id\n           WHERE i.id = ?",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,28 @@
             "name": "bridge"
           }
         }
+      },
+      {
+        "name": "disk_bus!",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "disk_bus"
+          }
+        }
+      },
+      {
+        "name": "nic_model!",
+        "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "nic_model"
+          }
+        }
       }
     ],
     "parameters": {
@@ -223,8 +245,10 @@
       true,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "b80701fb7f94d1729a9658a1dfb3e03c72771621501d06fbdcff9aae4fa9ee67"
+  "hash": "d9626c4a7fb9eca20c81cc44c267be82d0c41f25c148c99cd36ed365f4570e4c"
 }

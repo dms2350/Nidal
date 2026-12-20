@@ -37,7 +37,9 @@
 		extraIso: '',
 		network: 'default',
 		ip: '',
-		gateway: ''
+		gateway: '',
+		diskBus: 'virtio',
+		nicModel: 'virtio'
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -123,7 +125,7 @@
 	{:else if step === 0}
 		<fieldset class="flex flex-col gap-2">
 			<legend class="mb-1 text-sm font-medium">Origen</legend>
-			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'cloud'} onchange={() => setSource('cloud')} /> Imagen cloud (arranca con SSH ya configurado)</label>
+			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'cloud'} onchange={() => setSource('cloud')} /> Imagen de disco: cloud (arranca con SSH ya configurado) o importada de VMware</label>
 			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'iso'} onchange={() => setSource('iso')} /> ISO de instalación (disco vacío)</label>
 		</fieldset>
 		<div>
@@ -134,7 +136,7 @@
 			</select>
 			{#if choices.length === 0}
 				<p class="mt-1 text-sm text-slate-600">
-					No hay {form.source === 'cloud' ? 'imágenes cloud' : 'ISOs'}. {#if form.source === 'iso'}<a class="underline" href="/images">Sube o descarga una</a>.{/if}
+					No hay {form.source === 'cloud' ? 'imágenes de disco' : 'ISOs'}. <a class="underline" href="/images">{form.source === 'iso' ? 'Sube o descarga una' : 'Importa un disco'}</a>.
 				</p>
 			{/if}
 			{#if serverFields.image}<p class="mt-1 text-sm text-red-800">{serverFields.image}</p>{/if}
@@ -169,6 +171,23 @@
 				<option value="uefi">UEFI</option>
 			</select>
 		</div>
+		<div class="grid gap-2 sm:grid-cols-2">
+			<div>
+				<label for="bus" class="mb-1 block text-sm font-medium">Bus del disco</label>
+				<select id="bus" class="input" bind:value={form.diskBus} aria-describedby="hw-help">
+					<option value="virtio">virtio (recomendado)</option>
+					<option value="sata">SATA</option>
+				</select>
+			</div>
+			<div>
+				<label for="nic" class="mb-1 block text-sm font-medium">Tarjeta de red</label>
+				<select id="nic" class="input" bind:value={form.nicModel} aria-describedby="hw-help">
+					<option value="virtio">virtio (recomendada)</option>
+					<option value="e1000">Intel e1000</option>
+				</select>
+			</div>
+			<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">SATA y e1000 funcionan sin drivers extra: úsalos para un Windows importado de VMware o instalado sin virtio-win.</p>
+		</div>
 		<div>
 			<label for="net" class="mb-1 block text-sm font-medium">Red</label>
 			<select id="net" class="input" bind:value={form.network} aria-describedby="net-help" onchange={clearStaticIp}>
@@ -201,6 +220,7 @@
 		{#if form.source === 'cloud'}
 			<div>
 				<label for="keys" class="mb-1 block text-sm font-medium">Claves SSH públicas (una por línea)</label>
+				<p class="mb-1 text-sm text-slate-600">Con claves, Nidal configura la VM con cloud-init. Déjalo vacío para un disco importado (VMware…): arranca tal cual.</p>
 				<textarea id="keys" rows="4" class="input font-mono text-xs" bind:value={form.sshKeys} aria-invalid={!!problem('ssh_keys')} aria-describedby="keys-err"></textarea>
 				<p id="keys-err" class="mt-1 text-sm text-red-800">{problem('ssh_keys') ?? ''}</p>
 			</div>
@@ -231,9 +251,9 @@
 		{/if}
 	{:else}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-			<dt class="text-slate-600">Origen</dt><dd>{form.source === 'cloud' ? 'Imagen cloud' : 'ISO'} · {form.image}</dd>
+			<dt class="text-slate-600">Origen</dt><dd>{form.source === 'cloud' ? 'Imagen de disco' : 'ISO'} · {form.image}</dd>
 			<dt class="text-slate-600">Nombre</dt><dd>{form.name.trim() || '(automático)'}</dd>
-			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}</dd>
+			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()} · disco {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · red {form.nicModel}</dd>
 			<dt class="text-slate-600">Red</dt><dd>{form.network}{#if form.ip.trim()} · IP fija {form.ip.trim()}, puerta de enlace {form.gateway.trim()}{/if}</dd>
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">Claves SSH</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>

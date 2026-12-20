@@ -113,6 +113,8 @@ mod tests {
             image: "debian-13".into(),
             image_format: ImageFormat::Qcow2,
             cdroms: [None, None],
+            disk_bus: Default::default(),
+            nic_model: Default::default(),
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

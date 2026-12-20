@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec,
-    LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, VmCounters,
+    LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp, VmCounters,
 };
 
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
@@ -28,6 +28,8 @@ pub enum ImageError {
     TooLarge,
     #[error("el contenido no es una ISO (ISO 9660 o UDF)")]
     NotAnIso,
+    #[error("{0}")]
+    BadDisk(String),
 }
 
 /// Flujo bidireccional hacia el socket serie o VNC de una VM.
@@ -91,6 +93,21 @@ pub trait NodeApi: Send + Sync {
     async fn resize_disk(&self, id: Uuid, size_gb: u32) -> anyhow::Result<()>;
     /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
+    /// Instantánea del disco: crear y borrar valen en caliente; volver, solo con la VM apagada.
+    async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()>;
+    /// Recibe el fichero de un disco a importar (VMDK, OVA, VHDX...); devuelve su identificador.
+    async fn stage_import(
+        &self,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<Uuid>;
+    /// Convierte el fichero recibido en la imagen qcow2 `name`; los errores esperables son `ImageError`.
+    async fn import_disk(
+        &self,
+        token: Uuid,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.
     async fn clone_disk(
         &self,

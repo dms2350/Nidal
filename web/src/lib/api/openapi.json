@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.2.8"
+    "version": "0.3.0"
   },
   "paths": {
     "/api/about": {
@@ -142,6 +142,62 @@
           },
           "401": {
             "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/images/import/{name}": {
+      "put": {
+        "operationId": "import_disk",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la imagen qcow2 resultante",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Disco de VMware (VMDK u OVA), Hyper-V (VHDX o VHD), qcow2 o raw",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `disk_import`: convierte el disco a qcow2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido o fichero vacío"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "409": {
+            "description": "Ya existe"
+          },
+          "413": {
+            "description": "Supera el tamaño máximo"
           }
         }
       }
@@ -658,6 +714,165 @@
           },
           "409": {
             "description": "La VM no está parada o la imagen ya existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/snapshots": {
+      "get": {
+        "operationId": "list_snapshots",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "De la más antigua a la más reciente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InstanceSnapshot"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre o descripción no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya hay una instantánea con ese nombre"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/snapshots/{name}": {
+      "delete": {
+        "operationId": "delete_snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Instantánea",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada (el estado actual del disco no cambia)"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM o la instantánea"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/snapshots/{name}/revert": {
+      "post": {
+        "operationId": "revert_snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Instantánea",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "El disco vuelve al estado de la instantánea; lo posterior se pierde"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM o la instantánea"
+          },
+          "409": {
+            "description": "La VM no está apagada"
           }
         }
       }
@@ -1200,6 +1415,17 @@
             ],
             "description": "Encenderla al arrancar el host; por defecto sí."
           },
+          "disk_bus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiskBus",
+                "description": "Por defecto virtio; SATA para discos importados sin drivers virtio (Windows de VMware)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "disk_gb": {
             "type": [
               "integer",
@@ -1261,6 +1487,17 @@
             ],
             "description": "Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física)."
           },
+          "nic_model": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NicModel",
+                "description": "Por defecto virtio; e1000 para sistemas sin drivers virtio."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ssh_keys": {
             "type": "array",
             "items": {
@@ -1282,6 +1519,20 @@
           }
         }
       },
+      "CreateSnapshotRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "CreateToken": {
         "type": "object",
         "required": [
@@ -1298,6 +1549,14 @@
         "enum": [
           "running",
           "stopped"
+        ]
+      },
+      "DiskBus": {
+        "type": "string",
+        "description": "Cómo ve el invitado el disco: virtio (rápido, necesita drivers en Windows) o SATA (lo ve\ncualquier sistema; para discos importados de VMware sin drivers virtio).",
+        "enum": [
+          "virtio",
+          "sata"
         ]
       },
       "DownloadRequest": {
@@ -1527,7 +1786,9 @@
           "notes",
           "tags",
           "autostart",
-          "start_order"
+          "start_order",
+          "disk_bus",
+          "nic_model"
         ],
         "properties": {
           "autostart": {
@@ -1545,6 +1806,9 @@
           },
           "desired_state": {
             "$ref": "#/components/schemas/DesiredState"
+          },
+          "disk_bus": {
+            "$ref": "#/components/schemas/DiskBus"
           },
           "disk_gb": {
             "type": "integer",
@@ -1611,6 +1875,9 @@
           "network": {
             "type": "string"
           },
+          "nic_model": {
+            "$ref": "#/components/schemas/NicModel"
+          },
           "notes": {
             "type": "string"
           },
@@ -1664,6 +1931,32 @@
               "null"
             ],
             "description": "`null` si la hizo Nidal solo (autoarranque, apagado desde el invitado)."
+          }
+        }
+      },
+      "InstanceSnapshot": {
+        "type": "object",
+        "description": "Instantánea del disco de una VM (interna del qcow2).",
+        "required": [
+          "name",
+          "description",
+          "created_at",
+          "vm_running"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "vm_running": {
+            "type": "boolean",
+            "description": "Se hizo con la VM encendida: el disco queda como tras un corte de luz."
           }
         }
       },
@@ -1784,6 +2077,14 @@
             "minimum": 0
           }
         }
+      },
+      "NicModel": {
+        "type": "string",
+        "description": "Tarjeta de red emulada: virtio o Intel e1000 (con drivers en casi cualquier sistema).",
+        "enum": [
+          "virtio",
+          "e1000"
+        ]
       },
       "NodeView": {
         "type": "object",
@@ -1994,7 +2295,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`iso_download` o `disk_clone`."
+            "description": "`iso_download`, `disk_clone` o `disk_import`."
           },
           "log": {
             "type": [

@@ -8,6 +8,7 @@
 		type ImageView,
 		type Instance,
 		type InstanceEvent,
+		type InstanceSnapshot,
 		type NetworkView,
 		type RuntimeInfo
 	} from '#lib/api/client.ts';
@@ -37,6 +38,10 @@
 	// Copia editable: no la pisa la recarga de cada 5 s.
 	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number } | null>(null);
 	let savedSettings = $state(false);
+	let snapshots = $state<InstanceSnapshot[]>([]);
+	let snapName = $state('');
+	let snapDesc = $state('');
+	let snapBusy = $state(false);
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -50,6 +55,7 @@
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
+			api<InstanceSnapshot[]>('GET', `/api/instances/${id}/snapshots`).then((x) => (snapshots = x), () => {});
 			// Puede tardar 2 s si el invitado no tiene Guest Agent: no bloquea el resto.
 			api<RuntimeInfo>('GET', `/api/instances/${id}/runtime`).then((r) => (runtime = r), () => {});
 		} catch (e) {
@@ -99,6 +105,38 @@
 		}
 	}
 
+	/** Acción sobre las instantáneas; recarga la ficha al terminar. */
+	async function snapAction(run: () => Promise<unknown>) {
+		error = null;
+		snapBusy = true;
+		try {
+			await run();
+			await load();
+		} catch (err) {
+			error = errorText(err);
+		} finally {
+			snapBusy = false;
+		}
+	}
+
+	function createSnapshot(e: SubmitEvent) {
+		e.preventDefault();
+		snapAction(async () => {
+			await api('POST', `/api/instances/${vm!.id}/snapshots`, { name: snapName, description: snapDesc });
+			snapName = snapDesc = '';
+		});
+	}
+
+	function revertSnapshot(name: string) {
+		if (!confirm(`¿Volver el disco de ${vm!.name} a la instantánea «${name}»? Se pierde todo lo que cambió después.`)) return;
+		snapAction(() => api('POST', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}/revert`));
+	}
+
+	function deleteSnapshot(name: string) {
+		if (!confirm(`¿Borrar la instantánea «${name}»? El disco actual no cambia.`)) return;
+		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
+	}
+
 	async function saveImage(e: SubmitEvent) {
 		e.preventDefault();
 		try {
@@ -144,6 +182,7 @@
 			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
 			<dt class="text-slate-600">Disco</dt><dd>{vm.disk_gb} GiB</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
+			<dt class="text-slate-600">Disco y red</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {vm.nic_model === 'e1000' ? 'Intel e1000' : 'virtio'}</dd>
 			<dt class="text-slate-600">Estado deseado</dt><dd>{vm.desired_state === 'running' ? 'en marcha' : 'parada'}</dd>
 			<dt class="text-slate-600">Encendida desde hace</dt>
 			<dd>{runtime?.started_at != null ? formatUptime(now - runtime.started_at) : '—'}</dd>
@@ -271,6 +310,47 @@
 				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>Expulsar</button>
 			</div>
 		{/each}
+	</section>
+
+	<section class="card mt-4" aria-label="Instantáneas">
+		<h2>Instantáneas</h2>
+		<p class="text-sm text-slate-600">
+			Guardan el estado del disco para volver a él (por ejemplo, antes de actualizar). Se pueden crear con la VM encendida; para volver a una hay que apagarla.
+		</p>
+		{#if snapshots.length}
+			<div class="mt-2 overflow-x-auto">
+				<table class="w-full text-left text-sm">
+					<thead class="text-slate-600">
+						<tr><th class="py-1 pr-4 font-normal">Nombre</th><th class="py-1 pr-4 font-normal">Creada</th><th class="py-1 pr-4 font-normal">Descripción</th><th class="py-1 font-normal"><span class="sr-only">Acciones</span></th></tr>
+					</thead>
+					<tbody>
+						{#each snapshots as sn (sn.name)}
+							<tr class="border-t border-slate-100">
+								<td class="py-1 pr-4 font-medium">{sn.name}</td>
+								<td class="py-1 pr-4 whitespace-nowrap">{new Date(sn.created_at * 1000).toLocaleString()}{#if sn.vm_running}<span class="text-slate-600"> · en marcha</span>{/if}</td>
+								<td class="py-1 pr-4">{sn.description}</td>
+								<td class="py-1 whitespace-nowrap">
+									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? 'Apaga la VM para volver a esta instantánea' : undefined} onclick={() => revertSnapshot(sn.name)}>Volver aquí</button>
+									<button type="button" class="btn" disabled={snapBusy} onclick={() => deleteSnapshot(sn.name)}>Borrar</button>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+			<p class="mt-2 text-xs text-slate-600">Con instantáneas el disco no se puede agrandar. Las hechas con la VM encendida guardan el disco como tras un corte de luz.</p>
+		{/if}
+		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={createSnapshot}>
+			<div>
+				<label for="snapname" class="mb-1 block text-sm">Nombre</label>
+				<input id="snapname" class="input" placeholder="antes-de-actualizar" maxlength="40" bind:value={snapName} required />
+			</div>
+			<div class="min-w-48 flex-1">
+				<label for="snapdesc" class="mb-1 block text-sm">Descripción (opcional)</label>
+				<input id="snapdesc" class="input w-full" maxlength="500" bind:value={snapDesc} />
+			</div>
+			<button class="btn btn-primary" disabled={snapBusy || !snapName}>Crear instantánea</button>
+		</form>
 	</section>
 
 	<section class="card mt-4" aria-label="Guardar como imagen">

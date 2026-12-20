@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.2.8).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.3.0).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
@@ -29,7 +29,7 @@ Proxmox VE is the reference for open-source virtualization, and that is the leve
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| Virtual machines | KVM with web UI, API, CLI, consoles and live resources | Snapshots and templates |
+| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots and import from VMware (OVA/VMDK) | Templates and several disks and NICs per VM |
 | Storage | qcow2 files | LVM-thin, then more backends |
 | Networking | NAT with DHCP and bridge to the LAN | Firewall per VM |
 | Backups | Save a disk as an image | Scheduled backups and restore |
@@ -86,7 +86,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.2.8-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.3.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -179,7 +179,8 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.2.6**: the `lan` network shows each VM's MAC and the IP it is seen using (learned from its ARP traffic), and a VM on `lan` can get a fixed IP when created (cloud-init for cloud images; for an ISO the panel shows what to type in the installer). The README gets screenshots and a comparison with Proxmox VE.
 - **v0.2.7**: upgrade Nidal from the web UI: the About page has an *Upgrade* button that downloads the release `.deb`, checks it against `SHA256SUMS` and installs it with apt (VMs keep running). New versions are checked every hour instead of every 6.
 - **v0.2.8**: richer VM page and a left sidebar (hamburger menu on mobile): uptime, the IPs the guest reports through the QEMU Guest Agent, notes and tags, start at host boot with a boot order, and a per-VM history of actions (who, when, result).
-- **Phase 3**: LVM-thin, snapshots, backups, projects with RBAC and quotas, per-VM firewall.
+- **v0.3.0**: snapshots (live or with the VM off; revert with it off) and import from VMware and other hypervisors: upload an OVA, VMDK, VHDX, VHD, qcow2 or raw disk and it becomes an image (disks that point to other host files are refused). VMs can use a SATA disk and an Intel e1000 NIC for guests without virtio drivers, and disk images without SSH keys boot without cloud-init.
+- **Phase 3**: LVM-thin, backups, projects with RBAC and quotas, per-VM firewall.
 - **Phase 4**: multi-node.
 
 ## License

@@ -93,7 +93,7 @@
 			<table>
 				<thead><tr><th scope="col"></th><th scope="col">Nidal hoy</th><th scope="col">Nidal próximamente</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas y recursos en caliente</td><td>Snapshots y plantillas</td></tr>
+					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas e importación desde VMware (OVA/VMDK)</td><td>Plantillas y varios discos y tarjetas de red por VM</td></tr>
 					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2</td><td>LVM-thin y después más tipos</td></tr>
 					<tr><th scope="row">Red</th><td>NAT con DHCP y puente a la red local</td><td>Cortafuegos por VM</td></tr>
 					<tr><th scope="row">Copias de seguridad</th><td>Guardar un disco como imagen</td><td>Copias programadas y restauración</td></tr>
@@ -108,7 +108,7 @@
 			<div class="grid">
 				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
 				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
-				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin, snapshots, copias de seguridad, proyectos con roles y cuotas, y cortafuegos por VM.</p></div>
+				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin, copias de seguridad, proyectos con roles y cuotas, y cortafuegos por VM.</p></div>
 				<div class="card"><h3>Fase 4</h3><p>Multinodo: varios servidores gestionados juntos desde un mismo panel.</p></div>
 			</div>
 		</section>

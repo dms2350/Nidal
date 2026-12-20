@@ -117,6 +117,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/images/import/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["import_disk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/images/{name}": {
         parameters: {
             query?: never;
@@ -287,6 +303,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["save_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_snapshots"];
+        put?: never;
+        post: operations["create_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{id}/snapshots/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{id}/snapshots/{name}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revert_snapshot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -542,6 +606,7 @@ export interface components {
         CreateInstanceRequest: {
             /** @description Encenderla al arrancar el host; por defecto sí. */
             autostart?: boolean | null;
+            disk_bus?: components["schemas"]["DiskBus"] | null;
             /**
              * Format: int32
              * @description Por defecto 10.
@@ -562,6 +627,7 @@ export interface components {
             name?: string | null;
             /** @description Red: `default` (interna con NAT y DHCP de Nidal, por defecto) o `lan` (puente a la red física). */
             network?: string | null;
+            nic_model?: components["schemas"]["NicModel"] | null;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
             /** @description Usuario de la VM; por defecto `nidal`. */
@@ -569,11 +635,21 @@ export interface components {
             /** Format: int32 */
             vcpus: number;
         };
+        CreateSnapshotRequest: {
+            description?: string;
+            name: string;
+        };
         CreateToken: {
             name: string;
         };
         /** @enum {string} */
         DesiredState: "running" | "stopped";
+        /**
+         * @description Cómo ve el invitado el disco: virtio (rápido, necesita drivers en Windows) o SATA (lo ve
+         *     cualquier sistema; para discos importados de VMware sin drivers virtio).
+         * @enum {string}
+         */
+        DiskBus: "virtio" | "sata";
         DownloadRequest: {
             /** @description Por defecto, el último segmento de la ruta de la URL. */
             name?: string | null;
@@ -645,6 +721,7 @@ export interface components {
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
             desired_state: components["schemas"]["DesiredState"];
+            disk_bus: components["schemas"]["DiskBus"];
             /** Format: int32 */
             disk_gb: number;
             firmware: components["schemas"]["Firmware"];
@@ -666,6 +743,7 @@ export interface components {
             memory_mb: number;
             name: string;
             network: string;
+            nic_model: components["schemas"]["NicModel"];
             notes: string;
             observed_state: components["schemas"]["ObservedState"];
             /** Format: int32 */
@@ -686,6 +764,15 @@ export interface components {
             error?: string | null;
             /** @description `null` si la hizo Nidal solo (autoarranque, apagado desde el invitado). */
             user?: string | null;
+        };
+        /** @description Instantánea del disco de una VM (interna del qcow2). */
+        InstanceSnapshot: {
+            /** Format: int64 */
+            created_at: number;
+            description: string;
+            name: string;
+            /** @description Se hizo con la VM encendida: el disco queda como tras un corte de luz. */
+            vm_running: boolean;
         };
         /**
          * @description Origen de la IP de una instancia.
@@ -725,6 +812,11 @@ export interface components {
             /** Format: int32 */
             used: number;
         };
+        /**
+         * @description Tarjeta de red emulada: virtio o Intel e1000 (con drivers en casi cualquier sistema).
+         * @enum {string}
+         */
+        NicModel: "virtio" | "e1000";
         NodeView: {
             counters: components["schemas"]["HostCounters"];
             info: components["schemas"]["HostInfo"];
@@ -1057,6 +1149,62 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre de la imagen qcow2 resultante */
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** @description Disco de VMware (VMDK u OVA), Hyper-V (VHDX o VHD), qcow2 o raw */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Tarea `disk_import`: convierte el disco a qcow2 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Nombre no válido o fichero vacío */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Supera el tamaño máximo */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1638,6 +1786,178 @@ export interface operations {
                 content?: never;
             };
             /** @description La VM no está parada o la imagen ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description De la más antigua a la más reciente */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSnapshot"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSnapshotRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSnapshot"];
+                };
+            };
+            /** @description Nombre o descripción no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya hay una instantánea con ese nombre */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description Instantánea */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrada (el estado actual del disco no cambia) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM o la instantánea */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revert_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description Instantánea */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El disco vuelve al estado de la instantánea; lo posterior se pierde */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM o la instantánea */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM no está apagada */
             409: {
                 headers: {
                     [name: string]: unknown;

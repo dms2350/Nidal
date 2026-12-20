@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT name AS \"name!\", description AS \"description!\", created_at AS \"created_at!\",\n                  vm_running AS \"vm_running!: bool\"\n           FROM instance_snapshots WHERE instance_id = ? ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_snapshots",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "description!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_snapshots",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instance_snapshots",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "vm_running!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "instance_snapshots",
+            "name": "vm_running"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9ec8f4cebe189b83a6098d4c9a3a45f116aaa7ebc3edb895a052a69043c9ea5d"
+}

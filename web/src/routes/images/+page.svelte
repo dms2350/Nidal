@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type ImageView } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
-	import { isIsoName, isoNameFromUrl } from '#lib/upload.ts';
+	import { diskNameFromFile, isDiskImageName, isIsoName, isoNameFromUrl } from '#lib/upload.ts';
 	import { upload } from '#lib/stores/upload.svelte.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
@@ -13,6 +13,9 @@
 
 	let file = $state<File>();
 	let uploadName = $state('');
+
+	let disk = $state<File>();
+	let diskName = $state('');
 
 	let url = $state('');
 	let dlName = $state('');
@@ -46,6 +49,20 @@
 			file = undefined;
 			uploadName = '';
 		}
+	}
+
+	function pickDisk(e: Event) {
+		disk = (e.currentTarget as HTMLInputElement).files?.[0];
+		diskName = disk ? diskNameFromFile(disk.name) : '';
+	}
+
+	async function importDisk(e: SubmitEvent) {
+		e.preventDefault();
+		if (!disk) return;
+		error = null;
+		const url = `/api/images/import/${encodeURIComponent(diskName)}`;
+		const t = (await upload.start(diskName, disk, url)) as { task_id?: string } | null;
+		if (t?.task_id) await goto(`/tasks/${t.task_id}`);
 	}
 
 	function urlChanged() {
@@ -126,6 +143,32 @@
 			<button type="button" class="btn" onclick={() => upload.abort()}>Cancelar subida</button>
 		{:else}
 			<button class="btn btn-primary" disabled={!file || !isIsoName(uploadName)}>Subir</button>
+		{/if}
+	</form>
+
+	<form class="card flex flex-col gap-3 lg:col-span-2" onsubmit={importDisk}>
+		<h2>Importar un disco de VMware u otro hipervisor</h2>
+		<p class="text-sm text-slate-600">
+			Sube el disco de una VM (<strong>OVA</strong> o <strong>VMDK</strong> de VMware, VHDX o VHD de Hyper-V, qcow2 o raw).
+			Se convierte a qcow2 y queda como imagen para crear la VM. Si el sistema no tiene drivers virtio (Windows), al crearla elige disco SATA y tarjeta e1000.
+		</p>
+		<div class="grid gap-3 sm:grid-cols-2">
+			<div>
+				<label for="disk" class="mb-1 block text-sm font-medium">Disco</label>
+				<input id="disk" type="file" accept=".ova,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" class="input w-full" onchange={pickDisk} />
+			</div>
+			<div>
+				<label for="diskname" class="mb-1 block text-sm font-medium">Nombre de la imagen</label>
+				<input id="diskname" class="input w-full" bind:value={diskName} aria-invalid={!!diskName && !isDiskImageName(diskName)} />
+				{#if diskName && !isDiskImageName(diskName)}
+					<p class="mt-1 text-sm text-red-800">Solo letras, números, punto, guion y guion bajo (sin acabar en .iso).</p>
+				{/if}
+			</div>
+		</div>
+		{#if upload.active}
+			<p class="text-sm">Subida en curso: {upload.name} ({upload.progress.toFixed(0)} %)</p>
+		{:else}
+			<button class="btn btn-primary self-start" disabled={!disk || !isDiskImageName(diskName)}>Subir e importar</button>
 		{/if}
 	</form>
 

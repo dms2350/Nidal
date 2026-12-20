@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageError,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RuntimeInfo, ShutdownTimeout, VmCounters,
+    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -132,6 +132,14 @@ impl NodeApi for FakeNode {
             guest_agent: ips.is_some(),
             guest_ips: ips.unwrap_or_default(),
         })
+    }
+
+    async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
+        self.record(&format!("snapshot {op:?} {name}"));
+        if op == SnapshotOp::Revert && self.observe_state(id) != ObservedState::Stopped {
+            anyhow::bail!("apaga la VM antes de volver a una instantánea");
+        }
+        Ok(())
     }
 
     async fn host_just_booted(&self) -> anyhow::Result<bool> {
@@ -325,6 +333,32 @@ impl NodeApi for FakeNode {
         self.add_image(image, ImageFormat::Qcow2, 1024);
         Ok(())
     }
+
+    async fn stage_import(
+        &self,
+        mut data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<Uuid> {
+        self.record("stage_import");
+        let mut buf = vec![];
+        tokio::io::AsyncReadExt::read_to_end(&mut data, &mut buf).await?;
+        if buf.len() as u64 > max_bytes {
+            return Err(ImageError::TooLarge.into());
+        }
+        Ok(Uuid::new_v4())
+    }
+
+    async fn import_disk(
+        &self,
+        _token: Uuid,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record("import_disk");
+        self.long_job(&progress).await?;
+        self.add_image(name, ImageFormat::Qcow2, 1024);
+        Ok(())
+    }
 }
 
 pub const TEST_TOKEN: &str = "nidal_test_token";
@@ -422,6 +456,23 @@ impl TestApp {
             )
             .await;
         (st, v)
+    }
+
+    /// Petición con el token de prueba y un cuerpo binario (subidas).
+    pub async fn call_raw(&self, method: &str, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("authorization", format!("Bearer {TEST_TOKEN}"))
+            .header("content-type", "application/octet-stream")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (st, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
     pub async fn raw(

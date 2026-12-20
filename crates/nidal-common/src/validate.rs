@@ -274,6 +274,15 @@ pub fn is_tag(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Nombre de instantánea: 1-40 caracteres (letras, dígitos, `_`, `.`, `-`) y sin empezar por `-` o `.`
+/// (se pasa como argumento a `qemu-img`).
+pub fn is_snapshot_name(s: &str) -> bool {
+    (1..=40).contains(&s.len())
+        && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
     let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
     if req
@@ -326,6 +335,8 @@ mod tests {
             ip: None,
             gateway: None,
             autostart: None,
+            disk_bus: None,
+            nic_model: None,
         }
     }
 
@@ -536,6 +547,16 @@ mod tests {
         assert_eq!(bad(r), ["notes", "tags", "start_order"]);
         for t in ["", "-x", "a b", "a_b", &"a".repeat(33)] {
             assert!(!is_tag(t), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn snapshot_names() {
+        for ok in ["antes-de-actualizar", "v1.2", "a", "Snap_2"] {
+            assert!(is_snapshot_name(ok), "{ok}");
+        }
+        for bad in ["", "-a", ".a", "con espacio", "a/b", &"x".repeat(41)] {
+            assert!(!is_snapshot_name(bad), "{bad}");
         }
     }
 }

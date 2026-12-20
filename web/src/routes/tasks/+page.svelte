@@ -9,7 +9,7 @@
 	let error = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	const KINDS: Record<string, string> = { iso_download: 'Descarga de ISO', disk_clone: 'Guardar disco' };
+	const KINDS: Record<string, string> = { iso_download: 'Descarga de ISO', disk_clone: 'Guardar disco', disk_import: 'Importar disco' };
 	const STATUS: Record<string, string> = { queued: 'En cola', running: 'En curso', succeeded: 'Completada', failed: 'Fallida' };
 
 	async function load() {

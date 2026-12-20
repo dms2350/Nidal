@@ -7,6 +7,7 @@ pub mod images;
 pub mod instances;
 pub mod metrics;
 pub mod node;
+pub mod snapshots;
 pub mod tasks;
 
 use utoipa_axum::router::OpenApiRouter;
@@ -17,6 +18,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     instances::routes()
         .merge(about::routes())
         .merge(history::routes())
+        .merge(snapshots::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -76,12 +78,14 @@ mod tests {
         assert_eq!(st, StatusCode::BAD_REQUEST);
         assert_eq!(body["fields"][0]["field"], "vcpus");
 
-        // una imagen cloud sin claves SSH no tiene acceso posible
+        // sin claves no hay cloud-init que aplique una IP fija
         let mut no_keys = create_body(None);
         no_keys["ssh_keys"] = json!([]);
+        no_keys["ip"] = json!("192.168.1.50/24");
+        no_keys["gateway"] = json!("192.168.1.1");
         let (st, body) = app.call("POST", "/api/instances", Some(no_keys)).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
-        assert_eq!(body["fields"][0]["field"], "ssh_keys");
+        assert_eq!(body["fields"][0]["field"], "ip");
 
         let mut missing = create_body(None);
         missing["image"] = json!("no-existe");
@@ -693,5 +697,91 @@ mod tests {
         post(&app, "stop", Some(json!({"force": true}))).await;
         let (_, rt) = app.call("GET", "/api/instances/web/runtime", None).await;
         assert_eq!(rt["started_at"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn snapshots_lifecycle() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let snap = |name: &str| json!({"name": name, "description": "antes de actualizar"});
+        let (st, v) = app
+            .call("POST", "/api/instances/web/snapshots", Some(snap("antes")))
+            .await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        assert_eq!(v["vm_running"], true);
+        let (st, _) = app
+            .call("POST", "/api/instances/web/snapshots", Some(snap("antes")))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = app
+            .call("POST", "/api/instances/web/snapshots", Some(snap("-mal")))
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // Con instantáneas el disco no crece; volver exige la VM apagada.
+        let (st, _) = app
+            .call("PATCH", "/api/instances/web", Some(json!({"disk_gb": 30})))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = post(&app, "snapshots/antes/revert", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, _) = post(&app, "snapshots/antes/revert", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = post(&app, "snapshots/otra/revert", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (_, list) = app.call("GET", "/api/instances/web/snapshots", None).await;
+        assert_eq!(list[0]["name"], "antes");
+        let (st, _) = app
+            .call("DELETE", "/api/instances/web/snapshots/antes", None)
+            .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (_, list) = app.call("GET", "/api/instances/web/snapshots", None).await;
+        assert_eq!(list, json!([]));
+        assert!(
+            app.node
+                .calls()
+                .contains(&"snapshot Revert antes".to_owned())
+        );
+        let (_, ev) = app.call("GET", "/api/instances/web/events", None).await;
+        assert_eq!(ev[0]["action"], "snapshot_delete");
+    }
+
+    /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000.
+    #[tokio::test]
+    async fn imported_disk_boots_without_cloud_init_on_sata_and_e1000() {
+        let app = TestApp::new().await;
+        let (st, v) = app
+            .call_raw("PUT", "/api/images/import/win2019", b"KDMV....".to_vec())
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        let task = v["task_id"].as_str().unwrap().to_owned();
+        let mut status = Value::Null;
+        for _ in 0..50 {
+            let (_, t) = app.call("GET", &format!("/api/tasks/{task}"), None).await;
+            status = t["status"].clone();
+            if status != "running" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(status, "succeeded");
+        let (st, _) = app
+            .call_raw("PUT", "/api/images/import/win2019", b"x".to_vec())
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = app
+            .call_raw("PUT", "/api/images/import/x.iso", b"x".to_vec())
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        let body = json!({"name": "win", "image": "win2019", "vcpus": 2, "memory_mb": 4096,
+                          "firmware": "uefi", "disk_bus": "sata", "nic_model": "e1000"});
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        assert_eq!(
+            (&v["disk_bus"], &v["nic_model"]),
+            (&json!("sata"), &json!("e1000"))
+        );
     }
 }

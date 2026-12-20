@@ -269,6 +269,8 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         ip: args.ip,
         gateway: args.gateway,
         autostart: None,
+        disk_bus: None,
+        nic_model: None,
     })
 }
 

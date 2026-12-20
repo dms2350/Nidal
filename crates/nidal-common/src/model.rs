@@ -72,6 +72,12 @@ pub struct CreateInstanceRequest {
     /// Encenderla al arrancar el host; por defecto sí.
     #[serde(default)]
     pub autostart: Option<bool>,
+    /// Por defecto virtio; SATA para discos importados sin drivers virtio (Windows de VMware).
+    #[serde(default)]
+    pub disk_bus: Option<DiskBus>,
+    /// Por defecto virtio; e1000 para sistemas sin drivers virtio.
+    #[serde(default)]
+    pub nic_model: Option<NicModel>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -127,6 +133,8 @@ pub struct Instance {
     pub tags: Vec<String>,
     pub autostart: bool,
     pub start_order: u32,
+    pub disk_bus: DiskBus,
+    pub nic_model: NicModel,
 }
 
 /// Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).
@@ -201,6 +209,8 @@ pub struct InstanceSpec {
     pub ssh_keys: Vec<String>,
     /// Nombres de ISO en las dos unidades de CD.
     pub cdroms: [Option<String>; 2],
+    pub disk_bus: DiskBus,
+    pub nic_model: NicModel,
 }
 
 impl InstanceSpec {
@@ -211,6 +221,12 @@ impl InstanceSpec {
 
     pub fn unit_name(&self) -> String {
         unit_name(self.id)
+    }
+
+    /// Imagen cloud con claves: lleva disco cloud-init. Sin claves (p. ej. un disco importado de
+    /// VMware) arranca tal cual.
+    pub fn uses_cloud_init(&self) -> bool {
+        self.image_format == ImageFormat::Qcow2 && !self.ssh_keys.is_empty()
     }
 }
 
@@ -331,4 +347,48 @@ mod tests {
             "\"paused\""
         );
     }
+}
+
+/// Cómo ve el invitado el disco: virtio (rápido, necesita drivers en Windows) o SATA (lo ve
+/// cualquier sistema; para discos importados de VMware sin drivers virtio).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DiskBus {
+    #[default]
+    Virtio,
+    Sata,
+}
+
+/// Tarjeta de red emulada: virtio o Intel e1000 (con drivers en casi cualquier sistema).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NicModel {
+    #[default]
+    Virtio,
+    E1000,
+}
+
+/// Instantánea del disco de una VM (interna del qcow2).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InstanceSnapshot {
+    pub name: String,
+    pub description: String,
+    pub created_at: i64,
+    /// Se hizo con la VM encendida: el disco queda como tras un corte de luz.
+    pub vm_running: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateSnapshotRequest {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotOp {
+    Create,
+    /// Vuelve el disco al estado de la instantánea (solo con la VM apagada).
+    Revert,
+    Delete,
 }

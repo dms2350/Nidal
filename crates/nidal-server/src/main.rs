@@ -50,6 +50,9 @@ struct Config {
     /// Tamaño máximo de una ISO subida o descargada, en GiB.
     #[arg(long, env = "NIDAL_MAX_ISO_GB", default_value_t = 16, value_parser = clap::value_parser!(u64).range(1..=1024))]
     max_iso_gb: u64,
+    /// Tamaño máximo de un disco subido para importar (VMDK, OVA...), en GiB.
+    #[arg(long, env = "NIDAL_MAX_IMPORT_GB", default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=16384))]
+    max_import_gb: u64,
     /// Permite descargar ISOs desde redes privadas (desactivado: protege de SSRF).
     #[arg(long, env = "NIDAL_ALLOW_PRIVATE_DOWNLOADS")]
     allow_private_downloads: bool,
@@ -116,6 +119,7 @@ async fn main() -> anyhow::Result<()> {
     ));
     state.limits = Limits {
         max_iso_bytes: cfg.max_iso_gb << 30,
+        max_import_bytes: cfg.max_import_gb << 30,
         allow_private_downloads: cfg.allow_private_downloads,
     };
 

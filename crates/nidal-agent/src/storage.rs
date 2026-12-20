@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use nidal_common::{ImageError, ImageFormat, ImageInfo, Progress, is_image_name, is_iso_name};
+use nidal_common::{
+    ImageError, ImageFormat, ImageInfo, Progress, SnapshotOp, is_image_name, is_iso_name,
+};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
@@ -42,7 +44,7 @@ struct ImgInfo {
     virtual_size: u64,
 }
 
-async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, StorageError> {
+pub(crate) async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, StorageError> {
     let out = Command::new("qemu-img").args(args).output().await?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
@@ -158,30 +160,16 @@ pub(crate) fn parse_convert_progress(line: &str) -> Option<u8> {
     (0.0..=100.0).contains(&v).then_some(v as u8)
 }
 
-/// Guarda el disco de una VM parada como imagen qcow2 plana (`images/<name>.qcow2`).
-/// El llamador comprueba que la unidad está inactiva.
-pub async fn clone_disk(
-    data_dir: &Path,
-    id: Uuid,
-    name: &str,
+/// `qemu-img convert -p <args>`, con el avance en `progress`. Cancelar la tarea (soltar el
+/// futuro) mata a qemu-img.
+pub(crate) async fn convert(
+    args: &[&std::ffi::OsStr],
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     use std::process::Stdio;
-    if !is_image_name(name) || name.ends_with(".iso") {
-        return Err(ImageError::InvalidName.into());
-    }
-    let dst = data_dir.join("images").join(format!("{name}.qcow2"));
-    if tokio::fs::try_exists(&dst).await? {
-        return Err(ImageError::AlreadyExists.into());
-    }
-    tokio::fs::create_dir_all(data_dir.join("images")).await?;
-    let part = Partial::new(data_dir, &format!("{name}.qcow2"));
-    let src = instance_dir(data_dir, id).join("disk0.qcow2");
-    // kill_on_drop: cancelar la tarea (abortar el futuro) también mata a qemu-img.
     let mut child = Command::new("qemu-img")
-        .args(["convert", "-p", "-O", "qcow2"])
-        .arg(&src)
-        .arg(&part.0)
+        .args(["convert", "-p"])
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -219,12 +207,66 @@ pub async fn clone_disk(
         let stderr = errors.await.unwrap_or_default().trim().to_owned();
         return Err(StorageError::QemuImg { status, stderr });
     }
+    Ok(())
+}
+
+/// Guarda el disco de una VM parada como imagen qcow2 plana (`images/<name>.qcow2`).
+/// El llamador comprueba que la unidad está inactiva.
+pub async fn clone_disk(
+    data_dir: &Path,
+    id: Uuid,
+    name: &str,
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    if !is_image_name(name) || name.ends_with(".iso") {
+        return Err(ImageError::InvalidName.into());
+    }
+    let dst = data_dir.join("images").join(format!("{name}.qcow2"));
+    if tokio::fs::try_exists(&dst).await? {
+        return Err(ImageError::AlreadyExists.into());
+    }
+    tokio::fs::create_dir_all(data_dir.join("images")).await?;
+    let part = Partial::new(data_dir, &format!("{name}.qcow2"));
+    let src = instance_dir(data_dir, id).join("disk0.qcow2");
+    convert(
+        &[
+            "-O".as_ref(),
+            "qcow2".as_ref(),
+            src.as_os_str(),
+            part.0.as_os_str(),
+        ],
+        progress,
+    )
+    .await?;
     match tokio::fs::hard_link(&part.0, &dst).await {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(ImageError::AlreadyExists.into())
         }
         r => Ok(r?),
     }
+}
+
+/// Instantánea interna de `disk0.qcow2` con la VM apagada (`qemu-img snapshot -c/-a/-d`).
+pub async fn snapshot(
+    data_dir: &Path,
+    id: Uuid,
+    op: SnapshotOp,
+    name: &str,
+) -> Result<(), StorageError> {
+    let flag = match op {
+        SnapshotOp::Create => "-c",
+        SnapshotOp::Revert => "-a",
+        SnapshotOp::Delete => "-d",
+    };
+    let disk = instance_dir(data_dir, id).join("disk0.qcow2");
+    qemu_img(&[
+        "snapshot".as_ref(),
+        flag.as_ref(),
+        name.as_ref(),
+        disk.as_os_str(),
+    ])
+    .await?;
+    Ok(())
 }
 
 pub fn instance_dir(data_dir: &Path, id: Uuid) -> PathBuf {
@@ -677,5 +719,45 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(v["virtual-size"], GIB);
         assert!(v.get("backing-filename").is_none());
+    }
+
+    #[tokio::test]
+    async fn offline_snapshots_create_revert_delete() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let dir = instance_dir(tmp.path(), id);
+        std::fs::create_dir_all(&dir).unwrap();
+        create_blank_disk(&dir.join("disk0.qcow2"), 1)
+            .await
+            .unwrap();
+        let list = || async {
+            let out = qemu_img(&[
+                "snapshot".as_ref(),
+                "-l".as_ref(),
+                dir.join("disk0.qcow2").as_os_str(),
+            ])
+            .await
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        snapshot(tmp.path(), id, SnapshotOp::Create, "antes")
+            .await
+            .unwrap();
+        assert!(list().await.contains("antes"));
+        snapshot(tmp.path(), id, SnapshotOp::Revert, "antes")
+            .await
+            .unwrap();
+        assert!(
+            snapshot(tmp.path(), id, SnapshotOp::Revert, "no-existe")
+                .await
+                .is_err()
+        );
+        snapshot(tmp.path(), id, SnapshotOp::Delete, "antes")
+            .await
+            .unwrap();
+        assert!(!list().await.contains("antes"));
     }
 }
