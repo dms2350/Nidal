@@ -904,7 +904,7 @@ mod tests {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
-        let nic = json!({"network": "default", "model": "e1000"});
+        let nic = json!({"network": "default", "model": "vmxnet3"});
         let (st, _) = app
             .call("POST", "/api/instances/web/nics", Some(nic.clone()))
             .await;
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(st, StatusCode::CREATED, "{v}");
         assert_eq!(
             (v["slot"].as_u64(), v["model"].as_str()),
-            (Some(1), Some("e1000"))
+            (Some(1), Some("vmxnet3"))
         );
         let ip = v["ip"].as_str().unwrap().to_owned();
         assert!(app.node.dhcp.lock().unwrap().iter().any(|h| h.ip == ip));
@@ -1019,7 +1019,7 @@ mod tests {
         );
     }
 
-    /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000.
+    /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000e.
     #[tokio::test]
     async fn imported_disk_boots_without_cloud_init_on_sata_and_e1000() {
         let app = TestApp::new().await;

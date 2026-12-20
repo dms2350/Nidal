@@ -17,7 +17,8 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
-	import { actionLabel, formatBytes, formatIp, formatTime, formatUptime, parseTags } from '#lib/format.ts';
+	import { NIC_MODELS, actionLabel, formatBytes, formatIp, formatTime, formatUptime, parseTags } from '#lib/format.ts';
+	import type { NicModel } from '#lib/api/client.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
@@ -52,7 +53,7 @@
 	let fwBusy = $state(false);
 	let nicNet = $state('default');
 	let diskGb = $state(10);
-	let nicModel = $state<'virtio' | 'e1000'>('virtio');
+	let nicModel = $state<NicModel>('virtio');
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -252,7 +253,7 @@
 			<dt class="text-slate-600">RAM</dt><dd>{vm.memory_mb} MiB</dd>
 			<dt class="text-slate-600">Disco</dt><dd>{vm.disk_gb} GiB</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
-			<dt class="text-slate-600">Disco y red</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {vm.nic_model === 'e1000' ? 'Intel e1000' : 'virtio'}</dd>
+			<dt class="text-slate-600">Disco y red</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">Estado deseado</dt><dd>{vm.desired_state === 'running' ? 'en marcha' : 'parada'}</dd>
 			<dt class="text-slate-600">Encendida desde hace</dt>
 			<dd>{runtime?.started_at != null ? formatUptime(now - runtime.started_at) : '—'}</dd>
@@ -412,10 +413,10 @@
 		<table class="mt-2 w-full text-sm">
 			<thead><tr class="text-left text-slate-600"><th>N.º</th><th>Red</th><th>Modelo</th><th>MAC</th><th>IP</th><th><span class="sr-only">Acciones</span></th></tr></thead>
 			<tbody>
-				<tr><td>0</td><td>{vm.network}</td><td>{vm.nic_model === 'e1000' ? 'Intel e1000' : 'virtio'}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">principal</td></tr>
+				<tr><td>0</td><td>{vm.network}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">principal</td></tr>
 				{#each vm.extra_nics as n (n.slot)}
 					<tr>
-						<td>{n.slot}</td><td>{n.network}</td><td>{n.model === 'e1000' ? 'Intel e1000' : 'virtio'}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? 'por DHCP de la red'}</td>
+						<td>{n.slot}</td><td>{n.network}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? 'por DHCP de la red'}</td>
 						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeNic(n.slot)}>Quitar</button></td>
 					</tr>
 				{/each}
@@ -431,8 +432,7 @@
 			<div>
 				<label for="nic-model" class="block text-sm">Modelo</label>
 				<select id="nic-model" class="input" bind:value={nicModel}>
-					<option value="virtio">virtio</option>
-					<option value="e1000">Intel e1000</option>
+					{#each Object.entries(NIC_MODELS) as [v, label] (v)}<option value={v}>{label}</option>{/each}
 				</select>
 			</div>
 			<button class="btn" disabled={alive || snapBusy || vm.extra_nics.length >= 7}>Añadir tarjeta</button>

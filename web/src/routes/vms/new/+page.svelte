@@ -184,9 +184,11 @@
 				<select id="nic" class="input" bind:value={form.nicModel} aria-describedby="hw-help">
 					<option value="virtio">virtio (recomendada)</option>
 					<option value="e1000">Intel e1000</option>
+					<option value="e1000e">Intel e1000e</option>
+					<option value="vmxnet3">VMware vmxnet3</option>
 				</select>
 			</div>
-			<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">SATA y e1000 funcionan sin drivers extra: úsalos para un Windows importado de VMware o instalado sin virtio-win.</p>
+			<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">SATA y e1000 funcionan sin drivers extra: úsalos para un Windows instalado sin virtio-win. Una VM importada de VMware con VMware Tools ya trae el driver de vmxnet3.</p>
 		</div>
 		<div>
 			<label for="net" class="mb-1 block text-sm font-medium">Red</label>

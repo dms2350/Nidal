@@ -25,6 +25,7 @@ export type Me = S['Me'];
 export type CreateInstanceRequest = S['CreateInstanceRequest'];
 export type ObservedState = S['ObservedState'];
 export type ConsoleKind = S['ConsoleKind'];
+export type NicModel = S['NicModel'];
 
 export interface FieldError {
 	field: string;

@@ -1136,10 +1136,11 @@ export interface components {
             used: number;
         };
         /**
-         * @description Tarjeta de red emulada: virtio o Intel e1000 (con drivers en casi cualquier sistema).
+         * @description Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel
+         *     e1000e o VMware vmxnet3 (el driver que traen las VMs importadas de ESXi).
          * @enum {string}
          */
-        NicModel: "virtio" | "e1000";
+        NicModel: "virtio" | "e1000" | "e1000e" | "vmxnet3";
         NodeView: {
             counters: components["schemas"]["HostCounters"];
             info: components["schemas"]["HostInfo"];

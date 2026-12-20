@@ -75,7 +75,7 @@ pub struct CreateInstanceRequest {
     /// Por defecto virtio; SATA para discos importados sin drivers virtio (Windows de VMware).
     #[serde(default)]
     pub disk_bus: Option<DiskBus>,
-    /// Por defecto virtio; e1000 para sistemas sin drivers virtio.
+    /// Por defecto virtio; e1000 o vmxnet3 para sistemas sin drivers virtio.
     #[serde(default)]
     pub nic_model: Option<NicModel>,
 }
@@ -425,13 +425,16 @@ pub enum DiskBus {
     Sata,
 }
 
-/// Tarjeta de red emulada: virtio o Intel e1000 (con drivers en casi cualquier sistema).
+/// Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel
+/// e1000e o VMware vmxnet3 (el driver que traen las VMs importadas de ESXi).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum NicModel {
     #[default]
     Virtio,
     E1000,
+    E1000e,
+    Vmxnet3,
 }
 
 /// Instantánea del disco de una VM (interna del qcow2).

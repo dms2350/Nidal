@@ -84,6 +84,8 @@ fn nic_device(m: NicModel) -> &'static str {
     match m {
         NicModel::Virtio => "virtio-net-pci",
         NicModel::E1000 => "e1000",
+        NicModel::E1000e => "e1000e",
+        NicModel::Vmxnet3 => "vmxnet3",
     }
 }
 
@@ -312,13 +314,13 @@ mod tests {
         c.extra_nics = vec![(
             "nv123456789abc1".into(),
             "52:54:00:aa:bb:cc".into(),
-            NicModel::E1000,
+            NicModel::Vmxnet3,
         )];
         let args = qemu_args(&c).unwrap();
         assert!(
             args.contains(&"tap,id=net1,ifname=nv123456789abc1,script=no,downscript=no".to_owned())
         );
-        assert!(args.contains(&"e1000,netdev=net1,mac=52:54:00:aa:bb:cc".to_owned()));
+        assert!(args.contains(&"vmxnet3,netdev=net1,mac=52:54:00:aa:bb:cc".to_owned()));
         c.extra_nics[0].1 = "52:54:00:aa:bb".into();
         assert!(qemu_args(&c).is_err());
     }

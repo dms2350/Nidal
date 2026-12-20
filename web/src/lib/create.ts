@@ -1,4 +1,4 @@
-import type { CreateInstanceRequest, FieldError, ImageView } from '#lib/api/client.ts';
+import type { CreateInstanceRequest, FieldError, ImageView, NicModel } from '#lib/api/client.ts';
 
 export interface CreateForm {
 	source: 'cloud' | 'iso';
@@ -16,7 +16,7 @@ export interface CreateForm {
 	gateway: string;
 	/** SATA y e1000: para discos importados sin drivers virtio (Windows de VMware). */
 	diskBus: 'virtio' | 'sata';
-	nicModel: 'virtio' | 'e1000';
+	nicModel: NicModel;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;

@@ -1,3 +1,5 @@
+import type { NicModel } from '#lib/api/client.ts';
+
 const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
 
 /** 1536 → "1,5 KiB". */
@@ -100,3 +102,11 @@ const TASK_KINDS: Record<string, string> = {
 export function taskLabel(kind: string): string {
 	return TASK_KINDS[kind] ?? kind;
 }
+
+/** Nombre del modelo de tarjeta de red, como en los formularios. */
+export const NIC_MODELS: Record<NicModel, string> = {
+	virtio: 'virtio',
+	e1000: 'Intel e1000',
+	e1000e: 'Intel e1000e',
+	vmxnet3: 'VMware vmxnet3'
+};
