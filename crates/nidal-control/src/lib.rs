@@ -7,6 +7,7 @@ pub mod error;
 pub mod metrics;
 pub mod perm;
 pub mod reconcile;
+pub mod remote;
 pub mod tasks;
 #[cfg(test)]
 pub mod testutil;

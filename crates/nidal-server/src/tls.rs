@@ -187,8 +187,12 @@ pub fn server_config(
         }
     };
     let mut cfg = builder.with_single_cert(certs, key)?;
-    // Lo mismo que ponía `RustlsConfig::from_pem_file`.
-    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    // Lo mismo que ponía `RustlsConfig::from_pem_file`; el agente (con mTLS) solo HTTP/1.1,
+    // porque su consola usa `Upgrade` y HTTP/2 no lo admite.
+    cfg.alpn_protocols = match client_ca {
+        Some(_) => vec![b"http/1.1".to_vec()],
+        None => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+    };
     Ok(cfg)
 }
 

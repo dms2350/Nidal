@@ -296,6 +296,49 @@ mod tests {
             .unwrap();
         assert!(images.is_empty());
 
+        // RemoteNode (M4): el mismo NodeApi del control, ahora contra el nodo por HTTPS.
+        use nidal_common::NodeApi;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let remote = nidal_control::remote::RemoteNode::new(
+            with_cert.clone(),
+            format!("https://localhost:{port}/"),
+        );
+        assert!(remote.list_images().await.unwrap().is_empty());
+        assert!(remote.delete_image("../x").await.is_err());
+        let token = remote
+            .stage_import(Box::new(&b"disco"[..]), 1 << 20)
+            .await
+            .unwrap();
+        assert!(!token.is_nil());
+        let (tx, _rx) = tokio::sync::mpsc::channel(4);
+        let e = remote
+            .backup_to_image("no-existe.qcow2", "x.qcow2", tx)
+            .await
+            .unwrap_err();
+        assert!(!e.to_string().contains("cortó"), "{e:#}");
+        // Consola: eco en el socket serie de una VM falsa.
+        let id = uuid::Uuid::new_v4();
+        let vm = dir.path().join("run").join(id.to_string());
+        std::fs::create_dir_all(&vm).unwrap();
+        let serial = tokio::net::UnixListener::bind(vm.join("serial.sock")).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = serial.accept().await.unwrap();
+            let (mut r, mut w) = s.split();
+            tokio::io::copy(&mut r, &mut w).await.unwrap();
+        });
+        let mut console = remote
+            .open_console(id, nidal_common::ConsoleKind::Serial)
+            .await
+            .unwrap();
+        console.write_all(b"hola").await.unwrap();
+        let mut buf = [0u8; 4];
+        console.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"hola");
+        let other = remote
+            .open_console(uuid::Uuid::new_v4(), nidal_common::ConsoleKind::Serial)
+            .await;
+        assert!(other.is_err());
+
         let without = reqwest::Client::builder()
             .tls_certs_only([root])
             .build()

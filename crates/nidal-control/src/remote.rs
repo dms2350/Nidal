@@ -1,0 +1,309 @@
+//! `RemoteNode`: el `NodeApi` de un nodo secundario (`nidal-server --agent-only`) por HTTPS.
+//!
+//! El `reqwest::Client` llega ya hecho, con la CA del nodo y el certificado de cliente del
+//! control (mTLS); aquí solo se traduce cada método a las rutas de `nidal_common::remote`.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use anyhow::Context;
+use futures_util::TryStreamExt;
+use nidal_common::{
+    CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery, ConsoleStream,
+    DhcpHost, DownloadSpec, HostCounters, HostInfo, IMPORT_PATH, ISO_PATH, ImageInfo, InstanceSpec,
+    LiveResize, NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo,
+    SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VmCounters, VmFirewall,
+};
+use serde::de::DeserializeOwned;
+use tokio::io::{AsyncBufReadExt, AsyncRead};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+pub struct RemoteNode {
+    client: reqwest::Client,
+    /// `https://host:puerto`, sin barra final.
+    base: String,
+}
+
+impl RemoteNode {
+    pub fn new(client: reqwest::Client, base: impl Into<String>) -> Self {
+        let base = base.into().trim_end_matches('/').to_owned();
+        Self { client, base }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    async fn call<T: DeserializeOwned>(&self, c: Call) -> anyhow::Result<T> {
+        let res = self.client.post(self.url(CALL_PATH)).json(&c).send().await;
+        decode(res).await
+    }
+
+    /// Ejecuta una tarea larga reenviando sus avances; devuelve el `bytes` de la línea `Done`.
+    async fn task(&self, t: Task, progress: mpsc::Sender<Progress>) -> anyhow::Result<Option<u64>> {
+        let res = self
+            .client
+            .post(self.url(TASK_PATH))
+            .json(&t)
+            .send()
+            .await
+            .context("el nodo no responde")?;
+        if !res.status().is_success() {
+            return Err(error_of(res).await);
+        }
+        let body = res.bytes_stream().map_err(std::io::Error::other);
+        let mut lines = tokio_util::io::StreamReader::new(body).lines();
+        while let Some(line) = lines.next_line().await? {
+            if line.is_empty() {
+                continue;
+            }
+            match serde_json::from_str(&line).context("línea de tarea no válida")? {
+                TaskLine::Progress(p) => {
+                    let _ = progress.send(p).await;
+                }
+                TaskLine::Done { bytes } => return Ok(bytes),
+                TaskLine::Error(e) => return Err(e.into()),
+            }
+        }
+        anyhow::bail!("el nodo cortó la tarea antes de terminar")
+    }
+
+    async fn upload<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        q: UploadQuery,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+    ) -> anyhow::Result<T> {
+        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(data));
+        let res = self
+            .client
+            .post(self.url(path))
+            .query(&q)
+            .body(body)
+            .send()
+            .await;
+        decode(res).await
+    }
+}
+
+async fn decode<T: DeserializeOwned>(res: reqwest::Result<reqwest::Response>) -> anyhow::Result<T> {
+    let res = res.context("el nodo no responde")?;
+    if !res.status().is_success() {
+        return Err(error_of(res).await);
+    }
+    res.json().await.context("respuesta del nodo no válida")
+}
+
+/// El `RemoteError` del cuerpo, o un error genérico con el estado si no lo trae.
+async fn error_of(res: reqwest::Response) -> anyhow::Error {
+    let status = res.status();
+    let body = res.bytes().await.unwrap_or_default();
+    match serde_json::from_slice::<RemoteError>(&body) {
+        Ok(e) => e.into(),
+        Err(_) => anyhow::anyhow!(
+            "el nodo respondió {status}: {}",
+            String::from_utf8_lossy(&body)
+        ),
+    }
+}
+
+#[async_trait::async_trait]
+impl NodeApi for RemoteNode {
+    async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()> {
+        self.call(Call::EnsureNetwork(net.clone())).await
+    }
+    async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
+        self.call(Call::SetDhcpHosts(hosts.to_vec())).await
+    }
+    async fn apply_firewall(&self, vms: &[VmFirewall]) -> anyhow::Result<()> {
+        self.call(Call::ApplyFirewall(vms.to_vec())).await
+    }
+    async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {
+        self.call(Call::BridgeExists(name.to_owned())).await
+    }
+    async fn observed_ips(&self) -> anyhow::Result<HashMap<String, String>> {
+        self.call(Call::ObservedIps).await
+    }
+    async fn runtime_info(&self, id: Uuid) -> anyhow::Result<RuntimeInfo> {
+        self.call(Call::RuntimeInfo(id)).await
+    }
+    async fn host_just_booted(&self) -> anyhow::Result<bool> {
+        self.call(Call::HostJustBooted).await
+    }
+    async fn start_upgrade(&self, version: &str) -> anyhow::Result<()> {
+        self.call(Call::StartUpgrade(version.to_owned())).await
+    }
+    async fn list_images(&self) -> anyhow::Result<Vec<ImageInfo>> {
+        self.call(Call::ListImages).await
+    }
+    async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        self.call(Call::CreateInstance(spec.clone())).await
+    }
+    async fn start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        self.call(Call::Start(spec.clone())).await
+    }
+    async fn shutdown(&self, id: Uuid, timeout: Duration) -> anyhow::Result<()> {
+        let timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+        self.call(Call::Shutdown { id, timeout_ms }).await
+    }
+    async fn destroy(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::Destroy(id)).await
+    }
+    async fn pause(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::Pause(id)).await
+    }
+    async fn resume(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::Resume(id)).await
+    }
+    async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::DeleteInstance(id)).await
+    }
+    async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
+        self.call(Call::Observe(id)).await
+    }
+    async fn list_live(&self) -> anyhow::Result<Vec<Uuid>> {
+        self.call(Call::ListLive).await
+    }
+    async fn host_info(&self) -> anyhow::Result<HostInfo> {
+        self.call(Call::HostInfo).await
+    }
+    async fn host_sample(&self) -> anyhow::Result<HostCounters> {
+        self.call(Call::HostSample).await
+    }
+    async fn sample(&self, id: Uuid) -> anyhow::Result<VmCounters> {
+        self.call(Call::Sample(id)).await
+    }
+    async fn open_console(
+        &self,
+        id: Uuid,
+        kind: ConsoleKind,
+    ) -> anyhow::Result<Box<dyn ConsoleStream>> {
+        let res = self
+            .client
+            .get(self.url(CONSOLE_PATH))
+            .query(&ConsoleQuery { id, kind })
+            .header("connection", "upgrade")
+            .header("upgrade", CONSOLE_UPGRADE)
+            .send()
+            .await
+            .context("el nodo no responde")?;
+        if res.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
+            return Err(error_of(res).await);
+        }
+        Ok(Box::new(res.upgrade().await?))
+    }
+    async fn change_cdrom(&self, id: Uuid, slot: u8, iso: Option<&str>) -> anyhow::Result<()> {
+        let iso = iso.map(str::to_owned);
+        self.call(Call::ChangeCdrom { id, slot, iso }).await
+    }
+    async fn store_iso(
+        &self,
+        name: &str,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<u64> {
+        let q = UploadQuery {
+            name: Some(name.to_owned()),
+            max_bytes,
+        };
+        self.upload(ISO_PATH, q, data).await
+    }
+    async fn download_iso(
+        &self,
+        spec: &DownloadSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let bytes = self.task(Task::DownloadIso(spec.clone()), progress).await?;
+        bytes.context("el nodo no dijo el tamaño de la ISO")
+    }
+    async fn delete_image(&self, name: &str) -> anyhow::Result<()> {
+        self.call(Call::DeleteImage(name.to_owned())).await
+    }
+    async fn resize_disk(&self, id: Uuid, size_gb: u32) -> anyhow::Result<()> {
+        self.call(Call::ResizeDisk { id, size_gb }).await
+    }
+    async fn create_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
+        self.call(Call::CreateDataDisk { id, slot, size_gb }).await
+    }
+    async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        self.call(Call::DeleteDataDisk { id, slot }).await
+    }
+    async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
+        let change = change.clone();
+        self.call(Call::ResizeLive { id, change }).await
+    }
+    async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
+        let name = name.to_owned();
+        self.call(Call::Snapshot { id, op, name }).await
+    }
+    async fn stage_import(
+        &self,
+        data: Box<dyn AsyncRead + Send + Unpin>,
+        max_bytes: u64,
+    ) -> anyhow::Result<Uuid> {
+        let q = UploadQuery {
+            name: None,
+            max_bytes,
+        };
+        self.upload(IMPORT_PATH, q, data).await
+    }
+    async fn import_disk(
+        &self,
+        token: Uuid,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let name = name.to_owned();
+        self.task(Task::ImportDisk { token, name }, progress)
+            .await?;
+        Ok(())
+    }
+    async fn backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let file = file.to_owned();
+        let bytes = self.task(Task::Backup { id, file }, progress).await?;
+        bytes.context("el nodo no dijo el tamaño de la copia")
+    }
+    async fn restore_backup(
+        &self,
+        id: Uuid,
+        file: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let file = file.to_owned();
+        self.task(Task::RestoreBackup { id, file }, progress)
+            .await?;
+        Ok(())
+    }
+    async fn backup_to_image(
+        &self,
+        file: &str,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let t = Task::BackupToImage {
+            file: file.to_owned(),
+            name: name.to_owned(),
+        };
+        self.task(t, progress).await?;
+        Ok(())
+    }
+    async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
+        self.call(Call::DeleteBackup(file.to_owned())).await
+    }
+    async fn clone_disk(
+        &self,
+        id: Uuid,
+        image: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let image = image.to_owned();
+        self.task(Task::CloneDisk { id, image }, progress).await?;
+        Ok(())
+    }
+}
