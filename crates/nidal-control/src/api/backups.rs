@@ -177,7 +177,12 @@ pub async fn do_backup(
         local_time(created).2,
         &Uuid::new_v4().simple().to_string()[..6]
     );
-    let r = s.node.backup(id, &file, progress).await;
+    // Como Proxmox, la VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
+    // cambios de disco a medias; las demás acciones esperan a que acabe.
+    let r = {
+        let _guard = s.locks.lock(id).await;
+        s.node.backup(id, &file, progress).await
+    };
     history::record_as(
         s,
         id,

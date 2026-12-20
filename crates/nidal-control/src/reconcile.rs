@@ -101,7 +101,11 @@ async fn reconcile_one(
     boot: bool,
     autostart: Option<bool>,
 ) -> Result<(), ApiError> {
-    let _guard = s.locks.lock(id).await;
+    // Una VM ocupada (copia en caliente, instantánea...) tiene el QMP en uso y se vería en error:
+    // se mira en la siguiente vuelta.
+    let Some(_guard) = s.locks.try_lock(id) else {
+        return Ok(());
+    };
     let observed = s.node.observe(id).await?;
     let mut new_desired = None;
     match (desired, observed, autostart) {
@@ -289,6 +293,20 @@ mod tests {
         reconcile(&app.state, false).await.unwrap();
         assert_eq!(states(&app, id).await, ("running".into(), "paused".into()));
         app.node.set_state(id, ObservedState::Error);
+        reconcile(&app.state, false).await.unwrap();
+        assert_eq!(states(&app, id).await, ("running".into(), "error".into()));
+    }
+
+    /// Con la VM ocupada (una copia en caliente usa el QMP) no se mira: se vería en error.
+    #[tokio::test]
+    async fn a_busy_vm_is_left_for_the_next_round() {
+        let app = TestApp::new().await;
+        let id = create(&app, "web").await;
+        let guard = app.state.locks.lock(id).await;
+        app.node.set_state(id, ObservedState::Error);
+        reconcile(&app.state, false).await.unwrap();
+        assert_eq!(states(&app, id).await, ("running".into(), "running".into()));
+        drop(guard);
         reconcile(&app.state, false).await.unwrap();
         assert_eq!(states(&app, id).await, ("running".into(), "error".into()));
     }

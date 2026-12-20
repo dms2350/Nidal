@@ -37,6 +37,15 @@ impl Locks {
         };
         m.lock_owned().await
     }
+
+    /// Como `lock`, sin esperar: `None` si otra operación tiene la VM.
+    pub fn try_lock(&self, id: Uuid) -> Option<OwnedMutexGuard<()>> {
+        let m = {
+            let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(id).or_default().clone()
+        };
+        m.try_lock_owned().ok()
+    }
 }
 
 /// Límites configurables desde el servidor.
