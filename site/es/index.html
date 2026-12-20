@@ -95,7 +95,7 @@
 				<tbody>
 					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas e importación desde VMware (OVA/VMDK)</td><td>Plantillas y varios discos y tarjetas de red por VM</td></tr>
 					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2</td><td>LVM-thin y después más tipos</td></tr>
-					<tr><th scope="row">Red</th><td>NAT con DHCP y puente a la red local</td><td>Cortafuegos por VM</td></tr>
+					<tr><th scope="row">Red</th><td>NAT con DHCP, puente a la red local y cortafuegos de entrada por VM</td><td>VLANs y reglas para todo el centro de datos</td></tr>
 					<tr><th scope="row">Copias de seguridad</th><td>Copias en caliente y programadas con retención, restaurar, copia a imagen</td><td>Destinos fuera del host (NFS, S3)</td></tr>
 					<tr><th scope="row">Usuarios</th><td>Un administrador y tokens de API</td><td>Proyectos con roles y cuotas</td></tr>
 					<tr><th scope="row">Escala</th><td>Un nodo</td><td>Clústeres de varios nodos</td></tr>
@@ -108,7 +108,7 @@
 			<div class="grid">
 				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
 				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
-				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin, copias fuera del host, proyectos con roles y cuotas, y cortafuegos por VM.</p></div>
+				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin, copias fuera del host, proyectos con roles y cuotas, y reglas de cortafuegos para todo el centro de datos.</p></div>
 				<div class="card"><h3>Fase 4</h3><p>Multinodo: varios servidores gestionados juntos desde un mismo panel.</p></div>
 			</div>
 		</section>

@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.3.1).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.3.2).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
@@ -29,7 +29,7 @@ Proxmox VE es la referencia de la virtualización de código abierto, y ese es e
 |---|---|---|
 | Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas e importación desde VMware (OVA/VMDK) | Plantillas y varios discos y tarjetas de red por VM |
 | Almacenamiento | Archivos qcow2 | LVM-thin y después más tipos |
-| Red | NAT con DHCP y puente a la red local | Cortafuegos por VM |
+| Red | NAT con DHCP, puente a la red local y cortafuegos de entrada por VM | VLANs y reglas para todo el centro de datos |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
 | Usuarios | Un administrador y tokens de API | Proyectos con roles y cuotas |
 | Escala | Un nodo | Clústeres de varios nodos |
@@ -84,7 +84,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.3.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.3.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -169,7 +169,8 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.2.8**: ficha de la VM más completa y menú lateral (con hamburguesa en móvil): tiempo encendida, IPs que informa el invitado con el QEMU Guest Agent, notas y etiquetas, encendido al arrancar el host con orden de arranque e historial de acciones por VM (quién, cuándo, resultado).
 - **v0.3.0**: instantáneas (con la VM encendida o apagada; volver, con ella apagada) e importación desde VMware y otros hipervisores: subes un disco OVA, VMDK, VHDX, VHD, qcow2 o raw y queda como imagen (se rechazan los discos que apuntan a otros ficheros del host). Las VMs pueden usar disco SATA y tarjeta Intel e1000 para sistemas sin drivers virtio, y las imágenes de disco sin claves SSH arrancan sin cloud-init.
 - **v0.3.1**: copias de seguridad. Copias completas y comprimidas del disco de cada VM en `/var/lib/nidal/backups`, hechas sin pararla (`blockdev-backup` de QEMU). A mano o con tareas programadas (días de la semana, hora del servidor, todas las VMs o las elegidas, guardando las N últimas). Restaurar sobre la VM (apagada) o convertir una copia en imagen para levantar otra VM, aunque la original se haya borrado. Nueva página Copias y una sección en cada VM.
-- **Fase 3**: LVM-thin, copias fuera del host, proyectos con RBAC y cuotas, firewall por VM.
+- **v0.3.2**: cortafuegos de entrada por VM. Reglas en orden (permitir o bloquear; TCP, UDP, ping o todo; puerto o rango; red de origen IPv4) y, si está activo, se descarta lo demás; las respuestas a lo que abre la VM siempre vuelven. Se aplica con nftables en el bridge (tabla `bridge nidal_fw`), así que vale igual en la red NAT y en el puente a la LAN, y está puesto antes de que arranquen las VMs al encender el host.
+- **Fase 3**: LVM-thin, copias fuera del host, proyectos con RBAC y cuotas, reglas de cortafuegos para todo el centro de datos.
 - **Fase 4**: multinodo.
 
 ## Licencia
