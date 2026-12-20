@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT slot AS \"slot!: u8\" FROM nics WHERE instance_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "slot!: u8",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "slot"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2629c03fd261c4d1efe94c9d56fe0870d727224fc90089389a9113d2b787e09c"
+}

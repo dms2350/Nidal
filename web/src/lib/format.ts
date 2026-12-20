@@ -75,7 +75,9 @@ const ACTIONS: Record<string, string> = {
 	snapshot_delete: 'Borrar instantánea',
 	backup: 'Copia de seguridad',
 	restore: 'Restaurar una copia',
-	firewall: 'Cambiar el cortafuegos'
+	firewall: 'Cambiar el cortafuegos',
+	nic_add: 'Añadir tarjeta de red',
+	nic_remove: 'Quitar tarjeta de red'
 };
 
 /** Nombre legible de una acción del historial. */

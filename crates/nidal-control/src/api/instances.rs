@@ -65,7 +65,7 @@ pub(crate) fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
 }
 
 /// Primera IP libre desde `.2`, sin el gateway ni el broadcast.
-fn pick_ip(cidr: &str, gateway: &str, used: &[String]) -> Option<Ipv4Addr> {
+pub(crate) fn pick_ip(cidr: &str, gateway: &str, used: &[String]) -> Option<Ipv4Addr> {
     let (base, prefix) = parse_cidr(cidr)?;
     let mask = u32::MAX << (32 - u32::from(prefix));
     let (network, broadcast) = (u32::from(base) & mask, u32::from(base) | !mask);
@@ -74,7 +74,7 @@ fn pick_ip(cidr: &str, gateway: &str, used: &[String]) -> Option<Ipv4Addr> {
         .find(|ip| ip.to_string() != gateway && !used.contains(&ip.to_string()))
 }
 
-fn random_mac() -> Result<String, ApiError> {
+pub(crate) fn random_mac() -> Result<String, ApiError> {
     let mut b = [0u8; 3];
     getrandom::fill(&mut b).map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(format!("52:54:00:{:02x}:{:02x}:{:02x}", b[0], b[1], b[2]))
@@ -149,7 +149,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
            LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id
-           JOIN nics n ON n.instance_id = i.id
+           JOIN nics n ON n.instance_id = i.id AND n.slot = 0
            JOIN networks net ON net.id = n.network_id
            WHERE i.project_id = ? AND (? IS NULL OR i.id = ?)
            ORDER BY i.created_at, i.name"#,
@@ -159,6 +159,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     )
     .fetch_all(&s.pool)
     .await?;
+    let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
         s.node.observed_ips().await.unwrap_or_else(|e| {
@@ -181,9 +182,16 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 ),
                 (None, _) => (None, None),
             };
+            let extra_nics = extras
+                .remove(&r.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(v, _)| v)
+                .collect();
             Ok(Instance {
                 ip_prefix,
                 gateway,
+                extra_nics,
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,
@@ -237,7 +245,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
            JOIN images img ON img.id = i.image_id
            LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
            LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id
-           JOIN nics n ON n.instance_id = i.id
+           JOIN nics n ON n.instance_id = i.id AND n.slot = 0
            JOIN networks net ON net.id = n.network_id
            WHERE i.id = ?"#,
         sid
@@ -272,6 +280,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             dns: s.vm_dns.clone(),
             bridge: r.bridge,
         },
+        extra_nics: crate::api::nics::extra_nic_specs(s, id).await?,
         user: r.cloud_user,
         ssh_keys: serde_json::from_str(&r.ssh_keys)
             .map_err(|e| ApiError::Internal(e.to_string()))?,

@@ -1003,6 +1003,94 @@
         }
       }
     },
+    "/api/instances/{id}/nics": {
+      "post": {
+        "operationId": "add_nic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddNicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Añadida; la VM la verá al encenderla",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtraNicView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM o la red"
+          },
+          "409": {
+            "description": "VM encendida, sin hueco (máximo 7 extra) o sin IPs libres en la red"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/nics/{slot}": {
+      "delete": {
+        "operationId": "remove_nic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "description": "1 a 7; la principal (0) no se quita",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "VM encendida"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/pause": {
       "post": {
         "operationId": "pause_instance",
@@ -1814,6 +1902,21 @@
           }
         }
       },
+      "AddNicRequest": {
+        "type": "object",
+        "required": [
+          "network"
+        ],
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/NicModel"
+          },
+          "network": {
+            "type": "string",
+            "description": "Red: `default` (NAT) o `lan`."
+          }
+        }
+      },
       "BackupJob": {
         "type": "object",
         "description": "Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de\nlas elegidas, guardando las `keep_last` más recientes de cada una.",
@@ -2178,6 +2281,40 @@
           }
         }
       },
+      "ExtraNicView": {
+        "type": "object",
+        "description": "Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).",
+        "required": [
+          "slot",
+          "network",
+          "mac",
+          "model"
+        ],
+        "properties": {
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Asignada por Nidal en la red NAT; en la red lan la da el router por DHCP."
+          },
+          "mac": {
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/NicModel"
+          },
+          "network": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 a 7: orden dentro de la VM (la principal es la 0).",
+            "minimum": 0
+          }
+        }
+      },
       "Firewall": {
         "type": "object",
         "description": "Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan\nlas reglas (en orden, gana la primera que coincide) y nada más.",
@@ -2451,7 +2588,8 @@
           "autostart",
           "start_order",
           "disk_bus",
-          "nic_model"
+          "nic_model",
+          "extra_nics"
         ],
         "properties": {
           "autostart": {
@@ -2477,6 +2615,13 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "extra_nics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtraNicView"
+            },
+            "description": "Tarjetas de red además de la principal."
           },
           "firmware": {
             "$ref": "#/components/schemas/Firmware"

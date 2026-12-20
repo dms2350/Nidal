@@ -8,6 +8,7 @@ pub mod history;
 pub mod images;
 pub mod instances;
 pub mod metrics;
+pub mod nics;
 pub mod node;
 pub mod snapshots;
 pub mod tasks;
@@ -23,6 +24,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(snapshots::routes())
         .merge(backups::routes())
         .merge(firewall::routes())
+        .merge(nics::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())
@@ -891,6 +893,55 @@ mod tests {
         assert!(app.node.firewall.lock().unwrap().is_empty());
         let (_, fw) = app.call("GET", "/api/instances/web/firewall", None).await;
         assert_eq!(fw["rules"].as_array().unwrap().len(), 2);
+    }
+
+    /// Tarjetas extra: solo con la VM apagada, IP de la red NAT reservada en el DHCP, y el agente
+    /// las recibe en la especificación.
+    #[tokio::test]
+    async fn extra_nics_added_and_removed_while_stopped() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let nic = json!({"network": "default", "model": "e1000"});
+        let (st, _) = app
+            .call("POST", "/api/instances/web/nics", Some(nic.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "la VM está encendida");
+        post(&app, "stop", None).await;
+        let (st, v) = app
+            .call("POST", "/api/instances/web/nics", Some(nic.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        assert_eq!(
+            (v["slot"].as_u64(), v["model"].as_str()),
+            (Some(1), Some("e1000"))
+        );
+        let ip = v["ip"].as_str().unwrap().to_owned();
+        assert!(app.node.dhcp.lock().unwrap().iter().any(|h| h.ip == ip));
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_ne!(vm["ip"], ip);
+        assert_eq!(vm["extra_nics"][0]["mac"], v["mac"]);
+        let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!(spec.extra_nics.len(), 1);
+        assert_eq!(spec.extra_nics[0].slot, 1);
+        let (st, _) = app
+            .call(
+                "POST",
+                "/api/instances/web/nics",
+                Some(json!({"network": "nope"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = app.call("DELETE", "/api/instances/web/nics/0", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _) = app.call("DELETE", "/api/instances/web/nics/1", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert!(!app.node.dhcp.lock().unwrap().iter().any(|h| h.ip == ip));
+        let (st, _) = app.call("DELETE", "/api/instances/web/nics/1", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
     /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000.

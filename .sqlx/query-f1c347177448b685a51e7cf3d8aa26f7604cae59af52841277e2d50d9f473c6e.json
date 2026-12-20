@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM nics WHERE instance_id = ? AND slot = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f1c347177448b685a51e7cf3d8aa26f7604cae59af52841277e2d50d9f473c6e"
+}

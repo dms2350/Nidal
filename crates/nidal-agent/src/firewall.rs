@@ -22,7 +22,8 @@ pub fn script(vms: &[VmFirewall]) -> String {
     s.push_str("table bridge nidal_fw {\n");
     let jumps: String = vms
         .iter()
-        .map(|vm| format!("    oifname \"{}\" jump {}\n", tap_name(vm.id), chain(vm)))
+        // El comodín cubre también las tarjetas extra (`nic_tap_name`: el tap principal + un dígito).
+        .map(|vm| format!("    oifname \"{}*\" jump {}\n", tap_name(vm.id), chain(vm)))
         .collect();
     for hook in ["forward", "output"] {
         let _ = write!(
@@ -137,7 +138,7 @@ mod tests {
             ],
         }]);
         let tap = tap_name(id);
-        assert!(s.contains(&format!("oifname \"{tap}\" jump vm_{}", id.simple())));
+        assert!(s.contains(&format!("oifname \"{tap}*\" jump vm_{}", id.simple())));
         let body: Vec<&str> = s.lines().map(str::trim).collect();
         let at = |l: &str| {
             body.iter()

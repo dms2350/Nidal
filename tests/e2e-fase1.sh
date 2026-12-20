@@ -91,8 +91,14 @@ log "8. stop y start"
 nidal vm stop e2e
 ID="$(ls "$WORK/instances")"
 [ "$(systemctl is-active "nidal-vm-$ID" || true)" != active ] || fail "la unidad sigue activa tras stop"
+log "8b. segunda tarjeta de red (con la VM apagada)"
+MAC2="$(curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -X POST -d '{"network": "default"}' "$SERVER_URL/api/instances/e2e/nics" | sed -n 's/.*"mac": *"\([^"]*\)".*/\1/p')"
+[ -n "$MAC2" ] || fail "no se añadió la segunda tarjeta"
 nidal vm start e2e
 wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió tras start"
+ssh_vm cat /sys/class/net/*/address | grep -qx "$MAC2" || fail "la VM no ve la segunda tarjeta ($MAC2)"
+ip -o link | grep -q "nv$(echo "$ID" | tr -d - | cut -c1-12)1" || fail "no existe el tap de la segunda tarjeta"
 
 log "9. delete"
 nidal vm delete e2e

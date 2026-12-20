@@ -389,6 +389,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/nics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_nic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{id}/nics/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_nic"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/pause": {
         parameters: {
             query?: never;
@@ -737,6 +769,11 @@ export interface components {
             update_available: boolean;
             version: string;
         };
+        AddNicRequest: {
+            model?: components["schemas"]["NicModel"];
+            /** @description Red: `default` (NAT) o `lan`. */
+            network: string;
+        };
         /**
          * @description Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
          *     las elegidas, guardando las `keep_last` más recientes de cada una.
@@ -853,6 +890,19 @@ export interface components {
             sha256?: string | null;
             url: string;
         };
+        /** @description Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`). */
+        ExtraNicView: {
+            /** @description Asignada por Nidal en la red NAT; en la red lan la da el router por DHCP. */
+            ip?: string | null;
+            mac: string;
+            model: components["schemas"]["NicModel"];
+            network: string;
+            /**
+             * Format: int32
+             * @description 1 a 7: orden dentro de la VM (la principal es la 0).
+             */
+            slot: number;
+        };
         /**
          * @description Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan
          *     las reglas (en orden, gana la primera que coincide) y nada más.
@@ -945,6 +995,8 @@ export interface components {
             disk_bus: components["schemas"]["DiskBus"];
             /** Format: int32 */
             disk_gb: number;
+            /** @description Tarjetas de red además de la principal. */
+            extra_nics: components["schemas"]["ExtraNicView"][];
             firmware: components["schemas"]["Firmware"];
             gateway?: string | null;
             /** Format: uuid */
@@ -2336,6 +2388,98 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_nic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddNicRequest"];
+            };
+        };
+        responses: {
+            /** @description Añadida; la VM la verá al encenderla */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtraNicView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM o la red */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VM encendida, sin hueco (máximo 7 extra) o sin IPs libres en la red */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_nic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description 1 a 7; la principal (0) no se quita */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitada */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VM encendida */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

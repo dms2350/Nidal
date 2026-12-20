@@ -50,6 +50,8 @@
 	let fwSaved = $state('');
 	let fwErr = $state<string[]>([]);
 	let fwBusy = $state(false);
+	let nicNet = $state('default');
+	let nicModel = $state<'virtio' | 'e1000'>('virtio');
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
@@ -145,6 +147,16 @@
 	function deleteSnapshot(name: string) {
 		if (!confirm(`¿Borrar la instantánea «${name}»? El disco actual no cambia.`)) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
+	}
+
+	function addNic(e: SubmitEvent) {
+		e.preventDefault();
+		snapAction(() => api('POST', `/api/instances/${vm!.id}/nics`, { network: nicNet, model: nicModel }));
+	}
+
+	function removeNic(slot: number) {
+		if (!confirm(`¿Quitar la tarjeta de red ${slot} de ${vm!.name}?`)) return;
+		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/nics/${slot}`));
 	}
 
 	function addRule() {
@@ -357,6 +369,39 @@
 				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>Expulsar</button>
 			</div>
 		{/each}
+	</section>
+
+	<section class="card mt-4" aria-labelledby="nic-h">
+		<h2 id="nic-h">Tarjetas de red</h2>
+		<table class="mt-2 w-full text-sm">
+			<thead><tr class="text-left text-slate-600"><th>N.º</th><th>Red</th><th>Modelo</th><th>MAC</th><th>IP</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+			<tbody>
+				<tr><td>0</td><td>{vm.network}</td><td>{vm.nic_model === 'e1000' ? 'Intel e1000' : 'virtio'}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">principal</td></tr>
+				{#each vm.extra_nics as n (n.slot)}
+					<tr>
+						<td>{n.slot}</td><td>{n.network}</td><td>{n.model === 'e1000' ? 'Intel e1000' : 'virtio'}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? 'por DHCP de la red'}</td>
+						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeNic(n.slot)}>Quitar</button></td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addNic}>
+			<div>
+				<label for="nic-net" class="block text-sm">Red</label>
+				<select id="nic-net" class="input" bind:value={nicNet}>
+					{#each networks as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
+				</select>
+			</div>
+			<div>
+				<label for="nic-model" class="block text-sm">Modelo</label>
+				<select id="nic-model" class="input" bind:value={nicModel}>
+					<option value="virtio">virtio</option>
+					<option value="e1000">Intel e1000</option>
+				</select>
+			</div>
+			<button class="btn" disabled={alive || snapBusy || vm.extra_nics.length >= 7}>Añadir tarjeta</button>
+			{#if alive}<p class="text-sm text-slate-600">Apaga la VM para añadir o quitar tarjetas.</p>{/if}
+		</form>
 	</section>
 
 	<section class="card mt-4" aria-label="Instantáneas">

@@ -115,6 +115,7 @@ mod tests {
             cdroms: [None, None],
             disk_bus: Default::default(),
             nic_model: Default::default(),
+            extra_nics: vec![],
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

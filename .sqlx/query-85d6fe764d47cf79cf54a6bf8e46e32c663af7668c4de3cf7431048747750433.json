@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT n.instance_id AS \"instance_id!\", n.slot AS \"slot!: u8\", n.mac AS \"mac!\", n.ip AS \"ip?\",\n                  n.model AS \"model!\", net.name AS \"network!\", net.bridge AS \"bridge!\"\n           FROM nics n JOIN networks net ON net.id = n.network_id\n           WHERE n.project_id = ? AND n.slot > 0 AND (? IS NULL OR n.instance_id = ?)\n           ORDER BY n.instance_id, n.slot",
+  "describe": {
+    "columns": [
+      {
+        "name": "instance_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "name": "slot!: u8",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "name": "mac!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "mac"
+          }
+        }
+      },
+      {
+        "name": "ip?",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "ip"
+          }
+        }
+      },
+      {
+        "name": "model!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nics",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "name": "network!",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "bridge!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "networks",
+            "name": "bridge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "85d6fe764d47cf79cf54a6bf8e46e32c663af7668c4de3cf7431048747750433"
+}

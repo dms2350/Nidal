@@ -31,6 +31,8 @@ pub struct QemuConfig {
     pub mac: String,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
+    /// Tarjetas adicionales: (tap, mac, modelo).
+    pub extra_nics: Vec<(String, String, NicModel)>,
     pub qmp_sock: PathBuf,
     pub serial_sock: PathBuf,
     /// Canal del QEMU Guest Agent (si el invitado lo tiene instalado).
@@ -74,6 +76,13 @@ fn is_mac(s: &str) -> bool {
         && parts
             .iter()
             .all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn nic_device(m: NicModel) -> &'static str {
+    match m {
+        NicModel::Virtio => "virtio-net-pci",
+        NicModel::E1000 => "e1000",
+    }
 }
 
 /// Argumentos de `qemu-system-x86_64`, en orden fijo. La VM arranca congelada (`-S`).
@@ -159,18 +168,28 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-netdev".into(),
         format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
         "-device".into(),
-        format!(
-            "{},netdev=net0,mac={}",
-            match cfg.nic_model {
-                NicModel::Virtio => "virtio-net-pci",
-                NicModel::E1000 => "e1000",
-            },
-            cfg.mac
-        ),
+        format!("{},netdev=net0,mac={}", nic_device(cfg.nic_model), cfg.mac),
         "-device".into(),
         "virtio-rng-pci".into(),
     ]
     .into();
+
+    for (n, (tap, mac, model)) in cfg.extra_nics.iter().enumerate() {
+        let tap = text("tap", tap)?;
+        if !is_mac(mac) {
+            return Err(QemuError::InvalidValue {
+                field: "mac",
+                value: mac.clone(),
+            });
+        }
+        let n = n + 1;
+        a.extend([
+            "-netdev".into(),
+            format!("tap,id=net{n},ifname={tap},script=no,downscript=no"),
+            "-device".into(),
+            format!("{},netdev=net{n},mac={mac}", nic_device(*model)),
+        ]);
+    }
 
     if let Some(seed) = seed {
         a.extend([
@@ -229,6 +248,7 @@ mod tests {
             mac: "52:54:00:12:34:56".into(),
             disk_bus: DiskBus::Virtio,
             nic_model: NicModel::Virtio,
+            extra_nics: vec![],
             qmp_sock: "/run/nidal/X/qmp.sock".into(),
             serial_sock: "/run/nidal/X/serial.sock".into(),
             qga_sock: "/run/nidal/X/qga.sock".into(),
@@ -242,6 +262,23 @@ mod tests {
         c.seed = None;
         c.cdroms[0] = Some("/var/lib/nidal/images/alpine-virt.iso".into());
         insta::assert_snapshot!(qemu_args(&c).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn extra_nics_get_their_own_tap_and_model() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.extra_nics = vec![(
+            "nv123456789abc1".into(),
+            "52:54:00:aa:bb:cc".into(),
+            NicModel::E1000,
+        )];
+        let args = qemu_args(&c).unwrap();
+        assert!(
+            args.contains(&"tap,id=net1,ifname=nv123456789abc1,script=no,downscript=no".to_owned())
+        );
+        assert!(args.contains(&"e1000,netdev=net1,mac=52:54:00:aa:bb:cc".to_owned()));
+        c.extra_nics[0].1 = "52:54:00:aa:bb".into();
+        assert!(qemu_args(&c).is_err());
     }
 
     #[test]

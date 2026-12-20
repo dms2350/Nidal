@@ -29,7 +29,7 @@ use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
     Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall, is_iso_name,
-    is_snapshot_name,
+    is_snapshot_name, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -125,6 +125,11 @@ impl Agent {
             mac: spec.nic.mac.clone(),
             disk_bus: spec.disk_bus,
             nic_model: spec.nic_model,
+            extra_nics: spec
+                .extra_nics
+                .iter()
+                .map(|n| (nic_tap_name(id, n.slot), n.mac.clone(), n.model))
+                .collect(),
             qmp_sock: rdir.join("qmp.sock"),
             serial_sock: rdir.join("serial.sock"),
             qga_sock: rdir.join("qga.sock"),
@@ -133,7 +138,11 @@ impl Agent {
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
         let ready = async {
             wait_for_socket(&rdir.join("qmp.sock")).await?;
-            anyhow::Ok(net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?)
+            net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?;
+            for n in &spec.extra_nics {
+                net::attach_tap(&nic_tap_name(id, n.slot), &n.bridge).await?;
+            }
+            anyhow::Ok(())
         }
         .await;
         if let Err(e) = ready {
@@ -616,6 +625,7 @@ mod tests {
             cdroms: [None, None],
             disk_bus: Default::default(),
             nic_model: Default::default(),
+            extra_nics: vec![],
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -740,6 +750,7 @@ mod tests {
             // Como un Windows importado de VMware: SATA y e1000.
             disk_bus: nidal_common::DiskBus::Sata,
             nic_model: nidal_common::NicModel::E1000,
+            extra_nics: vec![],
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

@@ -135,6 +135,28 @@ pub struct Instance {
     pub start_order: u32,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
+    /// Tarjetas de red además de la principal.
+    pub extra_nics: Vec<ExtraNicView>,
+}
+
+/// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ExtraNicView {
+    /// 1 a 7: orden dentro de la VM (la principal es la 0).
+    pub slot: u8,
+    pub network: String,
+    pub mac: String,
+    /// Asignada por Nidal en la red NAT; en la red lan la da el router por DHCP.
+    pub ip: Option<String>,
+    pub model: NicModel,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct AddNicRequest {
+    /// Red: `default` (NAT) o `lan`.
+    pub network: String,
+    #[serde(default)]
+    pub model: NicModel,
 }
 
 /// Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).
@@ -211,6 +233,17 @@ pub struct InstanceSpec {
     pub cdroms: [Option<String>; 2],
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
+    #[serde(default)]
+    pub extra_nics: Vec<ExtraNic>,
+}
+
+/// Tarjeta adicional tal como la necesita el agente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtraNic {
+    pub slot: u8,
+    pub mac: String,
+    pub bridge: String,
+    pub model: NicModel,
 }
 
 impl InstanceSpec {
@@ -233,6 +266,18 @@ impl InstanceSpec {
 pub fn tap_name(id: Uuid) -> String {
     format!("nv{}", &id.simple().to_string()[..12])
 }
+
+/// Tap de la tarjeta `slot`: la 0 es `tap_name`; las demás le añaden un dígito (15 caracteres,
+/// el máximo de IFNAMSIZ).
+pub fn nic_tap_name(id: Uuid, slot: u8) -> String {
+    match slot {
+        0 => tap_name(id),
+        s => format!("{}{s}", tap_name(id)),
+    }
+}
+
+/// Como mucho 7 tarjetas extra: el dígito del tap va de 1 a 7.
+pub const MAX_EXTRA_NICS: u8 = 7;
 
 pub fn unit_name(id: Uuid) -> String {
     format!("nidal-vm-{id}")

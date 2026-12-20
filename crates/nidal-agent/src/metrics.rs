@@ -8,7 +8,9 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::{HostCounters, HostInfo, VERSION, VmCounters, tap_name, unit_name};
+use nidal_common::{
+    HostCounters, HostInfo, MAX_EXTRA_NICS, VERSION, VmCounters, nic_tap_name, tap_name, unit_name,
+};
 use serde_json::Value;
 use tokio::process::Command;
 use uuid::Uuid;
@@ -133,17 +135,32 @@ pub async fn vm_counters(id: Uuid, blockstats: &Value) -> anyhow::Result<VmCount
         .saturating_sub(cache);
     let (disk_rd_bytes, disk_wr_bytes) =
         parse_blockstats(blockstats).context("query-blockstats sin la entrada disk0")?;
-    // Lo que el tap recibe es lo que la VM transmite, y al revés.
+    // Lo que el tap recibe es lo que la VM transmite, y al revés. Se suman todas sus tarjetas.
     let stats = Path::new("/sys/class/net")
         .join(tap_name(id))
         .join("statistics");
+    let (mut net_rx_bytes, mut net_tx_bytes) = (
+        read_u64(&stats.join("tx_bytes")).await?,
+        read_u64(&stats.join("rx_bytes")).await?,
+    );
+    for slot in 1..=MAX_EXTRA_NICS {
+        let extra = Path::new("/sys/class/net")
+            .join(nic_tap_name(id, slot))
+            .join("statistics");
+        if let (Ok(tx), Ok(rx)) = (
+            read_u64(&extra.join("tx_bytes")).await,
+            read_u64(&extra.join("rx_bytes")).await,
+        ) {
+            (net_rx_bytes, net_tx_bytes) = (net_rx_bytes + tx, net_tx_bytes + rx);
+        }
+    }
     Ok(VmCounters {
         cpu_usec,
         mem_bytes,
         disk_rd_bytes,
         disk_wr_bytes,
-        net_rx_bytes: read_u64(&stats.join("tx_bytes")).await?,
-        net_tx_bytes: read_u64(&stats.join("rx_bytes")).await?,
+        net_rx_bytes,
+        net_tx_bytes,
     })
 }
 
