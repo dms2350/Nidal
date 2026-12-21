@@ -93,6 +93,8 @@ jobs:
         run: sudo -E MAX_SECS=60 IMAGES_DIR=/var/lib/nidal-ci/images E2E_LOG_DIR=$PWD/e2e-logs bash tests/e2e-fase1.sh
       - name: E2E de la Fase 2 (descarga real de la ISO de Alpine)
         run: sudo -E IMAGES_DIR=/var/lib/nidal-ci/images E2E_LOG_DIR=$PWD/e2e-logs bash tests/e2e-fase2.sh
+      - name: E2E multinodo (control y agente en el mismo host, v0.4)
+        run: sudo -E IMAGES_DIR=/var/lib/nidal-ci/images E2E_LOG_DIR=$PWD/e2e-logs bash tests/e2e-multinodo.sh
       - name: Logs
         if: always()
         run: |
