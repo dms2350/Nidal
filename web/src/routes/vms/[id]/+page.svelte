@@ -213,7 +213,10 @@
 	async function migrate(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/migrate`, { node: migrateTo });
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/migrate`, {
+				node: migrateTo,
+				online: vm!.observed_state === 'running'
+			});
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
@@ -567,7 +570,7 @@
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
 		<section class="card mt-4" aria-label={t('tab.migrate')}>
 			<h2>{t('vmd.migrateTitle')}</h2>
-			{#if vm.observed_state === 'stopped'}
+			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && vm.store !== 'local')}
 				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
 					<div>
 						<label for="migrate-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
@@ -578,7 +581,9 @@
 					</div>
 					<button class="btn btn-primary" disabled={!migrateTo}>{t('tab.migrate')}</button>
 				</form>
-				<p class="mt-2 text-sm text-slate-600">{t('vmd.migrateHelp')}</p>
+				<p class="mt-2 text-sm text-slate-600">
+					{t(vm.observed_state === 'running' ? 'vmd.liveMigrateHelp' : 'vmd.migrateHelp')}
+				</p>
 			{:else}
 				<p class="text-sm text-slate-600">{t('vmd.stopToMigrate')}</p>
 			{/if}
