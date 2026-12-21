@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
-	import { formatTime, taskLabel } from '#lib/format.ts';
+	import { formatTime, taskLabel, taskStatus } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let task = $state<TaskView>();
@@ -34,21 +35,21 @@
 	});
 </script>
 
-<svelte:head><title>Tarea · Nidal</title></svelte:head>
+<svelte:head><title>{t('task.title')} · Nidal</title></svelte:head>
 
-<p class="mb-2"><a class="link" href="/tasks">← Tareas</a></p>
+<p class="mb-2"><a class="link" href="/tasks">← {t('nav.tasks')}</a></p>
 <ErrorBanner message={error} />
 {#if task}
 	<h1 class="mb-3">{taskLabel(task.kind)}</h1>
 	<div class="card flex flex-col gap-3">
 		<p>
-			Estado: <strong>{task.status === 'running' ? 'en curso' : task.status === 'succeeded' ? 'completada' : task.status === 'failed' ? 'fallida' : 'en cola'}</strong>
-			· inicio {formatTime(task.started_at ?? task.created_at)} · fin {formatTime(task.finished_at)}
+			{t('col.state')}: <strong>{taskStatus(task.status)}</strong>
+			· {t('task.start')} {formatTime(task.started_at ?? task.created_at)} · {t('task.end')} {formatTime(task.finished_at)}
 		</p>
-		<progress class="w-full" max="100" value={task.progress ?? undefined} aria-label="Progreso de la tarea"></progress>
-		{#if task.error}<p role="alert" class="text-red-800">Error: {task.error}</p>{/if}
-		{#if active}<div><button type="button" class="btn btn-danger" onclick={cancel}>Cancelar</button></div>{/if}
-		<h2>Registro</h2>
-		<pre class="max-h-96 overflow-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{task.log || '(vacío)'}</pre>
+		<progress class="w-full" max="100" value={task.progress ?? undefined} aria-label={t('task.progressLabel')}></progress>
+		{#if task.error}<p role="alert" class="text-red-800">{t('common.error')}: {task.error}</p>{/if}
+		{#if active}<div><button type="button" class="btn btn-danger" onclick={cancel}>{t('common.cancel')}</button></div>{/if}
+		<h2>{t('task.log')}</h2>
+		<pre class="max-h-96 overflow-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{task.log || t('task.emptyLog')}</pre>
 	</div>
 {/if}

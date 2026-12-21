@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setLang } from './i18n/index.svelte.ts';
 import {
 	ageLabel,
 	appendCapped,
@@ -9,6 +10,8 @@ import {
 	pick,
 	timeWindow
 } from './chart';
+
+setLang('es');
 
 const s = (ts: number, v: number) => ({ ts, v });
 

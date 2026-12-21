@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
 	import { formatTime, taskLabel, taskStatus } from '#lib/format.ts';
@@ -27,26 +28,26 @@
 	});
 </script>
 
-<svelte:head><title>Tareas · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.tasks')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Tareas</h1>
+<h1 class="mb-4">{t('nav.tasks')}</h1>
 <ErrorBanner message={error} />
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>Tipo</th><th>Objetivo</th><th>Estado</th><th>Progreso</th><th>Inicio</th><th>Fin</th><th>Usuario</th></tr></thead>
+		<thead><tr><th>{t('task.kind')}</th><th>{t('task.target')}</th><th>{t('col.state')}</th><th>{t('task.progress')}</th><th>{t('task.start')}</th><th>{t('task.end')}</th><th>{t('task.user')}</th></tr></thead>
 		<tbody>
-			{#each tasks as t (t.id)}
+			{#each tasks as task (task.id)}
 				<tr>
-					<td><a class="link" href="/tasks/{t.id}">{taskLabel(t.kind)}</a></td>
-					<td>{t.target_id ?? '–'}</td>
-					<td>{taskStatus(t.status)}{t.error ? ` (${t.error})` : ''}</td>
-					<td>{t.progress != null ? `${t.progress} %` : '–'}</td>
-					<td>{formatTime(t.started_at ?? t.created_at)}</td>
-					<td>{formatTime(t.finished_at)}</td>
-					<td>{t.user ?? '–'}</td>
+					<td><a class="link" href="/tasks/{task.id}">{taskLabel(task.kind)}</a></td>
+					<td>{task.target_id ?? '–'}</td>
+					<td>{taskStatus(task.status)}{task.error ? ` (${task.error})` : ''}</td>
+					<td>{task.progress != null ? `${task.progress} %` : '–'}</td>
+					<td>{formatTime(task.started_at ?? task.created_at)}</td>
+					<td>{formatTime(task.finished_at)}</td>
+					<td>{task.user ?? '–'}</td>
 				</tr>
 			{:else}
-				<tr><td colspan="7" class="text-center text-slate-600">{#if loaded}Todavía no hay tareas. <a class="link" href="/images">Descarga una ISO</a> o <a class="link" href="/vms/new">crea una VM</a>.{:else}Cargando…{/if}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{#if loaded}{t('tasks.none')} <a class="link" href="/images">{t('task.downloadIso')}</a> {t('task.or')} <a class="link" href="/vms/new">{t('task.createVm')}</a>.{:else}{t('layout.loading')}{/if}</td></tr>
 			{/each}
 		</tbody>
 	</table>

@@ -8,6 +8,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { can } from '#lib/session.svelte.ts';
+	import { i18n, t } from '#lib/i18n/index.svelte.ts';
 
 	let node = $state<NodeView>();
 	let error = $state<string | null>(null);
@@ -33,10 +34,10 @@
 	});
 
 	const STATES = [
-		['running', 'En marcha', 'bg-green-500'],
-		['paused', 'Pausadas', 'bg-amber-500'],
-		['stopped', 'Paradas', 'bg-slate-400'],
-		['error', 'Con error', 'bg-red-500']
+		['running', 'dash.running', 'bg-green-500'],
+		['paused', 'dash.paused', 'bg-amber-500'],
+		['stopped', 'dash.stopped', 'bg-slate-400'],
+		['error', 'dash.error', 'bg-red-500']
 	] as const;
 	let c = $derived(node?.counters);
 	let memUsed = $derived(c ? c.mem_total - c.mem_available : 0);
@@ -47,61 +48,61 @@
 	let total = $derived(node ? Object.values(node.instances).reduce((a, b) => a + b, 0) : 0);
 </script>
 
-<svelte:head><title>Panel · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.dashboard')} · Nidal</title></svelte:head>
 
 <div class="mb-4 flex flex-wrap items-baseline gap-x-4">
-	<h1>Panel</h1>
+	<h1>{t('nav.dashboard')}</h1>
 	{#if node}<p class="text-sm text-slate-600">{node.info.hostname} · {formatQemu(node.info.qemu_version)} · kernel {node.info.kernel}</p>{/if}
 </div>
 <ErrorBanner message={error} />
 {#if !can('Sys.Audit')}
-	<p class="card">Tu usuario no tiene permiso para ver el estado del nodo. <a class="link" href="/vms">Ve a tus máquinas virtuales</a>.</p>
+	<p class="card">{t('dash.noPerm')} <a class="link" href="/vms">{t('dash.goVms')}</a>.</p>
 {/if}
 {#if node && c}
-	<section aria-label="Nodo" class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+	<section aria-label={t('dash.node')} class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
 		<div class="card flex flex-col gap-1">
 			<h2 class="stat-label">CPU</h2>
 			<p class="stat-value">{cpuNow === undefined ? '–' : formatPct(cpuNow)}</p>
-			<UsageBar pct={cpuNow ?? 0} label="Uso de CPU" />
-			<p class="text-xs text-slate-600">{node.info.cpus} CPU · carga {c.load1.toFixed(2).replace('.', ',')}</p>
+			<UsageBar pct={cpuNow ?? 0} label={t('dash.cpuUse')} />
+			<p class="text-xs text-slate-600">{node.info.cpus} CPU · {t('dash.load')} {c.load1.toLocaleString(i18n.lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
 		</div>
 		<div class="card flex flex-col gap-1">
-			<h2 class="stat-label">Memoria</h2>
+			<h2 class="stat-label">{t('dash.memory')}</h2>
 			<p class="stat-value">{formatBytes(memUsed)}</p>
-			<UsageBar pct={memPct} label="Uso de memoria" />
-			<p class="text-xs text-slate-600">de {formatBytes(c.mem_total)} ({formatPct(memPct)})</p>
+			<UsageBar pct={memPct} label={t('dash.memUse')} />
+			<p class="text-xs text-slate-600">{t('dash.of', { total: formatBytes(c.mem_total), pct: formatPct(memPct) })}</p>
 		</div>
 		<div class="card flex flex-col gap-1">
-			<h2 class="stat-label">Disco de datos</h2>
+			<h2 class="stat-label">{t('dash.disk')}</h2>
 			<p class="stat-value">{formatBytes(diskUsed)}</p>
-			<UsageBar pct={diskPct} label="Uso del disco de datos" />
-			<p class="text-xs text-slate-600">de {formatBytes(c.disk_total)} ({formatPct(diskPct)})</p>
+			<UsageBar pct={diskPct} label={t('dash.diskUse')} />
+			<p class="text-xs text-slate-600">{t('dash.of', { total: formatBytes(c.disk_total), pct: formatPct(diskPct) })}</p>
 		</div>
 		<div class="card flex flex-col gap-1">
-			<h2 class="stat-label">Máquinas virtuales</h2>
+			<h2 class="stat-label">{t('vms.title')}</h2>
 			<p class="stat-value">{total}</p>
 			<ul class="text-xs text-slate-600">
 				{#each STATES as [key, label, dot] (key)}
-					<li class="flex items-center gap-1.5"><span class="h-1.5 w-1.5 rounded-full {dot}" aria-hidden="true"></span>{label}: <strong>{node.instances[key] ?? 0}</strong></li>
+					<li class="flex items-center gap-1.5"><span class="h-1.5 w-1.5 rounded-full {dot}" aria-hidden="true"></span>{t(label)}: <strong>{node.instances[key] ?? 0}</strong></li>
 				{/each}
 			</ul>
 		</div>
 	</section>
 {/if}
 
-<section aria-label="Gráficas del nodo" class="mt-4 grid gap-4 lg:grid-cols-2">
+<section aria-label={t('dash.charts')} class="mt-4 grid gap-4 lg:grid-cols-2">
 	<div class="card">
-		<Chart title="CPU del nodo" unit="pct" series={[{ label: 'CPU', samples: pick(metrics.host, (p) => p.cpu_pct) }]} />
+		<Chart title={t('dash.nodeCpu')} unit="pct" series={[{ label: 'CPU', samples: pick(metrics.host, (p) => p.cpu_pct) }]} />
 	</div>
 	<div class="card">
 		<Chart
-			title="Memoria del nodo"
+			title={t('dash.nodeMem')}
 			unit="bytes"
 			max={c?.mem_total}
-			series={[{ label: 'Usada', color: 'violet', samples: pick(metrics.host, (p) => p.mem_used_bytes) }]}
+			series={[{ label: t('dash.used'), color: 'violet', samples: pick(metrics.host, (p) => p.mem_used_bytes) }]}
 		/>
 	</div>
 </section>
 <p class="mt-2 text-xs text-slate-600" role="status">
-	{metrics.live ? 'Datos en vivo (una muestra cada 5 s, última hora).' : 'Sin conexión de datos en vivo; reintentando…'}
+	{metrics.live ? t('dash.live') : t('dash.notLive')}
 </p>

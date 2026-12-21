@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { api, ApiError, errorText, type Instance } from '#lib/api/client.ts';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -67,20 +68,20 @@
 
 {#snippet primary()}
 	{#if power && st === 'stopped'}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('start')}>Arrancar</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('start')}>{t('vm.start')}</button>
 	{:else if power && st === 'running'}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop')}>Apagar</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop')}>{t('vm.stop')}</button>
 	{:else if power && st === 'paused'}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('resume')}>Reanudar</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('resume')}>{t('vm.resume')}</button>
 	{/if}
 {/snippet}
 
 {#snippet secondary()}
 	{#if power && st === 'running'}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>Pausar</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>{t('vm.pause')}</button>
 	{/if}
 	{#if power && alive}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop', { force: true })}>Forzar apagado</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop', { force: true })}>{t('vm.forceStop')}</button>
 	{/if}
 	{#if allocate && !vm.protection}
 		<button
@@ -90,7 +91,7 @@
 		onclick={() => {
 			typed = '';
 			deleteDialog?.showModal();
-		}}>Borrar</button
+		}}>{t('common.delete')}</button
 		>
 	{/if}
 {/snippet}
@@ -118,7 +119,7 @@
 				menuPos = `top:${r.bottom + 4}px;right:${window.innerWidth - r.right}px`;
 			}}
 		>
-			<summary class="btn btn-sm list-none" aria-label="Más acciones de {vm.name}">⋯</summary>
+			<summary class="btn btn-sm list-none" aria-label={t('vm.moreActions', { name: vm.name })}>⋯</summary>
 			<div style={menuPos} class="fixed z-10 flex w-40 flex-col gap-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg">
 				{@render secondary()}
 			</div>
@@ -133,11 +134,11 @@
 {/if}
 
 <dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg p-4 backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
-	<h2 id="force-{vm.id}">El invitado no se apagó</h2>
-	<p class="my-3 text-sm">{vm.name} no respondió al apagado ACPI en 30 s. ¿Cortar la corriente?</p>
+	<h2 id="force-{vm.id}">{t('vm.noShutdown')}</h2>
+	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vm.name })}</p>
 	<div class="flex justify-end gap-2">
-		<button type="button" class="btn" onclick={() => forceDialog?.close()}>Cancelar</button>
-		<button type="button" class="btn btn-danger" onclick={forceStop}>Forzar</button>
+		<button type="button" class="btn" onclick={() => forceDialog?.close()}>{t('common.cancel')}</button>
+		<button type="button" class="btn btn-danger" onclick={forceStop}>{t('vm.force')}</button>
 	</div>
 </dialog>
 
@@ -148,13 +149,13 @@
 			remove();
 		}}
 	>
-		<h2 id="del-{vm.id}">Borrar {vm.name}</h2>
-		<p class="my-3 text-sm">Se pierden su disco y su configuración. Escribe el nombre para confirmar.</p>
-		<label for="confirm-{vm.id}" class="sr-only">Nombre de la VM</label>
+		<h2 id="del-{vm.id}">{t('vm.deleteTitle', { name: vm.name })}</h2>
+		<p class="my-3 text-sm">{t('vm.deleteText')}</p>
+		<label for="confirm-{vm.id}" class="sr-only">{t('vm.nameLabel')}</label>
 		<input id="confirm-{vm.id}" class="input" bind:value={typed} autocomplete="off" />
 		<div class="mt-3 flex justify-end gap-2">
-			<button type="button" class="btn" onclick={() => deleteDialog?.close()}>Cancelar</button>
-			<button class="btn btn-danger" disabled={typed !== vm.name || busy}>Borrar</button>
+			<button type="button" class="btn" onclick={() => deleteDialog?.close()}>{t('common.cancel')}</button>
+			<button class="btn btn-danger" disabled={typed !== vm.name || busy}>{t('common.delete')}</button>
 		</div>
 	</form>
 </dialog>

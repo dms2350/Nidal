@@ -1,3 +1,5 @@
+import { t } from '#lib/i18n/index.svelte.ts';
+
 /** Una muestra de una serie: milisegundos Unix (como el API de métricas) y valor. */
 export interface Sample {
 	ts: number;
@@ -61,11 +63,11 @@ export function axisMax(values: number[], unit: 'pct' | 'bytes' | 'rate', fixed?
 	return unit === 'pct' ? Math.min(100, niceMax([m], 10)) : niceMax([m], 1024);
 }
 
-/** "ahora", "hace 45 s", "hace 5 min". */
+/** "ahora", "hace 45 s", "hace 5 min" (o en inglés). */
 export function ageLabel(seconds: number): string {
 	const s = Math.round(seconds);
-	if (s <= 0) return 'ahora';
-	return s < 90 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`;
+	if (s <= 0) return t('chart.now');
+	return s < 90 ? t('chart.ago', { n: `${s} s` }) : t('chart.ago', { n: `${Math.round(s / 60)} min` });
 }
 
 /** Añade un punto y descarta los más antiguos para no pasar de `cap`. No muta el original. */

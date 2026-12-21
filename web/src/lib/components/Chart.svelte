@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { ageLabel, axisMax, chartPoints, timeWindow, type Sample } from '#lib/chart.ts';
 	import { formatBytes, formatPct, formatRate } from '#lib/format.ts';
 
@@ -33,7 +34,7 @@
 	const fmt = (v: number) => (unit === 'pct' ? formatPct(v) : unit === 'bytes' ? formatBytes(v) : formatRate(v));
 	let win = $derived(timeWindow(series.map((s) => s.samples)));
 	let top = $derived(axisMax(series.flatMap((s) => s.samples.filter((p) => p.ts >= win.start).map((p) => p.v)), unit, max));
-	let last = (s: Series) => (s.samples.length ? fmt(s.samples[s.samples.length - 1].v) : 'sin datos');
+	let last = (s: Series) => (s.samples.length ? fmt(s.samples[s.samples.length - 1].v) : t('chart.noData'));
 	let summary = $derived(series.map((s) => `${s.label} ${last(s)}`).join(', '));
 </script>
 
@@ -77,6 +78,6 @@
 	</div>
 	<div class="mt-0.5 flex justify-between text-[10px] text-slate-500" aria-hidden="true">
 		<span>{ageLabel((win.end - win.start) / 1000)}</span>
-		<span>ahora</span>
+		<span>{t('chart.now')}</span>
 	</div>
 </figure>

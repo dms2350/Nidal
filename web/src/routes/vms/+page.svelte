@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type Instance } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
@@ -40,27 +41,27 @@
 <svelte:head><title>VMs · Nidal</title></svelte:head>
 
 <div class="mb-4 flex items-center justify-between gap-2">
-	<h1>Máquinas virtuales</h1>
-	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">Crear VM</a>{/if}
+	<h1>{t('vms.title')}</h1>
+	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">{t('nav.createVm')}</a>{/if}
 </div>
 <ErrorBanner message={error} />
 {#if loaded && vms.length === 0}
 	<div class="card empty mt-3">
-		<p>No hay máquinas virtuales todavía.</p>
-		{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">Crear VM</a>{/if}
+		<p>{t('vms.empty')}</p>
+		{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">{t('nav.createVm')}</a>{/if}
 	</div>
 {:else}
 	<div class="card table-wrap mt-3">
 		<table>
 			<thead>
 				<tr>
-					<th>Nombre</th><th>Estado</th><th>IP</th><th>vCPU</th><th>RAM</th><th>Imagen</th>{#if multi}<th>Nodo</th>{/if}<th>CPU</th><th>Acciones</th>
+					<th>{t('col.name')}</th><th>{t('col.state')}</th><th>IP</th><th>vCPU</th><th>RAM</th><th>{t('col.image')}</th>{#if multi}<th>{t('col.node')}</th>{/if}<th>CPU</th><th>{t('col.actions')}</th>
 				</tr>
 			</thead>
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
-						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as t (t)}<span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{t}</span>{/each}</td>
+						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as tag (tag)}<span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{tag}</span>{/each}</td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>
@@ -71,7 +72,7 @@
 							{#if metrics.vms[vm.id]?.length && vm.observed_state === 'running'}
 								{@const cpu = metrics.vms[vm.id].at(-1)!.cpu_pct}
 								<span class="block text-xs tabular-nums">{formatPct(cpu)}</span>
-								<UsageBar pct={cpu} label="CPU de {vm.name}" />
+								<UsageBar pct={cpu} label={t('vms.cpuOf', { name: vm.name })} />
 							{:else}<span class="text-slate-500">–</span>{/if}
 						</td>
 						<td><VmActions compact {vm} onchange={load} onerror={(m) => (error = m)} /></td>

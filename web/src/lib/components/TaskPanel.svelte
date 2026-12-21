@@ -34,13 +34,13 @@
 		<div class="max-h-36 overflow-y-auto">
 			<table class="w-full">
 				<tbody>
-					{#each tasks as t (t.id)}
+					{#each tasks as task (task.id)}
 						<tr class="border-t border-slate-100">
-							<td class="px-4 py-1"><a class="link" href="/tasks/{t.id}">{taskLabel(t.kind)}</a></td>
-							<td class="px-2 py-1">{t.target_id ?? '–'}</td>
-							<td class="px-2 py-1 {t.status === 'failed' ? 'text-red-700' : ''}">{taskStatus(t.status)}{t.progress != null && t.status === 'running' ? ` (${t.progress} %)` : ''}</td>
-							<td class="px-2 py-1 text-slate-600">{formatTime(t.started_at ?? t.created_at)}</td>
-							<td class="px-4 py-1 text-slate-600">{t.user ?? '–'}</td>
+							<td class="px-4 py-1"><a class="link" href="/tasks/{task.id}">{taskLabel(task.kind)}</a></td>
+							<td class="px-2 py-1">{task.target_id ?? '–'}</td>
+							<td class="px-2 py-1 {task.status === 'failed' ? 'text-red-700' : ''}">{taskStatus(task.status)}{task.progress != null && task.status === 'running' ? ` (${task.progress} %)` : ''}</td>
+							<td class="px-2 py-1 text-slate-600">{formatTime(task.started_at ?? task.created_at)}</td>
+							<td class="px-4 py-1 text-slate-600">{task.user ?? '–'}</td>
 						</tr>
 					{:else}
 						<tr><td class="px-4 py-1 text-slate-600">{t('tasks.none')}</td></tr>
