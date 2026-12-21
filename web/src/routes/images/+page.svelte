@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type ImageView, type NodeEntry } from '#lib/api/client.ts';
@@ -65,8 +66,8 @@
 		if (!disk) return;
 		error = null;
 		const url = `/api/images/import/${encodeURIComponent(diskName)}`;
-		const t = (await upload.start(diskName, disk, url)) as { task_id?: string } | null;
-		if (t?.task_id) await goto(`/tasks/${t.task_id}`);
+		const res = (await upload.start(diskName, disk, url)) as { task_id?: string } | null;
+		if (res?.task_id) await goto(`/tasks/${res.task_id}`);
 	}
 
 	function urlChanged() {
@@ -77,12 +78,12 @@
 		e.preventDefault();
 		error = null;
 		try {
-			const t = await api<{ task_id: string }>('POST', '/api/isos/download', {
+			const res = await api<{ task_id: string }>('POST', '/api/isos/download', {
 				url,
 				name: dlName || null,
 				sha256: sha256.trim() || null
 			});
-			await goto(`/tasks/${t.task_id}`);
+			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
 		}
@@ -93,55 +94,55 @@
 	async function copyTo(img: ImageView, node: string) {
 		error = null;
 		try {
-			const t = await api<{ task_id: string }>('POST', `/api/images/${encodeURIComponent(img.name)}/copy`, { node });
-			await goto(`/tasks/${t.task_id}`);
+			const res = await api<{ task_id: string }>('POST', `/api/images/${encodeURIComponent(img.name)}/copy`, { node });
+			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
 		}
 	}
 
 	async function remove(img: ImageView) {
-		if (!confirm(`¿Borrar la imagen ${img.name}?`)) return;
+		if (!confirm(t('img.confirmDelete', { name: img.name }))) return;
 		try {
 			await api('DELETE', `/api/images/${encodeURIComponent(img.name)}`);
 			await load();
 		} catch (err) {
 			error =
 				err instanceof ApiError && err.status === 409
-					? `${img.name} está en uso por una VM (como disco base o como CD); desmóntala o borra la VM primero.`
+					? t('img.inUseError', { name: img.name })
 					: errorText(err);
 		}
 	}
 </script>
 
-<svelte:head><title>Imágenes · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.images')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Imágenes e ISOs</h1>
+<h1 class="mb-4">{t('img.title')}</h1>
 <ErrorBanner message={error ?? upload.error} />
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>Nombre</th><th>Formato</th><th>Tamaño</th><th>En uso</th>{#if nodes.length > 1}<th>Nodos</th>{/if}<th></th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('col.format')}</th><th>{t('col.size')}</th><th>{t('img.inUse')}</th>{#if nodes.length > 1}<th>{t('nav.nodes')}</th>{/if}<th></th></tr></thead>
 		<tbody>
 			{#each images as img (img.id)}
 				<tr>
 					<td>{img.name}</td>
 					<td>{img.format === 'iso' ? 'ISO' : 'qcow2'}</td>
 					<td>{formatBytes(img.size_bytes)}</td>
-					<td>{img.in_use ? 'Sí' : 'No'}</td>
+					<td>{img.in_use ? t('common.yes') : t('common.no')}</td>
 					{#if nodes.length > 1}<td>{img.nodes.map(nodeName).join(', ')}</td>{/if}
 					<td><div class="flex gap-2">
 						{#if nodes.some((n) => !img.nodes.includes(n.id))}
-							<select class="input" aria-label="Copiar {img.name} a otro nodo" onchange={(e) => copyTo(img, e.currentTarget.value)}>
-								<option value="" selected disabled>Copiar a…</option>
+							<select class="input" aria-label={t('img.copyLabel', { name: img.name })} onchange={(e) => copyTo(img, e.currentTarget.value)}>
+								<option value="" selected disabled>{t('img.copyTo')}</option>
 								{#each nodes.filter((n) => !img.nodes.includes(n.id)) as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
 							</select>
 						{/if}
-						<button type="button" class="btn btn-danger" onclick={() => remove(img)} aria-label="Borrar {img.name}">Borrar</button>
+						<button type="button" class="btn btn-danger" onclick={() => remove(img)} aria-label={t('vm.deleteTitle', { name: img.name })}>{t('common.delete')}</button>
 					</div></td>
 				</tr>
 			{:else}
-				<tr><td colspan={nodes.length > 1 ? 6 : 5} class="text-center text-slate-600">{loaded ? 'No hay imágenes. Sube una ISO o descarga una por URL aquí abajo.' : 'Cargando…'}</td></tr>
+				<tr><td colspan={nodes.length > 1 ? 6 : 5} class="text-center text-slate-600">{loaded ? t('img.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -149,68 +150,68 @@
 
 <div class="mt-4 grid gap-4 lg:grid-cols-2">
 	<form class="card flex flex-col gap-3" onsubmit={send}>
-		<h2>Subir una ISO</h2>
+		<h2>{t('img.uploadIso')}</h2>
 		<div>
-			<label for="file" class="mb-1 block text-sm font-medium">Archivo</label>
+			<label for="file" class="mb-1 block text-sm font-medium">{t('img.file')}</label>
 			<input id="file" type="file" accept=".iso" class="input" onchange={pick} />
 		</div>
 		<div>
-			<label for="upname" class="mb-1 block text-sm font-medium">Nombre en Nidal</label>
+			<label for="upname" class="mb-1 block text-sm font-medium">{t('img.nameInNidal')}</label>
 			<input id="upname" class="input" bind:value={uploadName} aria-invalid={!!uploadName && !isIsoName(uploadName)} />
 			{#if uploadName && !isIsoName(uploadName)}
-				<p class="mt-1 text-sm text-red-800">Debe acabar en .iso y usar solo letras, números, punto, guion y guion bajo.</p>
+				<p class="mt-1 text-sm text-red-800">{t('img.isoNameHelp')}</p>
 			{/if}
 		</div>
 		{#if upload.active}
-			<p class="text-sm">Subiendo {upload.name}</p>
-			<progress class="w-full" max="100" value={upload.progress} aria-label="Progreso de la subida"></progress>
+			<p class="text-sm">{t('upload.uploading', { name: upload.name })}</p>
+			<progress class="w-full" max="100" value={upload.progress} aria-label={t('upload.progress')}></progress>
 			<p class="text-sm" role="status">{upload.progress.toFixed(0)} %</p>
-			<button type="button" class="btn" onclick={() => upload.abort()}>Cancelar subida</button>
+			<button type="button" class="btn" onclick={() => upload.abort()}>{t('img.cancelUpload')}</button>
 		{:else}
-			<button class="btn btn-primary" disabled={!file || !isIsoName(uploadName)}>Subir</button>
+			<button class="btn btn-primary" disabled={!file || !isIsoName(uploadName)}>{t('img.upload')}</button>
 		{/if}
 	</form>
 
 	<form class="card flex flex-col gap-3 lg:col-span-2" onsubmit={importDisk}>
-		<h2>Importar un disco de VMware u otro hipervisor</h2>
+		<h2>{t('img.importTitle')}</h2>
 		<p class="text-sm text-slate-600">
-			Sube el disco de una VM (<strong>OVA</strong> o <strong>VMDK</strong> de VMware, VHDX o VHD de Hyper-V, qcow2 o raw).
-			Se convierte a qcow2 y queda como imagen para crear la VM. Si el sistema no tiene drivers virtio (Windows), al crearla elige disco SATA y tarjeta e1000.
+			{t('img.importText1')} (<strong>OVA</strong> {t('task.or')} <strong>VMDK</strong> {t('img.importText2')}
+			{t('img.importText3')}
 		</p>
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div>
-				<label for="disk" class="mb-1 block text-sm font-medium">Disco</label>
+				<label for="disk" class="mb-1 block text-sm font-medium">{t('col.disk')}</label>
 				<input id="disk" type="file" accept=".ova,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" class="input w-full" onchange={pickDisk} />
 			</div>
 			<div>
-				<label for="diskname" class="mb-1 block text-sm font-medium">Nombre de la imagen</label>
+				<label for="diskname" class="mb-1 block text-sm font-medium">{t('img.imageName')}</label>
 				<input id="diskname" class="input w-full" bind:value={diskName} aria-invalid={!!diskName && !isDiskImageName(diskName)} />
 				{#if diskName && !isDiskImageName(diskName)}
-					<p class="mt-1 text-sm text-red-800">Solo letras, números, punto, guion y guion bajo (sin acabar en .iso).</p>
+					<p class="mt-1 text-sm text-red-800">{t('img.diskNameHelp')}</p>
 				{/if}
 			</div>
 		</div>
 		{#if upload.active}
-			<p class="text-sm">Subida en curso: {upload.name} ({upload.progress.toFixed(0)} %)</p>
+			<p class="text-sm">{t('img.uploadBusy', { name: upload.name, pct: upload.progress.toFixed(0) })}</p>
 		{:else}
-			<button class="btn btn-primary self-start" disabled={!disk || !isDiskImageName(diskName)}>Subir e importar</button>
+			<button class="btn btn-primary self-start" disabled={!disk || !isDiskImageName(diskName)}>{t('img.uploadImport')}</button>
 		{/if}
 	</form>
 
 	<form class="card flex flex-col gap-3" onsubmit={download}>
-		<h2>Descargar por URL</h2>
+		<h2>{t('img.byUrl')}</h2>
 		<div>
-			<label for="url" class="mb-1 block text-sm font-medium">URL (http o https)</label>
+			<label for="url" class="mb-1 block text-sm font-medium">{t('img.url')}</label>
 			<input id="url" type="url" class="input" bind:value={url} oninput={urlChanged} required />
 		</div>
 		<div>
-			<label for="dlname" class="mb-1 block text-sm font-medium">Nombre</label>
+			<label for="dlname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
 			<input id="dlname" class="input" bind:value={dlName} oninput={() => (nameEdited = true)} aria-invalid={!!dlName && !isIsoName(dlName)} />
 		</div>
 		<div>
-			<label for="sha" class="mb-1 block text-sm font-medium">SHA-256 (opcional)</label>
+			<label for="sha" class="mb-1 block text-sm font-medium">{t('img.sha')}</label>
 			<input id="sha" class="input font-mono text-xs" bind:value={sha256} pattern={'[0-9a-fA-F]{64}'} />
 		</div>
-		<button class="btn btn-primary" disabled={!url || !isIsoName(dlName)}>Descargar</button>
+		<button class="btn btn-primary" disabled={!url || !isIsoName(dlName)}>{t('img.download')}</button>
 	</form>
 </div>
