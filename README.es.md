@@ -10,6 +10,8 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 > **Estado: experimental (v0.4.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
+**Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
+
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
 </p>
@@ -178,6 +180,10 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.4.0**: multinodo. Un control gestiona varios hosts: en cada host extra, `nidal node join` con un token de un solo uso de la página Nodos y luego `nidal-server --agent-only`; el control le habla por HTTPS con certificados mutuos firmados por su propia CA. Al crear una VM se elige el nodo o Nidal escoge el de más memoria libre que tenga la imagen. Las imágenes se pueden copiar a otro nodo, una VM apagada se migra en frío a otro nodo (web, CLI o API), cada nodo lleva su red, DHCP y cortafuegos, y un nodo que se reinicia enciende solo sus VMs con inicio automático. Aún sin almacenamiento compartido ni migración en vivo.
 - **Fase 3**: LVM-thin, copias fuera del host, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
 - **Fase 4**: multinodo (primera parte en la v0.4.0; después: almacenamiento compartido y migración en vivo).
+
+## Contribuir
+
+Se agradecen los reportes de errores, las pruebas en hardware real, las traducciones y el código, en español o en inglés. Empieza por [CONTRIBUTING.md](CONTRIBUTING.md) (en inglés), las [issues para empezar](https://github.com/dms2350/Nidal/labels/good%20first%20issue) o [Discussions](https://github.com/dms2350/Nidal/discussions).
 
 ## Licencia
 

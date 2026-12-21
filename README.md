@@ -10,6 +10,8 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 > **Status: experimental (v0.4.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
+**Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
+
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
 </p>
@@ -190,6 +192,10 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.4.0**: multi-node. One control manages several hosts: on each extra host, `nidal node join` with a one-time token from the Nodes page, then `nidal-server --agent-only`; the control talks to it over HTTPS with mutual certificates signed by its own CA. When creating a VM you pick the node or let Nidal choose the one with the most free memory that has the image. Images can be copied to another node, a stopped VM can be migrated cold to another node (web, CLI or API), each node keeps its own network, DHCP and firewall, and a node that reboots starts its autostart VMs on its own. No shared storage or live migration yet.
 - **Phase 3**: LVM-thin, off-host backups, projects with quotas, datacenter-wide firewall rules.
 - **Phase 4**: multi-node (first part in v0.4.0; next: shared storage and live migration).
+
+## Contributing
+
+Bug reports, tests on real hardware, translations and code are all welcome, in English or Spanish. Start with [CONTRIBUTING.md](CONTRIBUTING.md), the [good first issues](https://github.com/dms2350/Nidal/labels/good%20first%20issue) or [Discussions](https://github.com/dms2350/Nidal/discussions).
 
 ## License
 

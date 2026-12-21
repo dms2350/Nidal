@@ -1,0 +1,16 @@
+name: Feature request / Propuesta
+description: An idea to make Nidal better / Una idea para mejorar Nidal
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Problema
+      description: What do you want to do that Nidal does not let you do today? / ¿Qué quieres hacer que hoy no se puede?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposal / Propuesta
+      description: How you imagine it working. / Cómo te imaginas que funcionaría.

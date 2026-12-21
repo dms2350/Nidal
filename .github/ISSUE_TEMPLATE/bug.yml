@@ -1,0 +1,40 @@
+name: Bug report / Error
+description: Something does not work as expected / Algo no funciona como debería
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / Qué pasó
+      description: What you did, what you expected and what you got. / Qué hiciste, qué esperabas y qué obtuviste.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nidal version / Versión
+      description: Shown on the About page, or `nidal-server --version`.
+      placeholder: v0.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from / Instalado desde
+      options:
+        - ISO
+        - .deb on Debian / Ubuntu
+        - Built from source / Compilado
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: Real hardware or VM (QEMU, Hyper-V, VirtualBox…), CPU, guest OS of the affected VM.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`journalctl -u nidal-server --since '1 hour ago'` (remove anything private)."
+      render: text
