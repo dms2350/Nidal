@@ -4,20 +4,29 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use nidal_common::DesiredState;
 use tokio::task::JoinHandle;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
+use uuid::Uuid;
 
-use crate::AppState;
+use crate::api::history;
+use crate::api::instances::{boot, load_spec, to_db};
 use crate::auth::now;
+use crate::error::ApiError;
+use crate::{AppState, tasks};
 
 /// Cada cuánto se llama a cada nodo remoto (D4). Muy por debajo del autocerco del agente (60 s).
 const BEAT: Duration = Duration::from_secs(10);
 /// Una llamada más lenta cuenta como fallo.
 const BEAT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Nodos que no responden: id → desde cuándo (segundos Unix). Sin entrada, en línea.
+/// Nodos que no responden: id → desde cuándo (segundos Unix); sin entrada, en línea.
 #[derive(Default)]
-pub struct Down(Mutex<HashMap<String, i64>>);
+pub struct Down(
+    Mutex<HashMap<String, i64>>,
+    /// Último intento de recuperar cada VM (segundos Unix).
+    Mutex<HashMap<Uuid, i64>>,
+);
 
 impl Down {
     pub fn since(&self, node: &str) -> Option<i64> {
@@ -50,12 +59,140 @@ pub async fn beat(s: &AppState) {
     }
 }
 
+/// Sin respuesta durante este tiempo se recuperan sus VMs HA (D5): el doble del autocerco.
+const RECOVER_AFTER: i64 = 120;
+/// Tras un intento fallido, no se reintenta con la misma VM hasta pasado esto.
+const RETRY_AFTER: i64 = 300;
+
+/// Enciende en otro nodo las VMs HA (deseadas encendidas) de los nodos caídos hace más de
+/// `RECOVER_AFTER`. Cada VM, en una tarea `vm_ha_recover`.
+pub async fn recover(s: &AppState) {
+    let t = now();
+    let dead: Vec<String> = {
+        let down = s.down.0.lock().unwrap();
+        down.iter()
+            .filter(|&(_, &since)| t - since >= RECOVER_AFTER)
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    for node in dead {
+        let ids: Vec<String> = match sqlx::query_scalar(
+            "SELECT id FROM instances WHERE node_id = ? AND ha = 1 AND desired_state = ?",
+        )
+        .bind(&node)
+        .bind(to_db(&DesiredState::Running))
+        .fetch_all(&s.pool)
+        .await
+        {
+            Ok(ids) => ids,
+            Err(e) => {
+                error!(node = %node, "VMs HA del nodo caído: {e}");
+                continue;
+            }
+        };
+        for sid in ids {
+            let Ok(id) = Uuid::parse_str(&sid) else {
+                continue;
+            };
+            {
+                let mut tried = s.down.1.lock().unwrap();
+                if tried.get(&id).is_some_and(|&at| t - at < RETRY_AFTER) {
+                    continue;
+                }
+                tried.insert(id, t);
+            }
+            // Ya hay una recuperación en curso de esta VM.
+            let Some(guard) = s.locks.try_lock(id) else {
+                continue;
+            };
+            let (state, from) = (s.clone(), node.clone());
+            let r = tasks::spawn(s, None, "vm_ha_recover", Some(&sid), move |_| {
+                Box::pin(async move {
+                    let _guard = guard;
+                    let r = recover_one(&state, id, &from).await;
+                    let api = r
+                        .as_ref()
+                        .map(drop)
+                        .map_err(|e| ApiError::Internal(format!("{e:#}")));
+                    history::record(&state, id, None, "ha_recover", &api).await;
+                    if r.is_ok() {
+                        state.down.1.lock().unwrap().remove(&id);
+                    }
+                    r.map(drop)
+                })
+            })
+            .await;
+            if let Err(e) = r {
+                error!(%id, "no se pudo crear la tarea de recuperación: {e:?}");
+            }
+        }
+    }
+}
+
+/// Adopta y arranca la VM en el nodo en línea con menos VMs que tenga sus imágenes; si falla,
+/// en el siguiente. Devuelve el nodo donde quedó.
+async fn recover_one(s: &AppState, id: Uuid, from: &str) -> anyhow::Result<String> {
+    let spec = load_spec(s, id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let counts: HashMap<String, i64> =
+        sqlx::query_as("SELECT node_id, COUNT(*) FROM instances GROUP BY node_id")
+            .fetch_all(&s.pool)
+            .await?
+            .into_iter()
+            .collect();
+    let mut nodes: Vec<_> = s
+        .all_nodes()
+        .into_iter()
+        .filter(|(n, _)| n != from && s.down.since(n).is_none())
+        .collect();
+    nodes.sort_by_key(|(n, _)| counts.get(n).copied().unwrap_or(0));
+    let sid = id.to_string();
+    let wanted: Vec<&String> = std::iter::once(&spec.image)
+        .chain(spec.cdroms.iter().flatten())
+        .collect();
+    for (to, node) in nodes {
+        let has_images = node
+            .list_images()
+            .await
+            .is_ok_and(|imgs| wanted.iter().all(|w| imgs.iter().any(|i| &i.name == *w)));
+        if !has_images {
+            continue;
+        }
+        if let Err(e) = node.adopt_instance(&spec).await {
+            warn!(%id, node = %to, "recuperación HA: adoptar: {e:#}");
+            continue;
+        }
+        // `boot` arranca en el nodo de la DB: se cambia antes y se deshace si falla.
+        let set_node = |n: String| {
+            sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+                .bind(n)
+                .bind(&sid)
+                .execute(&s.pool)
+        };
+        set_node(to.clone()).await?;
+        match boot(s, &spec).await {
+            Ok(()) => {
+                info!(%id, from = %from, to = %to, "VM HA recuperada");
+                return Ok(to);
+            }
+            Err(e) => {
+                warn!(%id, node = %to, "recuperación HA: arrancar: {e:?}");
+                set_node(from.to_owned()).await?;
+                let _ = node.release_instance(id).await;
+            }
+        }
+    }
+    anyhow::bail!("ningún nodo en línea pudo encender la VM")
+}
+
 pub fn spawn_heartbeat(state: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(BEAT);
         loop {
             tick.tick().await;
             beat(&state).await;
+            recover(&state).await;
         }
     })
 }
@@ -105,5 +242,64 @@ mod tests {
         beat(&app.state).await;
         let (_, v) = app.call("GET", "/api/nodes", None).await;
         assert_eq!(online(&v), [("local".into(), true), ("n2".into(), true)]);
+    }
+
+    /// Una VM HA de un nodo caído hace más de 120 s se enciende en el nodo en línea con menos
+    /// VMs; una sin HA se queda donde está.
+    #[tokio::test]
+    async fn ha_vms_of_a_dead_node_start_elsewhere() {
+        let app = TestApp::new().await;
+        let store = serde_json::json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        for name in ["web", "plain", "busy"] {
+            let body = serde_json::json!({"name": name, "image": "debian-13", "vcpus": 1,
+                "memory_mb": 512, "ssh_keys": [crate::testutil::TEST_KEY], "store": "nas"});
+            let (st, _) = app.call("POST", "/api/instances", Some(body)).await;
+            assert_eq!(st, StatusCode::CREATED);
+        }
+        // web (HA) y plain viven en n2, que cae; busy se queda en el local, que así tiene más VMs que n3.
+        sqlx::query(
+            "UPDATE instances SET node_id = 'n2', ha = (name = 'web') WHERE name != 'busy'",
+        )
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+        let (n2, n3) = (Arc::new(FakeNode::default()), Arc::new(FakeNode::default()));
+        n2.down.store(true, Ordering::SeqCst);
+        n3.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        {
+            let mut nodes = app.state.nodes.write().unwrap();
+            nodes.insert("n2".into(), n2);
+            nodes.insert("n3".into(), n3.clone());
+        }
+        beat(&app.state).await;
+        recover(&app.state).await;
+        assert!(n3.calls().is_empty(), "aún no han pasado 120 s");
+        app.state
+            .down
+            .0
+            .lock()
+            .unwrap()
+            .insert("n2".into(), now() - RECOVER_AFTER);
+        recover(&app.state).await;
+        let node = |name: &'static str| {
+            let app = &app;
+            async move {
+                let (_, v) = app
+                    .call("GET", &format!("/api/instances/{name}"), None)
+                    .await;
+                v["node"].as_str().unwrap().to_owned()
+            }
+        };
+        for _ in 0..100 {
+            if node("web").await == "n3" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(node("web").await, "n3");
+        assert_eq!(n3.calls(), ["adopt_instance", "start"]);
+        assert_eq!(node("plain").await, "n2");
+        assert_eq!(node("busy").await, "local");
     }
 }
