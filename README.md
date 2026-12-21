@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.3.5).** Single node, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.4.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
@@ -34,7 +34,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | Networking | NAT with DHCP, bridge to the LAN and an inbound firewall per VM | VLANs and datacenter-wide rules |
 | Backups | Live and scheduled backups with retention, restore, backup to image | Off-host targets (NFS, S3) |
 | Users | Users with roles and fine-grained privileges (node-wide or per VM) and API tokens | Projects with quotas and external sign-in (LDAP) |
-| Scale | One node | Clusters of several nodes |
+| Scale | Several nodes from one control, cold migration | Shared storage, live migration, HA |
 
 **Built with:** Rust (`tokio`, `axum`, `sqlx`, `rustls` with post-quantum key exchange), SQLite, QEMU/KVM driven over QMP as systemd units, Linux bridges with `nftables` and `dnsmasq`, `cloud-init`, and a SvelteKit + Tailwind web UI (xterm.js, noVNC) embedded in the binary.
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.3.5-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.4.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -187,8 +187,9 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.3.3**: several NICs and disks per VM. Up to 7 NICs besides the main one, each on its own network (NAT or LAN) and model (virtio or e1000); on the NAT network they get a reserved DHCP address, the firewall covers all of them and metrics add up their traffic. Up to 3 empty data disks besides the system disk, on the same bus (virtio or SATA); they are independent and left out of snapshots and backups. Both are added and removed with the VM stopped.
 - **v0.3.4**: users and role-based permissions. Fine-grained privileges (VM.PowerMgmt, VM.Console, VM.Config, VM.Snapshot, VM.Backup, Datastore.Allocate, Sys.Audit and more) grouped in fixed roles (Administrator, VMAdmin, VMUser, Auditor, DatastoreAdmin), each granted node-wide or for a single VM. A user only sees the VMs they have rights on, and the menu and buttons follow their privileges. New Users page (create, delete, reset password, grant roles) and My account to change your own password; existing users stay administrators. Also Intel e1000e and VMware vmxnet3 NICs (the driver VMs imported from ESXi already have).
 - **v0.3.5**: safer disks and VMs. Every disk passes TRIM/discard through (space the guest frees goes back to the host) and each virtio disk gets its own I/O thread. A VM can be protected against deletion (it cannot be deleted nor lose data disks until the box is unticked). Shrinking CPU or RAM on a running VM is kept as a pending change and applied at the next start, and the VM page shows it. A live backup locks the VM so nothing else touches it halfway. Failed tasks (downloads, imports, backups) can be sent to a webhook with `NIDAL_NOTIFY_WEBHOOK`.
+- **v0.4.0**: multi-node. One control manages several hosts: on each extra host, `nidal node join` with a one-time token from the Nodes page, then `nidal-server --agent-only`; the control talks to it over HTTPS with mutual certificates signed by its own CA. When creating a VM you pick the node or let Nidal choose the one with the most free memory that has the image. Images can be copied to another node, a stopped VM can be migrated cold to another node (web, CLI or API), each node keeps its own network, DHCP and firewall, and a node that reboots starts its autostart VMs on its own. No shared storage or live migration yet.
 - **Phase 3**: LVM-thin, off-host backups, projects with quotas, datacenter-wide firewall rules.
-- **Phase 4**: multi-node.
+- **Phase 4**: multi-node (first part in v0.4.0; next: shared storage and live migration).
 
 ## License
 

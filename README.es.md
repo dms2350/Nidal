@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.3.5).** Un nodo, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.4.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="800">
@@ -32,7 +32,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 | Red | NAT con DHCP, puente a la red local y cortafuegos de entrada por VM | VLANs y reglas para todo el centro de datos |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
 | Usuarios | Usuarios con roles y privilegios finos (para todo el nodo o por VM) y tokens de API | Proyectos con cuotas e inicio de sesión externo (LDAP) |
-| Escala | Un nodo | Clústeres de varios nodos |
+| Escala | Varios nodos desde un control, migración en frío | Almacenamiento compartido, migración en vivo, HA |
 
 **Con qué está hecho:** Rust (`tokio`, `axum`, `sqlx`, `rustls` con intercambio de claves poscuántico), SQLite, QEMU/KVM controlado por QMP como unidades de systemd, bridges de Linux con `nftables` y `dnsmasq`, `cloud-init`, y una interfaz web en SvelteKit + Tailwind (xterm.js, noVNC) dentro del binario.
 
@@ -84,7 +84,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.3.5-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.4.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -175,8 +175,9 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.3.3**: varias tarjetas de red y discos por VM. Hasta 7 tarjetas además de la principal, cada una con su red (NAT o LAN) y modelo (virtio o e1000); en la red NAT reciben IP reservada en el DHCP, el cortafuegos las cubre todas y las métricas suman su tráfico. Hasta 3 discos de datos vacíos además del disco del sistema, en el mismo bus (virtio o SATA); son independientes y no entran en instantáneas ni copias. Ambos se añaden y quitan con la VM apagada.
 - **v0.3.4**: usuarios y permisos por roles. Privilegios finos (VM.PowerMgmt, VM.Console, VM.Config, VM.Snapshot, VM.Backup, Datastore.Allocate, Sys.Audit y más) agrupados en roles fijos (Administrator, VMAdmin, VMUser, Auditor y DatastoreAdmin), que se asignan para todo el nodo o para una sola VM. Cada usuario solo ve las VMs sobre las que tiene permisos, y el menú y los botones siguen sus privilegios. Nueva página Usuarios (alta, borrar, cambiar contraseña y asignar roles) y Mi cuenta para cambiar la propia contraseña; los usuarios que ya había siguen siendo administradores. También tarjetas de red Intel e1000e y VMware vmxnet3 (el driver que ya traen las VMs importadas de ESXi).
 - **v0.3.5**: discos y VMs más seguros. Todos los discos pasan TRIM/discard (lo que libera el invitado vuelve al host) y cada disco virtio tiene su propio hilo de E/S. Una VM puede protegerse contra el borrado (no se puede borrar ni quitarle discos de datos hasta desmarcar la casilla). Reducir CPU o RAM con la VM encendida queda como cambio pendiente y se aplica en el próximo arranque, y la ficha lo muestra. La copia en caliente bloquea la VM para que nada la toque a medias. Las tareas fallidas (descargas, importaciones, copias) pueden avisarse a un webhook con `NIDAL_NOTIFY_WEBHOOK`.
+- **v0.4.0**: multinodo. Un control gestiona varios hosts: en cada host extra, `nidal node join` con un token de un solo uso de la página Nodos y luego `nidal-server --agent-only`; el control le habla por HTTPS con certificados mutuos firmados por su propia CA. Al crear una VM se elige el nodo o Nidal escoge el de más memoria libre que tenga la imagen. Las imágenes se pueden copiar a otro nodo, una VM apagada se migra en frío a otro nodo (web, CLI o API), cada nodo lleva su red, DHCP y cortafuegos, y un nodo que se reinicia enciende solo sus VMs con inicio automático. Aún sin almacenamiento compartido ni migración en vivo.
 - **Fase 3**: LVM-thin, copias fuera del host, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
-- **Fase 4**: multinodo.
+- **Fase 4**: multinodo (primera parte en la v0.4.0; después: almacenamiento compartido y migración en vivo).
 
 ## Licencia
 
