@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.12.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.13.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -31,7 +31,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model, storage migration, templates and clones, and import from VMware (OVA/VMDK) | Linked clones |
+| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model, storage migration, templates, full and linked clones, and import from VMware (OVA/VMDK) | Cloning a running VM |
 | Storage | qcow2 files, on the local disk or NFS | LVM-thin, then more backends |
 | Networking | NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules | VLANs, outbound rules |
 | Backups | Live and scheduled backups with retention, restore, backup to image, off-host NFS stores | S3 targets, incremental backups |
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.12.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.13.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -203,6 +203,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.12.0**: templates and cloning. In the Options tab of a stopped VM, "Template" marks it as a template: it loses autostart and cannot be started (or `PATCH /api/instances/{id}` with `{"template": true}`; not with HA). "Clone" in the same tab creates a full copy of any stopped VM, template or not, on the same node and store, with a new name (or `POST /api/instances/{id}/clone` with `{"name": ...}`): same CPU, RAM, CPU model, firmware, buses, firewall rules, copied disks and network cards with new MACs (and a new IP on the internal network; a bridged card asks for DHCP). Cloud-init gets a new seed so the guest takes a new identity. Snapshots are not copied. Templates show their own icon in the tree.
 - **v0.12.1**: lighter clones with their own identity. A clone now keeps relying on the same base image as its source instead of carrying a full copy of it, so it takes up only what the source VM wrote (about 26 MB instead of 970 MB for a fresh Debian 13) and is ready in under a second instead of 12. Fixed: a clone, or a VM created from an image saved from another VM, kept the `machine-id` of the original; two such VMs on the `lan` network could ask for the same IP by DHCP. New VMs with cloud-init now renew it on their first boot when the disk comes from another VM, and ask DHCP for an address by their MAC. Clones made with v0.12.0 keep the repeated `machine-id`: clone them again, or run `sudo rm /etc/machine-id && sudo systemd-machine-id-setup` inside and reboot.
 - **v0.12.2**: clone to another node. A stopped VM with its disks on an NFS store can be cloned straight onto another node: "Clone" in the Options tab lets you pick the target node (or `node` in `POST /api/instances/{id}/clone`). One template on the NAS is now enough to spread VMs over all the nodes without creating them on its own node and migrating them afterwards. The chosen node needs the VM base image and its CDs. With the disks in the node local folder, the clone still starts out on the same node.
+- **v0.13.0**: linked clones. When cloning a template, "Linked clone" (or `"linked": true` in `POST /api/instances/{id}/clone`) creates the new VM almost instantly: its disks start out empty and read from the template ones, so it only takes up what it writes. It works in the node local folder and on an NFS store, where the clone can start out on another node. While it has linked clones, a template cannot be deleted, unmarked, resized or restored, and its disks cannot be moved. Moving a clone to another store, or migrating it with local disks, turns it into an independent VM.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).
