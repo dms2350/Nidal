@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 const base = process.env.BASE, pass = process.env.PASS;
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1200, height: 900 } });
+const ctx = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'es-ES', viewport: { width: 1200, height: 900 } });
 const page = await ctx.newPage();
 const problems = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`${m.type()}: ${m.text()}`); });

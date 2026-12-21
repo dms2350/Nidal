@@ -6,22 +6,24 @@
 	import logo from '#lib/assets/favicon.svg';
 	import { can } from '#lib/session.svelte.ts';
 	import ResourceTree from './ResourceTree.svelte';
+	import LangSelect from './LangSelect.svelte';
+	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import type { Priv } from '#lib/api/client.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
-	const all: { href: string; label: string; need?: Priv }[] = [
-		{ href: '/', label: 'Panel' },
-		{ href: '/search', label: 'Buscar' },
-		{ href: '/notes', label: 'Notas', need: 'Sys.Audit' },
-		{ href: '/vms', label: 'VMs' },
-		{ href: '/images', label: 'Imágenes', need: 'Datastore.Audit' },
-		{ href: '/storage', label: 'Discos', need: 'Datastore.Audit' },
-		{ href: '/backups', label: 'Copias' },
-		{ href: '/network', label: 'Redes' },
-		{ href: '/nodes', label: 'Nodos', need: 'Sys.Audit' },
-		{ href: '/tasks', label: 'Tareas' },
-		{ href: '/users', label: 'Usuarios', need: 'User.Modify' },
-		{ href: '/about', label: 'Acerca de' }
+	const all: { href: string; label: Key; need?: Priv }[] = [
+		{ href: '/', label: 'nav.dashboard' },
+		{ href: '/search', label: 'nav.search' },
+		{ href: '/notes', label: 'nav.notes', need: 'Sys.Audit' },
+		{ href: '/vms', label: 'nav.vms' },
+		{ href: '/images', label: 'nav.images', need: 'Datastore.Audit' },
+		{ href: '/storage', label: 'nav.disks', need: 'Datastore.Audit' },
+		{ href: '/backups', label: 'nav.backups' },
+		{ href: '/network', label: 'nav.networks' },
+		{ href: '/nodes', label: 'nav.nodes', need: 'Sys.Audit' },
+		{ href: '/tasks', label: 'nav.tasks' },
+		{ href: '/users', label: 'nav.users', need: 'User.Modify' },
+		{ href: '/about', label: 'nav.about' }
 	];
 	let links = $derived(all.filter((l) => !l.need || can(l.need)));
 	let update = $state(false);
@@ -49,7 +51,7 @@
 		<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 			{#if open}<path d="M6 6l12 12M18 6L6 18" />{:else}<path d="M3 6h18M3 12h18M3 18h18" />{/if}
 		</svg>
-		<span class="sr-only">{open ? 'Cerrar el menú' : 'Abrir el menú'}</span>
+		<span class="sr-only">{open ? t('nav.closeMenu') : t('nav.openMenu')}</span>
 	</button>
 	<a href="/" class="flex items-center gap-2 text-lg font-semibold">
 		<img src={logo} alt="" width="26" height="26" />Nidal
@@ -61,7 +63,7 @@
 	<button
 		type="button"
 		class="fixed inset-0 z-30 bg-slate-900/40 md:hidden"
-		aria-label="Cerrar el menú"
+		aria-label={t('nav.closeMenu')}
 		tabindex="-1"
 		onclick={() => (open = false)}
 	></button>
@@ -76,22 +78,22 @@
 	<a href="/" class="flex items-center gap-2 px-4 py-4 text-lg font-semibold">
 		<img src={logo} alt="" width="28" height="28" />Nidal
 	</a>
-	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary mx-3 mb-3 text-center">Crear VM</a>{/if}
+	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary mx-3 mb-3 text-center">{t('nav.createVm')}</a>{/if}
 	<div class="flex-1 overflow-y-auto">
 		<ResourceTree />
-		<nav aria-label="Principal" class="flex flex-col gap-1 px-2 pt-2">
+		<nav aria-label={t('nav.main')} class="flex flex-col gap-1 px-2 pt-2">
 			{#each links as l (l.href)}
 				<a
 					href={l.href}
 					aria-current={current(l.href) ? 'page' : undefined}
 					class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
-					>{l.label}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only"> (hay una versión nueva)</span>{/if}</a
+					>{t(l.label)}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only">{t('nav.newVersion')}</span>{/if}</a
 				>
 			{/each}
 		</nav>
 	</div>
 	<div class="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-sm">
-		<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title="Mi cuenta">{username}</a>
-		<button type="button" onclick={onlogout} class="btn">Salir</button>
+		<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title={t('nav.account')}>{username}</a>
+		<div class="flex items-center gap-2"><LangSelect /><button type="button" onclick={onlogout} class="btn">{t('nav.logout')}</button></div>
 	</div>
 </aside>

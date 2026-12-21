@@ -5,6 +5,7 @@
 	import { can } from '#lib/session.svelte.ts';
 	import { buildTree } from '#lib/tree.ts';
 	import { dot, label } from './StateBadge.svelte';
+	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let nodes = $state<NodeEntry[]>([]);
 	let vms = $state<Instance[]>([]);
@@ -31,16 +32,16 @@
 	const inVm = (id: string) => (page.url.pathname.startsWith(`/vms/${id}`) ? 'page' : undefined);
 </script>
 
-<nav aria-label="Recursos" class="border-b border-slate-200 px-2 pb-2">
+<nav aria-label={t('tree.label')} class="border-b border-slate-200 px-2 pb-2">
 	<ul>
 		<li>
 			<a href="/" class={item} aria-current={here('/')}>
-				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14" /></svg>Centro de datos
+				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14" /></svg>{t('tree.datacenter')}
 			</a>
 			<ul class="ml-3 border-l border-slate-200 pl-1">
 				{#each tree as n (n.id)}
 					<li>
-						<a href="/nodes/{n.id}" class={item} title="Nodo {n.name}" aria-current={here(`/nodes/${n.id}`)}>
+						<a href="/nodes/{n.id}" class={item} title={t('tree.node', { name: n.name })} aria-current={here(`/nodes/${n.id}`)}>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1" /><rect x="3" y="13" width="18" height="7" rx="1" /></svg>{n.name}
 						</a>
 						{#if n.vms.length}

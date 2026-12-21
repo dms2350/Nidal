@@ -9,6 +9,7 @@
 	import Nav from '#lib/components/Nav.svelte';
 	import UploadStatus from '#lib/components/UploadStatus.svelte';
 	import TaskPanel from '#lib/components/TaskPanel.svelte';
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -34,7 +35,7 @@
 	<link rel="icon" href={favicon} type="image/svg+xml" />
 </svelte:head>
 
-<a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">Saltar al contenido</a>
+<a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">{t('layout.skip')}</a>
 {#if session.me}
 	<Nav username={session.me.username} onlogout={logout} />
 {/if}
@@ -44,7 +45,7 @@
 		{#if session.ready && (session.me || onLogin)}
 			{@render children()}
 		{:else if !session.ready}
-			<p class="text-slate-600" role="status">Cargando…</p>
+			<p class="text-slate-600" role="status">{t('layout.loading')}</p>
 		{/if}
 	</main>
 </div>

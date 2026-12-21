@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, type TaskView } from '#lib/api/client.ts';
 	import { formatTime, taskLabel, TASK_STATUS } from '#lib/format.ts';
+	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let tasks = $state<TaskView[]>([]);
 	let open = $state(true);
@@ -24,10 +25,10 @@
 </script>
 
 <!-- Solo en pantallas anchas: en el móvil quitaría demasiado sitio. -->
-<section aria-label="Últimas tareas" class="fixed inset-x-0 bottom-0 z-[5] hidden border-t border-slate-200 bg-white text-sm md:left-56 md:block">
+<section aria-label={t('tasks.recent')} class="fixed inset-x-0 bottom-0 z-[5] hidden border-t border-slate-200 bg-white text-sm md:left-56 md:block">
 	<div class="flex items-center justify-between px-4 py-1">
-		<button type="button" class="font-medium" aria-expanded={open} onclick={() => (open = !open)}>{open ? '▾' : '▸'} Últimas tareas</button>
-		<a href="/tasks" class="link">Ver todas</a>
+		<button type="button" class="font-medium" aria-expanded={open} onclick={() => (open = !open)}>{open ? '▾' : '▸'} {t('tasks.recent')}</button>
+		<a href="/tasks" class="link">{t('tasks.seeAll')}</a>
 	</div>
 	{#if open}
 		<div class="max-h-36 overflow-y-auto">
@@ -42,7 +43,7 @@
 							<td class="px-4 py-1 text-slate-600">{t.user ?? '–'}</td>
 						</tr>
 					{:else}
-						<tr><td class="px-4 py-1 text-slate-600">Todavía no hay tareas.</td></tr>
+						<tr><td class="px-4 py-1 text-slate-600">{t('tasks.none')}</td></tr>
 					{/each}
 				</tbody>
 			</table>
