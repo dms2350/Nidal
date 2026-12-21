@@ -217,6 +217,18 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn release_instance(&self, id: Uuid) -> anyhow::Result<()> {
+        self.record("release_instance");
+        guard(&self.vms).remove(&id);
+        Ok(())
+    }
+
+    async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        self.record("adopt_instance");
+        guard(&self.vms).insert(spec.id, ObservedState::Stopped);
+        Ok(())
+    }
+
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
         Ok(guard(&self.vms)
             .get(&id)

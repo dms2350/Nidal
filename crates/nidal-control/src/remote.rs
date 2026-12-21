@@ -185,6 +185,12 @@ impl NodeApi for RemoteNode {
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.call(Call::DeleteInstance(id)).await
     }
+    async fn release_instance(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::ReleaseInstance(id)).await
+    }
+    async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        self.call(Call::AdoptInstance(spec.clone())).await
+    }
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
         self.call(Call::Observe(id)).await
     }

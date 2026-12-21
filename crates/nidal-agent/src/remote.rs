@@ -227,6 +227,8 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::Pause(id) => v(node.pause(id).await?)?,
         Call::Resume(id) => v(node.resume(id).await?)?,
         Call::DeleteInstance(id) => v(node.delete_instance(id).await?)?,
+        Call::ReleaseInstance(id) => v(node.release_instance(id).await?)?,
+        Call::AdoptInstance(s) => v(node.adopt_instance(&s).await?)?,
         Call::Observe(id) => v(node.observe(id).await?)?,
         Call::ListLive => v(node.list_live().await?)?,
         Call::HostInfo => v(node.host_info().await?)?,

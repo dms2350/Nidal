@@ -1092,9 +1092,23 @@ mod tests {
         );
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::CONFLICT, "tiene discos de VMs");
-        let (st, _) = post(&app, "migrate", Some(json!({"node": "local"}))).await;
-        assert_eq!(st, StatusCode::CONFLICT);
         post(&app, "stop", Some(json!({"force": true}))).await;
+        // Migrar no copia discos: el origen la suelta y el destino la adopta.
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        let (_, v) = post(&app, "migrate", Some(json!({"node": "n2"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(other.calls().contains(&"adopt_instance".to_owned()));
+        let calls = app.node.calls();
+        assert!(calls.contains(&"release_instance".to_owned()), "{calls:?}");
+        assert!(!calls.contains(&"delete_instance".to_owned()), "{calls:?}");
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(v["node"], "n2");
         app.call("DELETE", "/api/instances/web", None).await;
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);

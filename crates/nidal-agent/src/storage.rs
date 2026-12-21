@@ -362,6 +362,20 @@ pub async fn remove_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), Storag
     ignore_missing(tokio::fs::remove_dir_all(dir).await)
 }
 
+/// Quita el enlace `instances/<id>` sin tocar los discos del almacén; si no existe no es un
+/// error. Se niega con un directorio local: sus discos solo viven en este nodo.
+pub async fn unlink_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), StorageError> {
+    let dir = instance_dir(data_dir, id);
+    match tokio::fs::symlink_metadata(&dir).await {
+        Ok(m) if !m.file_type().is_symlink() => Err(std::io::Error::other(format!(
+            "{} no es un enlace a un almacén compartido",
+            dir.display()
+        ))
+        .into()),
+        _ => ignore_missing(tokio::fs::remove_file(&dir).await),
+    }
+}
+
 fn ignore_missing(r: std::io::Result<()>) -> Result<(), StorageError> {
     match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -635,6 +649,30 @@ mod tests {
         remove_instance_dir(tmp.path(), id).await.unwrap();
         assert!(!target.exists() && dir.symlink_metadata().is_err());
         assert!(nfs.path().join("vms").exists());
+    }
+
+    #[tokio::test]
+    async fn unlink_keeps_the_shared_disks_and_refuses_a_local_dir() {
+        let (tmp, nfs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let id = Uuid::new_v4();
+        link_instance_dir(tmp.path(), id, nfs.path()).await.unwrap();
+        let dir = instance_dir(tmp.path(), id);
+        tokio::fs::write(dir.join("disk0.qcow2"), b"x")
+            .await
+            .unwrap();
+        unlink_instance_dir(tmp.path(), id).await.unwrap();
+        assert!(dir.symlink_metadata().is_err());
+        let target = nfs.path().join("vms").join(id.to_string());
+        assert!(target.join("disk0.qcow2").exists());
+        unlink_instance_dir(tmp.path(), id).await.unwrap();
+        // Otro nodo la adopta: vuelve a enlazar los mismos discos.
+        link_instance_dir(tmp.path(), id, nfs.path()).await.unwrap();
+        assert!(dir.join("disk0.qcow2").exists());
+        let local = Uuid::new_v4();
+        tokio::fs::create_dir_all(instance_dir(tmp.path(), local))
+            .await
+            .unwrap();
+        assert!(unlink_instance_dir(tmp.path(), local).await.is_err());
     }
 
     /// ISO sintética: 40 KiB con la firma `CD001` en 0x8001.

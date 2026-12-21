@@ -65,6 +65,11 @@ pub trait NodeApi: Send + Sync {
     async fn resume(&self, id: Uuid) -> anyhow::Result<()>;
     /// Borra los archivos de la instancia.
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()>;
+    /// Para la VM y quita solo el enlace a sus discos del almacén compartido, sin borrarlos: el
+    /// nodo de origen la suelta al migrarla (docs/fase8-plan.md, D3).
+    async fn release_instance(&self, id: Uuid) -> anyhow::Result<()>;
+    /// Enlaza los discos que la VM ya tiene en su almacén compartido, sin crear ninguno.
+    async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()>;
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState>;
     async fn list_live(&self) -> anyhow::Result<Vec<Uuid>>;
 

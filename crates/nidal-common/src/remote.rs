@@ -80,6 +80,8 @@ pub enum Call {
     Pause(Uuid),
     Resume(Uuid),
     DeleteInstance(Uuid),
+    ReleaseInstance(Uuid),
+    AdoptInstance(InstanceSpec),
     Observe(Uuid),
     ListLive,
     HostInfo,

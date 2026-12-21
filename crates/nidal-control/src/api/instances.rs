@@ -1170,13 +1170,9 @@ async fn migrate_instance(
         .bind(&sid)
         .fetch_one(&s.pool)
         .await?;
-    // shortcut: copiar los ficheros sobre sí mismos los corrompería; el paso S2 de la v0.8 la
-    // hará sin copiar (docs/fase8-plan.md, D3).
-    if shared != "local" {
-        return Err(ApiError::Conflict(format!(
-            "la VM tiene los discos en el almacén {shared}: aún no se puede migrar"
-        )));
-    }
+    // Con discos en un almacén compartido no se copian: el origen la suelta y el destino la
+    // adopta (docs/fase8-plan.md, D3).
+    let shared = shared != "local";
     let src = s.node_of(id).await?;
     if src.observe(id).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict("la instancia debe estar parada".into()));
@@ -1208,7 +1204,15 @@ async fn migrate_instance(
                 // Mientras copia, nadie arranca la VM.
                 let _guard = state.locks.lock(id).await;
                 let moved = async {
-                    copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
+                    if shared {
+                        anyhow::ensure!(
+                            src.observe(id).await? == ObservedState::Stopped,
+                            "la instancia debe estar parada"
+                        );
+                        dest.adopt_instance(&spec).await?;
+                    } else {
+                        copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
+                    }
                     sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
                         .bind(&to)
                         .bind(id.to_string())
@@ -1218,11 +1222,21 @@ async fn migrate_instance(
                 }
                 .await;
                 if moved.is_err() {
-                    let _ = dest.delete_instance(id).await;
+                    // Borrar en el destino una VM compartida borraría sus discos del almacén.
+                    let _ = if shared {
+                        dest.release_instance(id).await
+                    } else {
+                        dest.delete_instance(id).await
+                    };
                     return moved;
                 }
                 // Ya vive en el destino: si falla, en el origen solo quedan ficheros huérfanos.
-                if let Err(e) = src.delete_instance(id).await {
+                let gone = if shared {
+                    src.release_instance(id).await
+                } else {
+                    src.delete_instance(id).await
+                };
+                if let Err(e) = gone {
                     tracing::warn!("no se pudo borrar la VM {id} del nodo de origen: {e:#}");
                 }
                 sync_dhcp_logged(&state).await;

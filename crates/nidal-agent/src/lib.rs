@@ -344,6 +344,28 @@ impl NodeApi for Agent {
         Ok(storage::remove_instance_dir(&self.data_dir, id).await?)
     }
 
+    async fn release_instance(&self, id: Uuid) -> anyhow::Result<()> {
+        self.destroy(id).await?;
+        Ok(storage::unlink_instance_dir(&self.data_dir, id).await?)
+    }
+
+    async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        let Some(store) = &spec.store else {
+            bail!(
+                "la VM {} no tiene los discos en un almacén compartido",
+                spec.id
+            );
+        };
+        let shared = backup::store_dir(&self.data_dir, store).await?;
+        if !tokio::fs::try_exists(shared.join("vms").join(spec.id.to_string())).await? {
+            bail!(
+                "el almacén {store} no tiene los discos de la VM {}",
+                spec.id
+            );
+        }
+        Ok(storage::link_instance_dir(&self.data_dir, spec.id, &shared).await?)
+    }
+
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
         if !systemd::is_active(id).await? {
             return Ok(ObservedState::Stopped);
