@@ -374,6 +374,17 @@ impl NodeApi for RemoteNode {
         Ok(())
     }
 
+    async fn move_disks(
+        &self,
+        id: Uuid,
+        store: Option<&str>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let store = store.map(str::to_owned);
+        self.task(Task::MoveDisks { id, store }, progress).await?;
+        Ok(())
+    }
+
     async fn read_vm_file(
         &self,
         id: Uuid,

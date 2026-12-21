@@ -41,6 +41,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(resume_instance))
         .routes(routes!(set_cdrom))
         .routes(routes!(save_image))
+        .routes(routes!(move_store))
         .routes(routes!(migrate_instance))
 }
 
@@ -1195,6 +1196,92 @@ async fn save_image(
                 reconcile::sync_images(&state)
                     .await
                     .map_err(|e| anyhow::anyhow!("{e:?}"))
+            })
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: task.to_string(),
+        }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct MoveStoreRequest {
+    /// `local` (la carpeta del nodo) o el nombre de un almacén NFS (`GET /api/backup-stores`).
+    store: String,
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/move-store", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = MoveStoreRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `vm_move_store` en curso"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "La VM o el almacén no existen"),
+    (status = 409, description = "La VM no está parada, ya está en ese almacén o tiene HA y se pide `local`"),
+))]
+/// Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre
+/// dos almacenes (docs/fase11-plan.md).
+async fn move_store(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+    Json(req): Json<MoveStoreRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let sid = id.to_string();
+    if req.store != "local"
+        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM backup_stores WHERE name = ?")
+            .bind(&req.store)
+            .fetch_optional(&s.pool)
+            .await?
+            .is_none()
+    {
+        return Err(ApiError::NotFound(format!(
+            "el almacén {} no existe",
+            req.store
+        )));
+    }
+    let (current, ha): (String, bool) =
+        sqlx::query_as("SELECT store, ha FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
+    if current == req.store {
+        return Err(ApiError::Conflict(format!(
+            "los discos ya están en {}",
+            req.store
+        )));
+    }
+    if ha && req.store == "local" {
+        return Err(ApiError::Conflict(
+            "quita la alta disponibilidad antes de traer los discos al nodo".into(),
+        ));
+    }
+    let node = s.node_of(id).await?;
+    if node.observe(id).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict("la instancia debe estar parada".into()));
+    }
+    let (state, store) = (s.clone(), req.store);
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "vm_move_store",
+        Some(&sid),
+        move |progress| {
+            Box::pin(async move {
+                // Mientras copia, nadie arranca la VM.
+                let _guard = state.locks.lock(id).await;
+                let to = (store != "local").then_some(store.as_str());
+                node.move_disks(id, to, progress).await?;
+                sqlx::query("UPDATE instances SET store = ? WHERE id = ?")
+                    .bind(&store)
+                    .bind(id.to_string())
+                    .execute(&state.pool)
+                    .await?;
+                Ok(())
             })
         },
     )

@@ -506,6 +506,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/move-store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre
+         *     dos almacenes (docs/fase11-plan.md).
+         */
+        post: operations["move_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/nics": {
         parameters: {
             query?: never;
@@ -1509,6 +1529,10 @@ export interface components {
             node: string;
             /** @description En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido. */
             online?: boolean;
+        };
+        MoveStoreRequest: {
+            /** @description `local` (la carpeta del nodo) o el nombre de un almacén NFS (`GET /api/backup-stores`). */
+            store: string;
         };
         NetworkView: {
             /** @description En una red puente: si el bridge existe ahora en el host. */
@@ -3325,6 +3349,54 @@ export interface operations {
                 content?: never;
             };
             /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    move_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveStoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarea `vm_move_store` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM o el almacén no existen */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM no está parada, ya está en ese almacén o tiene HA y se pide `local` */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -376,6 +376,66 @@ pub async fn unlink_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), Storag
     }
 }
 
+/// Mueve los ficheros de una VM apagada a `shared/vms/<id>` (un almacén compartido montado) o,
+/// con `None`, a la carpeta local del nodo. Copia primero a un temporal y solo al final cambia el
+/// enlace y borra el origen: si la copia falla, la VM sigue intacta donde estaba.
+pub async fn move_instance_dir(
+    data_dir: &Path,
+    id: Uuid,
+    shared: Option<&Path>,
+) -> Result<(), StorageError> {
+    let dir = instance_dir(data_dir, id);
+    let link = tokio::fs::read_link(&dir).await.ok();
+    let src = link.clone().unwrap_or_else(|| dir.clone());
+    let (tmp, dst) = match shared {
+        Some(shared) => {
+            let vms = shared.join("vms");
+            (vms.join(format!(".{id}.partial")), vms.join(id.to_string()))
+        }
+        None => (
+            data_dir.join("instances").join(format!(".{id}.partial")),
+            dir.clone(),
+        ),
+    };
+    if link.is_none() && shared.is_none() || link.as_deref() == Some(dst.as_path()) {
+        return Err(std::io::Error::other("los discos de la VM ya están en ese almacén").into());
+    }
+    if shared.is_some() && tokio::fs::try_exists(&dst).await? {
+        return Err(std::io::Error::other(format!("{} ya existe", dst.display())).into());
+    }
+    ignore_missing(tokio::fs::remove_dir_all(&tmp).await)?;
+    tokio::fs::create_dir_all(tmp.parent().unwrap_or(data_dir)).await?;
+    // Sin conservar el dueño: un NFS con root_squash no deja cambiarlo.
+    let out = Command::new("cp")
+        .args(["-r", "--sparse=always", "--preserve=mode,timestamps"])
+        .arg(&src)
+        .arg(&tmp)
+        .output()
+        .await?;
+    if !out.status.success() {
+        ignore_missing(tokio::fs::remove_dir_all(&tmp).await)?;
+        return Err(std::io::Error::other(format!(
+            "cp falló: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+        .into());
+    }
+    // El origen se aparta antes de poner el destino en su sitio; se borra al final.
+    let old = if link.is_some() {
+        tokio::fs::remove_file(&dir).await?;
+        src
+    } else {
+        let old = data_dir.join("instances").join(format!(".{id}.old"));
+        tokio::fs::rename(&dir, &old).await?;
+        old
+    };
+    tokio::fs::rename(&tmp, &dst).await?;
+    if dst != dir {
+        tokio::fs::symlink(&dst, &dir).await?;
+    }
+    ignore_missing(tokio::fs::remove_dir_all(old).await)
+}
+
 fn ignore_missing(r: std::io::Result<()>) -> Result<(), StorageError> {
     match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -649,6 +709,45 @@ mod tests {
         remove_instance_dir(tmp.path(), id).await.unwrap();
         assert!(!target.exists() && dir.symlink_metadata().is_err());
         assert!(nfs.path().join("vms").exists());
+    }
+
+    #[tokio::test]
+    async fn move_goes_local_to_shared_to_shared_and_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (data, id) = (tmp.path(), Uuid::new_v4());
+        let dir = instance_dir(data, id);
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(dir.join("disk0.qcow2"), b"x")
+            .await
+            .unwrap();
+        assert!(
+            move_instance_dir(data, id, None).await.is_err(),
+            "ya en local"
+        );
+        for shared in [a.path(), b.path()] {
+            move_instance_dir(data, id, Some(shared)).await.unwrap();
+            let target = shared.join("vms").join(id.to_string());
+            assert_eq!(tokio::fs::read_link(&dir).await.unwrap(), target);
+            assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
+        }
+        assert!(
+            move_instance_dir(data, id, Some(b.path())).await.is_err(),
+            "ya en b"
+        );
+        assert!(
+            !a.path().join("vms").join(id.to_string()).exists(),
+            "a vacío"
+        );
+        move_instance_dir(data, id, None).await.unwrap();
+        assert!(!dir.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
+        assert!(
+            !b.path().join("vms").join(id.to_string()).exists(),
+            "b vacío"
+        );
+        let left: Vec<_> = std::fs::read_dir(data.join("instances")).unwrap().collect();
+        assert_eq!(left.len(), 1, "sin temporales");
     }
 
     #[tokio::test]

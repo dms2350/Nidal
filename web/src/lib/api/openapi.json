@@ -1357,6 +1357,54 @@
         }
       }
     },
+    "/api/instances/{id}/move-store": {
+      "post": {
+        "summary": "Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre\ndos almacenes (docs/fase11-plan.md).",
+        "operationId": "move_store",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveStoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `vm_move_store` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "La VM o el almacén no existen"
+          },
+          "409": {
+            "description": "La VM no está parada, ya está en ese almacén o tiene HA y se pide `local`"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/nics": {
       "post": {
         "operationId": "add_nic",
@@ -4010,6 +4058,18 @@
           "online": {
             "type": "boolean",
             "description": "En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido."
+          }
+        }
+      },
+      "MoveStoreRequest": {
+        "type": "object",
+        "required": [
+          "store"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "description": "`local` (la carpeta del nodo) o el nombre de un almacén NFS (`GET /api/backup-stores`)."
           }
         }
       },

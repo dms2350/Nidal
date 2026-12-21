@@ -619,6 +619,27 @@ impl NodeApi for Agent {
             .map_err(image_err)
     }
 
+    async fn move_disks(
+        &self,
+        id: Uuid,
+        store: Option<&str>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        if systemd::is_active(id).await? {
+            bail!("apaga la VM antes de mover sus discos");
+        }
+        let shared = match store {
+            Some(store) => Some(backup::store_dir(&self.data_dir, store).await?),
+            None => None,
+        };
+        let to = store.unwrap_or("local");
+        let _ = progress
+            .send(Progress::Log(format!("copiando los discos a {to}")))
+            .await;
+        storage::move_instance_dir(&self.data_dir, id, shared.as_deref()).await?;
+        Ok(())
+    }
+
     async fn read_vm_file(
         &self,
         id: Uuid,

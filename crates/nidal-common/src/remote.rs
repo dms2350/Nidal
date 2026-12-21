@@ -162,6 +162,10 @@ pub enum Task {
         id: Uuid,
         image: String,
     },
+    MoveDisks {
+        id: Uuid,
+        store: Option<String>,
+    },
 }
 
 /// Una línea de la respuesta de una `Task`: avances y, al final, `Done` o `Error`.

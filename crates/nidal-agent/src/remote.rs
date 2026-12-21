@@ -127,6 +127,7 @@ async fn run_task(
             node.backup_to_image(&store, &file, &name, p).await?
         }
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,
+        Task::MoveDisks { id, store } => node.move_disks(id, store.as_deref(), p).await?,
     }
     Ok(None)
 }

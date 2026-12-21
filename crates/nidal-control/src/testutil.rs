@@ -407,6 +407,16 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn move_disks(
+        &self,
+        _id: Uuid,
+        store: Option<&str>,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("move_disks a {}", store.unwrap_or("local")));
+        Ok(())
+    }
+
     async fn read_vm_file(
         &self,
         id: Uuid,

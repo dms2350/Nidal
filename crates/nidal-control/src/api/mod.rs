@@ -1169,6 +1169,34 @@ mod tests {
         app.call("POST", "/api/instances/loc/stop", force).await;
         let (st, _) = app.call("PATCH", "/api/instances/loc", ha).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "HA con disco local");
+        // Mover discos: almacén que exista, distinto del actual y sin dejar una VM HA en local.
+        let mv = |store: &str| Some(json!({ "store": store }));
+        let (st, _) = app
+            .call("POST", "/api/instances/loc/move-store", mv("x"))
+            .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = app
+            .call("POST", "/api/instances/loc/move-store", mv("local"))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "ya en local");
+        let (st, _) = app
+            .call("POST", "/api/instances/web/move-store", mv("local"))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "VM con HA");
+        let (st, v) = app
+            .call("POST", "/api/instances/loc/move-store", mv("nas"))
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(app.node.calls().contains(&"move_disks a nas".to_owned()));
+        let (_, v) = app.call("GET", "/api/instances/loc", None).await;
+        assert_eq!(v["store"], "nas");
+        let (_, v) = app
+            .call("POST", "/api/instances/loc/move-store", mv("local"))
+            .await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, v) = app.call("GET", "/api/instances/loc", None).await;
+        assert_eq!(v["store"], "local");
         // Migrar no copia discos: el origen la suelta y el destino la adopta.
         let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
         other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);

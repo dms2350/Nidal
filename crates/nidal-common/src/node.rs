@@ -170,6 +170,14 @@ pub trait NodeApi: Send + Sync {
         image: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
+    /// Mueve los discos de una VM apagada al almacén compartido `store` (montado en el nodo) o,
+    /// con `None`, a la carpeta local del nodo.
+    async fn move_disks(
+        &self,
+        id: Uuid,
+        store: Option<&str>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
     /// Abre un fichero (`is_vm_file`) de una VM apagada para copiarlo a otro nodo; devuelve su
     /// tamaño y su contenido. `disk0.qcow2` sale aplanado, sin disco base ni instantáneas.
     async fn read_vm_file(
