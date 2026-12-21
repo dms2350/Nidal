@@ -13,14 +13,14 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
 <p align="center">
-  <img src="docs/assets/screenshots/dashboard.jpg" alt="Panel de Nidal: árbol de nodos y VMs, CPU, memoria y disco del nodo y número de VMs con gráficas en vivo, y últimas tareas" width="800">
+  <img src="docs/assets/screenshots/es/dashboard.jpg" alt="Panel de Nidal: árbol de nodos y VMs, CPU, memoria y disco del nodo y número de VMs con gráficas en vivo, y últimas tareas" width="800">
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/vm-list.jpg" alt="Lista de máquinas virtuales con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
-  <img src="docs/assets/screenshots/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas de CPU y memoria en vivo" width="395">
+  <img src="docs/assets/screenshots/es/vm-list.jpg" alt="Lista de máquinas virtuales con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
+  <img src="docs/assets/screenshots/es/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas de CPU y memoria en vivo" width="395">
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/console.jpg" alt="Consola gráfica en el navegador con una VM Debian, el árbol de recursos y las últimas tareas" width="800">
+  <img src="docs/assets/screenshots/es/console.jpg" alt="Consola gráfica en el navegador con una VM Debian, el árbol de recursos y las últimas tareas" width="800">
 </p>
 
 ## Hacia dónde va Nidal
