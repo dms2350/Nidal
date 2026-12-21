@@ -22,6 +22,7 @@
 		{ href: '/backups', label: 'nav.backups' },
 		{ href: '/network', label: 'nav.networks' },
 		{ href: '/firewall', label: 'nav.firewall', need: 'Sys.Audit' },
+		{ href: '/quota', label: 'nav.quota', need: 'Sys.Audit' },
 		{ href: '/nodes', label: 'nav.nodes', need: 'Sys.Audit' },
 		{ href: '/tasks', label: 'nav.tasks' },
 		{ href: '/users', label: 'nav.users', need: 'User.Modify' },
