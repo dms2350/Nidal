@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id!\", t.kind AS \"kind!\", t.target_id, t.status AS \"status!\", t.progress,\n                  t.error, u.username AS \"user?\", t.created_at AS \"created_at!\", t.started_at, t.finished_at\n           FROM tasks t LEFT JOIN users u ON u.id = t.user_id\n           WHERE t.project_id = ? AND (? OR t.user_id = ?)\n           ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?",
+  "query": "SELECT t.id AS \"id!\", t.kind AS \"kind!\", t.target_id, i.name AS \"target_name?\", t.status AS \"status!\", t.progress,\n                  t.error, u.username AS \"user?\", t.created_at AS \"created_at!\", t.started_at, t.finished_at\n           FROM tasks t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN instances i ON i.id = t.target_id\n           WHERE t.project_id = ? AND (? OR t.user_id = ?)\n           ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,19 @@
         }
       },
       {
-        "name": "status!",
+        "name": "target_name?",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "status!",
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "progress",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "error",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "user?",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "created_at!",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "started_at",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "finished_at",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -121,6 +132,7 @@
       false,
       false,
       true,
+      true,
       false,
       true,
       true,
@@ -130,5 +142,5 @@
       true
     ]
   },
-  "hash": "f1a59395b8180038ad00f25bd2b804a6fffabc85e393d92d2496569db41e8cc3"
+  "hash": "a4d168079e77df9bbc2a4f2e15c0d4eadcd612aa830866de0cfdd07b40cc04c4"
 }

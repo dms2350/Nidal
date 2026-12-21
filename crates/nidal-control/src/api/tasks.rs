@@ -37,6 +37,8 @@ pub struct TaskView {
     /// `iso_download`, `disk_clone` o `disk_import`.
     kind: String,
     target_id: Option<String>,
+    /// Nombre de la VM si el destino es una que aún existe.
+    target_name: Option<String>,
     /// `queued`, `running`, `succeeded` o `failed`.
     status: String,
     /// 0..100; `null` si se desconoce.
@@ -73,9 +75,9 @@ async fn list_tasks(
         p.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT),
     );
     let rows = sqlx::query!(
-        r#"SELECT t.id AS "id!", t.kind AS "kind!", t.target_id, t.status AS "status!", t.progress,
+        r#"SELECT t.id AS "id!", t.kind AS "kind!", t.target_id, i.name AS "target_name?", t.status AS "status!", t.progress,
                   t.error, u.username AS "user?", t.created_at AS "created_at!", t.started_at, t.finished_at
-           FROM tasks t LEFT JOIN users u ON u.id = t.user_id
+           FROM tasks t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN instances i ON i.id = t.target_id
            WHERE t.project_id = ? AND (? OR t.user_id = ?)
            ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?"#,
         project,
@@ -91,6 +93,7 @@ async fn list_tasks(
                 id: r.id,
                 kind: r.kind,
                 target_id: r.target_id,
+                target_name: r.target_name,
                 status: r.status,
                 progress: r.progress,
                 error: r.error,
@@ -121,10 +124,10 @@ async fn get_task(
     let all = u.can(Priv::SysAudit, None);
     let (sid, project) = (parse_id(&id)?.to_string(), DEFAULT_PROJECT_ID.to_string());
     let r = sqlx::query!(
-        r#"SELECT t.id AS "id!", t.kind AS "kind!", t.target_id, t.status AS "status!", t.progress,
+        r#"SELECT t.id AS "id!", t.kind AS "kind!", t.target_id, i.name AS "target_name?", t.status AS "status!", t.progress,
                   t.error, u.username AS "user?", t.created_at AS "created_at!", t.started_at, t.finished_at,
                   t.log AS "log!"
-           FROM tasks t LEFT JOIN users u ON u.id = t.user_id
+           FROM tasks t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN instances i ON i.id = t.target_id
            WHERE t.id = ? AND t.project_id = ? AND (? OR t.user_id = ?)"#,
         sid,
         project,
@@ -138,6 +141,7 @@ async fn get_task(
         id: r.id,
         kind: r.kind,
         target_id: r.target_id,
+        target_name: r.target_name,
         status: r.status,
         progress: r.progress,
         error: r.error,

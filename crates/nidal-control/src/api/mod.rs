@@ -985,7 +985,11 @@ mod tests {
             .await;
         let (st, v) = post(&app, "backup", None).await;
         assert_eq!(st, StatusCode::ACCEPTED, "{v}");
-        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let t = finish(&app, &v).await;
+        assert_eq!(
+            (&t["status"], &t["target_name"]),
+            (&json!("succeeded"), &json!("web"))
+        );
         let (_, list) = app.call("GET", "/api/backups?instance=web", None).await;
         assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
         assert_eq!(list[0]["instance_name"], "web");

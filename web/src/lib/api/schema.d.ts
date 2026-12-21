@@ -1551,6 +1551,8 @@ export interface components {
             /** @description `queued`, `running`, `succeeded` o `failed`. */
             status: string;
             target_id?: string | null;
+            /** @description Nombre de la VM si el destino es una que aún existe. */
+            target_name?: string | null;
             user?: string | null;
         };
         ToImageRequest: {

@@ -4097,6 +4097,13 @@
               "null"
             ]
           },
+          "target_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre de la VM si el destino es una que aún existe."
+          },
           "user": {
             "type": [
               "string",
