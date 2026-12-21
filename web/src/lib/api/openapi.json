@@ -1926,6 +1926,39 @@
         }
       }
     },
+    "/api/nodes/{id}": {
+      "get": {
+        "operationId": "get_node_by_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe el nodo"
+          },
+          "500": {
+            "description": "El nodo no responde"
+          }
+        }
+      }
+    },
     "/api/roles": {
       "get": {
         "operationId": "list_roles",

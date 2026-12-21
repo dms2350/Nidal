@@ -40,7 +40,7 @@
 			<ul class="ml-3 border-l border-slate-200 pl-1">
 				{#each tree as n (n.id)}
 					<li>
-						<a href="/nodes" class={item} title="Nodo {n.name}">
+						<a href="/nodes/{n.id}" class={item} title="Nodo {n.name}" aria-current={here(`/nodes/${n.id}`)}>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1" /><rect x="3" y="13" width="18" height="7" rx="1" /></svg>{n.name}
 						</a>
 						{#if n.vms.length}

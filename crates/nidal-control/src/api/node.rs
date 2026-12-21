@@ -20,6 +20,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_node))
         .routes(routes!(list_nodes))
+        .routes(routes!(get_node_by_id))
         .routes(routes!(create_join_token))
         .routes(routes!(join_node))
         .routes(routes!(list_networks))
@@ -51,6 +52,33 @@ async fn get_node(State(s): State<AppState>, u: AuthUser) -> Result<Json<NodeVie
         info: s.node.host_info().await?,
         counters: s.node.host_sample().await?,
         instances: rows.into_iter().map(|r| (r.state, r.n)).collect(),
+    }))
+}
+
+#[utoipa::path(get, path = "/api/nodes/{id}", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = NodeView),
+    (status = 404, description = "No existe el nodo"),
+    (status = 500, description = "El nodo no responde"),
+))]
+async fn get_node_by_id(
+    State(s): State<AppState>,
+    u: AuthUser,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<Json<NodeView>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let node = s.nodes.read().unwrap().get(&id).cloned();
+    let node = node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))?;
+    // Igual que en /api/node pero solo con las VMs que viven en este nodo.
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT observed_state, COUNT(*) FROM instances WHERE COALESCE(node_id, 'local') = ? GROUP BY observed_state",
+    )
+    .bind(&id)
+    .fetch_all(&s.pool)
+    .await?;
+    Ok(Json(NodeView {
+        info: node.host_info().await?,
+        counters: node.host_sample().await?,
+        instances: rows.into_iter().collect(),
     }))
 }
 
@@ -420,6 +448,13 @@ mod tests {
             v,
             json!([{"id": "local", "name": "local", "url": null, "instances": 1}])
         );
+
+        let (st, v) = app.call("GET", "/api/nodes/local", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["info"]["hostname"], "fake");
+        assert_eq!(v["instances"], json!({"running": 1}));
+        let (st, _) = app.call("GET", "/api/nodes/otro", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
 
         let (st, v) = app.call("GET", "/api/networks", None).await;
         assert_eq!(st, StatusCode::OK);

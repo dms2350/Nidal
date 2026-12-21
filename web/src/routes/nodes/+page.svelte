@@ -67,7 +67,7 @@ nidal-server --agent-only --client-ca /var/lib/nidal/tls/control-ca.pem</code
 			<tbody>
 				{#each nodes as n (n.id)}
 					<tr>
-						<td>{n.name}</td>
+						<td><a class="link" href="/nodes/{n.id}">{n.name}</a></td>
 						<td><code>{n.id}</code></td>
 						<td>{n.url ?? 'este equipo (plano de control)'}</td>
 						<td>{n.instances}</td>
