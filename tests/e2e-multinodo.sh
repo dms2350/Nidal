@@ -186,6 +186,23 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el clon no lleva los datos de la origen"
   nidal vm delete e2e-clon
   [ -f "$NFS_DIR/vms/$ID2/disk0.qcow2" ] || fail "borrar el clon borró los discos de la origen"
+  # Clon enlazado: el disco se apoya en el de la plantilla, que no se puede borrar mientras exista.
+  code() { api -o /dev/null -w '%{http_code}' "$@"; }
+  [ "$(code -X PATCH -H 'content-type: application/json' -d '{"template": true}' "$SERVER_URL/api/instances/$ID2")" = 200 ] \
+    || fail "no se pudo marcar la plantilla"
+  run_task "/api/instances/$ID2/clone" '{"name": "e2e-enlazado", "node": "local", "linked": true}' 60
+  clon="$(api "$SERVER_URL/api/instances/e2e-enlazado")"
+  ID3="$(echo "$clon" | jq -r .id)"
+  [ "$(echo "$clon" | jq -r .linked_to)" = "$ID2" ] || fail "el clon no apunta a su plantilla: $clon"
+  qemu-img info "$NFS_DIR/vms/$ID3/disk0.qcow2" | grep "backing file: ../$ID2/disk0.qcow2" >/dev/null \
+    || fail "el disco del clon no se apoya en el de la plantilla"
+  [ "$(code -X DELETE "$SERVER_URL/api/instances/$ID2")" = 409 ] || fail "se pudo borrar una plantilla con clones"
+  nidal vm start e2e-enlazado
+  IP="$(echo "$clon" | jq -r .ip)"
+  wait_ssh 120 || fail "SSH no respondió en el clon enlazado ($IP)"
+  [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el clon enlazado no lee los datos de la plantilla"
+  nidal vm delete e2e-enlazado
+  [ -f "$NFS_DIR/vms/$ID2/disk0.qcow2" ] || fail "borrar el clon enlazado borró los discos de la plantilla"
   nidal vm delete e2e-nfs
   [ ! -e "$NFS_DIR/vms/$ID2" ] || fail "borrar la VM no borró sus discos del NFS"
   IP="$IP_NODO"

@@ -41,6 +41,7 @@
 	let tplName = $state('');
 	let cloneName = $state('');
 	let cloneNode = $state('');
+	let cloneLinked = $state(true);
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	let moveTo = $state('');
@@ -211,7 +212,8 @@
 		try {
 			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/clone`, {
 				name: cloneName,
-				node: cloneNode || undefined
+				node: cloneNode || undefined,
+				linked: vm!.template && cloneLinked
 			});
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
@@ -287,7 +289,7 @@
 			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} {t('vmd.onReboot')}</span>{:else}{vm.vcpus}{/if}</dd>
 			<dt class="text-slate-600">RAM</dt>
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
-			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}</dd>
+			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()} · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>
@@ -629,9 +631,15 @@
 						</select>
 					</div>
 				{/if}
+				{#if vm.template}
+					<label class="flex items-center gap-2 py-2 text-sm">
+						<input type="checkbox" bind:checked={cloneLinked} aria-describedby="linked-help" /> {t('vmd.cloneLinked')}
+					</label>
+				{/if}
 				<button class="btn btn-primary" disabled={!cloneName}>{t('vmd.cloneBtn')}</button>
 			</form>
 			<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHelp')}</p>
+			{#if vm.template}<p id="linked-help" class="mt-2 text-sm text-slate-600">{t('vmd.cloneLinkedHelp')}</p>{/if}
 		{:else}
 			<p class="text-sm text-slate-600">{t('vmd.stopToClone')}</p>
 		{/if}
