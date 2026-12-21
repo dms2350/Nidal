@@ -1109,6 +1109,32 @@ mod tests {
                 "{op}: {calls:?}"
             );
         }
+
+        // Las tareas programadas guardan en su almacén, que ya no se puede borrar.
+        let job =
+            json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 1, "store": "otro"});
+        let (st, _) = app.call("POST", "/api/backup-jobs", Some(job)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let job =
+            json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 1, "store": "nas"});
+        let (st, j) = app.call("POST", "/api/backup-jobs", Some(job)).await;
+        assert_eq!((st, &j["store"]), (StatusCode::CREATED, &json!("nas")));
+        let run = format!("/api/backup-jobs/{}/run", j["id"].as_str().unwrap());
+        let (_, v) = app.call("POST", &run, None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let n = app
+            .node
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("backup nas/"))
+            .count();
+        assert_eq!(n, 2);
+        sqlx::query("DELETE FROM backups")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "la usa una tarea programada");
     }
 
     /// Cortafuegos: valida, guarda limpio, aplica solo los activos y queda en el historial.

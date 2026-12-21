@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "89398615657930ee1d87c0c7d0a7756f8a5e720c09d04835cf42c6d235a03cc5"
+}

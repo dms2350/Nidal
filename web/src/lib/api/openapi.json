@@ -2673,7 +2673,8 @@
           "time",
           "instances",
           "keep_last",
-          "enabled"
+          "enabled",
+          "store"
         ],
         "properties": {
           "days": {
@@ -2715,6 +2716,10 @@
           "name": {
             "type": "string"
           },
+          "store": {
+            "type": "string",
+            "description": "Almacén donde se guardan sus copias."
+          },
           "time": {
             "type": "string",
             "description": "`HH:MM`, hora local del servidor."
@@ -2755,6 +2760,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "store": {
+            "type": "string",
+            "description": "Almacén de destino; sin él, `local`."
           },
           "time": {
             "type": "string"

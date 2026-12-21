@@ -507,6 +507,8 @@ pub struct BackupJob {
     pub keep_last: u32,
     pub enabled: bool,
     pub last_run_at: Option<i64>,
+    /// Almacén donde se guardan sus copias.
+    pub store: String,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -519,10 +521,17 @@ pub struct BackupJobRequest {
     pub keep_last: u32,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// Almacén de destino; sin él, `local`.
+    #[serde(default = "local_store")]
+    pub store: String,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn local_store() -> String {
+    "local".into()
 }
 
 /// Qué hace una regla del cortafuegos con el tráfico que coincide.

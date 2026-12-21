@@ -159,6 +159,15 @@ async fn delete_store(
             "el almacén {name} tiene {used} copias: bórralas antes"
         )));
     }
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM backup_jobs WHERE store = ?")
+        .bind(&name)
+        .fetch_one(&s.pool)
+        .await?;
+    if jobs > 0 {
+        return Err(ApiError::Conflict(format!(
+            "{jobs} tareas programadas guardan sus copias en {name}: cámbialas antes"
+        )));
+    }
     let gone = sqlx::query("DELETE FROM backup_stores WHERE name = ?")
         .bind(&name)
         .execute(&s.pool)

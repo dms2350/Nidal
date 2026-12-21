@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", name AS \"name!\", days AS \"days!\", time AS \"time!\", instances AS \"instances!\",\n                  keep_last AS \"keep_last!: u32\", enabled AS \"enabled!: bool\", last_run_at AS \"last_run_at?\"\n           FROM backup_jobs WHERE project_id = ? AND (? IS NULL OR id = ?) ORDER BY name",
+  "query": "SELECT id AS \"id!\", name AS \"name!\", days AS \"days!\", time AS \"time!\", instances AS \"instances!\",\n                  keep_last AS \"keep_last!: u32\", enabled AS \"enabled!: bool\", last_run_at AS \"last_run_at?\",\n                  store AS \"store!\"\n           FROM backup_jobs WHERE project_id = ? AND (? IS NULL OR id = ?) ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "last_run_at"
           }
         }
+      },
+      {
+        "name": "store!",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backup_jobs",
+            "name": "store"
+          }
+        }
       }
     ],
     "parameters": {
@@ -103,8 +114,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "000e71722acc3f45dec8e297cfc59308e1c6339e3097c548108c2dcf5c9386d4"
+  "hash": "b066c3a813538fd39605b082bb00c4ad596ac550f891905d182168f9bad1ae47"
 }

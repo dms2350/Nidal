@@ -1084,6 +1084,8 @@ export interface components {
             /** Format: int64 */
             last_run_at?: number | null;
             name: string;
+            /** @description Almacén donde se guardan sus copias. */
+            store: string;
             /** @description `HH:MM`, hora local del servidor. */
             time: string;
         };
@@ -1094,6 +1096,8 @@ export interface components {
             /** Format: int32 */
             keep_last: number;
             name: string;
+            /** @description Almacén de destino; sin él, `local`. */
+            store?: string;
             time: string;
         };
         BackupNowRequest: {

@@ -533,7 +533,8 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
     let project = DEFAULT_PROJECT_ID.to_string();
     let rows = sqlx::query!(
         r#"SELECT id AS "id!", name AS "name!", days AS "days!", time AS "time!", instances AS "instances!",
-                  keep_last AS "keep_last!: u32", enabled AS "enabled!: bool", last_run_at AS "last_run_at?"
+                  keep_last AS "keep_last!: u32", enabled AS "enabled!: bool", last_run_at AS "last_run_at?",
+                  store AS "store!"
            FROM backup_jobs WHERE project_id = ? AND (? IS NULL OR id = ?) ORDER BY name"#,
         project,
         only,
@@ -553,6 +554,7 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
                 keep_last: r.keep_last,
                 enabled: r.enabled,
                 last_run_at: r.last_run_at,
+                store: r.store,
             })
         })
         .collect()
@@ -599,6 +601,7 @@ async fn create_job(
 ) -> Result<(StatusCode, Json<BackupJob>), ApiError> {
     u.require(Priv::SysModify, None)?;
     validate_job(&s, &req).await?;
+    check_store(&s, &req.store).await?;
     let id = Uuid::new_v4();
     let (sid, project, t) = (id.to_string(), DEFAULT_PROJECT_ID.to_string(), now());
     let (days, name) = (days_mask(&req.days), req.name.trim().to_owned());
@@ -606,9 +609,9 @@ async fn create_job(
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     // last_run_at = ahora: la primera copia es en la próxima hora programada, no al crearla.
     sqlx::query!(
-        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        sid, project, name, days, req.time, instances, req.keep_last, req.enabled, t, t
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sid, project, name, days, req.time, instances, req.keep_last, req.enabled, t, t, req.store
     )
     .execute(&s.pool)
     .await
@@ -633,6 +636,7 @@ async fn update_job(
     u.require(Priv::SysModify, None)?;
     fetch_job(&s, id).await?;
     validate_job(&s, &req).await?;
+    check_store(&s, &req.store).await?;
     let (sid, days, name) = (
         id.to_string(),
         days_mask(&req.days),
@@ -641,8 +645,8 @@ async fn update_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     sqlx::query!(
-        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ? WHERE id = ?",
-        name, days, req.time, instances, req.keep_last, req.enabled, sid
+        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ? WHERE id = ?",
+        name, days, req.time, instances, req.keep_last, req.enabled, req.store, sid
     )
     .execute(&s.pool)
     .await
@@ -724,7 +728,7 @@ pub async fn run_job(
                 // El avance de cada copia no se mezcla con el del conjunto.
                 let (tx, mut rx) = mpsc::channel(16);
                 tokio::spawn(async move { while rx.recv().await.is_some() {} });
-                let r = do_backup(&state, *vm, LOCAL, Some(job.id), user.as_deref(), tx).await;
+                let r = do_backup(&state, *vm, &job.store, Some(job.id), user.as_deref(), tx).await;
                 let line = match &r {
                     Ok(()) => {
                         if let Err(e) = prune(&state, *vm, job.id, i64::from(job.keep_last)).await {
