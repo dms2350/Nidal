@@ -862,6 +862,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_quota"];
+        put: operations["put_quota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/roles": {
         parameters: {
             query?: never;
@@ -1555,6 +1571,19 @@ export interface components {
          * @enum {string}
          */
         Priv: "Sys.Audit" | "Sys.Modify" | "User.Modify" | "VM.Audit" | "VM.Console" | "VM.PowerMgmt" | "VM.Config" | "VM.Allocate" | "VM.Snapshot" | "VM.Backup" | "Datastore.Audit" | "Datastore.Allocate";
+        /** @description Límites del centro de datos. Sin valor = sin límite. */
+        Quota: {
+            /** Format: int64 */
+            disk_gb?: number | null;
+            /** Format: int64 */
+            memory_mb?: number | null;
+            /** Format: int64 */
+            vcpus?: number | null;
+        };
+        QuotaView: {
+            quota: components["schemas"]["Quota"];
+            used: components["schemas"]["Usage"];
+        };
         /**
          * @description Rol predefinido.
          * @enum {string}
@@ -1682,6 +1711,15 @@ export interface components {
         UpgradeStarted: {
             /** @description Versión que se está instalando. */
             version: string;
+        };
+        /** @description Recursos asignados: suma de todas las VMs, encendidas o no, y de todos sus discos. */
+        Usage: {
+            /** Format: int64 */
+            disk_gb: number;
+            /** Format: int64 */
+            memory_mb: number;
+            /** Format: int64 */
+            vcpus: number;
         };
         UserView: {
             /** Format: int64 */
@@ -4176,6 +4214,84 @@ export interface operations {
                 };
             };
             /** @description Demasiado largas */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_quota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_quota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Quota"];
+            };
+        };
+        responses: {
+            /** @description Guardada; vale para lo que se pida desde ahora */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaView"];
+                };
+            };
+            /** @description Un límite es 0 */
             400: {
                 headers: {
                     [name: string]: unknown;

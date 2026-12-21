@@ -102,6 +102,14 @@ async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiEr
         .ok_or_else(|| {
             ApiError::Conflict(format!("como mucho {MAX_DATA_DISKS} discos de datos"))
         })?;
+    super::quota::check(
+        s,
+        super::quota::Usage {
+            disk_gb: size_gb.into(),
+            ..Default::default()
+        },
+    )
+    .await?;
     s.node_of(id)
         .await?
         .create_data_disk(id, slot, size_gb)

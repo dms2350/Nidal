@@ -2181,6 +2181,62 @@
         }
       }
     },
+    "/api/quota": {
+      "get": {
+        "operationId": "get_quota",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_quota",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Quota"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Guardada; vale para lo que se pida desde ahora",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Un límite es 0"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          }
+        }
+      }
+    },
     "/api/roles": {
       "get": {
         "operationId": "list_roles",
@@ -4134,6 +4190,51 @@
           "Datastore.Allocate"
         ]
       },
+      "Quota": {
+        "type": "object",
+        "description": "Límites del centro de datos. Sin valor = sin límite.",
+        "properties": {
+          "disk_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "vcpus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "QuotaView": {
+        "type": "object",
+        "required": [
+          "quota",
+          "used"
+        ],
+        "properties": {
+          "quota": {
+            "$ref": "#/components/schemas/Quota"
+          },
+          "used": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "description": "Rol predefinido.",
@@ -4503,6 +4604,32 @@
           "version": {
             "type": "string",
             "description": "Versión que se está instalando."
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "description": "Recursos asignados: suma de todas las VMs, encendidas o no, y de todos sus discos.",
+        "required": [
+          "vcpus",
+          "memory_mb",
+          "disk_gb"
+        ],
+        "properties": {
+          "disk_gb": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "vcpus": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

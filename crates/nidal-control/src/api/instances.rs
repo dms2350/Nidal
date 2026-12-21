@@ -566,6 +566,15 @@ async fn update_resources(
         req.vcpus.unwrap_or(current.vcpus),
         req.memory_mb.unwrap_or(current.memory_mb),
     );
+    super::quota::check(
+        s,
+        super::quota::Usage {
+            vcpus: vcpus.saturating_sub(current.vcpus).into(),
+            memory_mb: memory_mb.saturating_sub(current.memory_mb).into(),
+            disk_gb: (disk_gb - current.disk_gb).into(),
+        },
+    )
+    .await?;
     match observed {
         // CPU y RAM los lee el próximo arranque desde la DB.
         ObservedState::Stopped => {
@@ -697,6 +706,15 @@ async fn create_instance(
     let autostart = req.autostart.unwrap_or(true);
     let disk_bus = to_db(&req.disk_bus.unwrap_or_default());
     let nic_model = to_db(&req.nic_model.unwrap_or_default());
+    super::quota::check(
+        &s,
+        super::quota::Usage {
+            vcpus: req.vcpus.into(),
+            memory_mb: req.memory_mb.into(),
+            disk_gb: disk_gb.into(),
+        },
+    )
+    .await?;
     let node_id = choose_node(&s, &req).await?;
 
     // El candado global serializa las altas: IPAM lee y luego escribe.

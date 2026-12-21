@@ -13,6 +13,7 @@ pub mod metrics;
 pub mod nics;
 pub mod node;
 pub mod notes;
+pub mod quota;
 pub mod snapshots;
 pub mod tasks;
 pub mod users;
@@ -36,6 +37,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(metrics::routes())
         .merge(node::routes())
         .merge(notes::routes())
+        .merge(quota::routes())
         .merge(console::routes())
         .merge(users::routes())
 }
@@ -1299,6 +1301,58 @@ mod tests {
 
         let (_, token) = app.user_with_token("ana").await;
         let (st, _) = app.call_as(&token, "GET", "/api/firewall", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+
+    /// Cuota: frena altas y crecimientos que la pasarían; bajar y borrar siempre se puede.
+    #[tokio::test]
+    async fn quota_refuses_what_would_grow_past_it() {
+        let app = TestApp::new().await;
+        let (_, v) = app.call("GET", "/api/quota", None).await;
+        assert_eq!(v["used"], json!({"vcpus": 0, "memory_mb": 0, "disk_gb": 0}));
+        let (st, _) = app
+            .call("PUT", "/api/quota", Some(json!({"vcpus": 0})))
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = app
+            .call(
+                "PUT",
+                "/api/quota",
+                Some(json!({"vcpus": 4, "disk_gb": 25})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::OK);
+        for name in ["web", "db"] {
+            let (st, v) = app
+                .call("POST", "/api/instances", Some(create_body(Some(name))))
+                .await;
+            assert_eq!(st, StatusCode::CREATED, "{v}");
+        }
+        let (st, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("x"))))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains("vCPU"), "{v}");
+        let (_, v) = app.call("GET", "/api/quota", None).await;
+        assert_eq!(
+            v["used"],
+            json!({"vcpus": 4, "memory_mb": 4096, "disk_gb": 20})
+        );
+        let (st, v) = app
+            .call("PATCH", "/api/instances/web", Some(json!({"vcpus": 1})))
+            .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        app.call("DELETE", "/api/instances/db", None).await;
+        let (st, v) = app
+            .call("PATCH", "/api/instances/web", Some(json!({"disk_gb": 30})))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        assert!(v.to_string().contains("disco"), "{v}");
+        let (_, v) = app.call("GET", "/api/quota", None).await;
+        assert_eq!(v["used"]["vcpus"], 1);
+
+        let (_, token) = app.user_with_token("ana").await;
+        let (st, _) = app.call_as(&token, "GET", "/api/quota", None).await;
         assert_eq!(st, StatusCode::FORBIDDEN);
     }
 
