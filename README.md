@@ -8,12 +8,12 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.11.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.11.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
 <p align="center">
-  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: resource tree with nodes and VMs, node CPU, memory, disk and VM counts with live charts, and recent tasks" width="800">
+  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: top bar, resource tree with nodes, VMs, networks and stores, the datacenter menu, node CPU, memory, disk and VM counts with live charts, and recent tasks" width="800">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/vm-list.jpg" alt="Virtual machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
@@ -23,7 +23,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
   <img src="docs/assets/screenshots/console.jpg" alt="Graphical console in the browser showing a Debian VM, with the resource tree and recent tasks" width="800">
 </p>
 
-The web UI is in English and Spanish (it follows the browser language; switch it from the sidebar), with light and dark mode.
+The web UI is in English and Spanish (it follows the browser language; switch it from the top bar), with light and dark mode.
 
 ## Where Nidal is going
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.11.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.11.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -199,6 +199,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.8.0**: VM disks on shared storage and live migration. When creating a VM you can put its disks on an NFS store (the same stores used for backups) instead of the node's local folder. Such a VM moves to another node without copying its disks: switched off, in a cold migration; running, in a live migration from its Migrate tab (or `POST /api/instances/{id}/migrate` with `"online": true`), where only its memory travels and the guest keeps running. Live migration needs the same CPU model on both nodes, because VMs use the host CPU. A store holding VM disks cannot be removed.
 - **v0.9.0**: basic high availability. A VM with its disks on an NFS store can be marked HA in its settings (while stopped). The control plane checks every remote node every 10 seconds; if one stops responding for 2 minutes, its HA VMs that should be running start on the online node with the fewest VMs, and the history and task list say so. To make sure the same VM never runs twice, a node that hears nothing from the control plane for one minute powers off its own HA VMs by itself; when it comes back, the control plane tells it to let go of the VMs now running elsewhere. VMs on the control-plane node itself are not protected, because there is only one control plane. The Nodes page shows whether each node is online.
 - **v0.10.0**: CPU model per VM. When creating a VM, or later in its settings while it is stopped, you can pick its CPU model: `host` (the default) passes the node CPU through as is and is the fastest; `qemu64`, `Nehalem`, `Haswell-noTSX` or `EPYC` show the guest a generic CPU, so the VM can migrate live between nodes whose CPUs differ (the node needs at least that generation). The API takes it as `cpu` when creating or in `PATCH /api/instances/{id}`.
+- **v0.11.1**: a new two-column menu. A top bar holds search, "Create VM", the user, language, light/dark mode and log out. The first column is only the resource tree, full height: datacenter, nodes, their VMs with a status dot, and each node's networks and stores. The second column is the menu of whatever is selected in the tree, with icons: the datacenter (summary, VMs, notes, tasks, nodes, permissions, firewall, networks, storage), a node (summary and its VMs, images, disks, networks and tasks) or a VM (its tabs: summary, console, hardware, options, firewall, snapshots, backups, history, migrate). On mobile both columns sit behind the menu button. New screenshots.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).
