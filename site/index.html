@@ -96,7 +96,7 @@
 				<tbody>
 					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM and import from VMware (OVA/VMDK)</td><td>Templates and storage migration</td></tr>
 					<tr><th scope="row">Storage</th><td>qcow2 files</td><td>LVM-thin, then more backends</td></tr>
-					<tr><th scope="row">Networking</th><td>NAT with DHCP, bridge to the LAN and an inbound firewall per VM</td><td>VLANs and datacenter-wide rules</td></tr>
+					<tr><th scope="row">Networking</th><td>NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules</td><td>VLANs, outbound rules</td></tr>
 					<tr><th scope="row">Backups</th><td>Live and scheduled backups with retention, restore, backup to image, NFS stores off the host</td><td>S3 targets, incremental backups</td></tr>
 					<tr><th scope="row">Users</th><td>Users with roles and fine-grained privileges (node-wide or per VM) and API tokens</td><td>Projects with quotas and external sign-in (LDAP)</td></tr>
 					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration</td><td>Shared storage, live migration, HA</td></tr>
@@ -109,7 +109,7 @@
 			<div class="grid">
 				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
 				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
-				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage, projects with quotas, and datacenter-wide firewall rules.</p></div>
+				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage and projects with quotas.</p></div>
 				<div class="card"><h3>Phase 4 · in progress</h3><p>Multi-node: several servers managed together from one panel. v0.4.0 brings joining nodes, choosing a node per VM and cold migration; shared storage and live migration come next.</p></div>
 			</div>
 		</section>

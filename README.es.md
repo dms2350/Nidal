@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.5.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.6.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -31,7 +31,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 |---|---|---|
 | Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM e importación desde VMware (OVA/VMDK) | Plantillas y mover discos entre almacenamientos |
 | Almacenamiento | Archivos qcow2 | LVM-thin y después más tipos |
-| Red | NAT con DHCP, puente a la red local y cortafuegos de entrada por VM | VLANs y reglas para todo el centro de datos |
+| Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
 | Usuarios | Usuarios con roles y privilegios finos (para todo el nodo o por VM) y tokens de API | Proyectos con cuotas e inicio de sesión externo (LDAP) |
 | Escala | Varios nodos desde un control, migración en frío | Almacenamiento compartido, migración en vivo, HA |
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.5.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.6.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -182,7 +182,8 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.4.2**: la interfaz web habla inglés y español. Sigue el idioma del navegador (inglés salvo que el navegador esté en español) y un selector en el menú lateral y en la pantalla de entrada lo cambia y recuerda la elección; los números y las fechas también siguen el idioma. Un botón de sol y luna alterna el modo claro y el oscuro en todas las páginas, también en la de entrada; sin elección, sigue al sistema. Los mensajes de error que vienen del servidor siguen en español.
 - **v0.5.0**: copias fuera del host. Un recurso NFS se añade como almacén de copias (página Copias o `POST /api/backup-stores`) y cada nodo lo monta solo en `/var/lib/nidal/backup-stores/<nombre>`; las copias a mano y las programadas pueden ir ahí en vez de a la carpeta local del nodo, así sobreviven a la pérdida del host, y una copia en un almacén compartido se convierte en imagen en cualquier nodo para levantar la VM en otro sitio. Nidal nunca escribe en un almacén sin montar, un NAS que no responde no frena lo demás y el paquete pasa a depender de `nfs-common`.
 - **v0.5.1**: cada copia recuerda el nodo que la hizo. Borrar una copia del almacén local, convertirla en imagen o restaurarla va ahora a ese nodo, aunque la VM se haya movido después; si se pide otro nodo se rechaza con un mensaje claro en vez de buscar el fichero donde no está.
-- **Fase 3**: LVM-thin, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
+- **v0.6.0**: cortafuegos del centro de datos. Una página Cortafuegos nueva (o `PUT /api/firewall`) guarda reglas de entrada para todas las VMs a la vez, como «SSH solo desde la red de administración»; van delante de las reglas de cada VM que tiene su cortafuegos activado, así que mandan, y nunca encienden el cortafuegos de una VM que lo tiene apagado. Los cambios se aplican en el acto en todos los nodos. El editor de reglas es el mismo que el de la página de la VM.
+- **Fase 3**: LVM-thin, proyectos con cuotas.
 - **Fase 4**: multinodo (primera parte en la v0.4.0; después: almacenamiento compartido y migración en vivo).
 
 ## Contribuir
