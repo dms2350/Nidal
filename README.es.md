@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.4.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.4.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.4.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.4.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -178,6 +178,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.3.4**: usuarios y permisos por roles. Privilegios finos (VM.PowerMgmt, VM.Console, VM.Config, VM.Snapshot, VM.Backup, Datastore.Allocate, Sys.Audit y más) agrupados en roles fijos (Administrator, VMAdmin, VMUser, Auditor y DatastoreAdmin), que se asignan para todo el nodo o para una sola VM. Cada usuario solo ve las VMs sobre las que tiene permisos, y el menú y los botones siguen sus privilegios. Nueva página Usuarios (alta, borrar, cambiar contraseña y asignar roles) y Mi cuenta para cambiar la propia contraseña; los usuarios que ya había siguen siendo administradores. También tarjetas de red Intel e1000e y VMware vmxnet3 (el driver que ya traen las VMs importadas de ESXi).
 - **v0.3.5**: discos y VMs más seguros. Todos los discos pasan TRIM/discard (lo que libera el invitado vuelve al host) y cada disco virtio tiene su propio hilo de E/S. Una VM puede protegerse contra el borrado (no se puede borrar ni quitarle discos de datos hasta desmarcar la casilla). Reducir CPU o RAM con la VM encendida queda como cambio pendiente y se aplica en el próximo arranque, y la ficha lo muestra. La copia en caliente bloquea la VM para que nada la toque a medias. Las tareas fallidas (descargas, importaciones, copias) pueden avisarse a un webhook con `NIDAL_NOTIFY_WEBHOOK`.
 - **v0.4.0**: multinodo. Un control gestiona varios hosts: en cada host extra, `nidal node join` con un token de un solo uso de la página Nodos y luego `nidal-server --agent-only`; el control le habla por HTTPS con certificados mutuos firmados por su propia CA. Al crear una VM se elige el nodo o Nidal escoge el de más memoria libre que tenga la imagen. Las imágenes se pueden copiar a otro nodo, una VM apagada se migra en frío a otro nodo (web, CLI o API), cada nodo lleva su red, DHCP y cortafuegos, y un nodo que se reinicia enciende solo sus VMs con inicio automático. Aún sin almacenamiento compartido ni migración en vivo.
+- **v0.4.1**: navegación en árbol en la web. El menú lateral muestra un árbol de recursos (centro de datos, nodos y sus VMs con un punto de estado) y un botón «Crear VM»; cada nodo tiene su página con CPU, memoria, disco, VMs e imágenes; la página de la VM se reparte en pestañas (Resumen, Consola, Hardware, Opciones, Cortafuegos, Instantáneas, Copias, Historial, Migrar) con enlaces que se pueden compartir; un panel inferior muestra las últimas tareas en todas las páginas. Nueva página Buscar (nodos y VMs en una tabla filtrable) y Notas del centro de datos guardadas en el servidor.
 - **Fase 3**: LVM-thin, copias fuera del host, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
 - **Fase 4**: multinodo (primera parte en la v0.4.0; después: almacenamiento compartido y migración en vivo).
 
