@@ -11,6 +11,7 @@ pub mod instances;
 pub mod metrics;
 pub mod nics;
 pub mod node;
+pub mod notes;
 pub mod snapshots;
 pub mod tasks;
 pub mod users;
@@ -32,6 +33,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(tasks::routes())
         .merge(metrics::routes())
         .merge(node::routes())
+        .merge(notes::routes())
         .merge(console::routes())
         .merge(users::routes())
 }

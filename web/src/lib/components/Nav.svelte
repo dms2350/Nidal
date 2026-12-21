@@ -12,6 +12,7 @@
 	const all: { href: string; label: string; need?: Priv }[] = [
 		{ href: '/', label: 'Panel' },
 		{ href: '/search', label: 'Buscar' },
+		{ href: '/notes', label: 'Notas', need: 'Sys.Audit' },
 		{ href: '/vms', label: 'VMs' },
 		{ href: '/images', label: 'Imágenes', need: 'Datastore.Audit' },
 		{ href: '/storage', label: 'Discos', need: 'Datastore.Audit' },

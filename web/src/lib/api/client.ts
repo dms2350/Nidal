@@ -33,6 +33,7 @@ export type GrantView = S['GrantView'];
 export type RoleView = S['RoleView'];
 export type NodeEntry = S['NodeEntry'];
 export type JoinToken = S['JoinToken'];
+export type Notes = S['Notes'];
 
 export interface FieldError {
 	field: string;
