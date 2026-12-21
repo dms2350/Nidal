@@ -1026,7 +1026,7 @@
     },
     "/api/instances/{id}/clone": {
       "post": {
-        "summary": "Clonado completo de una VM apagada (plantilla o no) en su mismo nodo y almacén: copia CPU, RAM,\nfirmware, buses, discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos;\nlas instantáneas no (docs/fase12-plan.md).",
+        "summary": "Clonado completo de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,\ndiscos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas\nno (docs/fase12-plan.md).",
         "operationId": "clone_instance",
         "parameters": [
           {
@@ -1067,10 +1067,10 @@
             "description": "Sin credenciales"
           },
           "404": {
-            "description": "La VM no existe"
+            "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM origen no está parada, el nombre está en uso o no quedan IPs"
+            "description": "La VM origen no está parada, el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"
           }
         }
       }
@@ -3106,6 +3106,13 @@
           "name": {
             "type": "string",
             "description": "Nombre de la VM nueva."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nodo donde nace (`GET /api/nodes`); sin él, el de la origen. Otro nodo exige que los discos\nestén en un almacén compartido."
           }
         }
       },

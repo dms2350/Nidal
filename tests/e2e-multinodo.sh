@@ -4,7 +4,8 @@
 # en el nodo remoto y entrar por SSH, y migrarla en frío al control. v0.5: con un servidor NFS
 # en el propio host (si hay `exportfs`), copia en caliente a un almacén NFS que montan los dos
 # nodos y convertirla en imagen en el otro nodo. v0.8: una VM con discos en ese almacén se migra
-# en frío al otro nodo sin copiar sus discos. La migración en vivo no se prueba aquí: la unidad
+# en frío al otro nodo sin copiar sus discos y se clona de vuelta en el primero. La migración en
+# vivo no se prueba aquí: la unidad
 # systemd (nidal-vm-<id>) y el tap son globales en el host, y origen y destino no pueden tener la
 # misma VM a la vez en una sola máquina; necesita dos hosts.
 # Requiere root, KVM, systemd, jq y la imagen debian-13 (scripts/fetch-image.sh); para el paso
@@ -172,6 +173,19 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   nidal vm start e2e-nfs
   wait_ssh 120 || fail "SSH no volvió tras migrar la VM del almacén"
   [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el disco migrado no es el mismo"
+  nidal vm stop e2e-nfs
+  run_task "/api/instances/$ID2/clone" '{"name": "e2e-clon", "node": "local"}' 300
+  clon="$(api "$SERVER_URL/api/instances/e2e-clon")"
+  ID3="$(echo "$clon" | jq -r .id)"
+  [ "$(echo "$clon" | jq -r .node)" = local ] || fail "el clon no nació en el otro nodo: $clon"
+  [ -L "$WORK/instances/$ID3" ] || fail "el nodo del clon no enlazó sus discos"
+  [ ! -L "$WORK2/instances/$ID3" ] || fail "el nodo de la origen conserva el enlace del clon"
+  nidal vm start e2e-clon
+  IP="$(echo "$clon" | jq -r .ip)"
+  wait_ssh 120 || fail "SSH no respondió en el clon ($IP)"
+  [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el clon no lleva los datos de la origen"
+  nidal vm delete e2e-clon
+  [ -f "$NFS_DIR/vms/$ID2/disk0.qcow2" ] || fail "borrar el clon borró los discos de la origen"
   nidal vm delete e2e-nfs
   [ ! -e "$NFS_DIR/vms/$ID2" ] || fail "borrar la VM no borró sus discos del NFS"
   IP="$IP_NODO"

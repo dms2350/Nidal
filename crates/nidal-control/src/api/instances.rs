@@ -1356,6 +1356,9 @@ async fn move_store(
 struct CloneRequest {
     /// Nombre de la VM nueva.
     name: String,
+    /// Nodo donde nace (`GET /api/nodes`); sin él, el de la origen. Otro nodo exige que los discos
+    /// estén en un almacén compartido.
+    node: Option<String>,
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/clone", params(("id" = String, Path, description = "UUID o nombre de la VM origen")),
@@ -1363,14 +1366,12 @@ struct CloneRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_clone` en curso"),
     (status = 400, description = "Nombre no válido"),
     (status = 401, description = "Sin credenciales"),
-    (status = 404, description = "La VM no existe"),
-    (status = 409, description = "La VM origen no está parada, el nombre está en uso o no quedan IPs"),
+    (status = 404, description = "La VM o el nodo no existen"),
+    (status = 409, description = "La VM origen no está parada, el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"),
 ))]
-/// Clonado completo de una VM apagada (plantilla o no) en su mismo nodo y almacén: copia CPU, RAM,
-/// firmware, buses, discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos;
-/// las instantáneas no (docs/fase12-plan.md).
-// shortcut: el clon nace en el nodo de la origen; clonar a otro nodo con discos compartidos
-// (D5) queda para cuando se pida.
+/// Clonado completo de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
+/// discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
+/// no (docs/fase12-plan.md).
 async fn clone_instance(
     State(s): State<AppState>,
     u: AuthUser,
@@ -1390,6 +1391,25 @@ async fn clone_instance(
     if node.observe(src).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict("la VM origen debe estar parada".into()));
     }
+    let (current, store): (String, String) =
+        sqlx::query_as("SELECT COALESCE(node_id, 'local'), store FROM instances WHERE id = ?")
+            .bind(&ssrc)
+            .fetch_one(&s.pool)
+            .await?;
+    let dest = match req.node {
+        Some(to) if to != current => {
+            let dest = s.nodes.read().unwrap().get(&to).cloned();
+            let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {to} no existe")))?;
+            if store == "local" {
+                return Err(ApiError::Conflict(
+                    "clonar en otro nodo exige los discos en un almacén compartido".into(),
+                ));
+            }
+            ensure_images(dest.as_ref(), &to, &load_spec(&s, src).await?).await?;
+            Some((to, dest))
+        }
+        _ => None,
+    };
     let (vcpus, memory_mb, bytes): (i64, i64, i64) = sqlx::query_as(
         "SELECT vcpus, memory_mb, (SELECT COALESCE(SUM(size_bytes), 0) FROM volumes WHERE instance_id = i.id)
          FROM instances i WHERE id = ?",
@@ -1526,10 +1546,23 @@ async fn clone_instance(
                         anyhow::bail!("la VM origen debe estar parada");
                     }
                     node.create_instance(&spec).await?;
-                    node.clone_vm_files(src, id, progress).await
+                    node.clone_vm_files(src, id, progress).await?;
+                    // La copia se hace en el nodo de la origen; el pedido adopta el resultado.
+                    if let Some((to, dest)) = &dest {
+                        dest.adopt_instance(&spec).await?;
+                        sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+                            .bind(to)
+                            .bind(&sid)
+                            .execute(&state.pool)
+                            .await?;
+                    }
+                    anyhow::Ok(())
                 }
                 .await;
                 if let Err(e) = copied {
+                    if let Some((_, dest)) = &dest {
+                        let _ = dest.release_instance(id).await;
+                    }
                     let _ = node.delete_instance(id).await;
                     sqlx::query("DELETE FROM instances WHERE id = ?")
                         .bind(&sid)
@@ -1537,6 +1570,11 @@ async fn clone_instance(
                         .await?;
                     sync_dhcp_logged(&state).await;
                     return Err(e);
+                }
+                if dest.is_some()
+                    && let Err(e) = node.release_instance(id).await
+                {
+                    tracing::warn!("no se pudo soltar la VM {id} del nodo de origen: {e:#}");
                 }
                 sync_dhcp_logged(&state).await;
                 Ok(())
@@ -1551,6 +1589,22 @@ async fn clone_instance(
             task_id: task.to_string(),
         }),
     ))
+}
+
+/// 409 si al nodo `name` le falta la imagen base o un CD de la VM.
+async fn ensure_images(
+    node: &dyn nidal_common::NodeApi,
+    name: &str,
+    spec: &InstanceSpec,
+) -> Result<(), ApiError> {
+    let images = node.list_images().await?;
+    let mut wanted = std::iter::once(&spec.image).chain(spec.cdroms.iter().flatten());
+    match wanted.find(|n| !images.iter().any(|i| &i.name == *n)) {
+        Some(missing) => Err(ApiError::Conflict(format!(
+            "el nodo {name} no tiene la imagen {missing}"
+        ))),
+        None => Ok(()),
+    }
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1628,17 +1682,7 @@ async fn migrate_instance(
         None
     };
     let spec = load_spec(&s, id).await?;
-    let images = dest.list_images().await?;
-    let wanted = std::iter::once(&spec.image).chain(spec.cdroms.iter().flatten());
-    if let Some(missing) = wanted
-        .into_iter()
-        .find(|n| !images.iter().any(|i| &i.name == *n))
-    {
-        return Err(ApiError::Conflict(format!(
-            "el nodo {} no tiene la imagen {missing}",
-            req.node
-        )));
-    }
+    ensure_images(dest.as_ref(), &req.node, &spec).await?;
     let disks = crate::api::disks::data_disks(&s, Some(&sid))
         .await?
         .remove(&sid)

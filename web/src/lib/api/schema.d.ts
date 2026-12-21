@@ -400,9 +400,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Clonado completo de una VM apagada (plantilla o no) en su mismo nodo y almacén: copia CPU, RAM,
-         *     firmware, buses, discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos;
-         *     las instantáneas no (docs/fase12-plan.md).
+         * Clonado completo de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
+         *     discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
+         *     no (docs/fase12-plan.md).
          */
         post: operations["clone_instance"];
         delete?: never;
@@ -1217,6 +1217,11 @@ export interface components {
         CloneRequest: {
             /** @description Nombre de la VM nueva. */
             name: string;
+            /**
+             * @description Nodo donde nace (`GET /api/nodes`); sin él, el de la origen. Otro nodo exige que los discos
+             *     estén en un almacén compartido.
+             */
+            node?: string | null;
         };
         /**
          * @description Tipo de consola de una VM.
@@ -3069,14 +3074,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no existe */
+            /** @description La VM o el nodo no existen */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description La VM origen no está parada, el nombre está en uso o no quedan IPs */
+            /** @description La VM origen no está parada, el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen */
             409: {
                 headers: {
                     [name: string]: unknown;

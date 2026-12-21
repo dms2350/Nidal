@@ -1216,6 +1216,32 @@ mod tests {
             (v["node"].as_str(), v["store"].as_str()),
             (Some("n2"), Some("nas"))
         );
+        // Clonar en otro nodo: copia el de la origen y el pedido adopta la copia.
+        let clone = |name: &str, node: &str| Some(json!({"name": name, "node": node}));
+        let (st, _) = post(&app, "clone", clone("c", "n3")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = app
+            .call("POST", "/api/instances/loc/clone", clone("c", "n2"))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "disco local");
+        let empty = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state.nodes.write().unwrap().insert("n4".into(), empty);
+        let (st, _) = post(&app, "clone", clone("c", "n4")).await;
+        assert_eq!(st, StatusCode::CONFLICT, "sin la imagen");
+        let (st, v) = post(&app, "clone", clone("c", "local")).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(app.node.calls().contains(&"adopt_instance".to_owned()));
+        let calls = other.calls();
+        assert!(calls.iter().any(|c| c.starts_with("clone_vm_files de ")));
+        assert!(calls.contains(&"release_instance".to_owned()), "{calls:?}");
+        assert!(!calls.contains(&"delete_instance".to_owned()), "{calls:?}");
+        let (_, v) = app.call("GET", "/api/instances/c", None).await;
+        assert_eq!(
+            (v["node"].as_str(), v["store"].as_str()),
+            (Some("local"), Some("nas"))
+        );
+        app.call("DELETE", "/api/instances/c", None).await;
         app.call("DELETE", "/api/instances/web", None).await;
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);

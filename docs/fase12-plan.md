@@ -23,6 +23,10 @@
 
 Fuera de la v0.12: clones enlazados (qcow2 con respaldo en la plantilla), clonar una VM encendida, clonar a otro nodo con disco local.
 
+## Clonar en otro nodo (D5)
+
+`POST /api/instances/{id}/clone` acepta `node`. Si no es el de la origen, exige los discos en un almacén compartido y que el nodo tenga la imagen y los CD (409 si no). El nodo de la origen hace la copia en el almacén, el pedido la adopta y el primero la suelta, como en la migración en frío.
+
 ## v0.12.1
 
 Una prueba con QEMU real mostró dos fallos del clonado, ya corregidos:

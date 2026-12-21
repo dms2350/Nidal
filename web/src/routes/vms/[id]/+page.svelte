@@ -40,6 +40,7 @@
 	let picked = $state<[string, string]>(['', '']);
 	let tplName = $state('');
 	let cloneName = $state('');
+	let cloneNode = $state('');
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	let moveTo = $state('');
@@ -208,7 +209,10 @@
 	async function cloneVm(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/clone`, { name: cloneName });
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/clone`, {
+				name: cloneName,
+				node: cloneNode || undefined
+			});
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
@@ -616,6 +620,15 @@
 					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
 					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9-]*" maxlength="63" />
 				</div>
+				{#if vm.store !== 'local' && nodes.length > 1}
+					<div>
+						<label for="clone-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
+						<select id="clone-node" class="input" bind:value={cloneNode}>
+							<option value="">{t('vmd.cloneSameNode')}</option>
+							{#each nodes.filter((n) => n.id !== vm?.node) as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
+						</select>
+					</div>
+				{/if}
 				<button class="btn btn-primary" disabled={!cloneName}>{t('vmd.cloneBtn')}</button>
 			</form>
 			<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHelp')}</p>
