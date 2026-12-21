@@ -503,5 +503,7 @@ export default {
 	'con.isStopped': 'Is the VM stopped?',
 	'con.screen': 'VM screen',
 	'upload.netError': 'network error during the upload',
-	'upload.cancelled': 'upload cancelled'
+	'upload.cancelled': 'upload cancelled',
+	'theme.toLight': 'Switch to light mode',
+	'theme.toDark': 'Switch to dark mode'
 } satisfies Record<keyof typeof es, string>;

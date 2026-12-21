@@ -2,7 +2,7 @@
 
 /* Acento de la marca: verde azulado del logo (#2DD4BF) y óxido del nido (#C2581D). */
 :root {
-	color-scheme: light dark;
+	color-scheme: light;
 	--accent: #2dd4bf;
 	--accent-strong: #14b8a6;
 	--on-accent: #0f172a;
@@ -17,43 +17,42 @@
 	--link: #0369a1;
 }
 
-/* Modo oscuro: se reasigna la paleta de Tailwind (invertida) para que las clases ya escritas
+/* Modo oscuro (data-theme lo pone app.html antes de pintar, según la elección guardada o el sistema): se reasigna la paleta de Tailwind (invertida) para que las clases ya escritas
    (bg-white, text-slate-600, bg-red-50…) sigan teniendo contraste sin duplicarlas con `dark:`. */
-@media (prefers-color-scheme: dark) {
-	:root {
-		--bg: #020617;
-		--fg: #f1f5f9;
-		--card: #0f172a;
-		--border: #1e293b;
-		--field-border: #475569;
-		--muted: #cbd5e1;
-		--hover: #1e293b;
-		--danger: #fca5a5;
-		--link: #7dd3fc;
-		--color-white: #0f172a;
-		--color-slate-50: #020617;
-		--color-slate-100: #1e293b;
-		--color-slate-200: #1e293b;
-		--color-slate-300: #475569;
-		--color-slate-400: #64748b;
-		--color-slate-500: #94a3b8;
-		--color-slate-600: #cbd5e1;
-		--color-slate-700: #e2e8f0;
-		--color-slate-800: #f1f5f9;
-		--color-slate-900: #f8fafc;
-		--color-red-50: #450a0a;
-		--color-red-100: #7f1d1d;
-		--color-red-300: #b91c1c;
-		--color-red-800: #fecaca;
-		--color-red-900: #fee2e2;
-		--color-green-100: #14532d;
-		--color-green-900: #bbf7d0;
-		--color-amber-100: #78350f;
-		--color-amber-900: #fde68a;
-		--color-sky-50: #082f49;
-		--color-sky-200: #075985;
-		--color-sky-800: #7dd3fc;
-	}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--bg: #020617;
+	--fg: #f1f5f9;
+	--card: #0f172a;
+	--border: #1e293b;
+	--field-border: #475569;
+	--muted: #cbd5e1;
+	--hover: #1e293b;
+	--danger: #fca5a5;
+	--link: #7dd3fc;
+	--color-white: #0f172a;
+	--color-slate-50: #020617;
+	--color-slate-100: #1e293b;
+	--color-slate-200: #1e293b;
+	--color-slate-300: #475569;
+	--color-slate-400: #64748b;
+	--color-slate-500: #94a3b8;
+	--color-slate-600: #cbd5e1;
+	--color-slate-700: #e2e8f0;
+	--color-slate-800: #f1f5f9;
+	--color-slate-900: #f8fafc;
+	--color-red-50: #450a0a;
+	--color-red-100: #7f1d1d;
+	--color-red-300: #b91c1c;
+	--color-red-800: #fecaca;
+	--color-red-900: #fee2e2;
+	--color-green-100: #14532d;
+	--color-green-900: #bbf7d0;
+	--color-amber-100: #78350f;
+	--color-amber-900: #fde68a;
+	--color-sky-50: #082f49;
+	--color-sky-200: #075985;
+	--color-sky-800: #7dd3fc;
 }
 
 @layer base {

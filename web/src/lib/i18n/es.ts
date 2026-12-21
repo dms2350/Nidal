@@ -502,5 +502,7 @@ export default {
 	'con.isStopped': '¿La VM está parada?',
 	'con.screen': 'Pantalla de la VM',
 	'upload.netError': 'error de red durante la subida',
-	'upload.cancelled': 'subida cancelada'
+	'upload.cancelled': 'subida cancelada',
+	'theme.toLight': 'Pasar a modo claro',
+	'theme.toDark': 'Pasar a modo oscuro'
 };

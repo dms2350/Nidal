@@ -5,6 +5,7 @@
 	import logo from '#lib/assets/favicon.svg';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import LangSelect from '#lib/components/LangSelect.svelte';
+	import ThemeToggle from '#lib/components/ThemeToggle.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let username = $state('admin');
@@ -36,7 +37,7 @@
 <svelte:head><title>{t('login.title')} · Nidal</title></svelte:head>
 
 <form onsubmit={submit} class="card mx-auto mt-12 flex max-w-sm flex-col gap-4">
-	<div class="flex items-center justify-between"><h1 class="flex items-center gap-2"><img src={logo} alt="" width="36" height="36" />Nidal</h1><LangSelect /></div>
+	<div class="flex items-center justify-between"><h1 class="flex items-center gap-2"><img src={logo} alt="" width="36" height="36" />Nidal</h1><div class="flex items-center gap-2"><LangSelect /><ThemeToggle /></div></div>
 	<ErrorBanner message={error} />
 	<div>
 		<label for="user" class="mb-1 block text-sm font-medium">{t('login.user')}</label>

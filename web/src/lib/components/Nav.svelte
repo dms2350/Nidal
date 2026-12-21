@@ -7,6 +7,7 @@
 	import { can } from '#lib/session.svelte.ts';
 	import ResourceTree from './ResourceTree.svelte';
 	import LangSelect from './LangSelect.svelte';
+	import ThemeToggle from './ThemeToggle.svelte';
 	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import type { Priv } from '#lib/api/client.ts';
 
@@ -97,6 +98,6 @@
 			<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title={t('nav.account')}>{username}</a>
 			<button type="button" onclick={onlogout} class="btn whitespace-nowrap">{t('nav.logout')}</button>
 		</div>
-		<LangSelect />
+		<div class="flex items-center gap-2"><LangSelect /><ThemeToggle /></div>
 	</div>
 </aside>

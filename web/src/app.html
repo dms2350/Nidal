@@ -4,6 +4,10 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<script>
+			// Tema antes de pintar, sin parpadeo: el elegido (ThemeToggle) o el del sistema.
+			document.documentElement.dataset.theme = localStorage.getItem('nidal.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
