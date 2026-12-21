@@ -16,6 +16,8 @@ pub enum FirmwareCfg {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QemuConfig {
     pub name: String,
+    /// Modelo de CPU de QEMU (`host` o uno genérico ya validado por el control).
+    pub cpu: String,
     pub vcpus: u32,
     pub memory_mb: u32,
     /// Tope para añadir vCPU y RAM en caliente (`maxcpus` y `maxmem`).
@@ -133,7 +135,7 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         // smm=off: con SMM el arranque BIOS de Debian 13 se reinicia en bucle bajo KVM anidado (WSL2).
         "q35,accel=kvm,smm=off".into(),
         "-cpu".into(),
-        "host".into(),
+        cfg.cpu.clone(),
         "-smp".into(),
         format!("{},maxcpus={}", cfg.vcpus, cfg.max_vcpus.max(cfg.vcpus)),
         "-m".into(),
@@ -275,6 +277,7 @@ mod tests {
 
     fn cfg(firmware: FirmwareCfg) -> QemuConfig {
         QemuConfig {
+            cpu: "host".into(),
             name: "web-1".into(),
             vcpus: 2,
             memory_mb: 2048,

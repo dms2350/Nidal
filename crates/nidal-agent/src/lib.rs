@@ -139,6 +139,7 @@ impl Agent {
             .map_or(0, |(total, _)| total >> 20);
         let args = qemu::qemu_args(&QemuConfig {
             name: spec.name.clone(),
+            cpu: spec.cpu.clone().unwrap_or_else(|| "host".into()),
             vcpus: spec.vcpus,
             memory_mb: spec.memory_mb,
             max_vcpus: hotplug::max_vcpus(spec.vcpus, host_cpus),
@@ -835,6 +836,7 @@ mod tests {
             data_disks: vec![],
             store: None,
             ha: false,
+            cpu: None,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -963,6 +965,7 @@ mod tests {
             data_disks: vec![],
             store: None,
             ha: false,
+            cpu: None,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

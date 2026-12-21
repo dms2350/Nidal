@@ -1193,6 +1193,30 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// El modelo de CPU se elige al crear, llega al agente y solo cambia con la VM apagada.
+    #[tokio::test]
+    async fn cpu_model_per_vm() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["cpu"] = json!("pentium");
+        let (st, _) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        body["cpu"] = json!("EPYC");
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!((st, &v["cpu"]), (StatusCode::CREATED, &json!("EPYC")));
+        let calls = app.node.calls();
+        assert!(
+            calls.contains(&"start con cpu EPYC".to_owned()),
+            "{calls:?}"
+        );
+        let host = Some(json!({"cpu": "host"}));
+        let (st, _) = app.call("PATCH", "/api/instances/web", host.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "solo con la VM apagada");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, v) = app.call("PATCH", "/api/instances/web", host).await;
+        assert_eq!((st, &v["cpu"]), (StatusCode::OK, &json!("host")));
+    }
+
     /// Restaurar, convertir y borrar usan el almacén donde está la copia.
     #[tokio::test]
     async fn backups_use_their_own_store() {

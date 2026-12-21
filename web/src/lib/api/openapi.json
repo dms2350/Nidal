@@ -3053,6 +3053,13 @@
             ],
             "description": "Encenderla al arrancar el host; por defecto sí."
           },
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Modelo de CPU (`GET`: uno de `host`, `qemu64`, `Nehalem`, `Haswell-noTSX`, `EPYC`); por defecto\n`host`. Uno genérico permite migrar en vivo entre nodos con CPUs distintas."
+          },
           "disk_bus": {
             "oneOf": [
               {
@@ -3622,7 +3629,8 @@
           "data_disks",
           "node",
           "store",
-          "ha"
+          "ha",
+          "cpu"
         ],
         "properties": {
           "autostart": {
@@ -3654,6 +3662,10 @@
               ]
             },
             "description": "Dos ranuras de CD (nombres de ISO); `null` si está vacía."
+          },
+          "cpu": {
+            "type": "string",
+            "description": "Modelo de CPU (`host` = la del nodo)."
           },
           "data_disks": {
             "type": "array",
@@ -4568,6 +4580,13 @@
               "null"
             ],
             "description": "Encenderla al arrancar el host."
+          },
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Modelo de CPU; solo con la VM apagada."
           },
           "disk_gb": {
             "type": [

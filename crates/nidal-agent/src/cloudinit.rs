@@ -119,6 +119,7 @@ mod tests {
             data_disks: vec![],
             store: None,
             ha: false,
+            cpu: None,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

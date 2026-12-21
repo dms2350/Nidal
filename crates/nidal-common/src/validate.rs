@@ -195,6 +195,7 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
         Some(req.memory_mb),
         req.disk_gb,
     ));
+    errs.extend(cpu_error(req.cpu.as_deref()));
 
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
@@ -266,6 +267,19 @@ pub const MAX_NOTES_CHARS: usize = 4000;
 pub const MAX_TAGS: usize = 10;
 pub const MAX_START_ORDER: u32 = 9999;
 
+/// Modelos de CPU que se pueden elegir: `host` (la del nodo, por defecto) o uno genérico que permite
+/// migrar en vivo entre nodos con CPUs distintas (`qemu64` vale en cualquiera; `Nehalem`,
+/// `Haswell-noTSX` y `EPYC` exigen al menos esa generación).
+pub const CPU_MODELS: [&str; 5] = ["host", "qemu64", "Nehalem", "Haswell-noTSX", "EPYC"];
+
+fn cpu_error(cpu: Option<&str>) -> Option<FieldError> {
+    cpu.is_some_and(|c| !CPU_MODELS.contains(&c))
+        .then(|| FieldError {
+            field: "cpu",
+            message: format!("modelo de CPU no válido; uno de: {}", CPU_MODELS.join(", ")),
+        })
+}
+
 /// Etiqueta: minúsculas, dígitos y guiones, 1-32 caracteres, sin guion al principio.
 pub fn is_tag(s: &str) -> bool {
     (1..=32).contains(&s.len())
@@ -285,6 +299,7 @@ pub fn is_snapshot_name(s: &str) -> bool {
 
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
     let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
+    errs.extend(cpu_error(req.cpu.as_deref()));
     if req
         .notes
         .as_ref()
@@ -427,6 +442,7 @@ mod tests {
             nic_model: None,
             node: None,
             store: None,
+            cpu: None,
         }
     }
 
@@ -625,6 +641,7 @@ mod tests {
             notes: Some("ñ".repeat(MAX_NOTES_CHARS)),
             tags: Some(vec!["web".into(), "prod-2".into()]),
             start_order: Some(MAX_START_ORDER),
+            cpu: Some("EPYC".into()),
             ..Default::default()
         };
         assert!(bad(ok).is_empty());
@@ -632,9 +649,10 @@ mod tests {
             notes: Some("x".repeat(MAX_NOTES_CHARS + 1)),
             tags: Some(vec!["Web".into()]),
             start_order: Some(MAX_START_ORDER + 1),
+            cpu: Some("pentium".into()),
             ..Default::default()
         };
-        assert_eq!(bad(r), ["notes", "tags", "start_order"]);
+        assert_eq!(bad(r), ["cpu", "notes", "tags", "start_order"]);
         for t in ["", "-x", "a b", "a_b", &"a".repeat(33)] {
             assert!(!is_tag(t), "{t:?}");
         }

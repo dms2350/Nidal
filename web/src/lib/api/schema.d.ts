@@ -1191,6 +1191,11 @@ export interface components {
         CreateInstanceRequest: {
             /** @description Encenderla al arrancar el host; por defecto sí. */
             autostart?: boolean | null;
+            /**
+             * @description Modelo de CPU (`GET`: uno de `host`, `qemu64`, `Nehalem`, `Haswell-noTSX`, `EPYC`); por defecto
+             *     `host`. Uno genérico permite migrar en vivo entre nodos con CPUs distintas.
+             */
+            cpu?: string | null;
             disk_bus?: components["schemas"]["DiskBus"] | null;
             /**
              * Format: int32
@@ -1382,6 +1387,8 @@ export interface components {
             booted_vcpus?: number | null;
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
+            /** @description Modelo de CPU (`host` = la del nodo). */
+            cpu: string;
             /** @description Discos de datos (independientes: no entran en instantáneas ni copias). */
             data_disks: components["schemas"]["DataDiskView"][];
             desired_state: components["schemas"]["DesiredState"];
@@ -1705,6 +1712,8 @@ export interface components {
         UpdateInstanceRequest: {
             /** @description Encenderla al arrancar el host. */
             autostart?: boolean | null;
+            /** @description Modelo de CPU; solo con la VM apagada. */
+            cpu?: string | null;
             /**
              * Format: int32
              * @description Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.

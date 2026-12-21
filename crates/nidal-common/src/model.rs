@@ -85,6 +85,10 @@ pub struct CreateInstanceRequest {
     /// del nodo. Con discos compartidos la VM se puede migrar sin copiarlos.
     #[serde(default)]
     pub store: Option<String>,
+    /// Modelo de CPU (`GET`: uno de `host`, `qemu64`, `Nehalem`, `Haswell-noTSX`, `EPYC`); por defecto
+    /// `host`. Uno genérico permite migrar en vivo entre nodos con CPUs distintas.
+    #[serde(default)]
+    pub cpu: Option<String>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -107,6 +111,8 @@ pub struct UpdateInstanceRequest {
     pub protection: Option<bool>,
     /// Alta disponibilidad: solo con discos compartidos y la VM apagada.
     pub ha: Option<bool>,
+    /// Modelo de CPU; solo con la VM apagada.
+    pub cpu: Option<String>,
 }
 
 impl UpdateInstanceRequest {
@@ -162,6 +168,8 @@ pub struct Instance {
     pub store: String,
     /// Alta disponibilidad: si su nodo cae, se enciende en otro.
     pub ha: bool,
+    /// Modelo de CPU (`host` = la del nodo).
+    pub cpu: String,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).
@@ -297,6 +305,9 @@ pub struct InstanceSpec {
     /// Alta disponibilidad: el agente la cerca (la destruye) si pierde el contacto con el control.
     #[serde(default)]
     pub ha: bool,
+    /// Modelo de CPU de QEMU; `None`, `host`.
+    #[serde(default)]
+    pub cpu: Option<String>,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

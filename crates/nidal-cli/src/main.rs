@@ -396,6 +396,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         nic_model: None,
         node: args.node,
         store: None,
+        cpu: None,
     })
 }
 
