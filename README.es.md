@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.10.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.11.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -29,7 +29,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
-| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM, modelo de CPU elegible e importación desde VMware (OVA/VMDK) | Plantillas y mover discos entre almacenamientos |
+| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM, modelo de CPU elegible, mover discos entre almacenamientos e importación desde VMware (OVA/VMDK) | Plantillas |
 | Almacenamiento | Archivos qcow2 | LVM-thin y después más tipos |
 | Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.10.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.11.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -187,8 +187,9 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.8.0**: discos de VM en almacenamiento compartido y migración en vivo. Al crear una VM se pueden poner sus discos en un almacén NFS (los mismos de las copias) en vez de en la carpeta local del nodo. Esa VM pasa a otro nodo sin copiar sus discos: apagada, con migración en frío; encendida, con migración en vivo desde su pestaña Migrar (o `POST /api/instances/{id}/migrate` con `"online": true`), en la que solo viaja la memoria y el invitado sigue funcionando. La migración en vivo exige el mismo modelo de CPU en ambos nodos, porque las VMs usan la CPU del host. No se puede quitar un almacén que guarde discos de VMs.
 - **v0.9.0**: alta disponibilidad básica. Una VM con los discos en un almacén NFS se puede marcar como HA en sus ajustes (con ella apagada). El plano de control llama a cada nodo remoto cada 10 segundos; si uno deja de responder 2 minutos, sus VMs HA que debían estar encendidas se encienden en el nodo en línea con menos VMs, y el historial y la lista de tareas lo cuentan. Para que la misma VM nunca corra dos veces, un nodo que no sabe nada del plano de control durante un minuto apaga él solo sus VMs HA; cuando vuelve, el control le pide que suelte las VMs que ya corren en otro. Las VMs del propio nodo del plano de control no quedan protegidas, porque solo hay un plano de control. La página de Nodos muestra si cada nodo está en línea.
 - **v0.10.0**: modelo de CPU por VM. Al crear una VM, o después en sus ajustes con ella apagada, se elige su modelo de CPU: `host` (por defecto) pasa la CPU del nodo tal cual y es lo más rápido; `qemu64`, `Nehalem`, `Haswell-noTSX` o `EPYC` muestran al invitado una CPU genérica, así la VM se puede migrar en vivo entre nodos con CPUs distintas (el nodo debe ser al menos de esa generación). En la API es `cpu`, al crear o en `PATCH /api/instances/{id}`.
+- **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: LVM-thin, varios proyectos.
-- **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0 y v0.10.0).
+- **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
 
 ## Contribuir
 

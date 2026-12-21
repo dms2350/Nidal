@@ -94,7 +94,7 @@
 			<table>
 				<thead><tr><th scope="col"></th><th scope="col">Nidal today</th><th scope="col">Nidal next</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model and import from VMware (OVA/VMDK)</td><td>Templates and storage migration</td></tr>
+					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model, storage migration and import from VMware (OVA/VMDK)</td><td>Templates</td></tr>
 					<tr><th scope="row">Storage</th><td>qcow2 files</td><td>LVM-thin, then more backends</td></tr>
 					<tr><th scope="row">Networking</th><td>NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules</td><td>VLANs, outbound rules</td></tr>
 					<tr><th scope="row">Backups</th><td>Live and scheduled backups with retention, restore, backup to image, NFS stores off the host</td><td>S3 targets, incremental backups</td></tr>
@@ -110,7 +110,7 @@
 				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
 				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
 				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage and several projects.</p></div>
-				<div class="card"><h3>Phase 4 · in progress</h3><p>Multi-node: several servers managed together from one panel. v0.4.0 brings joining nodes, choosing a node per VM and cold migration; v0.8.0 adds VM disks on NFS and live migration; v0.9.0, basic high availability; v0.10.0, a CPU model per VM for live migration between different CPUs.</p></div>
+				<div class="card"><h3>Phase 4 · in progress</h3><p>Multi-node: several servers managed together from one panel. v0.4.0 brings joining nodes, choosing a node per VM and cold migration; v0.8.0 adds VM disks on NFS and live migration; v0.9.0, basic high availability; v0.10.0, a CPU model per VM for live migration between different CPUs; v0.11.0, moving VM disks between the node folder and an NFS store.</p></div>
 			</div>
 		</section>
 
