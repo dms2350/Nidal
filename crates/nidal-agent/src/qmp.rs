@@ -107,6 +107,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Qmp<S> {
     }
 }
 
+/// Traduce la respuesta de `query-migrate` (en el origen).
+pub fn migration_status(v: &Value) -> nidal_common::MigrationStatus {
+    let ram = |k: &str| v["ram"][k].as_u64().unwrap_or(0);
+    nidal_common::MigrationStatus {
+        // Sin migración en curso QEMU responde `{}`.
+        status: v["status"].as_str().unwrap_or("none").to_owned(),
+        transferred: ram("transferred"),
+        total: ram("total"),
+        error: v["error-desc"].as_str().map(str::to_owned),
+    }
+}
+
+/// Puerto en el que escucha el destino tras `migrate-incoming` con puerto 0 (`query-migrate`).
+pub fn incoming_port(v: &Value) -> Option<u16> {
+    v["socket-address"]
+        .as_array()?
+        .iter()
+        .find_map(|a| a["port"].as_str()?.parse().ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +194,29 @@ mod tests {
             }
             other => panic!("se esperaba Command, llegó {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_query_migrate() {
+        let active = json!({"status": "active", "ram": {"transferred": 100, "remaining": 900, "total": 1000}});
+        let s = migration_status(&active);
+        assert_eq!(
+            (s.status.as_str(), s.transferred, s.total, s.error),
+            ("active", 100, 1000, None)
+        );
+        let failed = json!({"status": "failed", "error-desc": "Unable to write to socket"});
+        assert_eq!(
+            migration_status(&failed).error.as_deref(),
+            Some("Unable to write to socket")
+        );
+        assert_eq!(migration_status(&json!({})).status, "none");
+    }
+
+    #[test]
+    fn finds_the_incoming_port() {
+        let v = json!({"status": "setup", "socket-address": [{"type": "inet", "host": "0.0.0.0", "port": "38535"}]});
+        assert_eq!(incoming_port(&v), Some(38535));
+        assert_eq!(incoming_port(&json!({"status": "setup"})), None);
     }
 
     #[tokio::test]

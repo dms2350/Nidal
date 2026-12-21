@@ -207,6 +207,18 @@ pub struct RuntimeInfo {
     pub guest_ips: Vec<String>,
 }
 
+/// Estado de una migración en vivo, según `query-migrate` de QEMU en el origen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationStatus {
+    /// `none`, `setup`, `active`, `completed`, `failed`, `cancelled`...
+    pub status: String,
+    /// Bytes de RAM enviados y total de RAM del invitado.
+    pub transferred: u64,
+    pub total: u64,
+    /// Motivo del fallo, si QEMU lo da.
+    pub error: Option<String>,
+}
+
 /// Una acción sobre una VM, para su historial.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct InstanceEvent {

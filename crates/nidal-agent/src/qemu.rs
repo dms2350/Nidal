@@ -41,6 +41,8 @@ pub struct QemuConfig {
     pub qga_sock: PathBuf,
     /// VNC sin contraseña, solo por socket Unix: la autenticación la hace el proxy del control.
     pub vnc_sock: PathBuf,
+    /// Destino de una migración en vivo: QEMU espera el estado (`-incoming defer`) hasta `migrate-incoming`.
+    pub incoming: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -185,6 +187,9 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
     if cfg.disk_bus == DiskBus::Virtio {
         a.extend(["-object".into(), "iothread,id=io0".into()]);
     }
+    if cfg.incoming {
+        a.extend(["-incoming".into(), "defer".into()]);
+    }
 
     for (slot, p) in &cfg.data_disks {
         // ide.3 a ide.5: los puertos AHCI que quedan tras los CD (0, 1) y el sistema (2).
@@ -289,6 +294,7 @@ mod tests {
             serial_sock: "/run/nidal/X/serial.sock".into(),
             qga_sock: "/run/nidal/X/qga.sock".into(),
             vnc_sock: "/run/nidal/X/vnc.sock".into(),
+            incoming: false,
         }
     }
 
@@ -360,6 +366,16 @@ mod tests {
         let i = args.iter().position(|a| a == "-vnc").unwrap();
         assert_eq!(args[i + 1], "unix:/run/nidal/X/vnc.sock");
         assert_eq!(args.iter().filter(|a| *a == "-vnc").count(), 1);
+    }
+
+    #[test]
+    fn incoming_waits_for_migrate_incoming() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        assert!(!qemu_args(&c).unwrap().contains(&"-incoming".to_owned()));
+        c.incoming = true;
+        let args = qemu_args(&c).unwrap();
+        let i = args.iter().position(|a| a == "-incoming").unwrap();
+        assert_eq!(args[i + 1], "defer");
     }
 
     #[test]

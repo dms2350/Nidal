@@ -22,19 +22,20 @@ pub mod systemd;
 pub mod upgrade;
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
-    ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, NetworkSpec, NodeApi,
-    ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
-    is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
+    ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, MigrationStatus, NetworkSpec,
+    NodeApi, ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters,
+    VmFirewall, is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::AsyncRead;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
@@ -81,7 +82,7 @@ impl Agent {
         let _ = tokio::fs::remove_dir_all(self.vm_run_dir(id)).await;
     }
 
-    async fn do_start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+    async fn do_start(&self, spec: &InstanceSpec, incoming: bool) -> anyhow::Result<()> {
         let id = spec.id;
         let (idir, rdir) = (
             storage::instance_dir(&self.data_dir, id),
@@ -140,6 +141,7 @@ impl Agent {
             serial_sock: rdir.join("serial.sock"),
             qga_sock: rdir.join("qga.sock"),
             vnc_sock: rdir.join("vnc.sock"),
+            incoming,
         })?;
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
         let ready = async {
@@ -158,8 +160,50 @@ impl Agent {
             }
             return Err(e);
         }
-        self.qmp_cmd(id, "cont").await?;
+        // El destino de una migración sigue parado: lo reanuda el control cuando acaba.
+        if !incoming {
+            self.qmp_cmd(id, "cont").await?;
+        }
         Ok(())
+    }
+
+    /// Destino de una migración en vivo: arranca QEMU esperando el estado y devuelve el puerto TCP
+    /// donde escucha (lo elige el sistema). Si falla, no deja QEMU encendido.
+    pub async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16> {
+        if systemd::is_active(spec.id).await? {
+            bail!("la instancia {} ya está en ejecución", spec.id);
+        }
+        let r = async {
+            self.do_start(spec, true).await?;
+            let mut q = self.qmp(spec.id).await?;
+            q.execute("migrate-incoming", Some(json!({ "uri": "tcp:0.0.0.0:0" })))
+                .await?;
+            let info = q.execute("query-migrate", None).await?;
+            qmp::incoming_port(&info).context("QEMU no dijo en qué puerto espera la migración")
+        }
+        .await;
+        if r.is_err() {
+            let _ = systemd::stop_unit(spec.id).await;
+        }
+        r
+    }
+
+    /// Origen: envía la VM al destino que espera en `host:port`. Vuelve en cuanto empieza.
+    pub async fn migrate_to(&self, id: Uuid, host: IpAddr, port: u16) -> anyhow::Result<()> {
+        // `SocketAddr` pone los corchetes de IPv6; la IP ya validada no puede inyectar opciones.
+        let uri = format!("tcp:{}", SocketAddr::new(host, port));
+        self.qmp(id)
+            .await?
+            .execute("migrate", Some(json!({ "uri": uri })))
+            .await?;
+        Ok(())
+    }
+
+    /// Progreso de la migración que sale de este nodo.
+    pub async fn migration_status(&self, id: Uuid) -> anyhow::Result<MigrationStatus> {
+        Ok(qmp::migration_status(
+            &self.qmp_cmd(id, "query-migrate").await?,
+        ))
     }
 }
 
@@ -299,7 +343,7 @@ impl NodeApi for Agent {
         if systemd::is_active(spec.id).await? {
             bail!("la instancia {} ya está en ejecución", spec.id);
         }
-        if let Err(e) = self.do_start(spec).await {
+        if let Err(e) = self.do_start(spec, false).await {
             let _ = systemd::stop_unit(spec.id).await;
             return Err(e.context("no se pudo arrancar la instancia"));
         }
