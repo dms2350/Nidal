@@ -104,6 +104,10 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
             Err(e) => error!(node = %node_id, "list_live: {e:#}"),
         }
     }
+    // Al final: un NAS caído puede tardar en responder y no debe retrasar a las VMs.
+    if let Err(e) = crate::api::backup_stores::mount_all(s).await {
+        error!("almacenes de copias: {e:?}");
+    }
     Ok(())
 }
 

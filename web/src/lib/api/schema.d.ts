@@ -1096,6 +1096,10 @@ export interface components {
             name: string;
             time: string;
         };
+        BackupNowRequest: {
+            /** @description Almacén de destino; sin él, `local`. */
+            store?: string | null;
+        };
         BackupStore: {
             /** @description Ruta exportada, p. ej. `/srv/nidal`; `null` en `local`. */
             export?: string | null;
@@ -2721,7 +2725,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BackupNowRequest"] | null;
+            };
+        };
         responses: {
             /** @description Tarea `backup`: con la VM encendida, sin pararla */
             202: {
@@ -2739,7 +2747,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No existe */
+            /** @description No existe la VM o el almacén */
             404: {
                 headers: {
                     [name: string]: unknown;

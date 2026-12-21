@@ -91,11 +91,16 @@ pub async fn mount_store(
     }
     tokio::fs::create_dir_all(&dir).await?;
     let src = nfs_source(server, export);
-    let out = Command::new("mount")
-        .args(["-t", "nfs", "-o", "nosuid,nodev,noexec", &src])
+    // retry=0 y el límite de tiempo: un NAS caído no deja colgado al reconciliador.
+    let mount = Command::new("mount")
+        .args(["-t", "nfs", "-o", "nosuid,nodev,noexec,retry=0", &src])
         .arg(&dir)
-        .output()
-        .await?;
+        .kill_on_drop(true)
+        .output();
+    let Ok(out) = tokio::time::timeout(Duration::from_secs(30), mount).await else {
+        bail!("el servidor NFS de {name} ({src}) no responde");
+    };
+    let out = out?;
     if !out.status.success() {
         bail!(
             "no se pudo montar el almacén {name} ({src}): {}",

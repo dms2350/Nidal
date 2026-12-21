@@ -159,6 +159,7 @@ async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
 pub async fn do_backup(
     s: &AppState,
     id: Uuid,
+    store: &str,
     job: Option<Uuid>,
     user_id: Option<&str>,
     progress: mpsc::Sender<Progress>,
@@ -183,7 +184,7 @@ pub async fn do_backup(
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let r = {
         let _guard = s.locks.lock(id).await;
-        node.backup(id, LOCAL, &file, progress).await
+        node.backup(id, store, &file, progress).await
     };
     history::record_as(
         s,
@@ -207,6 +208,13 @@ pub async fn do_backup(
     )
     .execute(&s.pool)
     .await?;
+    if store != LOCAL {
+        sqlx::query("UPDATE backups SET store = ? WHERE id = ?")
+            .bind(store)
+            .bind(&bid)
+            .execute(&s.pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -272,17 +280,43 @@ async fn list_backups(
     Ok(Json(all))
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[derive(Deserialize, ToSchema)]
+struct BackupNowRequest {
+    /// Almacén de destino; sin él, `local`.
+    store: Option<String>,
+}
+
+/// 404 si el almacén no es `local` ni está en `backup_stores`.
+async fn check_store(s: &AppState, store: &str) -> Result<(), ApiError> {
+    let known: bool = store == LOCAL
+        || sqlx::query_scalar("SELECT count(*) > 0 FROM backup_stores WHERE name = ?")
+            .bind(store)
+            .fetch_one(&s.pool)
+            .await?;
+    if known {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound(format!("almacén {store} no encontrado")))
+    }
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = Option<BackupNowRequest>, responses(
     (status = 202, body = TaskRef, description = "Tarea `backup`: con la VM encendida, sin pararla"),
     (status = 401, description = "Sin credenciales"),
-    (status = 404, description = "No existe"),
+    (status = 404, description = "No existe la VM o el almacén"),
 ))]
 async fn backup_now(
     State(s): State<AppState>,
     u: AuthUser,
     Path(key): Path<String>,
+    body: Option<Json<BackupNowRequest>>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmBackup).await?;
+    let store = body
+        .and_then(|Json(b)| b.store)
+        .unwrap_or_else(|| LOCAL.to_owned());
+    check_store(&s, &store).await?;
     let (state, user, sid) = (s.clone(), u.user_id.clone(), id.to_string());
     let task = tasks::spawn(
         &s,
@@ -290,7 +324,9 @@ async fn backup_now(
         "backup",
         Some(&sid),
         move |progress| {
-            Box::pin(async move { do_backup(&state, id, None, Some(&user), progress).await })
+            Box::pin(
+                async move { do_backup(&state, id, &store, None, Some(&user), progress).await },
+            )
         },
     )
     .await?;
@@ -688,7 +724,7 @@ pub async fn run_job(
                 // El avance de cada copia no se mezcla con el del conjunto.
                 let (tx, mut rx) = mpsc::channel(16);
                 tokio::spawn(async move { while rx.recv().await.is_some() {} });
-                let r = do_backup(&state, *vm, Some(job.id), user.as_deref(), tx).await;
+                let r = do_backup(&state, *vm, LOCAL, Some(job.id), user.as_deref(), tx).await;
                 let line = match &r {
                     Ok(()) => {
                         if let Err(e) = prune(&state, *vm, job.id, i64::from(job.keep_last)).await {

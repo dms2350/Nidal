@@ -875,6 +875,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BackupNowRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": "Tarea `backup`: con la VM encendida, sin pararla",
@@ -890,7 +906,7 @@
             "description": "Sin credenciales"
           },
           "404": {
-            "description": "No existe"
+            "description": "No existe la VM o el almacén"
           }
         }
       }
@@ -2742,6 +2758,18 @@
           },
           "time": {
             "type": "string"
+          }
+        }
+      },
+      "BackupNowRequest": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Almacén de destino; sin él, `local`."
           }
         }
       },

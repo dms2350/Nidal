@@ -167,7 +167,29 @@ async fn delete_store(
     if gone == 0 {
         return Err(ApiError::NotFound(format!("almacén {name} no encontrado")));
     }
+    // Después de borrar la fila, para que el reconciliador no lo vuelva a montar.
+    for (node_id, node) in s.all_nodes() {
+        if let Err(e) = node.unmount_backup_store(&name).await {
+            tracing::error!(node = %node_id, "desmontar el almacén {name}: {e:#}");
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Monta en cada nodo los almacenes NFS (el agente no hace nada si ya lo están). Un fallo se
+/// registra y no corta: las copias a ese almacén fallarán con «no está montado».
+pub async fn mount_all(s: &AppState) -> Result<(), ApiError> {
+    for store in fetch_stores(s).await?.into_iter().skip(1) {
+        let (Some(server), Some(export)) = (store.server, store.export) else {
+            continue;
+        };
+        for (node_id, node) in s.all_nodes() {
+            if let Err(e) = node.mount_backup_store(&store.name, &server, &export).await {
+                tracing::error!(node = %node_id, "montar el almacén {}: {e:#}", store.name);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -202,6 +224,11 @@ mod tests {
 
         let (_, v) = app.call("GET", "/api/backup-stores", None).await;
         assert_eq!(v[1]["export"], "/srv/nidal");
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        let mount = "mount_backup_store nas 192.168.1.5:/srv/nidal".to_owned();
+        assert!(app.node.calls().contains(&mount));
 
         sqlx::query(
             "INSERT INTO backups (id, project_id, instance_name, created_at, size_bytes, file, vcpus, memory_mb, disk_gb, store)
@@ -218,6 +245,11 @@ mod tests {
             .unwrap();
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);
+        assert!(
+            app.node
+                .calls()
+                .contains(&"unmount_backup_store nas".to_owned())
+        );
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
         let (st, _) = app.call("DELETE", "/api/backup-stores/local", None).await;

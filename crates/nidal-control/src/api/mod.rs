@@ -1076,12 +1076,13 @@ mod tests {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
-        let (_, v) = post(&app, "backup", None).await;
-        finish(&app, &v).await;
-        sqlx::query("UPDATE backups SET store = 'nas'")
-            .execute(&app.pool)
-            .await
-            .unwrap();
+        let nas = Some(json!({"store": "nas"}));
+        let (st, _) = post(&app, "backup", nas.clone()).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "almacén desconocido");
+        let store = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        let (_, v) = post(&app, "backup", nas).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
         let (_, list) = app.call("GET", "/api/backups", None).await;
         let bid = list[0]["id"].as_str().unwrap().to_owned();
         post(&app, "stop", Some(json!({"force": true}))).await;
@@ -1100,7 +1101,7 @@ mod tests {
         app.call("DELETE", &format!("/api/backups/{bid}"), None)
             .await;
         let calls = app.node.calls();
-        for op in ["restore", "backup_to_image", "delete_backup"] {
+        for op in ["backup", "restore", "backup_to_image", "delete_backup"] {
             assert!(
                 calls
                     .iter()
