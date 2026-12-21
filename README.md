@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.5.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.5.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.5.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.5.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -193,6 +193,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.4.1**: tree navigation in the web UI. The sidebar shows a resource tree (datacenter, nodes and their VMs with a status dot) and a "Create VM" button; each node has its own page with CPU, memory, disk, VMs and images; the VM page is split into tabs (Summary, Console, Hardware, Options, Firewall, Snapshots, Backups, History, Migrate) with links that can be shared; a bottom panel shows the latest tasks on every page. New Search page (nodes and VMs in one filterable table) and datacenter Notes saved on the server.
 - **v0.4.2**: the web UI speaks English and Spanish. It follows the browser language (English unless the browser is in Spanish) and a selector in the sidebar and on the login page switches it and remembers the choice; numbers and dates follow the language too. A sun and moon button switches between light and dark mode on every page, including login; without a choice it follows the system. Error messages that come from the server are still in Spanish.
 - **v0.5.0**: off-host backups. Add an NFS share as a backup store (Backups page or `POST /api/backup-stores`) and every node mounts it by itself under `/var/lib/nidal/backup-stores/<name>`; manual and scheduled backups can go there instead of the node's local folder, so they survive losing the host, and a backup on a shared store can be turned into an image on any node to bring the VM back elsewhere. Nidal never writes into an unmounted store, a NAS that does not answer does not hold up the rest, and the package now depends on `nfs-common`.
+- **v0.5.1**: each backup remembers the node that made it. Deleting a backup in the local store, turning it into an image or restoring it now goes to that node, even when the VM has moved since; asking for another node is refused with a clear message instead of looking for the file in the wrong place.
 - **Phase 3**: LVM-thin, projects with quotas, datacenter-wide firewall rules.
 - **Phase 4**: multi-node (first part in v0.4.0; next: shared storage and live migration).
 

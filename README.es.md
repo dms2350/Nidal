@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.5.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.5.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.5.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.5.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -181,6 +181,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.4.1**: navegación en árbol en la web. El menú lateral muestra un árbol de recursos (centro de datos, nodos y sus VMs con un punto de estado) y un botón «Crear VM»; cada nodo tiene su página con CPU, memoria, disco, VMs e imágenes; la página de la VM se reparte en pestañas (Resumen, Consola, Hardware, Opciones, Cortafuegos, Instantáneas, Copias, Historial, Migrar) con enlaces que se pueden compartir; un panel inferior muestra las últimas tareas en todas las páginas. Nueva página Buscar (nodos y VMs en una tabla filtrable) y Notas del centro de datos guardadas en el servidor.
 - **v0.4.2**: la interfaz web habla inglés y español. Sigue el idioma del navegador (inglés salvo que el navegador esté en español) y un selector en el menú lateral y en la pantalla de entrada lo cambia y recuerda la elección; los números y las fechas también siguen el idioma. Un botón de sol y luna alterna el modo claro y el oscuro en todas las páginas, también en la de entrada; sin elección, sigue al sistema. Los mensajes de error que vienen del servidor siguen en español.
 - **v0.5.0**: copias fuera del host. Un recurso NFS se añade como almacén de copias (página Copias o `POST /api/backup-stores`) y cada nodo lo monta solo en `/var/lib/nidal/backup-stores/<nombre>`; las copias a mano y las programadas pueden ir ahí en vez de a la carpeta local del nodo, así sobreviven a la pérdida del host, y una copia en un almacén compartido se convierte en imagen en cualquier nodo para levantar la VM en otro sitio. Nidal nunca escribe en un almacén sin montar, un NAS que no responde no frena lo demás y el paquete pasa a depender de `nfs-common`.
+- **v0.5.1**: cada copia recuerda el nodo que la hizo. Borrar una copia del almacén local, convertirla en imagen o restaurarla va ahora a ese nodo, aunque la VM se haya movido después; si se pide otro nodo se rechaza con un mensaje claro en vez de buscar el fichero donde no está.
 - **Fase 3**: LVM-thin, proyectos con cuotas, reglas de cortafuegos para todo el centro de datos.
 - **Fase 4**: multinodo (primera parte en la v0.4.0; después: almacenamiento compartido y migración en vivo).
 
