@@ -526,6 +526,62 @@
         }
       }
     },
+    "/api/firewall": {
+      "get": {
+        "operationId": "get_dc_firewall",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Firewall"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_dc_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Firewall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Guardado y aplicado en todos los nodos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Firewall"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla no válida"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health",

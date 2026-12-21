@@ -1,4 +1,5 @@
-//! Cortafuegos de entrada por VM: se guarda en la DB y el agente lo aplica en nft.
+//! Cortafuegos de entrada por VM y del centro de datos: se guarda en la DB y el agente lo aplica
+//! en nft. Las reglas del centro de datos van delante de las de cada VM con el cortafuegos activo.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -15,7 +16,9 @@ use crate::error::ApiError;
 use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(get_firewall, put_firewall))
+    OpenApiRouter::new()
+        .routes(routes!(get_firewall, put_firewall))
+        .routes(routes!(get_dc_firewall, put_dc_firewall))
 }
 
 fn parse(raw: &str) -> Result<Firewall, ApiError> {
@@ -26,6 +29,8 @@ fn parse(raw: &str) -> Result<Firewall, ApiError> {
 /// impide aplicarlo en los demás; se devuelve el último error.
 pub async fn sync(s: &AppState) -> Result<(), ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
+    let dc = dc_firewall(s).await?;
+    let dc = if dc.enabled { dc.rules } else { vec![] };
     let rows: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT node_id, id, firewall FROM instances WHERE project_id = ? ORDER BY created_at",
     )
@@ -41,7 +46,7 @@ pub async fn sync(s: &AppState) -> Result<(), ApiError> {
                 node_id,
                 VmFirewall {
                     id,
-                    rules: fw.rules,
+                    rules: dc.iter().cloned().chain(fw.rules).collect(),
                 },
             ));
         }
@@ -60,7 +65,73 @@ pub async fn sync(s: &AppState) -> Result<(), ApiError> {
     result
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}/firewall", params(("id" = String, Path, description = "UUID o nombre")), responses(
+/// Recorta los campos de texto (vacío = sin valor) y valida.
+fn clean(fw: &mut Firewall) -> Result<(), ApiError> {
+    for r in &mut fw.rules {
+        r.port = r
+            .port
+            .take()
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty());
+        r.source = r
+            .source
+            .take()
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty());
+        r.comment = r.comment.trim().to_owned();
+    }
+    let errs = firewall_errors(fw);
+    if !errs.is_empty() {
+        return Err(ApiError::Validation(errs));
+    }
+    Ok(())
+}
+
+async fn dc_firewall(s: &AppState) -> Result<Firewall, ApiError> {
+    let raw: String = sqlx::query_scalar("SELECT firewall FROM projects WHERE id = ?")
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .fetch_one(&s.pool)
+        .await?;
+    parse(&raw)
+}
+
+#[utoipa::path(get, path = "/api/firewall", responses(
+    (status = 200, body = Firewall),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+))]
+async fn get_dc_firewall(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Firewall>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    Ok(Json(dc_firewall(&s).await?))
+}
+
+#[utoipa::path(put, path = "/api/firewall", request_body = Firewall, responses(
+    (status = 200, body = Firewall, description = "Guardado y aplicado en todos los nodos"),
+    (status = 400, description = "Regla no válida"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+))]
+async fn put_dc_firewall(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(mut fw): Json<Firewall>,
+) -> Result<Json<Firewall>, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    clean(&mut fw)?;
+    let raw = serde_json::to_string(&fw).map_err(|e| ApiError::Internal(e.to_string()))?;
+    sqlx::query("UPDATE projects SET firewall = ? WHERE id = ?")
+        .bind(raw)
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .execute(&s.pool)
+        .await?;
+    sync(&s).await?;
+    Ok(Json(fw))
+}
+
+#[utoipa::path(get, path = "/api/instances/{id}/firewall",params(("id" = String, Path, description = "UUID o nombre")), responses(
     (status = 200, body = Firewall),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -94,23 +165,7 @@ async fn put_firewall(
     Json(mut fw): Json<Firewall>,
 ) -> Result<Json<Firewall>, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
-    for r in &mut fw.rules {
-        r.port = r
-            .port
-            .take()
-            .map(|p| p.trim().to_owned())
-            .filter(|p| !p.is_empty());
-        r.source = r
-            .source
-            .take()
-            .map(|p| p.trim().to_owned())
-            .filter(|p| !p.is_empty());
-        r.comment = r.comment.trim().to_owned();
-    }
-    let errs = firewall_errors(&fw);
-    if !errs.is_empty() {
-        return Err(ApiError::Validation(errs));
-    }
+    clean(&mut fw)?;
     let raw = serde_json::to_string(&fw).map_err(|e| ApiError::Internal(e.to_string()))?;
     let sid = id.to_string();
     sqlx::query!("UPDATE instances SET firewall = ? WHERE id = ?", raw, sid)

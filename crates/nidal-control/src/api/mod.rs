@@ -1259,6 +1259,49 @@ mod tests {
         assert_eq!(fw["rules"].as_array().unwrap().len(), 2);
     }
 
+    /// Cortafuegos del centro de datos: sus reglas van delante de las de cada VM con el
+    /// cortafuegos activo, y no encienden el de las VMs que lo tienen apagado.
+    #[tokio::test]
+    async fn datacenter_firewall_rules_go_before_each_active_vm() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        app.call("POST", "/api/instances", Some(create_body(Some("db"))))
+            .await;
+        let (_, fw) = app.call("GET", "/api/firewall", None).await;
+        assert_eq!(fw, json!({"enabled": false, "rules": []}));
+        let bad = json!({"enabled": true, "rules": [{"action": "accept", "proto": "icmp", "port": "22"}]});
+        let (st, _) = app.call("PUT", "/api/firewall", Some(bad)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let vm =
+            json!({"enabled": true, "rules": [{"action": "accept", "proto": "tcp", "port": "80"}]});
+        app.call("PUT", "/api/instances/web/firewall", Some(vm))
+            .await;
+        let dc = json!({"enabled": true, "rules": [
+            {"action": "drop", "proto": "tcp", "port": " 22 ", "source": "10.0.0.0/8"},
+            {"action": "accept", "proto": "icmp"}
+        ]});
+        let (st, v) = app.call("PUT", "/api/firewall", Some(dc)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["rules"][0]["port"], "22");
+        let id: Uuid = app.call("GET", "/api/instances/web", None).await.1["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        // Solo web (db tiene el cortafuegos apagado), con 2 + 1 reglas.
+        assert_eq!(*app.node.firewall.lock().unwrap(), [(id, 3)]);
+        let (_, fw) = app.call("GET", "/api/firewall", None).await;
+        assert_eq!(fw, v);
+        let off = json!({"enabled": false, "rules": v["rules"]});
+        app.call("PUT", "/api/firewall", Some(off)).await;
+        assert_eq!(*app.node.firewall.lock().unwrap(), [(id, 1)]);
+
+        let (_, token) = app.user_with_token("ana").await;
+        let (st, _) = app.call_as(&token, "GET", "/api/firewall", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+
     /// Tarjetas extra: solo con la VM apagada, IP de la red NAT reservada en el DHCP, y el agente
     /// las recibe en la especificación.
     #[tokio::test]
