@@ -265,7 +265,7 @@
 			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} {t('vmd.onReboot')}</span>{:else}{vm.vcpus}{/if}</dd>
 			<dt class="text-slate-600">RAM</dt>
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
-			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB</dd>
+			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>

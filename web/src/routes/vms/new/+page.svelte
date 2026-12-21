@@ -9,6 +9,7 @@
 		type ImageView,
 		type Instance,
 		type NetworkView,
+		type BackupStore,
 		type NodeEntry,
 		type NodeView
 	} from '#lib/api/client.ts';
@@ -17,13 +18,15 @@
 
 	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, node: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, node: 1, store: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
 
 	let step = $state(0);
 	let images = $state<ImageView[]>([]);
 	let hostCpus = $state(64);
 	let networks = $state<NetworkView[]>([]);
 	let nodes = $state<NodeEntry[]>([]);
+	// NFS donde guardar los discos; sin Datastore.Audit, solo el local.
+	let stores = $state<BackupStore[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let serverFields = $state<Record<string, string>>({});
@@ -43,7 +46,8 @@
 		gateway: '',
 		diskBus: 'virtio',
 		nicModel: 'virtio',
-		node: ''
+		node: '',
+		store: ''
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -69,6 +73,7 @@
 			form.extraIso = suggestExtraIso(imgs);
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
+			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local');
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -219,6 +224,17 @@
 				{#if serverFields.node}<p class="mt-1 text-sm text-red-800">{serverFields.node}</p>{/if}
 			</div>
 		{/if}
+		{#if stores.length}
+			<div>
+				<label for="store" class="mb-1 block text-sm font-medium">{t('bk.store')}</label>
+				<select id="store" class="input" bind:value={form.store} aria-describedby="store-help">
+					<option value="">{t('new.localDisk')}</option>
+					{#each stores as s (s.name)}<option value={s.name}>{s.name} ({s.server}:{s.export})</option>{/each}
+				</select>
+				<p id="store-help" class="mt-1 text-sm text-slate-600">{t('new.storeHelp')}</p>
+				{#if serverFields.store}<p class="mt-1 text-sm text-red-800">{serverFields.store}</p>{/if}
+			</div>
+		{/if}
 		{#if network?.kind === 'bridge'}
 			<fieldset class="grid gap-2 sm:grid-cols-2">
 				<legend class="mb-1 text-sm font-medium">{t('new.staticIp')}</legend>
@@ -275,6 +291,7 @@
 			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{form.network}{#if form.ip.trim()} · {t('new.staticIpLower')} {form.ip.trim()}, {t('new.gatewayLower')} {form.gateway.trim()}{/if}</dd>
 			{#if nodes.length > 1}<dt class="text-slate-600">{t('col.node')}</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? t('new.autoLower')}</dd>{/if}
+			{#if stores.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">{t('new.sshKeys')}</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
 			{:else}

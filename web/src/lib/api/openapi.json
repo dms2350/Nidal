@@ -3620,7 +3620,8 @@
           "nic_model",
           "extra_nics",
           "data_disks",
-          "node"
+          "node",
+          "store"
         ],
         "properties": {
           "autostart": {
@@ -3759,6 +3760,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "store": {
+            "type": "string",
+            "description": "Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido."
           },
           "tags": {
             "type": "array",

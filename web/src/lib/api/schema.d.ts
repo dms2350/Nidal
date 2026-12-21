@@ -1418,6 +1418,8 @@ export interface components {
             protection: boolean;
             /** Format: int32 */
             start_order: number;
+            /** @description Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido. */
+            store: string;
             tags: string[];
             /** Format: int32 */
             vcpus: number;

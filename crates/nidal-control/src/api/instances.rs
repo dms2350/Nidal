@@ -253,6 +253,15 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     .await?;
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
+    // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
+    let mut stores: std::collections::HashMap<String, String> =
+        sqlx::query_as("SELECT id, store FROM instances WHERE (? IS NULL OR id = ?)")
+            .bind(only.as_deref())
+            .bind(only.as_deref())
+            .fetch_all(&s.pool)
+            .await?
+            .into_iter()
+            .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
         s.node.observed_ips().await.unwrap_or_else(|e| {
@@ -291,6 +300,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 gateway,
                 extra_nics,
                 data_disks: disks.remove(&r.id).unwrap_or_default(),
+                store: stores.remove(&r.id).unwrap_or_else(|| "local".into()),
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,

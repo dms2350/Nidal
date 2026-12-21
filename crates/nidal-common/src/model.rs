@@ -156,6 +156,8 @@ pub struct Instance {
     pub booted_memory_mb: Option<u32>,
     /// Id del nodo donde vive (`local` en el nodo del plano de control).
     pub node: String,
+    /// Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido.
+    pub store: String,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).

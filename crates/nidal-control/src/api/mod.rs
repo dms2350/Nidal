@@ -1108,7 +1108,10 @@ mod tests {
         assert!(calls.contains(&"release_instance".to_owned()), "{calls:?}");
         assert!(!calls.contains(&"delete_instance".to_owned()), "{calls:?}");
         let (_, v) = app.call("GET", "/api/instances/web", None).await;
-        assert_eq!(v["node"], "n2");
+        assert_eq!(
+            (v["node"].as_str(), v["store"].as_str()),
+            (Some("n2"), Some("nas"))
+        );
         app.call("DELETE", "/api/instances/web", None).await;
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);

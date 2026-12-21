@@ -20,6 +20,8 @@ export interface CreateForm {
 	nicModel: NicModel;
 	/** Id del nodo; vacío = lo elige el servidor (el de más memoria libre con la imagen). */
 	node: string;
+	/** Almacén NFS de los discos; vacío = el disco local del nodo. */
+	store: string;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -40,6 +42,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		disk_bus: f.diskBus,
 		nic_model: f.nicModel,
 		node: f.node || null,
+		store: f.store || null,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {
