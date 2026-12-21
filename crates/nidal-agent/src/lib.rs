@@ -41,6 +41,9 @@ use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+/// Fichero en el directorio de ejecución de una VM arrancada con alta disponibilidad.
+const HA_MARK: &str = "ha";
+
 pub struct Agent {
     data_dir: PathBuf,
     run_dir: PathBuf,
@@ -82,6 +85,23 @@ impl Agent {
         let _ = tokio::fs::remove_dir_all(self.vm_run_dir(id)).await;
     }
 
+    /// De estas VMs, las que arrancaron con alta disponibilidad.
+    fn ha_marked(&self, ids: Vec<Uuid>) -> Vec<Uuid> {
+        ids.into_iter()
+            .filter(|&id| self.vm_run_dir(id).join(HA_MARK).exists())
+            .collect()
+    }
+
+    /// Autocerco (v0.9): destruye las VMs HA vivas para que otro nodo pueda encenderlas sin que
+    /// dos QEMU escriban el mismo disco. Devuelve las que destruyó.
+    pub async fn fence_ha(&self) -> anyhow::Result<Vec<Uuid>> {
+        let ids = self.ha_marked(systemd::list_active().await?);
+        for &id in &ids {
+            self.destroy(id).await?;
+        }
+        Ok(ids)
+    }
+
     async fn do_start(&self, spec: &InstanceSpec, incoming: bool) -> anyhow::Result<()> {
         let id = spec.id;
         let (idir, rdir) = (
@@ -90,6 +110,10 @@ impl Agent {
         );
         self.remove_run_dir(id).await;
         tokio::fs::create_dir_all(&rdir).await?;
+        // La marca vive en el directorio de ejecución (local y solo mientras corre la VM).
+        if spec.ha {
+            tokio::fs::write(rdir.join(HA_MARK), b"").await?;
+        }
         let firmware = match spec.firmware {
             Firmware::Bios => FirmwareCfg::Bios,
             Firmware::Uefi => FirmwareCfg::Uefi {
@@ -736,6 +760,19 @@ mod tests {
                 .args(["stop", &format!("nidal-vm-{}.service", self.0)])
                 .output();
         }
+    }
+
+    /// Solo se cercan las VMs con la marca HA en su directorio de ejecución.
+    #[test]
+    fn only_ha_marked_vms_are_fenced() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = Agent::new(dir.path().join("data"), dir.path().join("run"));
+        let (ha, plain) = (Uuid::new_v4(), Uuid::new_v4());
+        for id in [ha, plain] {
+            std::fs::create_dir_all(agent.vm_run_dir(id)).unwrap();
+        }
+        std::fs::write(agent.vm_run_dir(ha).join(HA_MARK), b"").unwrap();
+        assert_eq!(agent.ha_marked(vec![ha, plain]), [ha]);
     }
 
     fn sh(cmd: &str) -> String {

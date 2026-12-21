@@ -182,7 +182,12 @@ async fn run_agent_only(cfg: &Config) -> anyhow::Result<()> {
         &files,
         cfg.client_ca.as_deref(),
     )?));
-    serve(cfg.listen, tls, nidal_agent::remote::router(node)).await
+    serve(
+        cfg.listen,
+        tls,
+        nidal_agent::remote::router_with_fence(node),
+    )
+    .await
 }
 
 async fn serve(listen: SocketAddr, tls: RustlsConfig, app: axum::Router) -> anyhow::Result<()> {

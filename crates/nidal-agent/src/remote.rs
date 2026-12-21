@@ -1,7 +1,7 @@
 //! Rutas HTTP del `NodeApi` para `nidal-server --agent-only` (el mTLS lo pone el servidor).
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
@@ -31,6 +31,44 @@ pub fn router(node: Arc<dyn NodeApi>) -> Router {
         .route(VM_FILE_PATH, get(read_vm_file).post(write_vm_file))
         .route(IMAGE_PATH, get(read_image))
         .with_state(node)
+}
+
+/// Autocerco (v0.9): sin ninguna llamada del control en este tiempo, el agente destruye sus VMs
+/// HA. El control las enciende en otro nodo pasado el doble.
+pub const FENCE_AFTER: Duration = Duration::from_secs(60);
+
+/// `router` más el autocerco, para `--agent-only`.
+pub fn router_with_fence(agent: Arc<crate::Agent>) -> Router {
+    let last = Arc::new(Mutex::new(Instant::now()));
+    tokio::spawn(fence_loop(agent.clone(), last.clone()));
+    track_contact(router(agent), last)
+}
+
+/// Apunta en `last` la hora de cada petición (solo el control puede llamar: mTLS).
+fn track_contact(r: Router, last: Arc<Mutex<Instant>>) -> Router {
+    r.layer(axum::middleware::map_request(move |req: Request| {
+        *last.lock().unwrap() = Instant::now();
+        std::future::ready(req)
+    }))
+}
+
+async fn fence_loop(agent: Arc<crate::Agent>, last: Arc<Mutex<Instant>>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        tick.tick().await;
+        let silent = last.lock().unwrap().elapsed();
+        if silent < FENCE_AFTER {
+            continue;
+        }
+        match agent.fence_ha().await {
+            Ok(ids) => {
+                for id in ids {
+                    tracing::warn!(%id, "autocerco: {}s sin noticias del control", silent.as_secs());
+                }
+            }
+            Err(e) => tracing::error!("autocerco: {e:#}"),
+        }
+    }
 }
 
 /// Responde NDJSON: una `TaskLine` por línea, la última `Done` o `Error`.
@@ -278,6 +316,17 @@ mod tests {
             .await
             .unwrap();
         (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// Cada petición del control renueva la hora del último contacto.
+    #[tokio::test]
+    async fn requests_refresh_the_last_contact() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = Arc::new(Agent::new(dir.path().join("data"), dir.path().join("run")));
+        let old = Instant::now() - FENCE_AFTER * 2;
+        let last = Arc::new(Mutex::new(old));
+        post_call(track_contact(router(node), last.clone()), &Call::ListImages).await;
+        assert!(last.lock().unwrap().elapsed() < FENCE_AFTER);
     }
 
     #[tokio::test]
