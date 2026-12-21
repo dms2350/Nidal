@@ -13,8 +13,8 @@ pub use remote::{
     VM_FILE_SIZE, VmFileQuery,
 };
 pub use validate::{
-    FieldError, MAX_FW_RULES, download_url, firewall_errors, is_hostname, is_image_name,
-    is_iso_name, is_public_ip, is_snapshot_name, parse_cidr4, parse_ports, validate,
+    FieldError, MAX_FW_RULES, download_url, firewall_errors, is_export, is_hostname, is_image_name,
+    is_iso_name, is_public_ip, is_server, is_snapshot_name, parse_cidr4, parse_ports, validate,
     validate_download_url, validate_update,
 };
 

@@ -463,6 +463,21 @@ impl NodeApi for FakeNode {
         self.record(&format!("delete_backup {file}"));
         Ok(())
     }
+
+    async fn mount_backup_store(
+        &self,
+        name: &str,
+        server: &str,
+        export: &str,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("mount_backup_store {name} {server}:{export}"));
+        Ok(())
+    }
+
+    async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
+        self.record(&format!("unmount_backup_store {name}"));
+        Ok(())
+    }
 }
 
 pub const TEST_TOKEN: &str = "nidal_test_token";

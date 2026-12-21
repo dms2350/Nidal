@@ -628,6 +628,17 @@ impl NodeApi for Agent {
     async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
         Ok(backup::delete(&self.data_dir, file).await?)
     }
+    async fn mount_backup_store(
+        &self,
+        name: &str,
+        server: &str,
+        export: &str,
+    ) -> anyhow::Result<()> {
+        backup::mount_store(&self.data_dir, name, server, export).await
+    }
+    async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
+        backup::unmount_store(&self.data_dir, name).await
+    }
 }
 
 #[cfg(test)]

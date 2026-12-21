@@ -114,6 +114,12 @@ pub enum Call {
         name: String,
     },
     DeleteBackup(String),
+    MountBackupStore {
+        name: String,
+        server: String,
+        export: String,
+    },
+    UnmountBackupStore(String),
 }
 
 /// Métodos del `NodeApi` que informan de su avance.

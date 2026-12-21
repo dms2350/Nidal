@@ -365,9 +365,48 @@ pub fn firewall_errors(fw: &crate::Firewall) -> Vec<FieldError> {
     errs
 }
 
+/// Nombre DNS (con puntos) o dirección IP.
+pub fn is_server(s: &str) -> bool {
+    s.parse::<IpAddr>().is_ok()
+        || (s.len() <= 253
+            && s.split('.').all(|l| {
+                // Las etiquetas pueden empezar por cifra (p. ej. `1nas`).
+                is_hostname(&format!("a{l}")) && !l.is_empty() && !l.starts_with('-')
+            }))
+}
+
+/// Ruta absoluta sin `..`, espacios, comas ni dos puntos (van en `servidor:export` de mount).
+pub fn is_export(s: &str) -> bool {
+    s.starts_with('/')
+        && s.len() <= 255
+        && !s.split('/').any(|c| c == "..")
+        && s.chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, ',' | ':' | '\\'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_servers_and_exports() {
+        for ok in [
+            "nas",
+            "nas.lan",
+            "1nas.example.com",
+            "192.168.1.5",
+            "fd00::5",
+        ] {
+            assert!(is_server(ok), "{ok}");
+        }
+        for bad in ["", "NAS", "nas..lan", "-nas", "nas lan", "nas:/x"] {
+            assert!(!is_server(bad), "{bad}");
+        }
+        assert!(is_export("/srv/nidal-copias"));
+        for bad in ["srv", "/srv/../etc", "/srv/a b", "/srv,ro", "/a:b"] {
+            assert!(!is_export(bad), "{bad}");
+        }
+    }
 
     fn ok_req() -> CreateInstanceRequest {
         CreateInstanceRequest {

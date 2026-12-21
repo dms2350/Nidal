@@ -238,6 +238,12 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::Snapshot { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
         Call::DeleteBackup(file) => v(node.delete_backup(&file).await?)?,
+        Call::MountBackupStore {
+            name,
+            server,
+            export,
+        } => v(node.mount_backup_store(&name, &server, &export).await?)?,
+        Call::UnmountBackupStore(name) => v(node.unmount_backup_store(&name).await?)?,
     })
 }
 

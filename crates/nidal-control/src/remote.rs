@@ -322,6 +322,22 @@ impl NodeApi for RemoteNode {
     async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
         self.call(Call::DeleteBackup(file.to_owned())).await
     }
+    async fn mount_backup_store(
+        &self,
+        name: &str,
+        server: &str,
+        export: &str,
+    ) -> anyhow::Result<()> {
+        self.call(Call::MountBackupStore {
+            name: name.to_owned(),
+            server: server.to_owned(),
+            export: export.to_owned(),
+        })
+        .await
+    }
+    async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
+        self.call(Call::UnmountBackupStore(name.to_owned())).await
+    }
     async fn clone_disk(
         &self,
         id: Uuid,

@@ -7,9 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nidal_common::{ImageError, Progress, is_image_name};
+use anyhow::{bail, ensure};
+use nidal_common::{ImageError, Progress, is_export, is_hostname, is_image_name, is_server};
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -23,6 +25,102 @@ pub fn is_backup_file(name: &str) -> bool {
 
 pub fn backups_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("backups")
+}
+
+/// Punto de montaje del almacén NFS `name` (docs/fase5-plan.md, D2).
+pub fn store_mount_dir(data_dir: &Path, name: &str) -> PathBuf {
+    data_dir.join("backup-stores").join(name)
+}
+
+/// `true` si `path` es un punto de montaje según `mountinfo` (formato de
+/// `/proc/self/mountinfo`: el quinto campo, con espacios y barras escapados en octal).
+pub fn is_mount_point(mountinfo: &str, path: &Path) -> bool {
+    let want: String = path
+        .to_string_lossy()
+        .chars()
+        .map(|c| match c {
+            ' ' => "\\040".to_owned(),
+            '\t' => "\\011".to_owned(),
+            '\n' => "\\012".to_owned(),
+            '\\' => "\\134".to_owned(),
+            c => c.to_string(),
+        })
+        .collect();
+    mountinfo
+        .lines()
+        .any(|l| l.split(' ').nth(4) == Some(want.as_str()))
+}
+
+async fn is_mounted(dir: &Path) -> std::io::Result<bool> {
+    let info = tokio::fs::read_to_string("/proc/self/mountinfo").await?;
+    Ok(is_mount_point(&info, dir))
+}
+
+/// Origen de `mount -t nfs`: `servidor:/export`, con corchetes si el servidor es IPv6.
+fn nfs_source(server: &str, export: &str) -> String {
+    if server.contains(':') {
+        format!("[{server}]:{export}")
+    } else {
+        format!("{server}:{export}")
+    }
+}
+
+fn check_store_name(name: &str) -> anyhow::Result<()> {
+    ensure!(
+        is_hostname(name) && name != "local",
+        "nombre de almacén no válido: {name}"
+    );
+    Ok(())
+}
+
+/// Monta el almacén si no lo está ya.
+pub async fn mount_store(
+    data_dir: &Path,
+    name: &str,
+    server: &str,
+    export: &str,
+) -> anyhow::Result<()> {
+    check_store_name(name)?;
+    ensure!(
+        is_server(server) && is_export(export),
+        "servidor o export NFS no válido"
+    );
+    let dir = store_mount_dir(data_dir, name);
+    if is_mounted(&dir).await? {
+        return Ok(());
+    }
+    tokio::fs::create_dir_all(&dir).await?;
+    let src = nfs_source(server, export);
+    let out = Command::new("mount")
+        .args(["-t", "nfs", "-o", "nosuid,nodev,noexec", &src])
+        .arg(&dir)
+        .output()
+        .await?;
+    if !out.status.success() {
+        bail!(
+            "no se pudo montar el almacén {name} ({src}): {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Desmonta el almacén y borra su carpeta vacía; si no estaba montado no es un error.
+pub async fn unmount_store(data_dir: &Path, name: &str) -> anyhow::Result<()> {
+    check_store_name(name)?;
+    let dir = store_mount_dir(data_dir, name);
+    if is_mounted(&dir).await? {
+        let out = Command::new("umount").arg(&dir).output().await?;
+        if !out.status.success() {
+            bail!(
+                "no se pudo desmontar el almacén {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+    }
+    // Solo borra la carpeta si está vacía: nunca lo que quede dentro.
+    let _ = tokio::fs::remove_dir(&dir).await;
+    Ok(())
 }
 
 /// Fichero temporal que se borra al soltarlo. Contiene `.part-` (lo limpia `cleanup_partials`).
@@ -300,6 +398,24 @@ pub async fn delete(data_dir: &Path, file: &str) -> Result<(), StorageError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mount_points_come_from_mountinfo() {
+        let info = "22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n\
+            40 22 0:45 / /var/lib/nidal/backup-stores/nas rw shared:30 - nfs4 nas:/srv rw\n\
+            41 22 0:46 / /mnt/con\\040espacio rw - nfs4 nas:/x rw\n";
+        let d = Path::new("/var/lib/nidal");
+        assert!(is_mount_point(info, &store_mount_dir(d, "nas")));
+        assert!(!is_mount_point(info, &store_mount_dir(d, "otro")));
+        assert!(!is_mount_point(
+            info,
+            Path::new("/var/lib/nidal/backup-stores")
+        ));
+        assert!(is_mount_point(info, Path::new("/mnt/con espacio")));
+        assert!(is_mount_point(info, Path::new("/")));
+        assert_eq!(nfs_source("fd00::5", "/srv"), "[fd00::5]:/srv");
+        assert_eq!(nfs_source("nas.lan", "/srv"), "nas.lan:/srv");
+    }
 
     #[test]
     fn reads_backup_job_states() {

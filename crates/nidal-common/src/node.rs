@@ -138,6 +138,15 @@ pub trait NodeApi: Send + Sync {
     ) -> anyhow::Result<()>;
     /// Borra el fichero de una copia; si no existe no es un error.
     async fn delete_backup(&self, file: &str) -> anyhow::Result<()>;
+    /// Monta por NFS el almacén de copias `name` (`servidor:export`) si no lo está ya.
+    async fn mount_backup_store(
+        &self,
+        name: &str,
+        server: &str,
+        export: &str,
+    ) -> anyhow::Result<()>;
+    /// Desmonta el almacén `name`; si no estaba montado no es un error.
+    async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.
     async fn clone_disk(
         &self,
