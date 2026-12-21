@@ -5,6 +5,7 @@
 	import { api, type AboutView } from '#lib/api/client.ts';
 	import logo from '#lib/assets/favicon.svg';
 	import { can } from '#lib/session.svelte.ts';
+	import ResourceTree from './ResourceTree.svelte';
 	import type { Priv } from '#lib/api/client.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
@@ -73,16 +74,20 @@
 	<a href="/" class="flex items-center gap-2 px-4 py-4 text-lg font-semibold">
 		<img src={logo} alt="" width="28" height="28" />Nidal
 	</a>
-	<nav aria-label="Principal" class="flex flex-1 flex-col gap-1 overflow-y-auto px-2">
-		{#each links as l (l.href)}
-			<a
-				href={l.href}
-				aria-current={current(l.href) ? 'page' : undefined}
-				class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
-				>{l.label}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only"> (hay una versión nueva)</span>{/if}</a
-			>
-		{/each}
-	</nav>
+	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary mx-3 mb-3 text-center">Crear VM</a>{/if}
+	<div class="flex-1 overflow-y-auto">
+		<ResourceTree />
+		<nav aria-label="Principal" class="flex flex-col gap-1 px-2 pt-2">
+			{#each links as l (l.href)}
+				<a
+					href={l.href}
+					aria-current={current(l.href) ? 'page' : undefined}
+					class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
+					>{l.label}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only"> (hay una versión nueva)</span>{/if}</a
+				>
+			{/each}
+		</nav>
+	</div>
 	<div class="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-sm">
 		<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title="Mi cuenta">{username}</a>
 		<button type="button" onclick={onlogout} class="btn">Salir</button>

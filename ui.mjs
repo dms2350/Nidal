@@ -24,7 +24,7 @@ await page.getByRole('link', { name: 'VMs', exact: true }).click();
 await page.getByText('No hay máquinas virtuales').waitFor();
 
 step('wizard');
-await page.getByRole('link', { name: 'Crear VM' }).click();
+await page.getByRole('link', { name: 'Crear VM' }).first().click();
 await page.getByLabel('Imagen', { exact: true }).selectOption('debian-13');
 await page.getByRole('button', { name: 'Siguiente' }).click();
 await page.getByLabel('Nombre (opcional)').fill('ui-test');

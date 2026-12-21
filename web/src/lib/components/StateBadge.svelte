@@ -1,19 +1,23 @@
+<script lang="ts" module>
+	/** Color del punto de cada estado (también lo usa el árbol del menú). */
+	export const dot = {
+		running: 'bg-green-500',
+		stopped: 'bg-slate-400',
+		paused: 'bg-amber-500',
+		error: 'bg-red-500'
+	};
+	export const label = { running: 'En marcha', stopped: 'Parada', paused: 'Pausada', error: 'Error' };
+</script>
+
 <script lang="ts">
 	import type { ObservedState } from '#lib/api/client.ts';
 
 	let { state: value }: { state: ObservedState } = $props();
-	const label = { running: 'En marcha', stopped: 'Parada', paused: 'Pausada', error: 'Error' };
 	const color = {
 		running: 'bg-green-100 text-green-900',
 		stopped: 'bg-slate-200 text-slate-800',
 		paused: 'bg-amber-100 text-amber-900',
 		error: 'bg-red-100 text-red-900'
-	};
-	const dot = {
-		running: 'bg-green-500',
-		stopped: 'bg-slate-400',
-		paused: 'bg-amber-500',
-		error: 'bg-red-500'
 	};
 </script>
 
