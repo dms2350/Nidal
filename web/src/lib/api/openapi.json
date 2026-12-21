@@ -3621,7 +3621,8 @@
           "extra_nics",
           "data_disks",
           "node",
-          "store"
+          "store",
+          "ha"
         ],
         "properties": {
           "autostart": {
@@ -3687,6 +3688,10 @@
               "string",
               "null"
             ]
+          },
+          "ha": {
+            "type": "boolean",
+            "description": "Alta disponibilidad: si su nodo cae, se enciende en otro."
           },
           "id": {
             "type": "string",
@@ -4559,6 +4564,13 @@
             "format": "int32",
             "description": "Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.",
             "minimum": 0
+          },
+          "ha": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Alta disponibilidad: solo con discos compartidos y la VM apagada."
           },
           "memory_mb": {
             "type": [

@@ -105,6 +105,8 @@ pub struct UpdateInstanceRequest {
     pub start_order: Option<u32>,
     /// Protección contra borrado.
     pub protection: Option<bool>,
+    /// Alta disponibilidad: solo con discos compartidos y la VM apagada.
+    pub ha: Option<bool>,
 }
 
 impl UpdateInstanceRequest {
@@ -158,6 +160,8 @@ pub struct Instance {
     pub node: String,
     /// Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido.
     pub store: String,
+    /// Alta disponibilidad: si su nodo cae, se enciende en otro.
+    pub ha: bool,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).
@@ -290,6 +294,9 @@ pub struct InstanceSpec {
     /// Almacén NFS con los ficheros de la VM; `None`, el disco local del nodo.
     #[serde(default)]
     pub store: Option<String>,
+    /// Alta disponibilidad: el agente la cerca (la destruye) si pierde el contacto con el control.
+    #[serde(default)]
+    pub ha: bool,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

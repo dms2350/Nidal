@@ -1392,6 +1392,8 @@ export interface components {
             extra_nics: components["schemas"]["ExtraNicView"][];
             firmware: components["schemas"]["Firmware"];
             gateway?: string | null;
+            /** @description Alta disponibilidad: si su nodo cae, se enciende en otro. */
+            ha: boolean;
             /** Format: uuid */
             id: string;
             image: string;
@@ -1701,6 +1703,8 @@ export interface components {
              * @description Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
              */
             disk_gb?: number | null;
+            /** @description Alta disponibilidad: solo con discos compartidos y la VM apagada. */
+            ha?: boolean | null;
             /** Format: int32 */
             memory_mb?: number | null;
             /** @description Notas libres (cualquier estado de la VM). */

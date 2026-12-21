@@ -254,14 +254,17 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    let mut stores: std::collections::HashMap<String, String> =
-        sqlx::query_as("SELECT id, store FROM instances WHERE (? IS NULL OR id = ?)")
-            .bind(only.as_deref())
-            .bind(only.as_deref())
-            .fetch_all(&s.pool)
-            .await?
-            .into_iter()
-            .collect();
+    let mut stores: std::collections::HashMap<String, (String, bool)> =
+        sqlx::query_as::<_, (String, String, bool)>(
+            "SELECT id, store, ha FROM instances WHERE (? IS NULL OR id = ?)",
+        )
+        .bind(only.as_deref())
+        .bind(only.as_deref())
+        .fetch_all(&s.pool)
+        .await?
+        .into_iter()
+        .map(|(id, store, ha)| (id, (store, ha)))
+        .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
         s.node.observed_ips().await.unwrap_or_else(|e| {
@@ -293,6 +296,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&r.observed)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
+            let (store, ha) = stores
+                .remove(&r.id)
+                .unwrap_or_else(|| ("local".into(), false));
             Ok(Instance {
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
@@ -300,7 +306,8 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 gateway,
                 extra_nics,
                 data_disks: disks.remove(&r.id).unwrap_or_default(),
-                store: stores.remove(&r.id).unwrap_or_else(|| "local".into()),
+                store,
+                ha,
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,
@@ -371,12 +378,14 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             r.gateway,
         ),
     };
-    let store: String = sqlx::query_scalar("SELECT store FROM instances WHERE id = ?")
-        .bind(&sid)
-        .fetch_one(&s.pool)
-        .await?;
+    let (store, ha): (String, bool) =
+        sqlx::query_as("SELECT store, ha FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
     Ok(InstanceSpec {
         id,
+        ha,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -519,7 +528,41 @@ async fn update_instance(
         history::record(&s, id, Some(&u), "settings", &r).await;
         r?;
     }
+    if let Some(ha) = req.ha {
+        set_ha(&s, id, ha).await?;
+    }
     Ok(Json(fetch_instance(&s, id).await?))
+}
+
+/// HA solo con discos compartidos (D1) y con la VM apagada (D2): el agente lee la marca al
+/// arrancarla, así nunca hay una VM HA encendida sin cerco.
+async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
+    let sid = id.to_string();
+    let (store, current, observed): (String, bool, String) =
+        sqlx::query_as("SELECT store, ha, observed_state FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
+    if ha == current {
+        return Ok(());
+    }
+    if ha && store == "local" {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "ha",
+            message: "la alta disponibilidad necesita los discos en un almacén compartido".into(),
+        }]));
+    }
+    if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM para cambiar la alta disponibilidad".into(),
+        ));
+    }
+    sqlx::query("UPDATE instances SET ha = ? WHERE id = ?")
+        .bind(ha)
+        .bind(&sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
 }
 
 /// CPU y RAM con que arrancó la VM; las de la DB si arrancó antes de que se apuntaran.

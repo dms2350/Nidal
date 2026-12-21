@@ -1157,7 +1157,18 @@ mod tests {
         );
         let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
         assert_eq!(st, StatusCode::CONFLICT, "tiene discos de VMs");
+        let ha = Some(json!({"ha": true}));
+        let (st, _) = app.call("PATCH", "/api/instances/web", ha.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "HA solo con la VM apagada");
         post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, v) = app.call("PATCH", "/api/instances/web", ha.clone()).await;
+        assert_eq!((st, &v["ha"]), (StatusCode::OK, &json!(true)));
+        app.call("POST", "/api/instances", Some(create_body(Some("loc"))))
+            .await;
+        let force = Some(json!({"force": true}));
+        app.call("POST", "/api/instances/loc/stop", force).await;
+        let (st, _) = app.call("PATCH", "/api/instances/loc", ha).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "HA con disco local");
         // Migrar no copia discos: el origen la suelta y el destino la adopta.
         let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
         other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
