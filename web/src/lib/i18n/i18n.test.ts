@@ -16,7 +16,6 @@ describe('i18n', () => {
 	});
 
 	it('traduce y sustituye variables', () => {
-		globalThis.document ??= { documentElement: {} } as Document;
 		setLang('en');
 		expect(t('tree.node', { name: 'rack2' })).toBe('Node rack2');
 		setLang('es');

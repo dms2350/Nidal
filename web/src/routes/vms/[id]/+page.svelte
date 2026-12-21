@@ -509,7 +509,7 @@
 						{#each snapshots as sn (sn.name)}
 							<tr class="border-t border-slate-100">
 								<td class="py-1 pr-4 font-medium">{sn.name}</td>
-								<td class="py-1 pr-4 whitespace-nowrap">{new Date(sn.created_at * 1000).toLocaleString()}{#if sn.vm_running}<span class="text-slate-600"> · en marcha</span>{/if}</td>
+								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(sn.created_at)}{#if sn.vm_running}<span class="text-slate-600"> · en marcha</span>{/if}</td>
 								<td class="py-1 pr-4">{sn.description}</td>
 								<td class="py-1 whitespace-nowrap">
 									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? 'Apaga la VM para volver a esta instantánea' : undefined} onclick={() => revertSnapshot(sn.name)}>Volver aquí</button>
@@ -667,7 +667,7 @@
 					<tbody>
 						{#each events as e, i (i)}
 							<tr class="border-t border-slate-100">
-								<td class="py-1 pr-4 whitespace-nowrap">{new Date(e.at * 1000).toLocaleString()}</td>
+								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(e.at)}</td>
 								<td class="py-1 pr-4">{actionLabel(e.action)}</td>
 								<td class="py-1 pr-4">{e.user ?? 'Nidal'}</td>
 								<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}correcto{/if}</td>

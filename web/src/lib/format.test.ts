@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { setLang } from './i18n/index.svelte.ts';
 import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate, formatUptime, parseTags } from './format';
+
+setLang('es');
 
 describe('format', () => {
 	it('bytes en unidades binarias', () => {
@@ -52,5 +55,15 @@ describe('formatIp', () => {
 		expect(parseTags('')).toEqual([]);
 		expect(actionLabel('force_stop')).toBe('Forzar apagado');
 		expect(actionLabel('otra')).toBe('otra');
+	});
+});
+
+describe('formato en inglés', () => {
+	it('punto decimal y etiquetas traducidas', () => {
+		setLang('en');
+		expect(formatBytes(1536)).toBe('1.5 KiB');
+		expect(actionLabel('force_stop')).toBe('Force stop');
+		expect(formatIp({ ip: '192.168.1.50', ip_source: 'static' })).toBe('192.168.1.50 (static)');
+		setLang('es');
 	});
 });

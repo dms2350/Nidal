@@ -19,7 +19,7 @@ if (globalThis.document) document.documentElement.lang = i18n.lang;
 export function setLang(lang: Lang) {
 	i18n.lang = lang;
 	ls?.setItem(STORE, lang);
-	document.documentElement.lang = lang;
+	if (globalThis.document) document.documentElement.lang = lang;
 }
 
 /** Texto de `key` en el idioma activo; `{nombre}` se sustituye por `vars.nombre`. */

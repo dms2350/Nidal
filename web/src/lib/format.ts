@@ -1,4 +1,8 @@
 import type { NicModel } from '#lib/api/client.ts';
+import { dicts, i18n, t, type Key } from '#lib/i18n/index.svelte.ts';
+
+/** Coma decimal en español, punto en inglés. */
+const dec = (s: string) => (i18n.lang === 'es' ? s.replace('.', ',') : s);
 
 const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
 
@@ -11,7 +15,7 @@ export function formatBytes(n: number): string {
 		v /= 1024;
 		i++;
 	}
-	return `${i === 0 ? Math.round(v) : v.toFixed(v < 10 ? 1 : 0)} ${UNITS[i]}`.replace('.', ',');
+	return dec(`${i === 0 ? Math.round(v) : v.toFixed(v < 10 ? 1 : 0)} ${UNITS[i]}`);
 }
 
 export function formatRate(bps: number): string {
@@ -19,12 +23,12 @@ export function formatRate(bps: number): string {
 }
 
 export function formatPct(p: number): string {
-	return Number.isFinite(p) ? `${p.toFixed(p < 10 ? 1 : 0).replace('.', ',')} %` : '–';
+	return Number.isFinite(p) ? `${dec(p.toFixed(p < 10 ? 1 : 0))} %` : '–';
 }
 
 /** Segundos Unix → fecha y hora local; "–" si no hay. */
 export function formatTime(ts: number | null | undefined): string {
-	return ts ? new Date(ts * 1000).toLocaleString('es') : '–';
+	return ts ? new Date(ts * 1000).toLocaleString(i18n.lang) : '–';
 }
 
 /** "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds…)" → "QEMU 10.0.13". */
@@ -40,9 +44,9 @@ export function clampPct(p: number): number {
 
 /** IP de una VM para mostrar, con su origen; en red puente puede no conocerse todavía. */
 export function formatIp(vm: { ip?: string | null; ip_source?: 'assigned' | 'static' | 'observed' | null }): string {
-	if (!vm.ip) return 'esperando tráfico de la VM';
-	if (vm.ip_source === 'static') return `${vm.ip} (fija)`;
-	if (vm.ip_source === 'observed') return `${vm.ip} (DHCP del router)`;
+	if (!vm.ip) return t('ip.waiting');
+	if (vm.ip_source === 'static') return `${vm.ip} (${t('ip.static')})`;
+	if (vm.ip_source === 'observed') return `${vm.ip} (${t('ip.observed')})`;
 	return vm.ip;
 }
 
@@ -60,51 +64,19 @@ export function parseTags(raw: string): string[] {
 	return [...new Set(raw.toLowerCase().split(/[\s,]+/).filter(Boolean))];
 }
 
-const ACTIONS: Record<string, string> = {
-	create: 'Creada',
-	start: 'Encender',
-	stop: 'Apagar',
-	force_stop: 'Forzar apagado',
-	pause: 'Pausar',
-	resume: 'Reanudar',
-	resources: 'Cambiar recursos',
-	settings: 'Cambiar notas o arranque',
-	cdrom: 'Cambiar CD',
-	autostart: 'Inicio automático',
-	guest_shutdown: 'Apagada desde dentro',
-	snapshot: 'Crear instantánea',
-	snapshot_revert: 'Volver a una instantánea',
-	snapshot_delete: 'Borrar instantánea',
-	backup: 'Copia de seguridad',
-	restore: 'Restaurar una copia',
-	firewall: 'Cambiar el cortafuegos',
-	nic_add: 'Añadir tarjeta de red',
-	nic_remove: 'Quitar tarjeta de red',
-	disk_add: 'Añadir disco',
-	disk_remove: 'Quitar disco'
-};
+/** Texto de `prefijo.id` en el diccionario, o el id tal cual si no está. */
+function lookup(prefix: string, id: string): string {
+	const k = `${prefix}.${id}`;
+	return k in dicts.es ? t(k as Key) : id;
+}
 
 /** Nombre legible de una acción del historial. */
-export function actionLabel(action: string): string {
-	return ACTIONS[action] ?? action;
-}
+export const actionLabel = (action: string) => lookup('action', action);
 
-const TASK_KINDS: Record<string, string> = {
-	iso_download: 'Descarga de ISO',
-	disk_clone: 'Guardar disco',
-	disk_import: 'Importar disco',
-	backup: 'Copia de seguridad',
-	backup_job: 'Copias programadas',
-	restore: 'Restaurar copia',
-	backup_to_image: 'Copia a imagen'
-};
-
-export function taskLabel(kind: string): string {
-	return TASK_KINDS[kind] ?? kind;
-}
+export const taskLabel = (kind: string) => lookup('taskKind', kind);
 
 /** Nombre del estado de una tarea. */
-export const TASK_STATUS: Record<string, string> = { queued: 'En cola', running: 'En curso', succeeded: 'Completada', failed: 'Fallida' };
+export const taskStatus = (status: string) => lookup('taskStatus', status);
 
 /** Nombre del modelo de tarjeta de red, como en los formularios. */
 export const NIC_MODELS: Record<NicModel, string> = {
