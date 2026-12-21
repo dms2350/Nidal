@@ -1,11 +1,12 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type BackupJob, type BackupView, type Instance } from '#lib/api/client.ts';
 	import { formatBytes, formatTime } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
-	const DAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+	const DAYS = ['day.0', 'day.1', 'day.2', 'day.3', 'day.4', 'day.5', 'day.6'] as const;
 
 	let backups = $state<BackupView[]>([]);
 	let jobs = $state<BackupJob[]>([]);
@@ -44,8 +45,8 @@
 		error = null;
 		busy = true;
 		try {
-			const t = await api<{ task_id: string }>(method, path, body);
-			await goto(`/tasks/${t.task_id}`);
+			const res = await api<{ task_id: string }>(method, path, body);
+			await goto(`/tasks/${res.task_id}`);
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -53,17 +54,17 @@
 	}
 
 	function restore(b: BackupView) {
-		if (confirm(`¿Restaurar ${b.instance_name} a la copia del ${formatTime(b.created_at)}? Se pierde lo que haya cambiado en su disco desde entonces (y sus instantáneas).`))
+		if (confirm(t('bk.confirmRestore', { name: b.instance_name, time: formatTime(b.created_at) })))
 			task('POST', `/api/backups/${b.id}/restore`);
 	}
 
 	function toImage(b: BackupView) {
-		const n = prompt('Nombre de la imagen (para crear otra VM con este disco):', `${b.instance_name}-copia`);
+		const n = prompt(t('bk.imagePrompt'), `${b.instance_name}-${t('bk.copySuffix')}`);
 		if (n) task('POST', `/api/backups/${b.id}/image`, { name: n });
 	}
 
 	async function removeBackup(b: BackupView) {
-		if (!confirm(`¿Borrar la copia de ${b.instance_name} del ${formatTime(b.created_at)}? No se puede deshacer.`)) return;
+		if (!confirm(t('bk.confirmDelete', { name: b.instance_name, time: formatTime(b.created_at) }))) return;
 		try {
 			await api('DELETE', `/api/backups/${b.id}`);
 			await load();
@@ -100,7 +101,7 @@
 	}
 
 	async function removeJob(j: BackupJob) {
-		if (!confirm(`¿Borrar la tarea programada «${j.name}»? Sus copias se conservan.`)) return;
+		if (!confirm(t('bk.confirmDeleteJob', { name: j.name }))) return;
 		try {
 			await api('DELETE', `/api/backup-jobs/${j.id}`);
 			if (editId === j.id) edit(null);
@@ -115,105 +116,105 @@
 	}
 </script>
 
-<svelte:head><title>Copias de seguridad · Nidal</title></svelte:head>
+<svelte:head><title>{t('bk.title')} · Nidal</title></svelte:head>
 
-<h1 class="mb-1">Copias de seguridad</h1>
-<p class="mb-4 text-sm text-slate-600">Copias completas y comprimidas del disco de cada VM, guardadas en <code>/var/lib/nidal/backups</code>. Se hacen sin parar la VM. Para copiar ahora una VM concreta, usa el botón de su ficha.</p>
+<h1 class="mb-1">{t('bk.title')}</h1>
+<p class="mb-4 text-sm text-slate-600">{t('bk.intro1')} <code>/var/lib/nidal/backups</code>. {t('bk.intro2')}</p>
 <ErrorBanner message={error} />
 
 <section class="card table-wrap mt-3" aria-labelledby="bk-h">
-	<h2 id="bk-h" class="mb-2">Copias</h2>
+	<h2 id="bk-h" class="mb-2">{t('nav.backups')}</h2>
 	<table>
-		<thead><tr><th>VM</th><th>Fecha</th><th>Tamaño</th><th>Recursos</th><th>Origen</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each backups as b (b.id)}
 				<tr>
-					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">(borrada)</span>{/if}</td>
+					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
 					<td>{formatTime(b.created_at)}</td>
 					<td>{formatBytes(b.size_bytes)}</td>
 					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {b.disk_gb} GB</td>
-					<td class="text-sm">{b.job ?? 'a mano'}</td>
+					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="whitespace-nowrap">
-						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : 'La VM ya no existe: conviértela en imagen'} onclick={() => restore(b)}>Restaurar</button>
-						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>A imagen</button>
-						<button type="button" class="btn btn-danger" onclick={() => removeBackup(b)} aria-label="Borrar la copia de {b.instance_name} del {formatTime(b.created_at)}">Borrar</button>
+						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
+						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
+						<button type="button" class="btn btn-danger" onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: b.instance_name, time: formatTime(b.created_at) })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? 'Todavía no hay copias.' : 'Cargando…'}</td></tr>
+				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
-	<p class="mt-2 text-xs text-slate-600">Restaurar exige la VM apagada. «A imagen» crea una imagen con ese disco para levantar otra VM, por ejemplo si la original se borró.</p>
+	<p class="mt-2 text-xs text-slate-600">{t('bk.help')}</p>
 </section>
 
 <section class="card table-wrap mt-4" aria-labelledby="jobs-h">
-	<h2 id="jobs-h" class="mb-2">Copias programadas</h2>
+	<h2 id="jobs-h" class="mb-2">{t('taskKind.backup_job')}</h2>
 	<table>
-		<thead><tr><th>Nombre</th><th>Cuándo</th><th>VMs</th><th>Guarda</th><th>Última</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>VMs</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each jobs as j (j.id)}
 				<tr class:opacity-60={!j.enabled}>
-					<td>{j.name}{#if !j.enabled} <span class="text-xs">(pausada)</span>{/if}</td>
-					<td>{j.days.map((d) => DAYS[d]).join(' ')} a las {j.time}</td>
-					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : 'todas'}</td>
-					<td>{j.keep_last} por VM</td>
+					<td>{j.name}{#if !j.enabled} <span class="text-xs">({t('bk.paused')})</span>{/if}</td>
+					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
+					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
+					<td>{t('bk.perVm', { n: j.keep_last })}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
 					<td class="whitespace-nowrap">
-						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backup-jobs/${j.id}/run`)}>Ejecutar ahora</button>
-						<button type="button" class="btn" onclick={() => edit(j)}>Editar</button>
-						<button type="button" class="btn btn-danger" onclick={() => removeJob(j)} aria-label="Borrar la tarea {j.name}">Borrar</button>
+						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backup-jobs/${j.id}/run`)}>{t('bk.runNow')}</button>
+						<button type="button" class="btn" onclick={() => edit(j)}>{t('common.edit')}</button>
+						<button type="button" class="btn btn-danger" onclick={() => removeJob(j)} aria-label={t('bk.deleteJobLabel', { name: j.name })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? 'No hay copias programadas.' : 'Cargando…'}</td></tr>
+				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
 
 	<form class="mt-4 flex flex-col gap-3 border-t border-slate-700 pt-4" onsubmit={saveJob}>
-		<h3 class="font-medium">{editId ? `Editar «${name}»` : 'Nueva copia programada'}</h3>
+		<h3 class="font-medium">{editId ? t('bk.editJob', { name }) : t('bk.newJob')}</h3>
 		<div class="grid gap-3 sm:grid-cols-3">
 			<div>
-				<label for="jname" class="mb-1 block text-sm font-medium">Nombre</label>
-				<input id="jname" class="input" bind:value={name} placeholder="cada-noche" aria-invalid={!!fieldErr.name} />
+				<label for="jname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
+				<input id="jname" class="input" bind:value={name} placeholder={t('bk.namePh')} aria-invalid={!!fieldErr.name} />
 				{#if fieldErr.name}<p class="mt-1 text-sm text-red-400">{fieldErr.name}</p>{/if}
 			</div>
 			<div>
-				<label for="jtime" class="mb-1 block text-sm font-medium">Hora (del servidor)</label>
+				<label for="jtime" class="mb-1 block text-sm font-medium">{t('bk.time')}</label>
 				<input id="jtime" type="time" class="input" bind:value={time} aria-invalid={!!fieldErr.time} />
 				{#if fieldErr.time}<p class="mt-1 text-sm text-red-400">{fieldErr.time}</p>{/if}
 			</div>
 			<div>
-				<label for="jkeep" class="mb-1 block text-sm font-medium">Copias que guardar por VM</label>
+				<label for="jkeep" class="mb-1 block text-sm font-medium">{t('bk.keepLabel')}</label>
 				<input id="jkeep" type="number" min="1" max="365" class="input" bind:value={keep} aria-invalid={!!fieldErr.keep_last} />
 				{#if fieldErr.keep_last}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_last}</p>{/if}
 			</div>
 		</div>
 		<fieldset>
-			<legend class="mb-1 text-sm font-medium">Días</legend>
+			<legend class="mb-1 text-sm font-medium">{t('bk.days')}</legend>
 			<div class="flex flex-wrap gap-3">
 				{#each DAYS as d, i (i)}
-					<label class="flex items-center gap-1"><input type="checkbox" checked={days.includes(i)} onchange={() => (days = toggle(days, i))} /> {d}</label>
+					<label class="flex items-center gap-1"><input type="checkbox" checked={days.includes(i)} onchange={() => (days = toggle(days, i))} /> {t(d)}</label>
 				{/each}
 			</div>
 			{#if fieldErr.days}<p class="mt-1 text-sm text-red-400">{fieldErr.days}</p>{/if}
 		</fieldset>
 		<fieldset>
-			<legend class="mb-1 text-sm font-medium">VMs <span class="font-normal text-slate-600">(sin marcar ninguna: todas, también las que crees después)</span></legend>
+			<legend class="mb-1 text-sm font-medium">VMs <span class="font-normal text-slate-600">({t('bk.vmsHelp')})</span></legend>
 			<div class="flex flex-wrap gap-3">
 				{#each vms as v (v.id)}
 					<label class="flex items-center gap-1"><input type="checkbox" bind:group={picked} value={v.id} /> {v.name}</label>
 				{:else}
-					<span class="text-sm text-slate-600">No hay VMs.</span>
+					<span class="text-sm text-slate-600">{t('bk.noVms')}</span>
 				{/each}
 			</div>
 			{#if fieldErr.instances}<p class="mt-1 text-sm text-red-400">{fieldErr.instances}</p>{/if}
 		</fieldset>
-		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={enabled} /> Activa</label>
+		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={enabled} /> {t('bk.enabled')}</label>
 		<div class="flex gap-2">
-			<button class="btn btn-primary">{editId ? 'Guardar' : 'Crear'}</button>
-			{#if editId}<button type="button" class="btn" onclick={() => edit(null)}>Cancelar</button>{/if}
+			<button class="btn btn-primary">{editId ? t('common.save') : t('common.create')}</button>
+			{#if editId}<button type="button" class="btn" onclick={() => edit(null)}>{t('common.cancel')}</button>{/if}
 		</div>
 	</form>
 </section>
