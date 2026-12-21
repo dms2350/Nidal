@@ -390,6 +390,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clonado completo de una VM apagada (plantilla o no) en su mismo nodo y almacén: copia CPU, RAM,
+         *     firmware, buses, discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos;
+         *     las instantáneas no (docs/fase12-plan.md).
+         */
+        post: operations["clone_instance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/console/{kind}": {
         parameters: {
             query?: never;
@@ -1192,6 +1213,10 @@ export interface components {
         CdromRequest: {
             /** @description Nombre de la ISO, o `null` para expulsar el disco. */
             iso?: string | null;
+        };
+        CloneRequest: {
+            /** @description Nombre de la VM nueva. */
+            name: string;
         };
         /**
          * @description Tipo de consola de una VM.
@@ -2998,6 +3023,61 @@ export interface operations {
             };
             /** @description La instancia o la ISO no existen */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    clone_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre de la VM origen */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarea `vm_clone` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Nombre no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM no existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM origen no está parada, el nombre está en uso o no quedan IPs */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1270,6 +1270,50 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
     }
 
+    /// Clonar: solo con la origen apagada; la copia lleva sus discos, tarjetas con MAC e IP nuevas.
+    #[tokio::test]
+    async fn clone_copies_disks_and_renews_nics() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let body = Some(json!({"name": "web2"}));
+        let (st, _) = post(&app, "clone", body.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "la origen está encendida");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        app.call(
+            "POST",
+            "/api/instances/web/disks",
+            Some(json!({"size_gb": 5})),
+        )
+        .await;
+        app.call(
+            "POST",
+            "/api/instances/web/nics",
+            Some(json!({"network": "default"})),
+        )
+        .await;
+        let (st, _) = post(&app, "clone", Some(json!({"name": "web"}))).await;
+        assert_eq!(st, StatusCode::CONFLICT, "nombre en uso");
+        let (st, _) = post(&app, "clone", Some(json!({"name": "no válido"}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, v) = post(&app, "clone", body).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, a) = app.call("GET", "/api/instances/web", None).await;
+        let (_, b) = app.call("GET", "/api/instances/web2", None).await;
+        assert_eq!(b["vcpus"], a["vcpus"]);
+        assert_eq!(b["data_disks"].as_array().map(Vec::len), Some(1), "{b}");
+        assert_eq!(b["extra_nics"].as_array().map(Vec::len), Some(1), "{b}");
+        assert_ne!(b["mac"], a["mac"]);
+        assert_ne!(b["ip"], a["ip"]);
+        let calls = app.node.calls();
+        assert_eq!(
+            calls.iter().filter(|c| *c == "write_vm_file").count(),
+            2,
+            "disk0 y disk1: {calls:?}"
+        );
+    }
+
     /// Restaurar, convertir y borrar usan el almacén donde está la copia.
     #[tokio::test]
     async fn backups_use_their_own_store() {

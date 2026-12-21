@@ -42,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_cdrom))
         .routes(routes!(save_image))
         .routes(routes!(move_store))
+        .routes(routes!(clone_instance))
         .routes(routes!(migrate_instance))
 }
 
@@ -1352,6 +1353,208 @@ async fn move_store(
 }
 
 #[derive(Deserialize, ToSchema)]
+struct CloneRequest {
+    /// Nombre de la VM nueva.
+    name: String,
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/clone", params(("id" = String, Path, description = "UUID o nombre de la VM origen")),
+    request_body = CloneRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `vm_clone` en curso"),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "La VM no existe"),
+    (status = 409, description = "La VM origen no está parada, el nombre está en uso o no quedan IPs"),
+))]
+/// Clonado completo de una VM apagada (plantilla o no) en su mismo nodo y almacén: copia CPU, RAM,
+/// firmware, buses, discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos;
+/// las instantáneas no (docs/fase12-plan.md).
+// shortcut: el clon nace en el nodo de la origen; clonar a otro nodo con discos compartidos
+// (D5) queda para cuando se pida.
+async fn clone_instance(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+    Json(req): Json<CloneRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::VmAllocate, None)?;
+    let src = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
+    if !nidal_common::is_hostname(&req.name) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: "nombre no válido: letras, números y guiones".into(),
+        }]));
+    }
+    let (ssrc, project) = (src.to_string(), project());
+    let node = s.node_of(src).await?;
+    if node.observe(src).await? != ObservedState::Stopped {
+        return Err(ApiError::Conflict("la VM origen debe estar parada".into()));
+    }
+    let (vcpus, memory_mb, bytes): (i64, i64, i64) = sqlx::query_as(
+        "SELECT vcpus, memory_mb, (SELECT COALESCE(SUM(size_bytes), 0) FROM volumes WHERE instance_id = i.id)
+         FROM instances i WHERE id = ?",
+    )
+    .bind(&ssrc)
+    .fetch_one(&s.pool)
+    .await?;
+    super::quota::check(
+        &s,
+        super::quota::Usage {
+            vcpus: vcpus as u64,
+            memory_mb: memory_mb as u64,
+            disk_gb: (bytes >> 30) as u64,
+        },
+    )
+    .await?;
+
+    let id = Uuid::new_v4();
+    let sid = id.to_string();
+    {
+        // Como al crear: IPAM lee y luego escribe.
+        let _creating = s.locks.lock(Uuid::nil()).await;
+        let mut tx = s.pool.begin().await?;
+        if sqlx::query_scalar::<_, i64>("SELECT 1 FROM instances WHERE project_id = ? AND name = ?")
+            .bind(&project)
+            .bind(&req.name)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some()
+        {
+            return Err(ApiError::Conflict(format!(
+                "ya existe una instancia llamada {}",
+                req.name
+            )));
+        }
+        sqlx::query(
+            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
+                desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu)
+             SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
+                'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu
+             FROM instances WHERE id = ?",
+        )
+        .bind(&sid)
+        .bind(&req.name)
+        .bind(now())
+        .bind(&ssrc)
+        .execute(&mut *tx)
+        .await?;
+        // `disk<slot>.qcow2` se llama igual en la carpeta de la VM nueva.
+        let vols: Vec<(String, i64, i64, Option<String>)> = sqlx::query_as(
+            "SELECT path, slot, size_bytes, backing_image_id FROM volumes WHERE instance_id = ?",
+        )
+        .bind(&ssrc)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (path, slot, size, backing) in vols {
+            sqlx::query("INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, backing_image_id, slot) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .bind(Uuid::new_v4().to_string())
+                .bind(&project)
+                .bind(&sid)
+                .bind(path.replace(&ssrc, &sid))
+                .bind(size)
+                .bind(backing)
+                .bind(slot)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let nics: Vec<(String, i64, String, String, String, String)> = sqlx::query_as(
+            "SELECT n.network_id, n.slot, n.model, net.kind, net.cidr, net.gateway
+             FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = ?",
+        )
+        .bind(&ssrc)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (net_id, slot, model, kind, cidr, gateway) in nics {
+            // En la red interna, IP nueva del IPAM; en la puente, DHCP de la red física.
+            let ip = if kind == "nat" {
+                let used: Vec<Option<String>> =
+                    sqlx::query_scalar("SELECT ip FROM nics WHERE network_id = ?")
+                        .bind(&net_id)
+                        .fetch_all(&mut *tx)
+                        .await?;
+                let used: Vec<String> = used.into_iter().flatten().collect();
+                Some(
+                    pick_ip(&cidr, &gateway, &used)
+                        .ok_or_else(|| ApiError::Conflict("no quedan IPs libres en la red".into()))?
+                        .to_string(),
+                )
+            } else {
+                None
+            };
+            let mut mac = random_mac()?;
+            while sqlx::query_scalar::<_, i64>("SELECT 1 FROM nics WHERE mac = ?")
+                .bind(&mac)
+                .fetch_optional(&mut *tx)
+                .await?
+                .is_some()
+            {
+                mac = random_mac()?;
+            }
+            sqlx::query("INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                .bind(Uuid::new_v4().to_string())
+                .bind(&project)
+                .bind(&sid)
+                .bind(&net_id)
+                .bind(mac)
+                .bind(ip)
+                .bind(slot)
+                .bind(model)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+
+    let (state, sid2) = (s.clone(), sid.clone());
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "vm_clone",
+        Some(&sid),
+        move |progress| {
+            Box::pin(async move {
+                let sid = sid2;
+                let (_src_guard, _guard) =
+                    (state.locks.lock(src).await, state.locks.lock(id).await);
+                let copied = async {
+                    let spec = load_spec(&state, id)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                    let disks = crate::api::disks::data_disks(&state, Some(&sid))
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+                        .remove(&sid)
+                        .unwrap_or_default();
+                    copy_vm(node.as_ref(), src, node.as_ref(), &spec, &disks, &progress).await
+                }
+                .await;
+                if let Err(e) = copied {
+                    let _ = node.delete_instance(id).await;
+                    sqlx::query("DELETE FROM instances WHERE id = ?")
+                        .bind(&sid)
+                        .execute(&state.pool)
+                        .await?;
+                    sync_dhcp_logged(&state).await;
+                    return Err(e);
+                }
+                sync_dhcp_logged(&state).await;
+                Ok(())
+            })
+        },
+    )
+    .await?;
+    history::record(&s, id, Some(&u), "clone", &Ok::<(), ApiError>(())).await;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: task.to_string(),
+        }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
 struct MigrateRequest {
     /// Nodo de destino (`GET /api/nodes`).
     node: String,
@@ -1467,7 +1670,7 @@ async fn migrate_instance(
                         );
                         dest.adopt_instance(&spec).await?;
                     } else {
-                        copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
+                        copy_vm(src.as_ref(), id, dest.as_ref(), &spec, &disks, &progress).await?;
                     }
                     sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
                         .bind(&to)
@@ -1635,13 +1838,14 @@ async fn node_url_ip(s: &AppState, node: &str) -> Result<Option<std::net::IpAddr
 /// Crea la VM en `dest` y le copia de `src` los discos y, con UEFI, sus variables.
 async fn copy_vm(
     src: &dyn nidal_common::NodeApi,
+    src_id: Uuid,
     dest: &dyn nidal_common::NodeApi,
     spec: &InstanceSpec,
     disks: &[nidal_common::DataDiskView],
     progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
 ) -> anyhow::Result<()> {
     use nidal_common::Progress;
-    if src.observe(spec.id).await? != ObservedState::Stopped {
+    if src.observe(src_id).await? != ObservedState::Stopped {
         anyhow::bail!("la instancia debe estar parada");
     }
     dest.create_instance(spec).await?;
@@ -1657,7 +1861,7 @@ async fn copy_vm(
         let _ = progress
             .send(Progress::Log(format!("copiando {file}")))
             .await;
-        let (size, data) = src.read_vm_file(spec.id, file).await?;
+        let (size, data) = src.read_vm_file(src_id, file).await?;
         dest.write_vm_file(spec.id, file, data, size).await?;
         let pct = (i + 1) * 100 / files.len();
         let _ = progress.send(Progress::Percent(pct as u8)).await;

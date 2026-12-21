@@ -1024,6 +1024,57 @@
         }
       }
     },
+    "/api/instances/{id}/clone": {
+      "post": {
+        "summary": "Clonado completo de una VM apagada (plantilla o no) en su mismo nodo y almacén: copia CPU, RAM,\nfirmware, buses, discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos;\nlas instantáneas no (docs/fase12-plan.md).",
+        "operationId": "clone_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre de la VM origen",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloneRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `vm_clone` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "La VM no existe"
+          },
+          "409": {
+            "description": "La VM origen no está parada, el nombre está en uso o no quedan IPs"
+          }
+        }
+      }
+    },
     "/api/instances/{id}/console/{kind}": {
       "get": {
         "operationId": "console",
@@ -3043,6 +3094,18 @@
               "null"
             ],
             "description": "Nombre de la ISO, o `null` para expulsar el disco."
+          }
+        }
+      },
+      "CloneRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nombre de la VM nueva."
           }
         }
       },
