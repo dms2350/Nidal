@@ -4,7 +4,9 @@
 # en el nodo remoto y entrar por SSH, y migrarla en frío al control. v0.5: con un servidor NFS
 # en el propio host (si hay `exportfs`), copia en caliente a un almacén NFS que montan los dos
 # nodos y convertirla en imagen en el otro nodo. v0.8: una VM con discos en ese almacén se migra
-# en vivo al otro nodo sin reiniciarse.
+# en frío al otro nodo sin copiar sus discos. La migración en vivo no se prueba aquí: la unidad
+# systemd (nidal-vm-<id>) y el tap son globales en el host, y origen y destino no pueden tener la
+# misma VM a la vez en una sola máquina; necesita dos hosts.
 # Requiere root, KVM, systemd, jq y la imagen debian-13 (scripts/fetch-image.sh); para el paso
 # NFS, nfs-kernel-server y nfs-common.
 # Uso: sudo -E bash tests/e2e-multinodo.sh   (desde la raíz del repositorio)
@@ -153,22 +155,24 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
   ls "$NFS_DIR"/e2e-nodo-*.qcow2 >/dev/null 2>&1 && fail "borrar la copia no borró el fichero del NAS"
 
-  log "5c. v0.8: VM con discos en el almacén NFS, migrada en vivo al otro nodo"
+  log "5c. v0.8: VM con discos en el almacén NFS, migrada en frío al otro nodo sin copiarlos"
   vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
-    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-vivo", store: "nas", ssh_keys: [$k]}')")"
+    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nfs", store: "nas", ssh_keys: [$k]}')")"
   ID2="$(echo "$vm" | jq -r .id)"
   [ "$ID2" != null ] || fail "no se creó la VM en el almacén: $vm"
   [ -L "$WORK/instances/$ID2" ] && [ -d "$NFS_DIR/vms/$ID2" ] || fail "los discos no están en el NFS"
   IP_NODO="$IP"; IP="$(echo "$vm" | jq -r .ip)"
   wait_ssh 120 || fail "SSH no respondió en la VM del almacén ($IP)"
-  BOOT="$(ssh_vm cat /proc/sys/kernel/random/boot_id)"
-  run_task "/api/instances/$ID2/migrate" "$(jq -nc --arg n "$NODE" '{node: $n, online: true}')" 300
+  ssh_vm 'echo nidal | sudo tee /var/marca-nfs >/dev/null && sync'
+  nidal vm stop e2e-nfs
+  run_task "/api/instances/$ID2/migrate" "$(jq -nc --arg n "$NODE" '{node: $n}')" 300
   [ "$(api "$SERVER_URL/api/instances/$ID2" | jq -r .node)" = "$NODE" ] || fail "la VM no pasó a $NODE"
   [ -L "$WORK2/instances/$ID2" ] || fail "el destino no enlazó los discos"
   [ ! -e "$WORK/instances/$ID2" ] || fail "el origen conserva el enlace"
-  wait_ssh 30 || fail "SSH no respondió tras la migración en vivo"
-  [ "$(ssh_vm cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || fail "la VM se reinició al migrar en vivo"
-  nidal vm delete e2e-vivo
+  nidal vm start e2e-nfs
+  wait_ssh 120 || fail "SSH no volvió tras migrar la VM del almacén"
+  [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el disco migrado no es el mismo"
+  nidal vm delete e2e-nfs
   [ ! -e "$NFS_DIR/vms/$ID2" ] || fail "borrar la VM no borró sus discos del NFS"
   IP="$IP_NODO"
   [ "$(api -o /dev/null -w '%{http_code}' -X DELETE "$SERVER_URL/api/backup-stores/nas")" = 204 ] \
