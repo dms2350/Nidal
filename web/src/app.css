@@ -178,3 +178,9 @@
 		background: var(--hover);
 	}
 }
+
+/* Barra de desplazamiento fina con el color del tema (columnas del menú). */
+.thin-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--field-border) transparent;
+}

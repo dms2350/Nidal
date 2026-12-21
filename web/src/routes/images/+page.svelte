@@ -2,13 +2,17 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { api, ApiError, errorText, type ImageView, type NodeEntry } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { diskNameFromFile, isDiskImageName, isIsoName, isoNameFromUrl } from '#lib/upload.ts';
 	import { upload } from '#lib/stores/upload.svelte.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
-	let images = $state<ImageView[]>([]);
+	let all = $state<ImageView[]>([]);
+	// Desde el menú de un nodo (`?node=`) solo las imágenes que tiene.
+	let onNode = $derived(page.url.searchParams.get('node'));
+	let images = $derived(onNode ? all.filter((i) => i.nodes.includes(onNode)) : all);
 	let nodes = $state<NodeEntry[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
@@ -26,7 +30,7 @@
 
 	async function load() {
 		try {
-			images = await api<ImageView[]>('GET', '/api/images');
+			all = await api<ImageView[]>('GET', '/api/images');
 		} catch (e) {
 			error = errorText(e);
 		}

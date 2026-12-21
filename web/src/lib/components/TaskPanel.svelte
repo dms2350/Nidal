@@ -25,7 +25,7 @@
 </script>
 
 <!-- Solo en pantallas anchas: en el móvil quitaría demasiado sitio. -->
-<section aria-label={t('tasks.recent')} class="fixed inset-x-0 bottom-0 z-[5] hidden border-t border-slate-200 bg-white text-sm md:left-56 md:block">
+<section aria-label={t('tasks.recent')} class="fixed inset-x-0 bottom-0 z-[5] hidden border-t border-slate-200 bg-white text-sm lg:left-[26rem] md:block">
 	<div class="flex items-center justify-between px-4 py-1">
 		<button type="button" class="font-medium" aria-expanded={open} onclick={() => (open = !open)}>{open ? '▾' : '▸'} {t('tasks.recent')}</button>
 		<a href="/tasks" class="link">{t('tasks.seeAll')}</a>

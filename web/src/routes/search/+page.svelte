@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { afterNavigate } from '$app/navigation';
 	import { api, errorText, type Instance, type NodeEntry } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
@@ -10,6 +12,8 @@
 	let nodes = $state<NodeEntry[]>([]);
 	let vms = $state<Instance[]>([]);
 	let q = $state('');
+	// La barra superior busca con `?q=`, también estando ya aquí.
+	afterNavigate(() => (q = page.url.searchParams.get('q') ?? ''));
 	let error = $state<string | null>(null);
 	let rows = $derived(searchRows(nodes, vms, q));
 

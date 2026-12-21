@@ -2,6 +2,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { vmTabs } from '#lib/menu.ts';
 	import { onMount } from 'svelte';
 	import {
 		api,
@@ -41,19 +42,8 @@
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	let moveTo = $state('');
-	// Menú de la VM: cada sección en su pestaña, con `?tab=` para poder enlazarla.
-	const TABS = [
-		['resumen', 'tab.summary'],
-		['consola', 'tab.console'],
-		['hardware', 'tab.hardware'],
-		['opciones', 'tab.options'],
-		['cortafuegos', 'tab.firewall'],
-		['instantaneas', 'tab.snapshots'],
-		['copias', 'nav.backups'],
-		['historial', 'tab.history'],
-		['migrar', 'tab.migrate']
-	] as const;
-	let tabs = $derived(TABS.filter(([id]) => id !== 'migrar' || (nodes.length > 1 && !!vm && can('VM.Allocate', vm.id))));
+	// Las pestañas (`?tab=`) salen en la segunda columna del menú; aquí solo en pantallas estrechas.
+	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id)));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
 	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
 	let runtime = $state<RuntimeInfo>();
@@ -263,8 +253,8 @@
 	</div>
 	<VmActions {vm} onchange={load} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
-	<div class="mt-4 lg:flex lg:gap-4">
-		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:mb-0 lg:w-40 lg:shrink-0 lg:flex-col">
+	<div class="mt-4">
+		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:hidden">
 			{#each tabs as [id, name] (id)}
 				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{t(name)}</a>
 			{/each}

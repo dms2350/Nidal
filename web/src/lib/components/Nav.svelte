@@ -1,105 +1,134 @@
 <script lang="ts">
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
-	import { api, type AboutView } from '#lib/api/client.ts';
+	import { api, type AboutView, type BackupStore, type Instance, type NetworkView, type NodeEntry } from '#lib/api/client.ts';
 	import logo from '#lib/assets/favicon.svg';
 	import { can } from '#lib/session.svelte.ts';
+	import { buildTree } from '#lib/tree.ts';
+	import { context, DC_MENU, isCurrent, nodeMenu, visible, vmTabs, type Item } from '#lib/menu.ts';
+	import Icon from './Icon.svelte';
 	import ResourceTree from './ResourceTree.svelte';
 	import LangSelect from './LangSelect.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
-	import { t, type Key } from '#lib/i18n/index.svelte.ts';
-	import type { Priv } from '#lib/api/client.ts';
+	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
-	const all: { href: string; label: Key; need?: Priv }[] = [
-		{ href: '/', label: 'nav.dashboard' },
-		{ href: '/search', label: 'nav.search' },
-		{ href: '/notes', label: 'nav.notes', need: 'Sys.Audit' },
-		{ href: '/vms', label: 'nav.vms' },
-		{ href: '/images', label: 'nav.images', need: 'Datastore.Audit' },
-		{ href: '/storage', label: 'nav.disks', need: 'Datastore.Audit' },
-		{ href: '/backups', label: 'nav.backups' },
-		{ href: '/network', label: 'nav.networks' },
-		{ href: '/firewall', label: 'nav.firewall', need: 'Sys.Audit' },
-		{ href: '/quota', label: 'nav.quota', need: 'Sys.Audit' },
-		{ href: '/nodes', label: 'nav.nodes', need: 'Sys.Audit' },
-		{ href: '/tasks', label: 'nav.tasks' },
-		{ href: '/users', label: 'nav.users', need: 'User.Modify' },
-		{ href: '/about', label: 'nav.about' }
-	];
-	let links = $derived(all.filter((l) => !l.need || can(l.need)));
+
+	let nodes = $state<NodeEntry[]>([]);
+	let vms = $state<Instance[]>([]);
+	let networks = $state<NetworkView[]>([]);
+	let stores = $state<BackupStore[]>([]);
+	let tree = $derived(buildTree(nodes, vms));
 	let update = $state(false);
-	// Solo en móvil: en pantallas anchas el menú está siempre a la vista.
+	let query = $state('');
+	// Solo por debajo de lg: en pantallas anchas las dos columnas están siempre a la vista.
 	let open = $state(false);
+
+	async function load() {
+		// Un fallo deja el árbol como estaba: las páginas ya muestran sus propios errores.
+		const [n, v, net, st] = await Promise.allSettled([
+			can('Sys.Audit') ? api<NodeEntry[]>('GET', '/api/nodes') : Promise.resolve([]),
+			api<Instance[]>('GET', '/api/instances'),
+			api<NetworkView[]>('GET', '/api/networks'),
+			can('Datastore.Audit') ? api<BackupStore[]>('GET', '/api/backup-stores') : Promise.resolve([])
+		]);
+		if (n.status === 'fulfilled') nodes = n.value;
+		if (v.status === 'fulfilled') vms = v.value;
+		if (net.status === 'fulfilled') networks = net.value;
+		if (st.status === 'fulfilled') stores = st.value;
+	}
+
 	onMount(() => {
 		api<AboutView>('GET', '/api/about').then((a) => (update = a.update_available), () => {});
+		load();
+		const timer = setInterval(load, 10000);
+		return () => clearInterval(timer);
 	});
 	afterNavigate(() => (open = false));
-	const current = (href: string) =>
-		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
+
+	let ctx = $derived(context(page.url));
+	let title = $derived(
+		ctx.kind === 'dc'
+			? t('tree.datacenter')
+			: ctx.kind === 'node'
+				? t('tree.node', { name: tree.find((n) => n.id === ctx.id)?.name ?? ctx.id })
+				: (vms.find((v) => v.id === ctx.id)?.name ?? '')
+	);
+	let items = $derived.by((): Item[] => {
+		if (ctx.kind === 'dc') return visible(DC_MENU, (p) => can(p));
+		if (ctx.kind === 'node') return visible(nodeMenu(ctx.id), (p) => can(p));
+		const id = ctx.id;
+		return vmTabs(nodes.length > 1 && can('VM.Allocate', id)).map(([tab, label, icon]) => ({ href: `/vms/${id}?tab=${tab}`, label, icon }));
+	});
+
+	function search(e: SubmitEvent) {
+		e.preventDefault();
+		goto(`/search?q=${encodeURIComponent(query)}`);
+	}
+
+	const link = 'flex items-center gap-2 rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
+	const cur = (href: string) => (isCurrent(href, page.url) ? 'page' : undefined);
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (open = false)} />
 
-<!-- Barra superior solo en móvil -->
-<header class="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 md:hidden">
-	<button
-		type="button"
-		class="rounded p-2 hover:bg-slate-100"
-		aria-expanded={open}
-		aria-controls="sidebar"
-		onclick={() => (open = !open)}
-	>
-		<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+<header class="fixed inset-x-0 top-0 z-40 flex h-12 items-center gap-2 border-b border-slate-200 bg-white px-3">
+	<button type="button" class="rounded p-2 hover:bg-slate-100 lg:hidden" aria-expanded={open} aria-controls="sidebar" onclick={() => (open = !open)}>
+		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 			{#if open}<path d="M6 6l12 12M18 6L6 18" />{:else}<path d="M3 6h18M3 12h18M3 18h18" />{/if}
 		</svg>
 		<span class="sr-only">{open ? t('nav.closeMenu') : t('nav.openMenu')}</span>
 	</button>
-	<a href="/" class="flex items-center gap-2 text-lg font-semibold">
-		<img src={logo} alt="" width="26" height="26" />Nidal
-	</a>
-	{#if update}<span class="ml-auto h-2 w-2 rounded-full bg-red-600" aria-hidden="true"></span>{/if}
+	<a href="/" class="flex items-center gap-2 pr-2 text-lg font-semibold"><img src={logo} alt="" width="26" height="26" />Nidal</a>
+	<form role="search" class="hidden items-center sm:flex" onsubmit={search}>
+		<label class="relative">
+			<span class="sr-only">{t('nav.search')}</span>
+			<span class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-slate-500"><Icon name="search" size={14} /></span>
+			<input type="search" bind:value={query} placeholder={t('nav.search')} class="w-48 rounded border border-slate-300 bg-white py-1 pr-2 pl-7 text-sm md:w-64" />
+		</label>
+	</form>
+	<a href="/search" class="rounded p-2 hover:bg-slate-100 sm:hidden" title={t('nav.search')}><Icon name="search" /><span class="sr-only">{t('nav.search')}</span></a>
+	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary whitespace-nowrap">{t('nav.createVm')}</a>{/if}
+	<div class="ml-auto flex items-center gap-2 text-sm">
+		{#if update}<a href="/about" class="h-2 w-2 rounded-full bg-red-600" title={t('nav.about')}><span class="sr-only">{t('nav.newVersion')}</span></a>{/if}
+		<a href="/account" class="hidden max-w-40 truncate text-slate-600 underline-offset-2 hover:underline md:inline" title={t('nav.account')}>{username}</a>
+		<span class="hidden sm:contents"><LangSelect /></span>
+		<ThemeToggle />
+		<button type="button" onclick={onlogout} class="btn whitespace-nowrap">{t('nav.logout')}</button>
+	</div>
 </header>
 
 {#if open}
-	<button
-		type="button"
-		class="fixed inset-0 z-30 bg-slate-900/40 md:hidden"
-		aria-label={t('nav.closeMenu')}
-		tabindex="-1"
-		onclick={() => (open = false)}
-	></button>
+	<button type="button" class="fixed inset-0 top-12 z-20 bg-slate-900/40 lg:hidden" aria-label={t('nav.closeMenu')} tabindex="-1" onclick={() => (open = false)}></button>
 {/if}
 
-<aside
+<div
 	id="sidebar"
-	class="fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-slate-200 bg-white transition-transform md:translate-x-0 {open
-		? 'translate-x-0'
-		: '-translate-x-full max-md:invisible'}"
+	class="fixed top-12 bottom-0 left-0 z-30 flex max-w-full bg-white transition-transform lg:translate-x-0 {open ? 'translate-x-0' : '-translate-x-full max-lg:invisible'}"
 >
-	<a href="/" class="flex items-center gap-2 px-4 py-4 text-lg font-semibold">
-		<img src={logo} alt="" width="28" height="28" />Nidal
-	</a>
-	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary mx-3 mb-3 text-center">{t('nav.createVm')}</a>{/if}
-	<div class="flex-1 overflow-y-auto">
-		<ResourceTree />
-		<nav aria-label={t('nav.main')} class="flex flex-col gap-1 px-2 pt-2">
-			{#each links as l (l.href)}
-				<a
-					href={l.href}
-					aria-current={current(l.href) ? 'page' : undefined}
-					class="rounded px-3 py-2 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]"
-					>{t(l.label)}{#if l.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600 align-middle" aria-hidden="true"></span><span class="sr-only">{t('nav.newVersion')}</span>{/if}</a
-				>
+	<div class="thin-scroll w-44 shrink-0 overflow-y-auto border-r sm:w-56 border-slate-200">
+		<ResourceTree {tree} {networks} {stores} />
+	</div>
+	<nav aria-label={title} class="thin-scroll w-44 shrink-0 overflow-y-auto border-r sm:w-48 border-slate-200 px-2 py-2">
+		<p class="truncate px-3 pb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase" title={title}>{title}</p>
+		<ul class="flex flex-col gap-0.5">
+			{#each items as i (i.label + i.href)}
+				<li>
+					{#if i.children}
+						<details open={i.children.some((c) => cur(c.href))}>
+							<summary class="{link} cursor-pointer list-none"><Icon name={i.icon} />{t(i.label)}<span class="ml-auto text-xs text-slate-500" aria-hidden="true">▾</span></summary>
+							<ul class="ml-4 flex flex-col gap-0.5 border-l border-slate-200 pl-1">
+								{#each i.children as c (c.href)}
+									<li><a href={c.href} class={link} aria-current={cur(c.href)}><Icon name={c.icon} />{t(c.label)}</a></li>
+								{/each}
+							</ul>
+						</details>
+					{:else}
+						<a href={i.href} class={link} aria-current={cur(i.href)}><Icon name={i.icon} />{t(i.label)}{#if i.href === '/about' && update}<span class="ml-1 inline-block h-2 w-2 rounded-full bg-red-600" aria-hidden="true"></span><span class="sr-only">{t('nav.newVersion')}</span>{/if}</a>
+					{/if}
+				</li>
 			{/each}
-		</nav>
-	</div>
-	<div class="flex flex-col gap-2 border-t border-slate-200 px-4 py-3 text-sm">
-		<div class="flex items-center justify-between gap-2">
-			<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title={t('nav.account')}>{username}</a>
-			<button type="button" onclick={onlogout} class="btn whitespace-nowrap">{t('nav.logout')}</button>
-		</div>
-		<div class="flex items-center gap-2"><LangSelect /><ThemeToggle /></div>
-	</div>
-</aside>
+		</ul>
+	</nav>
+</div>

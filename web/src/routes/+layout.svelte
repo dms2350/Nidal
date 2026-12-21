@@ -39,7 +39,7 @@
 {#if session.me}
 	<Nav username={session.me.username} onlogout={logout} />
 {/if}
-<div class={session.me ? 'md:pb-48 md:pl-56' : ''}>
+<div class={session.me ? 'pt-12 md:pb-48 lg:pl-[26rem]' : ''}>
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
 	<main id="main" class="mx-auto max-w-6xl px-4 py-4">
 		{#if session.ready && (session.me || onLogin)}

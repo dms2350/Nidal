@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { api, errorText, type Instance } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
@@ -10,7 +11,10 @@
 	import VmActions from '#lib/components/VmActions.svelte';
 	import { can } from '#lib/session.svelte.ts';
 
-	let vms = $state<Instance[]>([]);
+	let all = $state<Instance[]>([]);
+	// Desde el menú de un nodo (`?node=`) solo sus VMs.
+	let node = $derived(page.url.searchParams.get('node'));
+	let vms = $derived(node ? all.filter((v) => v.node === node) : all);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	// La columna de nodo solo tiene sentido con VMs fuera del nodo local.
@@ -18,8 +22,8 @@
 
 	async function load() {
 		try {
-			vms = await api<Instance[]>('GET', '/api/instances');
-			vms.forEach((v) => metrics.loadVm(v.id));
+			all = await api<Instance[]>('GET', '/api/instances');
+			all.forEach((v) => metrics.loadVm(v.id));
 			error = null;
 		} catch (e) {
 			error = errorText(e);
