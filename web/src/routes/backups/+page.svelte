@@ -2,7 +2,8 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { api, ApiError, errorText, type BackupJob, type BackupView, type Instance } from '#lib/api/client.ts';
+	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance } from '#lib/api/client.ts';
+	import { can } from '#lib/session.svelte.ts';
 	import { formatBytes, formatTime } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
@@ -11,6 +12,12 @@
 	let backups = $state<BackupView[]>([]);
 	let jobs = $state<BackupJob[]>([]);
 	let vms = $state<Instance[]>([]);
+	// Vacío sin Datastore.Audit: entonces solo se usa `local`.
+	let stores = $state<BackupStore[]>([]);
+	let sName = $state('');
+	let sServer = $state('');
+	let sExport = $state('');
+	let storeErr = $state<Record<string, string>>({});
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
@@ -23,14 +30,16 @@
 	let picked = $state<string[]>([]);
 	let keep = $state(7);
 	let enabled = $state(true);
+	let jstore = $state('local');
 	let fieldErr = $state<Record<string, string>>({});
 
 	async function load() {
 		try {
-			[backups, jobs, vms] = await Promise.all([
+			[backups, jobs, vms, stores] = await Promise.all([
 				api<BackupView[]>('GET', '/api/backups'),
 				api<BackupJob[]>('GET', '/api/backup-jobs'),
-				api<Instance[]>('GET', '/api/instances')
+				api<Instance[]>('GET', '/api/instances'),
+				api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])
 			]);
 		} catch (e) {
 			error = errorText(e);
@@ -81,14 +90,39 @@
 		picked = j ? [...j.instances] : [];
 		keep = j?.keep_last ?? 7;
 		enabled = j?.enabled ?? true;
+		jstore = j?.store ?? 'local';
 		fieldErr = {};
+	}
+
+	async function addStore(e: SubmitEvent) {
+		e.preventDefault();
+		error = null;
+		storeErr = {};
+		try {
+			await api('POST', '/api/backup-stores', { name: sName, server: sServer, export: sExport });
+			sName = sServer = sExport = '';
+			await load();
+		} catch (e) {
+			if (e instanceof ApiError && e.fields.length) storeErr = Object.fromEntries(e.fields.map((f) => [f.field, f.message]));
+			else error = errorText(e);
+		}
+	}
+
+	async function removeStore(s: BackupStore) {
+		if (!confirm(t('bk.confirmDeleteStore', { name: s.name }))) return;
+		try {
+			await api('DELETE', `/api/backup-stores/${s.name}`);
+			await load();
+		} catch (e) {
+			error = errorText(e);
+		}
 	}
 
 	async function saveJob(e: SubmitEvent) {
 		e.preventDefault();
 		error = null;
 		fieldErr = {};
-		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, enabled };
+		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, enabled, store: jstore };
 		try {
 			if (editId) await api('PUT', `/api/backup-jobs/${editId}`, body);
 			else await api('POST', '/api/backup-jobs', body);
@@ -125,7 +159,7 @@
 <section class="card table-wrap mt-3" aria-labelledby="bk-h">
 	<h2 id="bk-h" class="mb-2">{t('nav.backups')}</h2>
 	<table>
-		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each backups as b (b.id)}
 				<tr>
@@ -134,6 +168,7 @@
 					<td>{formatBytes(b.size_bytes)}</td>
 					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {b.disk_gb} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
+					<td class="text-sm">{b.store}</td>
 					<td class="whitespace-nowrap">
 						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
 						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
@@ -141,7 +176,7 @@
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -155,7 +190,7 @@
 		<tbody>
 			{#each jobs as j (j.id)}
 				<tr class:opacity-60={!j.enabled}>
-					<td>{j.name}{#if !j.enabled} <span class="text-xs">({t('bk.paused')})</span>{/if}</td>
+					<td>{j.name}{#if !j.enabled} <span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'} <span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
 					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
 					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
 					<td>{t('bk.perVm', { n: j.keep_last })}</td>
@@ -211,6 +246,14 @@
 			</div>
 			{#if fieldErr.instances}<p class="mt-1 text-sm text-red-400">{fieldErr.instances}</p>{/if}
 		</fieldset>
+		{#if stores.length > 1}
+			<div class="max-w-xs">
+				<label for="jstore" class="mb-1 block text-sm font-medium">{t('bk.store')}</label>
+				<select id="jstore" class="input" bind:value={jstore}>
+					{#each stores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+				</select>
+			</div>
+		{/if}
 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={enabled} /> {t('bk.enabled')}</label>
 		<div class="flex gap-2">
 			<button class="btn btn-primary">{editId ? t('common.save') : t('common.create')}</button>
@@ -218,3 +261,42 @@
 		</div>
 	</form>
 </section>
+
+{#if stores.length}
+	<section class="card table-wrap mt-4" aria-labelledby="stores-h">
+		<h2 id="stores-h" class="mb-2">{t('bk.stores')}</h2>
+		<p class="mb-2 text-sm text-slate-600">{t('bk.storesHelp')}</p>
+		<table>
+			<thead><tr><th>{t('col.name')}</th><th>{t('bk.server')}</th><th>{t('bk.export')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+			<tbody>
+				{#each stores as s (s.name)}
+					<tr>
+						<td>{s.name}</td>
+						{#if s.server}<td>{s.server}</td><td><code>{s.export}</code></td>{:else}<td colspan="2" class="text-sm text-slate-600">{t('bk.localStore')}</td>{/if}
+						<td>{#if s.server && can('Datastore.Allocate')}<button type="button" class="btn btn-danger" onclick={() => removeStore(s)}>{t('common.delete')}</button>{/if}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		{#if can('Datastore.Allocate')}
+			<form class="mt-4 grid gap-3 border-t border-slate-700 pt-4 sm:grid-cols-4 sm:items-end" onsubmit={addStore}>
+				<div>
+					<label for="sname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
+					<input id="sname" class="input" bind:value={sName} placeholder="nas" aria-invalid={!!storeErr.name} />
+					{#if storeErr.name}<p class="mt-1 text-sm text-red-400">{storeErr.name}</p>{/if}
+				</div>
+				<div>
+					<label for="sserver" class="mb-1 block text-sm font-medium">{t('bk.server')}</label>
+					<input id="sserver" class="input" bind:value={sServer} placeholder="192.168.1.5" aria-invalid={!!storeErr.server} />
+					{#if storeErr.server}<p class="mt-1 text-sm text-red-400">{storeErr.server}</p>{/if}
+				</div>
+				<div>
+					<label for="sexport" class="mb-1 block text-sm font-medium">{t('bk.export')}</label>
+					<input id="sexport" class="input" bind:value={sExport} placeholder="/srv/nidal" aria-invalid={!!storeErr.export} />
+					{#if storeErr.export}<p class="mt-1 text-sm text-red-400">{storeErr.export}</p>{/if}
+				</div>
+				<div><button class="btn btn-primary">{t('bk.addStore')}</button></div>
+			</form>
+		{/if}
+	</section>
+{/if}

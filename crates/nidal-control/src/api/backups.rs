@@ -99,7 +99,8 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
     let rows = sqlx::query!(
         r#"SELECT b.id AS "id!", b.instance_id AS "instance_id?", b.instance_name AS "instance_name!",
                   b.created_at AS "created_at!", b.size_bytes AS "size_bytes!", j.name AS "job?",
-                  b.vcpus AS "vcpus!: u32", b.memory_mb AS "memory_mb!: u32", b.disk_gb AS "disk_gb!: u32"
+                  b.vcpus AS "vcpus!: u32", b.memory_mb AS "memory_mb!: u32", b.disk_gb AS "disk_gb!: u32",
+                  b.store AS "store!"
            FROM backups b LEFT JOIN backup_jobs j ON j.id = b.job_id
            WHERE b.project_id = ? AND (? IS NULL OR b.instance_id = ?)
            ORDER BY b.created_at DESC, b.id"#,
@@ -122,6 +123,7 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
                 vcpus: r.vcpus,
                 memory_mb: r.memory_mb,
                 disk_gb: r.disk_gb,
+                store: r.store,
             })
         })
         .collect()

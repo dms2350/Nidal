@@ -16,6 +16,7 @@ export type InstanceSnapshot = S['InstanceSnapshot'];
 export type BackupView = S['BackupView'];
 export type BackupJob = S['BackupJob'];
 export type BackupJobRequest = S['BackupJobRequest'];
+export type BackupStore = S['BackupStore'];
 export type Firewall = S['Firewall'];
 export type FirewallRule = S['FirewallRule'];
 export type Point = S['Point'];

@@ -1132,6 +1132,8 @@ export interface components {
             memory_mb: number;
             /** Format: int64 */
             size_bytes: number;
+            /** @description Almacén donde está (`local` o un NFS). */
+            store: string;
             /** Format: int32 */
             vcpus: number;
         };

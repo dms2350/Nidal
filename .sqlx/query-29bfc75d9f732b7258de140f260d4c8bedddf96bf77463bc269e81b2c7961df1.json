@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT b.id AS \"id!\", b.instance_id AS \"instance_id?\", b.instance_name AS \"instance_name!\",\n                  b.created_at AS \"created_at!\", b.size_bytes AS \"size_bytes!\", j.name AS \"job?\",\n                  b.vcpus AS \"vcpus!: u32\", b.memory_mb AS \"memory_mb!: u32\", b.disk_gb AS \"disk_gb!: u32\"\n           FROM backups b LEFT JOIN backup_jobs j ON j.id = b.job_id\n           WHERE b.project_id = ? AND (? IS NULL OR b.instance_id = ?)\n           ORDER BY b.created_at DESC, b.id",
+  "query": "SELECT b.id AS \"id!\", b.instance_id AS \"instance_id?\", b.instance_name AS \"instance_name!\",\n                  b.created_at AS \"created_at!\", b.size_bytes AS \"size_bytes!\", j.name AS \"job?\",\n                  b.vcpus AS \"vcpus!: u32\", b.memory_mb AS \"memory_mb!: u32\", b.disk_gb AS \"disk_gb!: u32\",\n                  b.store AS \"store!\"\n           FROM backups b LEFT JOIN backup_jobs j ON j.id = b.job_id\n           WHERE b.project_id = ? AND (? IS NULL OR b.instance_id = ?)\n           ORDER BY b.created_at DESC, b.id",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,17 @@
             "name": "disk_gb"
           }
         }
+      },
+      {
+        "name": "store!",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "backups",
+            "name": "store"
+          }
+        }
       }
     ],
     "parameters": {
@@ -115,8 +126,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "a102d3aab36f989c89b78c9c0c83d07c3883cd7f923431cb1f18b2d2d4568aea"
+  "hash": "29bfc75d9f732b7258de140f260d4c8bedddf96bf77463bc269e81b2c7961df1"
 }

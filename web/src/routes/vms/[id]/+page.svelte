@@ -10,6 +10,7 @@
 		type ImageView,
 		type Instance,
 		type InstanceEvent,
+		type BackupStore,
 		type BackupView,
 		type Firewall,
 		type InstanceSnapshot,
@@ -66,6 +67,8 @@
 	let snapDesc = $state('');
 	let snapBusy = $state(false);
 	let backups = $state<BackupView[]>([]);
+	let stores = $state<BackupStore[]>([]);
+	let backupStore = $state('local');
 	let fw = $state<Firewall>({ enabled: false, rules: [] });
 	let fwSaved = $state('');
 	let fwErr = $state<string[]>([]);
@@ -220,7 +223,7 @@
 		error = null;
 		snapBusy = true;
 		try {
-			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`);
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`, { store: backupStore });
 			await goto(`/tasks/${res.task_id}`);
 		} catch (e) {
 			error = errorText(e);
@@ -251,6 +254,7 @@
 	onMount(() => {
 		load();
 		api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
+		api<BackupStore[]>('GET', '/api/backup-stores').then((s) => (stores = s), () => {});
 		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
 		api<NetworkView[]>('GET', '/api/networks').then((n) => (networks = n), () => {});
 		const timer = setInterval(load, 5000);
@@ -592,6 +596,13 @@
 			</table>
 		{/if}
 		<div class="flex flex-wrap items-center gap-3">
+			{#if stores.length > 1}
+				<label class="flex items-center gap-2 text-sm">{t('bk.store')}
+					<select class="input w-auto" bind:value={backupStore}>
+						{#each stores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+					</select>
+				</label>
+			{/if}
 			<button type="button" class="btn btn-primary" disabled={snapBusy} onclick={backupNow}>{t('vmd.backupNow')}</button>
 			<a class="link text-sm" href="/backups">{backups.length > 1 ? t('vmd.seeN', { n: backups.length }) : backups.length ? t('vmd.seeOne') : t('vmd.schedule')}</a>
 		</div>

@@ -2818,7 +2818,8 @@
           "size_bytes",
           "vcpus",
           "memory_mb",
-          "disk_gb"
+          "disk_gb",
+          "store"
         ],
         "properties": {
           "created_at": {
@@ -2861,6 +2862,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "store": {
+            "type": "string",
+            "description": "Almacén donde está (`local` o un NFS)."
           },
           "vcpus": {
             "type": "integer",

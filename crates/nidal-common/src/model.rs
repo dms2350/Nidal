@@ -490,6 +490,8 @@ pub struct BackupView {
     pub vcpus: u32,
     pub memory_mb: u32,
     pub disk_gb: u32,
+    /// Almacén donde está (`local` o un NFS).
+    pub store: String,
 }
 
 /// Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
