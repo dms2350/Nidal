@@ -22,6 +22,8 @@ export interface CreateForm {
 	node: string;
 	/** Almacén NFS de los discos; vacío = el disco local del nodo. */
 	store: string;
+	/** Modelo de CPU (`host` = la del nodo). */
+	cpu: string;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -43,6 +45,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		nic_model: f.nicModel,
 		node: f.node || null,
 		store: f.store || null,
+		cpu: f.cpu,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {

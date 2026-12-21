@@ -18,7 +18,7 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
-	import { NIC_MODELS, actionLabel, formatBytes, formatIp, formatTime, formatUptime, parseTags } from '#lib/format.ts';
+	import { CPU_MODELS, NIC_MODELS, actionLabel, formatBytes, formatIp, formatTime, formatUptime, parseTags } from '#lib/format.ts';
 	import type { NicModel } from '#lib/api/client.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -59,7 +59,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean } | null>(null);
+	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string } | null>(null);
 	let savedSettings = $state(false);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
@@ -80,7 +80,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			error = null;
 			metrics.loadVm(vm.id);
-			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha };
+			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -127,7 +127,8 @@
 				autostart: s.autostart,
 				start_order: s.start_order,
 				protection: s.protection,
-				ha: s.ha
+				ha: s.ha,
+				cpu: s.cpu
 			});
 			settings = { ...s, tags: vm.tags.join(', ') };
 			savedSettings = true;
@@ -270,7 +271,7 @@
 			<dt class="text-slate-600">RAM</dt>
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
 			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}</dd>
-			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
+			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()} · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>
 			<dt class="text-slate-600">{t('vmd.uptime')}</dt>
@@ -319,6 +320,13 @@
 					<input type="checkbox" bind:checked={settings.ha} disabled={vm.store === 'local' || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
 				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(vm.store === 'local' ? 'vmd.haLocal' : 'vmd.haHelp')}</p>
+				<div>
+					<label for="cpu" class="mb-1 block text-sm font-medium">{t('new.cpu')}</label>
+					<select id="cpu" class="input" bind:value={settings.cpu} disabled={vm.observed_state !== 'stopped'} aria-describedby="cpu-help">
+						{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}
+					</select>
+					<p id="cpu-help" class="mt-1 text-xs text-slate-600">{t('new.cpuHelp')}</p>
+				</div>
 				<div class="flex items-center gap-3">
 					<button class="btn btn-primary">{t('common.save')}</button>
 					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}

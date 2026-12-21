@@ -78,6 +78,9 @@ export const taskLabel = (kind: string) => lookup('taskKind', kind);
 /** Nombre del estado de una tarea. */
 export const taskStatus = (status: string) => lookup('taskStatus', status);
 
+/** Modelos de CPU que acepta el servidor; `host` es la CPU del nodo tal cual. */
+export const CPU_MODELS = ['host', 'qemu64', 'Nehalem', 'Haswell-noTSX', 'EPYC'];
+
 /** Nombre del modelo de tarjeta de red, como en los formularios. */
 export const NIC_MODELS: Record<NicModel, string> = {
 	virtio: 'virtio',

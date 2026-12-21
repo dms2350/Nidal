@@ -17,7 +17,8 @@ const base: CreateForm = {
 	diskBus: 'virtio',
 	nicModel: 'virtio',
 	node: '',
-	store: ''
+	store: '',
+	cpu: 'host'
 };
 
 describe('buildRequest', () => {
@@ -31,6 +32,7 @@ describe('buildRequest', () => {
 		expect(buildRequest({ ...base, node: 'n2' }).node).toBe('n2');
 		expect(buildRequest(base).store).toBeNull();
 		expect(buildRequest({ ...base, store: 'nas' }).store).toBe('nas');
+		expect(buildRequest({ ...base, cpu: 'EPYC' }).cpu).toBe('EPYC');
 		expect(buildRequest({ ...base, network: 'lan', ip: ' 192.168.1.50/24 ', gateway: '192.168.1.1' })).toMatchObject({
 			ip: '192.168.1.50/24',
 			gateway: '192.168.1.1'
