@@ -78,10 +78,16 @@ async fn run_task(
 ) -> anyhow::Result<Option<u64>> {
     match t {
         Task::DownloadIso(spec) => return Ok(Some(node.download_iso(&spec, p).await?)),
-        Task::Backup { id, file } => return Ok(Some(node.backup(id, &file, p).await?)),
+        Task::Backup { id, store, file } => {
+            return Ok(Some(node.backup(id, &store, &file, p).await?));
+        }
         Task::ImportDisk { token, name } => node.import_disk(token, &name, p).await?,
-        Task::RestoreBackup { id, file } => node.restore_backup(id, &file, p).await?,
-        Task::BackupToImage { file, name } => node.backup_to_image(&file, &name, p).await?,
+        Task::RestoreBackup { id, store, file } => {
+            node.restore_backup(id, &store, &file, p).await?
+        }
+        Task::BackupToImage { store, file, name } => {
+            node.backup_to_image(&store, &file, &name, p).await?
+        }
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,
     }
     Ok(None)
@@ -237,7 +243,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::DeleteDataDisk { id, slot } => v(node.delete_data_disk(id, slot).await?)?,
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::Snapshot { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
-        Call::DeleteBackup(file) => v(node.delete_backup(&file).await?)?,
+        Call::DeleteBackup { store, file } => v(node.delete_backup(&store, &file).await?)?,
         Call::MountBackupStore {
             name,
             server,
@@ -382,6 +388,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let node = Arc::new(Agent::new(dir.path().join("data"), dir.path().join("run")));
         let task = Task::BackupToImage {
+            store: "local".into(),
             file: "no-existe.qcow2".into(),
             name: "x.qcow2".into(),
         };

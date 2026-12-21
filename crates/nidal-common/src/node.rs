@@ -115,10 +115,12 @@ pub trait NodeApi: Send + Sync {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
-    /// Copia del disco de la VM (encendida o apagada) en `backups/<file>`; devuelve su tamaño.
+    /// Copia del disco de la VM (encendida o apagada) en `<file>` del almacén `store` (`local`
+    /// es `backups/`; los demás, montados por NFS); devuelve su tamaño.
     async fn backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
@@ -126,18 +128,20 @@ pub trait NodeApi: Send + Sync {
     async fn restore_backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
     /// Convierte una copia en la imagen qcow2 `name`.
     async fn backup_to_image(
         &self,
+        store: &str,
         file: &str,
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
     /// Borra el fichero de una copia; si no existe no es un error.
-    async fn delete_backup(&self, file: &str) -> anyhow::Result<()>;
+    async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()>;
     /// Monta por NFS el almacén de copias `name` (`servidor:export`) si no lo está ya.
     async fn mount_backup_store(
         &self,

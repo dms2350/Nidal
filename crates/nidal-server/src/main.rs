@@ -315,7 +315,7 @@ mod tests {
         assert!(!token.is_nil());
         let (tx, _rx) = tokio::sync::mpsc::channel(4);
         let e = remote
-            .backup_to_image("no-existe.qcow2", "x.qcow2", tx)
+            .backup_to_image("local", "no-existe.qcow2", "x.qcow2", tx)
             .await
             .unwrap_err();
         assert!(!e.to_string().contains("cortó"), "{e:#}");

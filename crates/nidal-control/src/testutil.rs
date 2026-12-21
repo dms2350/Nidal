@@ -426,10 +426,11 @@ impl NodeApi for FakeNode {
     async fn backup(
         &self,
         _id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
-        self.record(&format!("backup {file}"));
+        self.record(&format!("backup {}", in_store(store, file)));
         self.long_job(&progress).await?;
         Ok(4096)
     }
@@ -437,10 +438,11 @@ impl NodeApi for FakeNode {
     async fn restore_backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        self.record(&format!("restore {file}"));
+        self.record(&format!("restore {}", in_store(store, file)));
         if self.observe_state(id) != ObservedState::Stopped {
             anyhow::bail!("apaga la VM antes de restaurar una copia");
         }
@@ -449,18 +451,19 @@ impl NodeApi for FakeNode {
 
     async fn backup_to_image(
         &self,
+        store: &str,
         file: &str,
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        self.record(&format!("backup_to_image {file}"));
+        self.record(&format!("backup_to_image {}", in_store(store, file)));
         self.long_job(&progress).await?;
         self.add_image(name, ImageFormat::Qcow2, 1024);
         Ok(())
     }
 
-    async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
-        self.record(&format!("delete_backup {file}"));
+    async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()> {
+        self.record(&format!("delete_backup {}", in_store(store, file)));
         Ok(())
     }
 
@@ -477,6 +480,15 @@ impl NodeApi for FakeNode {
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
         self.record(&format!("unmount_backup_store {name}"));
         Ok(())
+    }
+}
+
+/// Cómo registra el `FakeNode` una copia: el fichero solo si está en `local`, si no `almacén/fichero`.
+fn in_store(store: &str, file: &str) -> String {
+    if store == "local" {
+        file.to_owned()
+    } else {
+        format!("{store}/{file}")
     }
 }
 

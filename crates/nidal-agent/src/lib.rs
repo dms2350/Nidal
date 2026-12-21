@@ -589,13 +589,15 @@ impl NodeApi for Agent {
     async fn backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
+        let dir = backup::store_dir(&self.data_dir, store).await?;
         let r = if systemd::is_active(id).await? {
-            backup::live(&self.data_dir, self.qmp(id).await?, file, progress).await
+            backup::live(&dir, self.qmp(id).await?, file, progress).await
         } else {
-            backup::offline(&self.data_dir, id, file, progress).await
+            backup::offline(&self.data_dir, &dir, id, file, progress).await
         };
         r.map_err(image_err)
     }
@@ -603,30 +605,35 @@ impl NodeApi for Agent {
     async fn restore_backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de restaurar una copia");
         }
-        backup::restore(&self.data_dir, id, file, progress)
+        let dir = backup::store_dir(&self.data_dir, store).await?;
+        backup::restore(&self.data_dir, &dir, id, file, progress)
             .await
             .map_err(image_err)
     }
 
     async fn backup_to_image(
         &self,
+        store: &str,
         file: &str,
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        backup::to_image(&self.data_dir, file, name, progress)
+        let dir = backup::store_dir(&self.data_dir, store).await?;
+        backup::to_image(&self.data_dir, &dir, file, name, progress)
             .await
             .map_err(image_err)
     }
 
-    async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
-        Ok(backup::delete(&self.data_dir, file).await?)
+    async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()> {
+        let dir = backup::store_dir(&self.data_dir, store).await?;
+        Ok(backup::delete(&dir, file).await?)
     }
     async fn mount_backup_store(
         &self,
@@ -913,7 +920,10 @@ mod tests {
             }
             n
         });
-        let size = agent.backup(id, "en-marcha.qcow2", tx).await.unwrap();
+        let size = agent
+            .backup(id, "local", "en-marcha.qcow2", tx)
+            .await
+            .unwrap();
         assert!(size > 0);
         assert!(seen.await.unwrap() > 0, "sin avance");
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
@@ -926,7 +936,7 @@ mod tests {
         assert_eq!(left, ["en-marcha.qcow2"]);
         assert!(
             agent
-                .restore_backup(id, "en-marcha.qcow2", mpsc::channel(4).0)
+                .restore_backup(id, "local", "en-marcha.qcow2", mpsc::channel(4).0)
                 .await
                 .is_err()
         );

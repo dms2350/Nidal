@@ -113,7 +113,10 @@ pub enum Call {
         op: SnapshotOp,
         name: String,
     },
-    DeleteBackup(String),
+    DeleteBackup {
+        store: String,
+        file: String,
+    },
     MountBackupStore {
         name: String,
         server: String,
@@ -127,11 +130,29 @@ pub enum Call {
 #[serde(tag = "method", content = "args", rename_all = "snake_case")]
 pub enum Task {
     DownloadIso(DownloadSpec),
-    ImportDisk { token: Uuid, name: String },
-    Backup { id: Uuid, file: String },
-    RestoreBackup { id: Uuid, file: String },
-    BackupToImage { file: String, name: String },
-    CloneDisk { id: Uuid, image: String },
+    ImportDisk {
+        token: Uuid,
+        name: String,
+    },
+    Backup {
+        id: Uuid,
+        store: String,
+        file: String,
+    },
+    RestoreBackup {
+        id: Uuid,
+        store: String,
+        file: String,
+    },
+    BackupToImage {
+        store: String,
+        file: String,
+        name: String,
+    },
+    CloneDisk {
+        id: Uuid,
+        image: String,
+    },
 }
 
 /// Una línea de la respuesta de una `Task`: avances y, al final, `Done` o `Error`.

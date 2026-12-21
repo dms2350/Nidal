@@ -288,39 +288,49 @@ impl NodeApi for RemoteNode {
     async fn backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
-        let file = file.to_owned();
-        let bytes = self.task(Task::Backup { id, file }, progress).await?;
+        let (store, file) = (store.to_owned(), file.to_owned());
+        let bytes = self
+            .task(Task::Backup { id, store, file }, progress)
+            .await?;
         bytes.context("el nodo no dijo el tamaño de la copia")
     }
     async fn restore_backup(
         &self,
         id: Uuid,
+        store: &str,
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        let file = file.to_owned();
-        self.task(Task::RestoreBackup { id, file }, progress)
+        let (store, file) = (store.to_owned(), file.to_owned());
+        self.task(Task::RestoreBackup { id, store, file }, progress)
             .await?;
         Ok(())
     }
     async fn backup_to_image(
         &self,
+        store: &str,
         file: &str,
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         let t = Task::BackupToImage {
+            store: store.to_owned(),
             file: file.to_owned(),
             name: name.to_owned(),
         };
         self.task(t, progress).await?;
         Ok(())
     }
-    async fn delete_backup(&self, file: &str) -> anyhow::Result<()> {
-        self.call(Call::DeleteBackup(file.to_owned())).await
+    async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()> {
+        self.call(Call::DeleteBackup {
+            store: store.to_owned(),
+            file: file.to_owned(),
+        })
+        .await
     }
     async fn mount_backup_store(
         &self,

@@ -1070,6 +1070,46 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// Restaurar, convertir y borrar usan el almacén donde está la copia.
+    #[tokio::test]
+    async fn backups_use_their_own_store() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let (_, v) = post(&app, "backup", None).await;
+        finish(&app, &v).await;
+        sqlx::query("UPDATE backups SET store = 'nas'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let bid = list[0]["id"].as_str().unwrap().to_owned();
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (_, v) = app
+            .call("POST", &format!("/api/backups/{bid}/restore"), None)
+            .await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, v) = app
+            .call(
+                "POST",
+                &format!("/api/backups/{bid}/image"),
+                Some(json!({"name": "de-nas"})),
+            )
+            .await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        app.call("DELETE", &format!("/api/backups/{bid}"), None)
+            .await;
+        let calls = app.node.calls();
+        for op in ["restore", "backup_to_image", "delete_backup"] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|c| c.starts_with(&format!("{op} nas/web-"))),
+                "{op}: {calls:?}"
+            );
+        }
+    }
+
     /// Cortafuegos: valida, guarda limpio, aplica solo los activos y queda en el historial.
     #[tokio::test]
     async fn firewall_saved_validated_and_applied() {

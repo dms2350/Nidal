@@ -19,6 +19,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::backup_stores::LOCAL;
 use crate::api::history;
 use crate::api::instances::resolve_as;
 use crate::api::tasks::TaskRef;
@@ -126,31 +127,31 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
         .collect()
 }
 
+#[derive(sqlx::FromRow)]
 struct BackupRow {
-    instance_id: Option<Uuid>,
+    instance_id: Option<String>,
     file: String,
     disk_gb: i64,
+    /// Almacén donde está el fichero (`local` o un NFS).
+    store: String,
 }
 
-async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
-    let sid = id.to_string();
-    let r = sqlx::query!(
-        r#"SELECT instance_id AS "instance_id?", file AS "file!", disk_gb AS "disk_gb!" FROM backups WHERE id = ?"#,
-        sid
-    )
-    .fetch_optional(&s.pool)
-    .await?
-    .ok_or_else(|| ApiError::NotFound(format!("no existe la copia {id}")))?;
-    Ok(BackupRow {
-        instance_id: r
-            .instance_id
+impl BackupRow {
+    fn instance_id(&self) -> Result<Option<Uuid>, ApiError> {
+        self.instance_id
             .as_deref()
             .map(Uuid::parse_str)
             .transpose()
-            .map_err(|e| ApiError::Internal(e.to_string()))?,
-        file: r.file,
-        disk_gb: r.disk_gb,
-    })
+            .map_err(|e| ApiError::Internal(e.to_string()))
+    }
+}
+
+async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
+    sqlx::query_as("SELECT instance_id, file, disk_gb, store FROM backups WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_optional(&s.pool)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("no existe la copia {id}")))
 }
 
 /// Copia del disco de la VM, guardada en la tabla `backups`. La usan la API y las tareas
@@ -182,7 +183,7 @@ pub async fn do_backup(
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let r = {
         let _guard = s.locks.lock(id).await;
-        node.backup(id, &file, progress).await
+        node.backup(id, LOCAL, &file, progress).await
     };
     history::record_as(
         s,
@@ -210,8 +211,8 @@ pub async fn do_backup(
 }
 
 /// Borra fichero y fila.
-async fn remove_backup(s: &AppState, id: Uuid, file: &str) -> Result<(), ApiError> {
-    s.node.delete_backup(file).await?;
+async fn remove_backup(s: &AppState, id: Uuid, store: &str, file: &str) -> Result<(), ApiError> {
+    s.node.delete_backup(store, file).await?;
     let sid = id.to_string();
     sqlx::query!("DELETE FROM backups WHERE id = ?", sid)
         .execute(&s.pool)
@@ -221,19 +222,18 @@ async fn remove_backup(s: &AppState, id: Uuid, file: &str) -> Result<(), ApiErro
 
 /// Deja las `keep` copias más recientes de la VM hechas por la tarea.
 async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(), ApiError> {
-    let (si, sj) = (instance.to_string(), job.to_string());
-    let old = sqlx::query!(
-        r#"SELECT id AS "id!", file AS "file!" FROM backups WHERE instance_id = ? AND job_id = ?
-           ORDER BY created_at DESC, id LIMIT -1 OFFSET ?"#,
-        si,
-        sj,
-        keep
+    let old: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, store, file FROM backups WHERE instance_id = ? AND job_id = ?
+         ORDER BY created_at DESC, id LIMIT -1 OFFSET ?",
     )
+    .bind(instance.to_string())
+    .bind(job.to_string())
+    .bind(keep)
     .fetch_all(&s.pool)
     .await?;
-    for b in old {
-        let id = Uuid::parse_str(&b.id).map_err(|e| ApiError::Internal(e.to_string()))?;
-        remove_backup(s, id, &b.file).await?;
+    for (id, store, file) in old {
+        let id = Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))?;
+        remove_backup(s, id, &store, &file).await?;
     }
     Ok(())
 }
@@ -309,7 +309,7 @@ async fn delete_backup(
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
     let b = fetch_backup(&s, id).await?;
-    remove_backup(&s, id, &b.file).await?;
+    remove_backup(&s, id, &b.store, &b.file).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -325,7 +325,7 @@ async fn restore_backup(
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let b = fetch_backup(&s, id).await?;
-    let vm = b.instance_id.ok_or_else(|| {
+    let vm = b.instance_id()?.ok_or_else(|| {
         ApiError::Conflict(
             "la VM de esta copia ya no existe: conviértela en imagen y crea una VM nueva".into(),
         )
@@ -356,7 +356,7 @@ async fn restore_backup(
                     if node.observe(vm).await? != ObservedState::Stopped {
                         anyhow::bail!("apaga la VM antes de restaurar una copia");
                     }
-                    node.restore_backup(vm, &b.file, progress).await?;
+                    node.restore_backup(vm, &b.store, &b.file, progress).await?;
                     // El disco restaurado no tiene instantáneas y vuelve a su tamaño de entonces.
                     sqlx::query!("DELETE FROM instance_snapshots WHERE instance_id = ?", sid)
                         .execute(&state.pool)
@@ -432,7 +432,10 @@ async fn backup_to_image(
         Some(&req.name),
         move |progress| {
             Box::pin(async move {
-                state.node.backup_to_image(&b.file, &name, progress).await?;
+                state
+                    .node
+                    .backup_to_image(&b.store, &b.file, &name, progress)
+                    .await?;
                 reconcile::sync_images(&state)
                     .await
                     .map_err(|e| anyhow::anyhow!("{e:?}"))
