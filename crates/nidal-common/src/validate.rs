@@ -426,6 +426,7 @@ mod tests {
             disk_bus: None,
             nic_model: None,
             node: None,
+            store: None,
         }
     }
 

@@ -81,6 +81,10 @@ pub struct CreateInstanceRequest {
     /// Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen.
     #[serde(default)]
     pub node: Option<String>,
+    /// Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local
+    /// del nodo. Con discos compartidos la VM se puede migrar sin copiarlos.
+    #[serde(default)]
+    pub store: Option<String>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -269,6 +273,9 @@ pub struct InstanceSpec {
     /// Huecos (1 a 3) de los discos de datos: `disk<N>.qcow2` en el directorio de la VM.
     #[serde(default)]
     pub data_disks: Vec<u8>,
+    /// Almacén NFS con los ficheros de la VM; `None`, el disco local del nodo.
+    #[serde(default)]
+    pub store: Option<String>,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

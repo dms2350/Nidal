@@ -361,8 +361,13 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             r.gateway,
         ),
     };
+    let store: String = sqlx::query_scalar("SELECT store FROM instances WHERE id = ?")
+        .bind(&sid)
+        .fetch_one(&s.pool)
+        .await?;
     Ok(InstanceSpec {
         id,
+        store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
         memory_mb: r.memory_mb,
@@ -646,7 +651,7 @@ async fn update_resources(
     (status = 201, body = Instance),
     (status = 400, description = "Datos no válidos"),
     (status = 401, description = "Sin credenciales"),
-    (status = 404, description = "La imagen no existe"),
+    (status = 404, description = "La imagen o el almacén no existen"),
     (status = 409, description = "Nombre en uso o sin IPs libres"),
 ))]
 async fn create_instance(
@@ -716,6 +721,16 @@ async fn create_instance(
     )
     .await?;
     let node_id = choose_node(&s, &req).await?;
+    let store = req.store.clone().unwrap_or_else(|| "local".into());
+    if store != "local"
+        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM backup_stores WHERE name = ?")
+            .bind(&store)
+            .fetch_optional(&s.pool)
+            .await?
+            .is_none()
+    {
+        return Err(ApiError::NotFound(format!("el almacén {store} no existe")));
+    }
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
@@ -804,8 +819,9 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ? WHERE id = ?")
             .bind(&node_id)
+            .bind(&store)
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
@@ -1149,6 +1165,17 @@ async fn migrate_instance(
         return Err(ApiError::Conflict(
             "borra las instantáneas antes de migrar: el disco viaja aplanado".into(),
         ));
+    }
+    let shared: String = sqlx::query_scalar("SELECT store FROM instances WHERE id = ?")
+        .bind(&sid)
+        .fetch_one(&s.pool)
+        .await?;
+    // shortcut: copiar los ficheros sobre sí mismos los corrompería; el paso S2 de la v0.8 la
+    // hará sin copiar (docs/fase8-plan.md, D3).
+    if shared != "local" {
+        return Err(ApiError::Conflict(format!(
+            "la VM tiene los discos en el almacén {shared}: aún no se puede migrar"
+        )));
     }
     let src = s.node_of(id).await?;
     if src.observe(id).await? != ObservedState::Stopped {

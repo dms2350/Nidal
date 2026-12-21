@@ -337,9 +337,33 @@ pub fn instance_dir(data_dir: &Path, id: Uuid) -> PathBuf {
     data_dir.join("instances").join(id.to_string())
 }
 
-/// Borra `instances/<id>`; si no existe no es un error.
+/// Con discos en un almacén compartido montado en `shared`, `instances/<id>` es un enlace a
+/// `<shared>/vms/<id>` (docs/fase8-plan.md, D2): el resto del agente no distingue.
+pub async fn link_instance_dir(
+    data_dir: &Path,
+    id: Uuid,
+    shared: &Path,
+) -> Result<(), StorageError> {
+    let target = shared.join("vms").join(id.to_string());
+    tokio::fs::create_dir_all(&target).await?;
+    tokio::fs::create_dir_all(data_dir.join("instances")).await?;
+    tokio::fs::symlink(&target, instance_dir(data_dir, id)).await?;
+    Ok(())
+}
+
+/// Borra `instances/<id>` y, si es un enlace a un almacén compartido, también su destino; si no
+/// existe no es un error.
 pub async fn remove_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), StorageError> {
-    match tokio::fs::remove_dir_all(instance_dir(data_dir, id)).await {
+    let dir = instance_dir(data_dir, id);
+    if let Ok(target) = tokio::fs::read_link(&dir).await {
+        ignore_missing(tokio::fs::remove_dir_all(target).await)?;
+        return ignore_missing(tokio::fs::remove_file(&dir).await);
+    }
+    ignore_missing(tokio::fs::remove_dir_all(dir).await)
+}
+
+fn ignore_missing(r: std::io::Result<()>) -> Result<(), StorageError> {
+    match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
@@ -595,6 +619,22 @@ mod tests {
         remove_instance_dir(tmp.path(), id).await.unwrap();
         assert!(!dir.exists());
         remove_instance_dir(tmp.path(), id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn shared_instance_dir_is_a_link_and_removal_follows_it() {
+        let (tmp, nfs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let id = Uuid::new_v4();
+        link_instance_dir(tmp.path(), id, nfs.path()).await.unwrap();
+        let dir = instance_dir(tmp.path(), id);
+        tokio::fs::write(dir.join("disk0.qcow2"), b"x")
+            .await
+            .unwrap();
+        let target = nfs.path().join("vms").join(id.to_string());
+        assert!(target.join("disk0.qcow2").exists());
+        remove_instance_dir(tmp.path(), id).await.unwrap();
+        assert!(!target.exists() && dir.symlink_metadata().is_err());
+        assert!(nfs.path().join("vms").exists());
     }
 
     /// ISO sintética: 40 KiB con la firma `CD001` en 0x8001.

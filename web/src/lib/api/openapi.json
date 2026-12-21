@@ -364,7 +364,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Es `local` o aún tiene copias registradas"
+            "description": "Es `local`, aún tiene copias registradas o discos de VMs"
           }
         }
       }
@@ -804,7 +804,7 @@
             "description": "Sin credenciales"
           },
           "404": {
-            "description": "La imagen no existe"
+            "description": "La imagen o el almacén no existen"
           },
           "409": {
             "description": "Nombre en uso o sin IPs libres"
@@ -3149,6 +3149,13 @@
               "type": "string"
             },
             "description": "Con una imagen cloud deben venir claves; con una ISO se ignoran."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local\ndel nodo. Con discos compartidos la VM se puede migrar sin copiarlos."
           },
           "user": {
             "type": [

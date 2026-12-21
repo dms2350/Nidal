@@ -139,7 +139,7 @@ async fn create_store(
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta Datastore.Allocate"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "Es `local` o aún tiene copias registradas"),
+    (status = 409, description = "Es `local`, aún tiene copias registradas o discos de VMs"),
 ))]
 async fn delete_store(
     State(s): State<AppState>,
@@ -166,6 +166,15 @@ async fn delete_store(
     if jobs > 0 {
         return Err(ApiError::Conflict(format!(
             "{jobs} tareas programadas guardan sus copias en {name}: cámbialas antes"
+        )));
+    }
+    let vms: i64 = sqlx::query_scalar("SELECT count(*) FROM instances WHERE store = ?")
+        .bind(&name)
+        .fetch_one(&s.pool)
+        .await?;
+    if vms > 0 {
+        return Err(ApiError::Conflict(format!(
+            "{vms} VMs tienen sus discos en {name}: bórralas antes"
         )));
     }
     let gone = sqlx::query("DELETE FROM backup_stores WHERE name = ?")

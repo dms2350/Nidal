@@ -1217,6 +1217,11 @@ export interface components {
             node?: string | null;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
+            /**
+             * @description Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local
+             *     del nodo. Con discos compartidos la VM se puede migrar sin copiarlos.
+             */
+            store?: string | null;
             /** @description Usuario de la VM; por defecto `nidal`. */
             user?: string | null;
             /** Format: int32 */
@@ -2207,7 +2212,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Es `local` o aún tiene copias registradas */
+            /** @description Es `local`, aún tiene copias registradas o discos de VMs */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2717,7 +2722,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La imagen no existe */
+            /** @description La imagen o el almacén no existen */
             404: {
                 headers: {
                     [name: string]: unknown;

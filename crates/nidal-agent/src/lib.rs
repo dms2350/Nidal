@@ -267,7 +267,13 @@ impl NodeApi for Agent {
         }
         let dir = storage::instance_dir(&self.data_dir, spec.id);
         let result = async {
-            tokio::fs::create_dir_all(&dir).await?;
+            match &spec.store {
+                Some(store) => {
+                    let shared = backup::store_dir(&self.data_dir, store).await?;
+                    storage::link_instance_dir(&self.data_dir, spec.id, &shared).await?;
+                }
+                None => tokio::fs::create_dir_all(&dir).await?,
+            }
             if iso {
                 // Sin imagen base ni seed: el sistema se instala desde el CD.
                 storage::create_blank_disk(&dir.join("disk0.qcow2"), spec.disk_gb).await?;
@@ -724,6 +730,7 @@ mod tests {
             nic_model: Default::default(),
             extra_nics: vec![],
             data_disks: vec![],
+            store: None,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -850,6 +857,7 @@ mod tests {
             nic_model: nidal_common::NicModel::E1000,
             extra_nics: vec![],
             data_disks: vec![],
+            store: None,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

@@ -1072,6 +1072,34 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// Discos en un almacén NFS: el agente lo recibe, el almacén no se puede borrar y, de momento,
+    /// la VM no se migra (docs/fase8-plan.md, S1).
+    #[tokio::test]
+    async fn vm_disks_in_a_shared_store() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["store"] = json!("nas");
+        let (st, _) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "almacén desconocido");
+        let store = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        let (st, _) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert!(
+            app.node
+                .calls()
+                .contains(&"create_instance en nas".to_owned())
+        );
+        let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "tiene discos de VMs");
+        let (st, _) = post(&app, "migrate", Some(json!({"node": "local"}))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        app.call("DELETE", "/api/instances/web", None).await;
+        let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+
     /// Restaurar, convertir y borrar usan el almacén donde está la copia.
     #[tokio::test]
     async fn backups_use_their_own_store() {

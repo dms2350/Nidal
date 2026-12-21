@@ -166,7 +166,10 @@ impl NodeApi for FakeNode {
     }
 
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
-        self.record("create_instance");
+        match &spec.store {
+            Some(st) => self.record(&format!("create_instance en {st}")),
+            None => self.record("create_instance"),
+        }
         guard(&self.vms).insert(spec.id, ObservedState::Stopped);
         Ok(())
     }
