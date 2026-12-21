@@ -39,6 +39,7 @@
 	let console_ = $state<'serial' | 'vnc' | null>(null);
 	let picked = $state<[string, string]>(['', '']);
 	let tplName = $state('');
+	let cloneName = $state('');
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	let moveTo = $state('');
@@ -50,7 +51,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string } | null>(null);
+	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; template: boolean } | null>(null);
 	let savedSettings = $state(false);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
@@ -71,7 +72,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			error = null;
 			metrics.loadVm(vm.id);
-			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu };
+			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -119,7 +120,8 @@
 				start_order: s.start_order,
 				protection: s.protection,
 				ha: s.ha,
-				cpu: s.cpu
+				cpu: s.cpu,
+				template: s.template
 			});
 			settings = { ...s, tags: vm.tags.join(', ') };
 			savedSettings = true;
@@ -197,6 +199,16 @@
 		e.preventDefault();
 		try {
 			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: tplName });
+			await goto(`/tasks/${res.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
+	async function cloneVm(e: SubmitEvent) {
+		e.preventDefault();
+		try {
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/clone`, { name: cloneName });
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
@@ -321,6 +333,10 @@
 					<input type="checkbox" bind:checked={settings.ha} disabled={vm.store === 'local' || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
 				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(vm.store === 'local' ? 'vmd.haLocal' : 'vmd.haHelp')}</p>
+				<label class="flex items-center gap-2 text-sm">
+					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
+				</label>
+				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
 				<div>
 					<label for="cpu" class="mb-1 block text-sm font-medium">{t('new.cpu')}</label>
 					<select id="cpu" class="input" bind:value={settings.cpu} disabled={vm.observed_state !== 'stopped'} aria-describedby="cpu-help">
@@ -591,6 +607,23 @@
 			<p class="text-sm text-slate-600">{t('vmd.stopToSave')}</p>
 		{/if}
 	</section>
+	{#if can('VM.Allocate')}
+	<section class="card mt-4" aria-labelledby="clone-h">
+		<h2 id="clone-h">{t('vmd.clone')}</h2>
+		{#if vm.observed_state === 'stopped'}
+			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={cloneVm}>
+				<div>
+					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
+					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9-]*" maxlength="63" />
+				</div>
+				<button class="btn btn-primary" disabled={!cloneName}>{t('vmd.cloneBtn')}</button>
+			</form>
+			<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHelp')}</p>
+		{:else}
+			<p class="text-sm text-slate-600">{t('vmd.stopToClone')}</p>
+		{/if}
+	</section>
+	{/if}
 
 	{/if}
 	{#if tab === 'migrar'}
