@@ -1026,7 +1026,7 @@
     },
     "/api/instances/{id}/clone": {
       "post": {
-        "summary": "Clonado completo de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,\ndiscos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas\nno (docs/fase12-plan.md).",
+        "summary": "Clonado de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,\ndiscos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas\nno (docs/fase12-plan.md).",
         "operationId": "clone_instance",
         "parameters": [
           {
@@ -1070,7 +1070,7 @@
             "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM origen no está parada, el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"
+            "description": "La VM origen no está parada, no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"
           }
         }
       }
@@ -1403,7 +1403,7 @@
             "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"
+            "description": "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"
           }
         }
       }
@@ -1451,7 +1451,7 @@
             "description": "La VM o el almacén no existen"
           },
           "409": {
-            "description": "La VM no está parada, ya está en ese almacén o tiene HA y se pide `local`"
+            "description": "La VM no está parada, ya está en ese almacén, tiene HA y se pide `local`, es una plantilla con clones enlazados o es un clon enlazado con instantáneas"
           }
         }
       }
@@ -3103,6 +3103,10 @@
           "name"
         ],
         "properties": {
+          "linked": {
+            "type": "boolean",
+            "description": "Clon enlazado: sus discos se apoyan en los de la origen, que debe ser una plantilla, en vez\nde copiarlos."
+          },
           "name": {
             "type": "string",
             "description": "Nombre de la VM nueva."
@@ -3860,6 +3864,14 @@
                 "type": "null"
               }
             ]
+          },
+          "linked_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Clon enlazado: la plantilla en cuyos discos se apoyan los suyos."
           },
           "mac": {
             "type": "string"

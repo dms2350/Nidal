@@ -389,9 +389,11 @@ impl NodeApi for RemoteNode {
         &self,
         src: Uuid,
         id: Uuid,
+        linked: bool,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        self.task(Task::CloneVmFiles { src, id }, progress).await?;
+        self.task(Task::CloneVmFiles { src, id, linked }, progress)
+            .await?;
         Ok(())
     }
 

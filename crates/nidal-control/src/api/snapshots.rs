@@ -115,6 +115,7 @@ async fn create_snapshot(
     }
     let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
+    super::instances::ensure_no_clones(&s, id).await?;
     let r = async {
         if exists(&s, id, &req.name).await? {
             return Err(ApiError::Conflict(format!(
@@ -165,6 +166,7 @@ async fn revert_snapshot(
 ) -> Result<StatusCode, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
+    super::instances::ensure_no_clones(&s, id).await?;
     let r = async {
         not_found(&s, id, &name).await?;
         if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
@@ -198,6 +200,7 @@ async fn delete_snapshot(
 ) -> Result<StatusCode, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
+    super::instances::ensure_no_clones(&s, id).await?;
     let r = async {
         not_found(&s, id, &name).await?;
         s.node_of(id)

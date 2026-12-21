@@ -169,6 +169,8 @@ pub enum Task {
     CloneVmFiles {
         src: Uuid,
         id: Uuid,
+        #[serde(default)]
+        linked: bool,
     },
 }
 

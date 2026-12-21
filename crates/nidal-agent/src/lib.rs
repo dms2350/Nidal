@@ -644,12 +644,13 @@ impl NodeApi for Agent {
         &self,
         src: Uuid,
         id: Uuid,
+        linked: bool,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         if systemd::is_active(src).await? || systemd::is_active(id).await? {
             bail!("las dos VMs deben estar apagadas");
         }
-        storage::clone_vm_files(&self.data_dir, src, id, progress).await?;
+        storage::clone_vm_files(&self.data_dir, src, id, linked, progress).await?;
         Ok(())
     }
 

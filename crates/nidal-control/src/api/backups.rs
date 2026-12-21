@@ -406,6 +406,7 @@ async fn restore_backup(
             b.node_id
         )));
     }
+    super::instances::ensure_no_clones(&s, vm).await?;
     let node = s.node_of(vm).await?;
     if node.observe(vm).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
@@ -427,6 +428,9 @@ async fn restore_backup(
                     if node.observe(vm).await? != ObservedState::Stopped {
                         anyhow::bail!("apaga la VM antes de restaurar una copia");
                     }
+                    super::instances::ensure_no_clones(&state, vm)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                     node.restore_backup(vm, &b.store, &b.file, progress).await?;
                     // El disco restaurado no tiene instantáneas y vuelve a su tamaño de entonces.
                     sqlx::query!("DELETE FROM instance_snapshots WHERE instance_id = ?", sid)

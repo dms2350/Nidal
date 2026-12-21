@@ -216,8 +216,27 @@ pub(crate) async fn convert(
     Ok(())
 }
 
-/// Abre `instances/<id>/<file>` para copiarlo a otro nodo. `disk0.qcow2` se aplana antes en un
-/// temporal que se borra en cuanto está abierto (el descriptor sigue valiendo). El llamador
+/// ¿Se apoya este disco en el de una plantilla (`../<plantilla>/diskN.qcow2`)?
+async fn is_linked(path: &Path) -> Result<bool, StorageError> {
+    let backing = img_info(path).await?.backing;
+    Ok(backing.is_some_and(|b| b.starts_with("..")))
+}
+
+/// Copia el disco `src` en `dst` sin disco base ni instantáneas.
+async fn flatten(src: &Path, dst: &Path) -> Result<(), StorageError> {
+    // Sin receptor: los avances se descartan sin esperar.
+    let (tx, _) = mpsc::channel(1);
+    let args = [
+        "-O".as_ref(),
+        "qcow2".as_ref(),
+        src.as_os_str(),
+        dst.as_os_str(),
+    ];
+    convert(&args, tx).await
+}
+
+/// Abre `instances/<id>/<file>` para copiarlo a otro nodo. `disk0.qcow2` y los discos apoyados en
+/// una plantilla se aplanan antes en un temporal que se borra en cuanto está abierto (el descriptor sigue valiendo). El llamador
 /// valida `file` y comprueba que la unidad está inactiva.
 /// shortcut: aplanar no informa de su avance; si un disco grande tarda, pasarle el `progress`.
 pub async fn open_vm_file(
@@ -226,26 +245,17 @@ pub async fn open_vm_file(
     file: &str,
 ) -> Result<(u64, tokio::fs::File), StorageError> {
     let dir = instance_dir(data_dir, id);
-    let f = if file == "disk0.qcow2" {
+    let path = dir.join(file);
+    let flat = file == "disk0.qcow2" || file.ends_with(".qcow2") && is_linked(&path).await?;
+    let f = if flat {
         let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
-        // Sin receptor: los avances se descartan sin esperar.
-        let (tx, _) = mpsc::channel(1);
-        let flat = convert(
-            &[
-                "-O".as_ref(),
-                "qcow2".as_ref(),
-                dir.join(file).as_os_str(),
-                tmp.as_os_str(),
-            ],
-            tx,
-        )
-        .await;
+        let flat = flatten(&path, &tmp).await;
         let f = tokio::fs::File::open(&tmp).await;
         let _ = tokio::fs::remove_file(&tmp).await;
         flat?;
         f?
     } else {
-        tokio::fs::File::open(dir.join(file)).await?
+        tokio::fs::File::open(path).await?
     };
     Ok((f.metadata().await?.len(), f))
 }
@@ -384,7 +394,8 @@ pub async fn unlink_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), Storag
 
 /// Mueve los ficheros de una VM apagada a `shared/vms/<id>` (un almacén compartido montado) o,
 /// con `None`, a la carpeta local del nodo. Copia primero a un temporal y solo al final cambia el
-/// enlace y borra el origen: si la copia falla, la VM sigue intacta donde estaba.
+/// enlace y borra el origen: si la copia falla, la VM sigue intacta donde estaba. Los discos apoyados
+/// en una plantilla llegan aplanados: fuera de su almacén no la encontrarían.
 pub async fn move_instance_dir(
     data_dir: &Path,
     id: Uuid,
@@ -426,6 +437,10 @@ pub async fn move_instance_dir(
         ))
         .into());
     }
+    if let Err(e) = flatten_linked(&src, &tmp).await {
+        ignore_missing(tokio::fs::remove_dir_all(&tmp).await)?;
+        return Err(e);
+    }
     // El origen se aparta antes de poner el destino en su sitio; se borra al final.
     let old = if link.is_some() {
         tokio::fs::remove_file(&dir).await?;
@@ -442,12 +457,29 @@ pub async fn move_instance_dir(
     ignore_missing(tokio::fs::remove_dir_all(old).await)
 }
 
+/// Sustituye en `dst`, copia de la carpeta de VM `src`, los discos enlazados por su versión plana.
+async fn flatten_linked(src: &Path, dst: &Path) -> Result<(), StorageError> {
+    let mut dir = tokio::fs::read_dir(src).await?;
+    while let Some(entry) = dir.next_entry().await? {
+        let (name, path) = (entry.file_name(), entry.path());
+        let disk = name
+            .to_str()
+            .is_some_and(|f| nidal_common::is_vm_file(f) && f.ends_with(".qcow2"));
+        if disk && is_linked(&path).await? {
+            flatten(&path, &dst.join(name)).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Copia los ficheros de la VM `src` a la carpeta, ya creada, de la VM `id`. Un disco apoyado en
-/// una imagen base sigue apoyado en ella: solo se copia lo que la VM escribió.
+/// una imagen base sigue apoyado en ella: solo se copia lo que la VM escribió. Con `linked`, los
+/// discos nacen vacíos y apoyados en los de `src` (docs/fase13-plan.md, D2).
 pub async fn clone_vm_files(
     data_dir: &Path,
     src: Uuid,
     id: Uuid,
+    linked: bool,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let (from, to) = (instance_dir(data_dir, src), instance_dir(data_dir, id));
@@ -465,6 +497,21 @@ pub async fn clone_vm_files(
         let copied = async {
             if !file.ends_with(".qcow2") {
                 tokio::fs::copy(&path, &tmp).await?;
+                return Ok(());
+            }
+            if linked {
+                let base = format!("../{src}/{file}");
+                qemu_img(&[
+                    "create".as_ref(),
+                    "-f".as_ref(),
+                    "qcow2".as_ref(),
+                    "-F".as_ref(),
+                    "qcow2".as_ref(),
+                    "-b".as_ref(),
+                    base.as_ref(),
+                    tmp.as_os_str(),
+                ])
+                .await?;
                 return Ok(());
             }
             let backing = img_info(&path).await?.backing;
@@ -706,7 +753,9 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel(8);
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-        clone_vm_files(tmp.path(), src, id, tx).await.unwrap();
+        clone_vm_files(tmp.path(), src, id, false, tx)
+            .await
+            .unwrap();
         drain.await.unwrap();
 
         let disk = to.join("disk0.qcow2");
@@ -722,6 +771,81 @@ mod tests {
         assert_eq!(std::fs::read(to.join("OVMF_VARS.fd")).unwrap(), b"vars");
         // El seed es el de la VM nueva, y no quedan parciales.
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 3);
+    }
+
+    #[tokio::test]
+    async fn linked_clone_reads_the_template_and_moves_flat() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (tpl, id, copy) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        for vm in [tpl, id, copy] {
+            tokio::fs::create_dir_all(instance_dir(tmp.path(), vm))
+                .await
+                .unwrap();
+        }
+        // Un disco de sistema y uno de datos con una marca escrita en la plantilla.
+        let raw = tmp.path().join("raw");
+        let mut data = vec![0u8; 4 << 20];
+        data[..5].copy_from_slice(b"nidal");
+        tokio::fs::write(&raw, &data).await.unwrap();
+        for file in ["disk0.qcow2", "disk1.qcow2"] {
+            let disk = instance_dir(tmp.path(), tpl).join(file);
+            qemu_img(&[
+                "convert".as_ref(),
+                "-O".as_ref(),
+                "qcow2".as_ref(),
+                raw.as_os_str(),
+                disk.as_os_str(),
+            ])
+            .await
+            .unwrap();
+        }
+        let clone = async |src, dst, linked| {
+            let (tx, _) = mpsc::channel(1);
+            clone_vm_files(tmp.path(), src, dst, linked, tx)
+                .await
+                .unwrap();
+        };
+        clone(tpl, id, true).await;
+        // El clonado completo de un clon enlazado sigue apoyado en la misma plantilla.
+        clone(id, copy, false).await;
+        let base = PathBuf::from(format!("../{tpl}/disk1.qcow2"));
+        for vm in [id, copy] {
+            let disk = instance_dir(tmp.path(), vm).join("disk1.qcow2");
+            assert_eq!(img_info(&disk).await.unwrap().backing, Some(base.clone()));
+        }
+
+        // Hacia otro nodo, también el disco de datos sale aplanado.
+        let (_, mut f) = open_vm_file(tmp.path(), id, "disk1.qcow2").await.unwrap();
+        let sent = tmp.path().join("sent.qcow2");
+        let mut out = tokio::fs::File::create(&sent).await.unwrap();
+        tokio::io::copy(&mut f, &mut out).await.unwrap();
+        out.sync_all().await.unwrap();
+        assert_eq!(img_info(&sent).await.unwrap().backing, None);
+
+        // En otro almacén, sin la plantilla, el disco conserva los datos.
+        let shared = tmp.path().join("nas");
+        move_instance_dir(tmp.path(), id, Some(&shared))
+            .await
+            .unwrap();
+        remove_instance_dir(tmp.path(), tpl).await.unwrap();
+        for file in ["disk0.qcow2", "disk1.qcow2"] {
+            let disk = instance_dir(tmp.path(), id).join(file);
+            assert_eq!(img_info(&disk).await.unwrap().backing, None);
+            let back = tmp.path().join("back");
+            qemu_img(&[
+                "convert".as_ref(),
+                "-O".as_ref(),
+                "raw".as_ref(),
+                disk.as_os_str(),
+                back.as_os_str(),
+            ])
+            .await
+            .unwrap();
+            assert_eq!(tokio::fs::read(&back).await.unwrap(), data);
+        }
     }
 
     #[tokio::test]

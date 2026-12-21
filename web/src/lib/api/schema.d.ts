@@ -400,7 +400,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Clonado completo de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
+         * Clonado de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
          *     discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
          *     no (docs/fase12-plan.md).
          */
@@ -1215,6 +1215,11 @@ export interface components {
             iso?: string | null;
         };
         CloneRequest: {
+            /**
+             * @description Clon enlazado: sus discos se apoyan en los de la origen, que debe ser una plantilla, en vez
+             *     de copiarlos.
+             */
+            linked?: boolean;
             /** @description Nombre de la VM nueva. */
             name: string;
             /**
@@ -1463,6 +1468,11 @@ export interface components {
              */
             ip_prefix?: number | null;
             ip_source?: components["schemas"]["IpSource"] | null;
+            /**
+             * Format: uuid
+             * @description Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
+             */
+            linked_to?: string | null;
             mac: string;
             /** Format: int32 */
             memory_mb: number;
@@ -3081,7 +3091,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM origen no está parada, el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen */
+            /** @description La VM origen no está parada, no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3437,7 +3447,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes */
+            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3485,7 +3495,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada, ya está en ese almacén o tiene HA y se pide `local` */
+            /** @description La VM no está parada, ya está en ese almacén, tiene HA y se pide `local`, es una plantilla con clones enlazados o es un clon enlazado con instantáneas */
             409: {
                 headers: {
                     [name: string]: unknown;

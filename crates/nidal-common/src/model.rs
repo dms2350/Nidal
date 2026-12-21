@@ -174,6 +174,8 @@ pub struct Instance {
     pub cpu: String,
     /// Plantilla: no se enciende; sirve de origen para clonar.
     pub template: bool,
+    /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
+    pub linked_to: Option<Uuid>,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).

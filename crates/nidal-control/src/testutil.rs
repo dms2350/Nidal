@@ -421,9 +421,11 @@ impl NodeApi for FakeNode {
         &self,
         src: Uuid,
         _id: Uuid,
+        linked: bool,
         _progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        self.record(&format!("clone_vm_files de {src}"));
+        let how = if linked { " enlazado" } else { "" };
+        self.record(&format!("clone_vm_files de {src}{how}"));
         Ok(())
     }
 

@@ -256,17 +256,19 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    let mut stores: std::collections::HashMap<String, (String, bool, String, bool)> =
-        sqlx::query_as::<_, (String, String, bool, String, bool)>(
-            "SELECT id, store, ha, cpu, template FROM instances WHERE (? IS NULL OR id = ?)",
-        )
-        .bind(only.as_deref())
-        .bind(only.as_deref())
-        .fetch_all(&s.pool)
-        .await?
-        .into_iter()
-        .map(|(id, store, ha, cpu, template)| (id, (store, ha, cpu, template)))
-        .collect();
+    let mut stores: std::collections::HashMap<
+        String,
+        (String, bool, String, bool, Option<String>),
+    > = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>)>(
+        "SELECT id, store, ha, cpu, template, linked_to FROM instances WHERE (? IS NULL OR id = ?)",
+    )
+    .bind(only.as_deref())
+    .bind(only.as_deref())
+    .fetch_all(&s.pool)
+    .await?
+    .into_iter()
+    .map(|(id, store, ha, cpu, template, base)| (id, (store, ha, cpu, template, base)))
+    .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
         s.node.observed_ips().await.unwrap_or_else(|e| {
@@ -298,9 +300,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&r.observed)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
-            let (store, ha, cpu, template) = stores
+            let (store, ha, cpu, template, base) = stores
                 .remove(&r.id)
-                .unwrap_or_else(|| ("local".into(), false, "host".into(), false));
+                .unwrap_or_else(|| ("local".into(), false, "host".into(), false, None));
             Ok(Instance {
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
@@ -312,6 +314,10 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 ha,
                 cpu,
                 template,
+                linked_to: base
+                    .map(|b| Uuid::parse_str(&b))
+                    .transpose()
+                    .map_err(|e| ApiError::Internal(e.to_string()))?,
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,
@@ -615,6 +621,21 @@ pub(crate) async fn template_of(s: &AppState, id: Uuid) -> Result<bool, ApiError
     )
 }
 
+/// 409 si la VM es una plantilla con clones enlazados: tocar sus discos los estropearía
+/// (docs/fase13-plan.md, D4). Con el cerrojo de la VM: al enlazar un clon también se toma.
+pub(crate) async fn ensure_no_clones(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM instances WHERE linked_to = ?")
+        .bind(id.to_string())
+        .fetch_one(&s.pool)
+        .await?;
+    if n > 0 {
+        return Err(ApiError::Conflict(format!(
+            "la plantilla tiene {n} clones enlazados: bórralos o mueve sus discos antes"
+        )));
+    }
+    Ok(())
+}
+
 /// Plantilla (D1, D2): con la VM apagada y sin HA; deja de arrancar sola.
 async fn set_template(s: &AppState, id: Uuid, template: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
@@ -635,6 +656,9 @@ async fn set_template(s: &AppState, id: Uuid, template: bool) -> Result<(), ApiE
         return Err(ApiError::Conflict(
             "quita la alta disponibilidad antes de convertirla en plantilla".into(),
         ));
+    }
+    if !template {
+        ensure_no_clones(s, id).await?;
     }
     sqlx::query(
         "UPDATE instances SET template = ?1,
@@ -697,6 +721,9 @@ async fn update_resources(
                 current.disk_gb
             ),
         }]));
+    }
+    if disk_gb > current.disk_gb {
+        ensure_no_clones(s, id).await?;
     }
     // qemu-img no agranda un qcow2 con instantáneas internas.
     if disk_gb > current.disk_gb && super::snapshots::count(s, id).await? > 0 {
@@ -1277,7 +1304,7 @@ struct MoveStoreRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_move_store` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el almacén no existen"),
-    (status = 409, description = "La VM no está parada, ya está en ese almacén o tiene HA y se pide `local`"),
+    (status = 409, description = "La VM no está parada, ya está en ese almacén, tiene HA y se pide `local`, es una plantilla con clones enlazados o es un clon enlazado con instantáneas"),
 ))]
 /// Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre
 /// dos almacenes (docs/fase11-plan.md).
@@ -1302,8 +1329,8 @@ async fn move_store(
             req.store
         )));
     }
-    let (current, ha): (String, bool) =
-        sqlx::query_as("SELECT store, ha FROM instances WHERE id = ?")
+    let (current, ha, linked): (String, bool, bool) =
+        sqlx::query_as("SELECT store, ha, linked_to IS NOT NULL FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -1316,6 +1343,13 @@ async fn move_store(
     if ha && req.store == "local" {
         return Err(ApiError::Conflict(
             "quita la alta disponibilidad antes de traer los discos al nodo".into(),
+        ));
+    }
+    ensure_no_clones(&s, id).await?;
+    if linked && super::snapshots::count(&s, id).await? > 0 {
+        return Err(ApiError::Conflict(
+            "borra las instantáneas antes de mover un clon enlazado: el disco viaja aplanado"
+                .into(),
         ));
     }
     let node = s.node_of(id).await?;
@@ -1332,9 +1366,12 @@ async fn move_store(
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
                 let _guard = state.locks.lock(id).await;
+                ensure_no_clones(&state, id)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                 let to = (store != "local").then_some(store.as_str());
                 node.move_disks(id, to, progress).await?;
-                sqlx::query("UPDATE instances SET store = ? WHERE id = ?")
+                sqlx::query("UPDATE instances SET store = ?, linked_to = NULL WHERE id = ?")
                     .bind(&store)
                     .bind(id.to_string())
                     .execute(&state.pool)
@@ -1359,6 +1396,10 @@ struct CloneRequest {
     /// Nodo donde nace (`GET /api/nodes`); sin él, el de la origen. Otro nodo exige que los discos
     /// estén en un almacén compartido.
     node: Option<String>,
+    /// Clon enlazado: sus discos se apoyan en los de la origen, que debe ser una plantilla, en vez
+    /// de copiarlos.
+    #[serde(default)]
+    linked: bool,
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/clone", params(("id" = String, Path, description = "UUID o nombre de la VM origen")),
@@ -1367,9 +1408,9 @@ struct CloneRequest {
     (status = 400, description = "Nombre no válido"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM origen no está parada, el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"),
+    (status = 409, description = "La VM origen no está parada, no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"),
 ))]
-/// Clonado completo de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
+/// Clonado de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
 /// discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
 /// no (docs/fase12-plan.md).
 async fn clone_instance(
@@ -1385,6 +1426,16 @@ async fn clone_instance(
             field: "name",
             message: "nombre no válido: letras, números y guiones".into(),
         }]));
+    }
+    // Enlazar y tocar los discos de la plantilla se excluyen (`ensure_no_clones`).
+    let _linking = match req.linked {
+        true => Some(s.locks.lock(src).await),
+        false => None,
+    };
+    if req.linked && !template_of(&s, src).await? {
+        return Err(ApiError::Conflict(
+            "un clon enlazado sale de una plantilla: márcala antes como plantilla".into(),
+        ));
     }
     let (ssrc, project) = (src.to_string(), project());
     let node = s.node_of(src).await?;
@@ -1448,15 +1499,17 @@ async fn clone_instance(
         sqlx::query(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu)
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu,
+                CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
         .bind(&sid)
         .bind(&req.name)
         .bind(now())
+        .bind(req.linked)
         .bind(&ssrc)
         .execute(&mut *tx)
         .await?;
@@ -1546,7 +1599,7 @@ async fn clone_instance(
                         anyhow::bail!("la VM origen debe estar parada");
                     }
                     node.create_instance(&spec).await?;
-                    node.clone_vm_files(src, id, progress).await?;
+                    node.clone_vm_files(src, id, req.linked, progress).await?;
                     // La copia se hace en el nodo de la origen; el pedido adopta el resultado.
                     if let Some((to, dest)) = &dest {
                         dest.adopt_instance(&spec).await?;
@@ -1621,7 +1674,7 @@ struct MigrateRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"),
+    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"),
 ))]
 /// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
 /// origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
@@ -1660,6 +1713,9 @@ async fn migrate_instance(
     // Con discos en un almacén compartido no se copian: el origen la suelta y el destino la
     // adopta (docs/fase8-plan.md, D3).
     let shared = shared != "local";
+    if !shared {
+        ensure_no_clones(&s, id).await?;
+    }
     let src = s.node_of(id).await?;
     let observed = src.observe(id).await?;
     if req.online {
@@ -1713,13 +1769,21 @@ async fn migrate_instance(
                         );
                         dest.adopt_instance(&spec).await?;
                     } else {
+                        ensure_no_clones(&state, id)
+                            .await
+                            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                         copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
                     }
-                    sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
-                        .bind(&to)
-                        .bind(id.to_string())
-                        .execute(&state.pool)
-                        .await?;
+                    // Los discos copiados viajan aplanados: ya no dependen de una plantilla.
+                    sqlx::query(
+                        "UPDATE instances SET node_id = ?,
+                                linked_to = CASE WHEN store = 'local' THEN NULL ELSE linked_to END
+                         WHERE id = ?",
+                    )
+                    .bind(&to)
+                    .bind(id.to_string())
+                    .execute(&state.pool)
+                    .await?;
                     anyhow::Ok(())
                 }
                 .await;
@@ -1924,6 +1988,7 @@ async fn delete_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
     let _guard = s.locks.lock(id).await;
     ensure_unprotected(&s, id).await?;
+    ensure_no_clones(&s, id).await?;
     s.node_of(id).await?.delete_instance(id).await?;
     let sid = id.to_string();
     sqlx::query!("DELETE FROM instances WHERE id = ?", sid)

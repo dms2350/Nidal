@@ -1337,6 +1337,90 @@ mod tests {
         assert!(calls.contains(&copy), "{calls:?}");
     }
 
+    /// Un clon enlazado sale de una plantilla, que no se toca mientras tenga clones; al mover los
+    /// discos del clon a otro almacén se independiza.
+    #[tokio::test]
+    async fn linked_clones_lock_their_template() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let disk = Some(json!({"size_gb": 5}));
+        app.call("POST", "/api/instances/web/disks", disk).await;
+        post(&app, "snapshots", Some(json!({"name": "antes"}))).await;
+        post(&app, "backup", Some(json!({}))).await;
+        let linked = |name: &str| Some(json!({"name": name, "linked": true}));
+        let (st, _) = post(&app, "clone", linked("c1")).await;
+        assert_eq!(st, StatusCode::CONFLICT, "no es una plantilla");
+        let template = |on: bool| Some(json!({ "template": on }));
+        app.call("PATCH", "/api/instances/web", template(true))
+            .await;
+        let (st, v) = post(&app, "clone", linked("c1")).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, web) = app.call("GET", "/api/instances/web", None).await;
+        let (_, c1) = app.call("GET", "/api/instances/c1", None).await;
+        assert_eq!(c1["linked_to"], web["id"]);
+        assert_eq!(web["linked_to"], json!(null));
+        let copy = format!("clone_vm_files de {} enlazado", web["id"].as_str().unwrap());
+        assert!(app.node.calls().contains(&copy));
+        // El clonado completo de un clon enlazado hereda la plantilla.
+        let body = Some(json!({"name": "c2"}));
+        let (_, v) = app.call("POST", "/api/instances/c1/clone", body).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, c2) = app.call("GET", "/api/instances/c2", None).await;
+        assert_eq!(c2["linked_to"], web["id"]);
+
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        app.state.nodes.write().unwrap().insert("n2".into(), other);
+        let store = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let restore = format!("/api/backups/{}/restore", list[0]["id"].as_str().unwrap());
+        let nas = Some(json!({"store": "nas"}));
+        for (method, path, body) in [
+            ("DELETE", "/api/instances/web", None),
+            ("PATCH", "/api/instances/web", template(false)),
+            ("PATCH", "/api/instances/web", Some(json!({"disk_gb": 50}))),
+            ("POST", "/api/instances/web/move-store", nas.clone()),
+            (
+                "POST",
+                "/api/instances/web/snapshots",
+                Some(json!({"name": "otra"})),
+            ),
+            ("POST", "/api/instances/web/snapshots/antes/revert", None),
+            ("DELETE", "/api/instances/web/snapshots/antes", None),
+            ("DELETE", "/api/instances/web/disks/1", None),
+            ("POST", restore.as_str(), None),
+        ] {
+            let (st, v) = app.call(method, path, body).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{method} {path}: {v}");
+            assert!(v.to_string().contains("clones enlazados"), "{path}: {v}");
+        }
+
+        // Mover el clon lo aplana: con instantáneas se perderían.
+        let snap = Some(json!({"name": "s"}));
+        app.call("POST", "/api/instances/c1/snapshots", snap).await;
+        let mv = "/api/instances/c1/move-store";
+        let (st, _) = app.call("POST", mv, nas.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "clon con instantáneas");
+        app.call("DELETE", "/api/instances/c1/snapshots/s", None)
+            .await;
+        let (_, v) = app.call("POST", mv, nas).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, c1) = app.call("GET", "/api/instances/c1", None).await;
+        assert_eq!(c1["linked_to"], json!(null));
+        // Migrar en frío con disco local también lo aplana.
+        let to = Some(json!({"node": "n2"}));
+        let (_, v) = app.call("POST", "/api/instances/c2/migrate", to).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, c2) = app.call("GET", "/api/instances/c2", None).await;
+        assert_eq!(c2["linked_to"], json!(null));
+        let (st, _) = app.call("DELETE", "/api/instances/web", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT, "ya sin clones enlazados");
+    }
+
     /// Restaurar, convertir y borrar usan el almacén donde está la copia.
     #[tokio::test]
     async fn backups_use_their_own_store() {
