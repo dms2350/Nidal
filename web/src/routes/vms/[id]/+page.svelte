@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
@@ -41,15 +42,15 @@
 	let migrateTo = $state('');
 	// Menú de la VM: cada sección en su pestaña, con `?tab=` para poder enlazarla.
 	const TABS = [
-		['resumen', 'Resumen'],
-		['consola', 'Consola'],
-		['hardware', 'Hardware'],
-		['opciones', 'Opciones'],
-		['cortafuegos', 'Cortafuegos'],
-		['instantaneas', 'Instantáneas'],
-		['copias', 'Copias'],
-		['historial', 'Historial'],
-		['migrar', 'Migrar']
+		['resumen', 'tab.summary'],
+		['consola', 'tab.console'],
+		['hardware', 'tab.hardware'],
+		['opciones', 'tab.options'],
+		['cortafuegos', 'tab.firewall'],
+		['instantaneas', 'tab.snapshots'],
+		['copias', 'nav.backups'],
+		['historial', 'tab.history'],
+		['migrar', 'tab.migrate']
 	] as const;
 	let tabs = $derived(TABS.filter(([id]) => id !== 'migrar' || (nodes.length > 1 && !!vm && can('VM.Allocate', vm.id))));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
@@ -161,12 +162,12 @@
 	}
 
 	function revertSnapshot(name: string) {
-		if (!confirm(`¿Volver el disco de ${vm!.name} a la instantánea «${name}»? Se pierde todo lo que cambió después.`)) return;
+		if (!confirm(t('vmd.confirmRevert', { vm: vm!.name, name }))) return;
 		snapAction(() => api('POST', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}/revert`));
 	}
 
 	function deleteSnapshot(name: string) {
-		if (!confirm(`¿Borrar la instantánea «${name}»? El disco actual no cambia.`)) return;
+		if (!confirm(t('vmd.confirmDeleteSnap', { name }))) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
 	}
 
@@ -176,7 +177,7 @@
 	}
 
 	function removeDisk(slot: number) {
-		if (!confirm(`¿Quitar el disco ${slot} de ${vm!.name}? Se borran sus datos y no se pueden recuperar.`)) return;
+		if (!confirm(t('vmd.confirmRemoveDisk', { slot, vm: vm!.name }))) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/disks/${slot}`));
 	}
 
@@ -186,7 +187,7 @@
 	}
 
 	function removeNic(slot: number) {
-		if (!confirm(`¿Quitar la tarjeta de red ${slot} de ${vm!.name}?`)) return;
+		if (!confirm(t('vmd.confirmRemoveNic', { slot, vm: vm!.name }))) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/nics/${slot}`));
 	}
 
@@ -203,7 +204,7 @@
 		e.preventDefault();
 		error = null;
 		fwErr = [];
-		if (fw.enabled && !fw.rules.some((r) => r.action === 'accept') && !confirm('Sin reglas de «Permitir», la VM no aceptará ninguna conexión de entrada (sí podrá salir). ¿Seguir?')) return;
+		if (fw.enabled && !fw.rules.some((r) => r.action === 'accept') && !confirm(t('vmd.fwNoAccept'))) return;
 		fwBusy = true;
 		try {
 			fw = await api<Firewall>('PUT', `/api/instances/${vm!.id}/firewall`, fw);
@@ -219,8 +220,8 @@
 		error = null;
 		snapBusy = true;
 		try {
-			const t = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`);
-			await goto(`/tasks/${t.task_id}`);
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`);
+			await goto(`/tasks/${res.task_id}`);
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -230,8 +231,8 @@
 	async function saveImage(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			const t = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: tplName });
-			await goto(`/tasks/${t.task_id}`);
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: tplName });
+			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
 		}
@@ -240,8 +241,8 @@
 	async function migrate(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			const t = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/migrate`, { node: migrateTo });
-			await goto(`/tasks/${t.task_id}`);
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/migrate`, { node: migrateTo });
+			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
 		}
@@ -269,40 +270,40 @@
 	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
 		<h1>{vm.name}</h1>
 		<StateBadge state={vm.observed_state} />
-		{#each vm.tags as t (t)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{t}</span>{/each}
+		{#each vm.tags as tag (tag)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{tag}</span>{/each}
 	</div>
 	<VmActions {vm} onchange={load} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
 	<div class="mt-4 lg:flex lg:gap-4">
-		<nav aria-label="Secciones de la VM" class="mb-2 flex flex-wrap gap-1 lg:mb-0 lg:w-40 lg:shrink-0 lg:flex-col">
+		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:mb-0 lg:w-40 lg:shrink-0 lg:flex-col">
 			{#each tabs as [id, name] (id)}
-				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{name}</a>
+				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{t(name)}</a>
 			{/each}
 		</nav>
 		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0">
 	{#if tab === 'resumen'}
-	<section class="card mt-4" aria-label="Datos">
+	<section class="card mt-4" aria-label={t('vmd.data')}>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
-			<dt class="text-slate-600">Red</dt><dd>{vm.network}</dd>
+			<dt class="text-slate-600">{t('new.network')}</dt><dd>{vm.network}</dd>
 			<dt class="text-slate-600">IP</dt><dd>{formatIp(vm)}</dd>
 			<dt class="text-slate-600">MAC</dt><dd class="font-mono">{vm.mac}</dd>
-			<dt class="text-slate-600">Imagen</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
+			<dt class="text-slate-600">{t('col.image')}</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
 			<dt class="text-slate-600">vCPU</dt>
-			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} al reiniciar</span>{:else}{vm.vcpus}{/if}</dd>
+			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} {t('vmd.onReboot')}</span>{:else}{vm.vcpus}{/if}</dd>
 			<dt class="text-slate-600">RAM</dt>
-			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB al reiniciar</span>{:else}{vm.memory_mb} MiB{/if}</dd>
-			<dt class="text-slate-600">Disco</dt><dd>{vm.disk_gb} GiB</dd>
+			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
+			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}</dd>
-			<dt class="text-slate-600">Disco y red</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
-			<dt class="text-slate-600">Estado deseado</dt><dd>{vm.desired_state === 'running' ? 'en marcha' : 'parada'}</dd>
-			<dt class="text-slate-600">Encendida desde hace</dt>
+			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
+			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>
+			<dt class="text-slate-600">{t('vmd.uptime')}</dt>
 			<dd>{runtime?.started_at != null ? formatUptime(now - runtime.started_at) : '—'}</dd>
-			<dt class="text-slate-600">IPs del invitado</dt>
+			<dt class="text-slate-600">{t('vmd.guestIps')}</dt>
 			<dd>
 				{#if runtime?.guest_agent}
-					{runtime.guest_ips.length ? runtime.guest_ips.join(', ') : 'sin direcciones'}
+					{runtime.guest_ips.length ? runtime.guest_ips.join(', ') : t('vmd.noAddresses')}
 				{:else if alive}
-					<span class="text-slate-600">instala <code>qemu-guest-agent</code> en la VM para verlas</span>
+					<span class="text-slate-600">{t('vmd.install')} <code>qemu-guest-agent</code> {t('vmd.toSeeThem')}</span>
 				{:else}—{/if}
 			</dd>
 		</dl>
@@ -311,35 +312,35 @@
 	{/if}
 	{#if tab === 'opciones'}
 	{#if settings}
-		<section class="card mt-4" aria-label="Notas y arranque">
-			<h2>Notas y arranque</h2>
+		<section class="card mt-4" aria-label={t('vmd.notesBoot')}>
+			<h2>{t('vmd.notesBoot')}</h2>
 			<form class="mt-2 grid gap-3" onsubmit={saveSettings}>
 				<div>
-					<label for="notes" class="mb-1 block text-sm">Notas</label>
+					<label for="notes" class="mb-1 block text-sm">{t('nav.notes')}</label>
 					<textarea id="notes" class="input h-24 w-full" maxlength="4000" bind:value={settings.notes}></textarea>
 				</div>
 				<div>
-					<label for="tags" class="mb-1 block text-sm">Etiquetas (separadas por comas)</label>
+					<label for="tags" class="mb-1 block text-sm">{t('vmd.tagsLabel')}</label>
 					<input id="tags" class="input w-full sm:w-96" placeholder="prod, web" bind:value={settings.tags} aria-describedby="tags-help" />
-					<p id="tags-help" class="mt-1 text-xs text-slate-600">Hasta 10, con minúsculas, números y guiones.</p>
+					<p id="tags-help" class="mt-1 text-xs text-slate-600">{t('vmd.tagsHelp')}</p>
 				</div>
 				<div class="flex flex-wrap items-end gap-4">
 					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" bind:checked={settings.autostart} /> Encender al arrancar el servidor
+						<input type="checkbox" bind:checked={settings.autostart} /> {t('vmd.autostart')}
 					</label>
 					<div>
-						<label for="order" class="mb-1 block text-sm">Orden de arranque</label>
+						<label for="order" class="mb-1 block text-sm">{t('vmd.order')}</label>
 						<input id="order" type="number" class="input w-24" min="0" max="9999" bind:value={settings.start_order} disabled={!settings.autostart} aria-describedby="order-help" />
 					</div>
 				</div>
-				<p id="order-help" class="text-xs text-slate-600">Las de número menor se encienden antes.</p>
+				<p id="order-help" class="text-xs text-slate-600">{t('vmd.orderHelp')}</p>
 				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" bind:checked={settings.protection} aria-describedby="prot-help" /> Protegida contra borrado
+					<input type="checkbox" bind:checked={settings.protection} aria-describedby="prot-help" /> {t('vmd.protection')}
 				</label>
-				<p id="prot-help" class="-mt-2 text-xs text-slate-600">Mientras esté marcada no se puede borrar la VM ni quitarle discos de datos.</p>
+				<p id="prot-help" class="-mt-2 text-xs text-slate-600">{t('vmd.protectionHelp')}</p>
 				<div class="flex items-center gap-3">
-					<button class="btn btn-primary">Guardar</button>
-					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">Guardado</span>{/if}
+					<button class="btn btn-primary">{t('common.save')}</button>
+					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
 				</div>
 			</form>
 		</section>
@@ -347,10 +348,10 @@
 
 	{/if}
 	{#if tab === 'hardware'}
-	<section class="card mt-4" aria-label="Recursos">
-		<h2>Recursos</h2>
+	<section class="card mt-4" aria-label={t('bk.resources')}>
+		<h2>{t('bk.resources')}</h2>
 		{#if vm.observed_state !== 'stopped' && vm.observed_state !== 'running'}
-			<p class="text-sm text-slate-600">Para cambiar vCPU, RAM o disco, enciende o apaga la VM.</p>
+			<p class="text-sm text-slate-600">{t('vmd.resNeedState')}</p>
 		{:else if editing}
 			{@const live = vm.observed_state === 'running'}
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveResources}>
@@ -363,201 +364,201 @@
 					<input id="mem" type="number" class="input w-32" min="256" max="262144" step="128" bind:value={editing.memory_mb} required />
 				</div>
 				<div>
-					<label for="disk" class="mb-1 block text-sm">Disco (GiB, solo crece)</label>
+					<label for="disk" class="mb-1 block text-sm">{t('vmd.diskGrow')}</label>
 					<input id="disk" type="number" class="input w-32" min={vm.disk_gb} max="2048" bind:value={editing.disk_gb} required />
 				</div>
-				<button class="btn btn-primary">Guardar</button>
-				<button type="button" class="btn" onclick={() => (editing = null)}>Cancelar</button>
+				<button class="btn btn-primary">{t('common.save')}</button>
+				<button type="button" class="btn" onclick={() => (editing = null)}>{t('common.cancel')}</button>
 			</form>
 			{#if live}
-				<p class="mt-2 text-sm text-slate-600">Con la VM encendida, aumentar se aplica al momento, sin reiniciar (la RAM en bloques de 128 MiB); el sistema invitado debe activar la CPU y la RAM nuevas: Windows y la mayoría de Linux actuales lo hacen solos. Reducir queda pendiente y se aplica al apagar y encender la VM.</p>
+				<p class="mt-2 text-sm text-slate-600">{t('vmd.hotplug')}</p>
 			{/if}
 			{#if editing.disk_gb > vm.disk_gb}
-				<p class="mt-2 text-sm">Al agrandar el disco, amplía después la partición desde el sistema invitado.</p>
+				<p class="mt-2 text-sm">{t('vmd.growPartition')}</p>
 			{/if}
 		{:else}
-			<button type="button" class="btn mt-2" onclick={() => (editing = { vcpus: vm!.vcpus, memory_mb: vm!.memory_mb, disk_gb: vm!.disk_gb })}>Editar recursos</button>
+			<button type="button" class="btn mt-2" onclick={() => (editing = { vcpus: vm!.vcpus, memory_mb: vm!.memory_mb, disk_gb: vm!.disk_gb })}>{t('vmd.editRes')}</button>
 		{/if}
 	</section>
 
 	{/if}
 	{#if tab === 'resumen'}
 	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}
-		<section class="card mt-4" aria-label="Red para el instalador">
-			<h2>Red para el instalador</h2>
+		<section class="card mt-4" aria-label={t('vmd.installerNet')}>
+			<h2>{t('vmd.installerNet')}</h2>
 			{#if vm.ip_source === 'static'}
-				<p class="text-sm">Esta VM tiene IP fija en la red local: configura la red del instalador a mano con estos datos.</p>
+				<p class="text-sm">{t('vmd.installerStatic')}</p>
 			{:else}
-				<p class="text-sm">Deja la red del instalador en automático (DHCP): recibe estos mismos datos. Si la configuras a mano, usa:</p>
+				<p class="text-sm">{t('vmd.installerDhcp')}</p>
 			{/if}
 			<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-sm">
-				<dt class="text-slate-600">Dirección</dt><dd><code>{vm.ip}/{vm.ip_prefix}</code></dd>
-				<dt class="text-slate-600">Puerta de enlace</dt><dd><code>{vm.gateway}</code></dd>
+				<dt class="text-slate-600">{t('nodes.address')}</dt><dd><code>{vm.ip}/{vm.ip_prefix}</code></dd>
+				<dt class="text-slate-600">{t('new.gateway')}</dt><dd><code>{vm.gateway}</code></dd>
 				{#if network?.dns.length}<dt class="text-slate-600">DNS</dt><dd><code>{network.dns.join(', ')}</code></dd>{/if}
 			</dl>
 		</section>
 	{/if}
 
-	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label="Métricas">
+	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label={t('vmd.metrics')}>
 		<div class="card"><Chart title="CPU" unit="pct" series={[{ label: 'CPU', samples: pick(points, (p) => p.cpu_pct) }]} /></div>
-		<div class="card"><Chart title="Memoria" unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: 'Usada', color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>
+		<div class="card"><Chart title={t('dash.memory')} unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: t('dash.used'), color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>
 		<div class="card">
-			<Chart title="Disco" unit="rate" series={[
-				{ label: 'Lectura', samples: pick(points, (p) => p.disk_rd_bps) },
-				{ label: 'Escritura', color: 'amber', samples: pick(points, (p) => p.disk_wr_bps) }
+			<Chart title={t('col.disk')} unit="rate" series={[
+				{ label: t('vmd.read'), samples: pick(points, (p) => p.disk_rd_bps) },
+				{ label: t('vmd.write'), color: 'amber', samples: pick(points, (p) => p.disk_wr_bps) }
 			]} />
 		</div>
 		<div class="card">
-			<Chart title="Red" unit="rate" series={[
-				{ label: 'Recibido', color: 'emerald', samples: pick(points, (p) => p.net_rx_bps) },
-				{ label: 'Enviado', color: 'sky', samples: pick(points, (p) => p.net_tx_bps) }
+			<Chart title={t('new.network')} unit="rate" series={[
+				{ label: t('vmd.received'), color: 'emerald', samples: pick(points, (p) => p.net_rx_bps) },
+				{ label: t('vmd.sent'), color: 'sky', samples: pick(points, (p) => p.net_tx_bps) }
 			]} />
 		</div>
 	</section>
 
 	{/if}
 	{#if tab === 'hardware'}
-	<section class="card mt-4" aria-label="Unidades de CD">
-		<h2>Unidades de CD</h2>
+	<section class="card mt-4" aria-label={t('vmd.cdDrives')}>
+		<h2>{t('vmd.cdDrives')}</h2>
 		{#each [0, 1] as slot (slot)}
 			<div class="mt-2 flex flex-wrap items-end gap-2">
-				<span class="w-24 text-sm">CD {slot}: <strong>{vm.cdroms[slot] ?? 'vacía'}</strong></span>
+				<span class="w-24 text-sm">CD {slot}: <strong>{vm.cdroms[slot] ?? t('vmd.empty')}</strong></span>
 				<div>
-					<label for="cd{slot}" class="sr-only">ISO para el CD {slot}</label>
+					<label for="cd{slot}" class="sr-only">{t('vmd.isoFor', { slot })}</label>
 					<select id="cd{slot}" class="input" bind:value={picked[slot]}>
-						<option value="">Elige una ISO…</option>
+						<option value="">{t('vmd.chooseIso')}</option>
 						{#each isos as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
 					</select>
 				</div>
-				<button type="button" class="btn" disabled={!picked[slot]} onclick={() => setCdrom(slot, picked[slot])}>Montar</button>
-				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>Expulsar</button>
+				<button type="button" class="btn" disabled={!picked[slot]} onclick={() => setCdrom(slot, picked[slot])}>{t('vmd.mount')}</button>
+				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>{t('vmd.eject')}</button>
 			</div>
 		{/each}
 	</section>
 
 	<section class="card mt-4" aria-labelledby="disk-h">
-		<h2 id="disk-h">Discos</h2>
+		<h2 id="disk-h">{t('nav.disks')}</h2>
 		<table class="mt-2 w-full text-sm">
-			<thead><tr class="text-left text-slate-600"><th>N.º</th><th>Tamaño</th><th>Tipo</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('col.size')}</th><th>{t('task.kind')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
-				<tr><td>0</td><td>{vm.disk_gb} GiB</td><td>sistema (entra en instantáneas y copias)</td><td></td></tr>
+				<tr><td>0</td><td>{vm.disk_gb} GiB</td><td>{t('vmd.systemDisk')}</td><td></td></tr>
 				{#each vm.data_disks as d (d.slot)}
 					<tr>
-						<td>{d.slot}</td><td>{d.size_gb} GiB</td><td>datos, independiente</td>
-						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeDisk(d.slot)}>Quitar</button></td>
+						<td>{d.slot}</td><td>{d.size_gb} GiB</td><td>{t('vmd.dataDisk')}</td>
+						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeDisk(d.slot)}>{t('users.remove')}</button></td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
-		<p class="mt-2 text-sm text-slate-600">Los discos de datos son independientes, como en VMware: no entran en las instantáneas ni en las copias de seguridad.</p>
+		<p class="mt-2 text-sm text-slate-600">{t('vmd.dataDiskHelp')}</p>
 		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addDisk}>
 			<div>
-				<label for="disk-gb" class="block text-sm">Tamaño (GiB)</label>
+				<label for="disk-gb" class="block text-sm">{t('vmd.sizeGib')}</label>
 				<input id="disk-gb" class="input w-28" type="number" min="1" max="2048" required bind:value={diskGb} />
 			</div>
-			<button class="btn" disabled={alive || snapBusy || vm.data_disks.length >= 3}>Añadir disco</button>
-			{#if alive}<p class="text-sm text-slate-600">Apaga la VM para añadir o quitar discos.</p>{/if}
+			<button class="btn" disabled={alive || snapBusy || vm.data_disks.length >= 3}>{t('action.disk_add')}</button>
+			{#if alive}<p class="text-sm text-slate-600">{t('vmd.stopForDisks')}</p>{/if}
 		</form>
 	</section>
 
 	<section class="card mt-4" aria-labelledby="nic-h">
-		<h2 id="nic-h">Tarjetas de red</h2>
+		<h2 id="nic-h">{t('vmd.nics')}</h2>
 		<table class="mt-2 w-full text-sm">
-			<thead><tr class="text-left text-slate-600"><th>N.º</th><th>Red</th><th>Modelo</th><th>MAC</th><th>IP</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('new.network')}</th><th>{t('vmd.model')}</th><th>MAC</th><th>IP</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
-				<tr><td>0</td><td>{vm.network}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">principal</td></tr>
+				<tr><td>0</td><td>{vm.network}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">{t('vmd.primary')}</td></tr>
 				{#each vm.extra_nics as n (n.slot)}
 					<tr>
-						<td>{n.slot}</td><td>{n.network}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? 'por DHCP de la red'}</td>
-						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeNic(n.slot)}>Quitar</button></td>
+						<td>{n.slot}</td><td>{n.network}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? t('vmd.byDhcp')}</td>
+						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeNic(n.slot)}>{t('users.remove')}</button></td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
 		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addNic}>
 			<div>
-				<label for="nic-net" class="block text-sm">Red</label>
+				<label for="nic-net" class="block text-sm">{t('new.network')}</label>
 				<select id="nic-net" class="input" bind:value={nicNet}>
 					{#each networks as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
 				</select>
 			</div>
 			<div>
-				<label for="nic-model" class="block text-sm">Modelo</label>
+				<label for="nic-model" class="block text-sm">{t('vmd.model')}</label>
 				<select id="nic-model" class="input" bind:value={nicModel}>
 					{#each Object.entries(NIC_MODELS) as [v, label] (v)}<option value={v}>{label}</option>{/each}
 				</select>
 			</div>
-			<button class="btn" disabled={alive || snapBusy || vm.extra_nics.length >= 7}>Añadir tarjeta</button>
-			{#if alive}<p class="text-sm text-slate-600">Apaga la VM para añadir o quitar tarjetas.</p>{/if}
+			<button class="btn" disabled={alive || snapBusy || vm.extra_nics.length >= 7}>{t('vmd.addNic')}</button>
+			{#if alive}<p class="text-sm text-slate-600">{t('vmd.stopForNics')}</p>{/if}
 		</form>
 	</section>
 
 	{/if}
 	{#if tab === 'instantaneas'}
-	<section class="card mt-4" aria-label="Instantáneas">
-		<h2>Instantáneas</h2>
+	<section class="card mt-4" aria-label={t('tab.snapshots')}>
+		<h2>{t('tab.snapshots')}</h2>
 		<p class="text-sm text-slate-600">
-			Guardan el estado del disco para volver a él (por ejemplo, antes de actualizar). Se pueden crear con la VM encendida; para volver a una hay que apagarla.
+			{t('vmd.snapIntro')}
 		</p>
 		{#if snapshots.length}
 			<div class="mt-2 overflow-x-auto">
 				<table class="w-full text-left text-sm">
 					<thead class="text-slate-600">
-						<tr><th class="py-1 pr-4 font-normal">Nombre</th><th class="py-1 pr-4 font-normal">Creada</th><th class="py-1 pr-4 font-normal">Descripción</th><th class="py-1 font-normal"><span class="sr-only">Acciones</span></th></tr>
+						<tr><th class="py-1 pr-4 font-normal">{t('col.name')}</th><th class="py-1 pr-4 font-normal">{t('vmd.created')}</th><th class="py-1 pr-4 font-normal">{t('vmd.description')}</th><th class="py-1 font-normal"><span class="sr-only">{t('col.actions')}</span></th></tr>
 					</thead>
 					<tbody>
 						{#each snapshots as sn (sn.name)}
 							<tr class="border-t border-slate-100">
 								<td class="py-1 pr-4 font-medium">{sn.name}</td>
-								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(sn.created_at)}{#if sn.vm_running}<span class="text-slate-600"> · en marcha</span>{/if}</td>
+								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(sn.created_at)}{#if sn.vm_running}<span class="text-slate-600"> · {t('vmd.wantRunning')}</span>{/if}</td>
 								<td class="py-1 pr-4">{sn.description}</td>
 								<td class="py-1 whitespace-nowrap">
-									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? 'Apaga la VM para volver a esta instantánea' : undefined} onclick={() => revertSnapshot(sn.name)}>Volver aquí</button>
-									<button type="button" class="btn" disabled={snapBusy} onclick={() => deleteSnapshot(sn.name)}>Borrar</button>
+									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : undefined} onclick={() => revertSnapshot(sn.name)}>{t('vmd.revert')}</button>
+									<button type="button" class="btn" disabled={snapBusy} onclick={() => deleteSnapshot(sn.name)}>{t('common.delete')}</button>
 								</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			<p class="mt-2 text-xs text-slate-600">Con instantáneas el disco no se puede agrandar. Las hechas con la VM encendida guardan el disco como tras un corte de luz.</p>
+			<p class="mt-2 text-xs text-slate-600">{t('vmd.snapHelp')}</p>
 		{/if}
 		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={createSnapshot}>
 			<div>
-				<label for="snapname" class="mb-1 block text-sm">Nombre</label>
-				<input id="snapname" class="input" placeholder="antes-de-actualizar" maxlength="40" bind:value={snapName} required />
+				<label for="snapname" class="mb-1 block text-sm">{t('col.name')}</label>
+				<input id="snapname" class="input" placeholder={t('vmd.snapPh')} maxlength="40" bind:value={snapName} required />
 			</div>
 			<div class="min-w-48 flex-1">
-				<label for="snapdesc" class="mb-1 block text-sm">Descripción (opcional)</label>
+				<label for="snapdesc" class="mb-1 block text-sm">{t('vmd.descOpt')}</label>
 				<input id="snapdesc" class="input w-full" maxlength="500" bind:value={snapDesc} />
 			</div>
-			<button class="btn btn-primary" disabled={snapBusy || !snapName}>Crear instantánea</button>
+			<button class="btn btn-primary" disabled={snapBusy || !snapName}>{t('action.snapshot')}</button>
 		</form>
 	</section>
 
 	{/if}
 	{#if tab === 'cortafuegos'}
 	<section class="card mt-4" aria-labelledby="fw-h">
-		<h2 id="fw-h">Cortafuegos</h2>
-		<p class="mb-2 text-sm text-slate-600">Filtra lo que <strong>entra</strong> a la VM; lo que ella abre hacia fuera siempre puede volver. Las reglas se miran en orden y gana la primera que coincide; lo demás se descarta.</p>
+		<h2 id="fw-h">{t('tab.firewall')}</h2>
+		<p class="mb-2 text-sm text-slate-600">{t('vmd.fwIntro')}</p>
 		<form onsubmit={saveFirewall}>
-			<label class="mb-3 flex items-center gap-2"><input type="checkbox" bind:checked={fw.enabled} /> Activado</label>
+			<label class="mb-3 flex items-center gap-2"><input type="checkbox" bind:checked={fw.enabled} /> {t('vmd.fwEnabled')}</label>
 			{#if fw.rules.length}
 				<div class="table-wrap mb-2">
 					<table class="w-full text-sm">
-						<thead><tr class="text-left text-slate-600"><th class="py-1 pr-2 font-normal">Acción</th><th class="py-1 pr-2 font-normal">Protocolo</th><th class="py-1 pr-2 font-normal">Puerto</th><th class="py-1 pr-2 font-normal">Origen</th><th class="py-1 pr-2 font-normal">Comentario</th><th><span class="sr-only">Orden</span></th></tr></thead>
+						<thead><tr class="text-left text-slate-600"><th class="py-1 pr-2 font-normal">{t('vmd.action')}</th><th class="py-1 pr-2 font-normal">{t('vmd.proto')}</th><th class="py-1 pr-2 font-normal">{t('vmd.port')}</th><th class="py-1 pr-2 font-normal">{t('bk.origin')}</th><th class="py-1 pr-2 font-normal">{t('vmd.comment')}</th><th><span class="sr-only">{t('vmd.orderCol')}</span></th></tr></thead>
 						<tbody>
 							{#each fw.rules as r, i (i)}
 								<tr>
-									<td class="py-1 pr-2"><select class="input w-28" bind:value={r.action} aria-label="Acción de la regla {i + 1}"><option value="accept">Permitir</option><option value="drop">Bloquear</option></select></td>
-									<td class="py-1 pr-2"><select class="input w-32" bind:value={r.proto} aria-label="Protocolo de la regla {i + 1}"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">Ping (ICMP)</option><option value="any">Todo</option></select></td>
-									<td class="py-1 pr-2"><input class="input w-28" bind:value={r.port} disabled={r.proto !== 'tcp' && r.proto !== 'udp'} placeholder="todos" aria-label="Puerto de la regla {i + 1}" /></td>
-									<td class="py-1 pr-2"><input class="input w-40" bind:value={r.source} placeholder="cualquiera" aria-label="Origen de la regla {i + 1}" /></td>
-									<td class="py-1 pr-2"><input class="input" bind:value={r.comment} aria-label="Comentario de la regla {i + 1}" /></td>
+									<td class="py-1 pr-2"><select class="input w-28" bind:value={r.action} aria-label={t('vmd.ruleAction', { n: i + 1 })}><option value="accept">{t('vmd.allow')}</option><option value="drop">{t('vmd.block')}</option></select></td>
+									<td class="py-1 pr-2"><select class="input w-32" bind:value={r.proto} aria-label={t('vmd.ruleProto', { n: i + 1 })}><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">Ping (ICMP)</option><option value="any">{t('vmd.anyProto')}</option></select></td>
+									<td class="py-1 pr-2"><input class="input w-28" bind:value={r.port} disabled={r.proto !== 'tcp' && r.proto !== 'udp'} placeholder={t('vmd.allPorts')} aria-label={t('vmd.rulePort', { n: i + 1 })} /></td>
+									<td class="py-1 pr-2"><input class="input w-40" bind:value={r.source} placeholder={t('vmd.anySource')} aria-label={t('vmd.ruleSource', { n: i + 1 })} /></td>
+									<td class="py-1 pr-2"><input class="input" bind:value={r.comment} aria-label={t('vmd.ruleComment', { n: i + 1 })} /></td>
 									<td class="py-1 whitespace-nowrap">
-										<button type="button" class="btn" disabled={i === 0} onclick={() => moveRule(i, -1)} aria-label="Subir la regla {i + 1}">↑</button>
-										<button type="button" class="btn" disabled={i === fw.rules.length - 1} onclick={() => moveRule(i, 1)} aria-label="Bajar la regla {i + 1}">↓</button>
-										<button type="button" class="btn btn-danger" onclick={() => fw.rules.splice(i, 1)} aria-label="Quitar la regla {i + 1}">Quitar</button>
+										<button type="button" class="btn" disabled={i === 0} onclick={() => moveRule(i, -1)} aria-label={t('vmd.ruleUp', { n: i + 1 })}>↑</button>
+										<button type="button" class="btn" disabled={i === fw.rules.length - 1} onclick={() => moveRule(i, 1)} aria-label={t('vmd.ruleDown', { n: i + 1 })}>↓</button>
+										<button type="button" class="btn btn-danger" onclick={() => fw.rules.splice(i, 1)} aria-label={t('vmd.ruleRemove', { n: i + 1 })}>{t('users.remove')}</button>
 									</td>
 								</tr>
 							{/each}
@@ -567,84 +568,84 @@
 			{/if}
 			{#each fwErr as m (m)}<p class="text-sm text-red-400">{m}</p>{/each}
 			<div class="mt-2 flex flex-wrap items-center gap-2">
-				<button type="button" class="btn" onclick={addRule}>Añadir regla</button>
-				<button class="btn btn-primary" disabled={fwBusy || JSON.stringify(fw) === fwSaved}>Guardar y aplicar</button>
-				{#if JSON.stringify(fw) !== fwSaved}<span class="text-sm text-amber-400">Cambios sin guardar</span>{/if}
+				<button type="button" class="btn" onclick={addRule}>{t('vmd.addRule')}</button>
+				<button class="btn btn-primary" disabled={fwBusy || JSON.stringify(fw) === fwSaved}>{t('vmd.saveApply')}</button>
+				{#if JSON.stringify(fw) !== fwSaved}<span class="text-sm text-amber-400">{t('vmd.unsaved')}</span>{/if}
 			</div>
-			<p class="mt-2 text-xs text-slate-600">Puerto: <code>22</code> o un rango <code>8000-8100</code>. Origen: una IP o red IPv4 como <code>192.168.1.0/24</code>.</p>
+			<p class="mt-2 text-xs text-slate-600">{t('vmd.port')}: <code>22</code> {t('vmd.orRange')} <code>8000-8100</code>. {t('bk.origin')}: {t('vmd.sourceHelp')} <code>192.168.1.0/24</code>.</p>
 		</form>
 	</section>
 
 	{/if}
 	{#if tab === 'copias'}
 	<section class="card mt-4" aria-labelledby="bk-h">
-		<h2 id="bk-h">Copias de seguridad</h2>
-		<p class="mb-2 text-sm text-slate-600">Copia completa y comprimida del disco, aparte de él: sirve aunque el disco se estropee o se borre la VM. Se hace sin apagarla.</p>
+		<h2 id="bk-h">{t('bk.title')}</h2>
+		<p class="mb-2 text-sm text-slate-600">{t('vmd.bkIntro')}</p>
 		{#if backups.length}
 			<table class="mb-2 w-full text-sm">
-				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-4 font-normal">Fecha</th><th class="py-1 pr-4 font-normal">Tamaño</th><th class="py-1 font-normal">Origen</th></tr></thead>
+				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-4 font-normal">{t('bk.date')}</th><th class="py-1 pr-4 font-normal">{t('col.size')}</th><th class="py-1 font-normal">{t('bk.origin')}</th></tr></thead>
 				<tbody>
 					{#each backups.slice(0, 5) as b (b.id)}
-						<tr><td class="py-1 pr-4 whitespace-nowrap">{formatTime(b.created_at)}</td><td class="py-1 pr-4">{formatBytes(b.size_bytes)}</td><td class="py-1">{b.job ?? 'a mano'}</td></tr>
+						<tr><td class="py-1 pr-4 whitespace-nowrap">{formatTime(b.created_at)}</td><td class="py-1 pr-4">{formatBytes(b.size_bytes)}</td><td class="py-1">{b.job ?? t('bk.manual')}</td></tr>
 					{/each}
 				</tbody>
 			</table>
 		{/if}
 		<div class="flex flex-wrap items-center gap-3">
-			<button type="button" class="btn btn-primary" disabled={snapBusy} onclick={backupNow}>Hacer copia ahora</button>
-			<a class="link text-sm" href="/backups">{backups.length > 1 ? `Ver las ${backups.length}, restaurar o programar` : backups.length ? 'Ver la copia, restaurar o programar' : 'Programar copias'}</a>
+			<button type="button" class="btn btn-primary" disabled={snapBusy} onclick={backupNow}>{t('vmd.backupNow')}</button>
+			<a class="link text-sm" href="/backups">{backups.length > 1 ? t('vmd.seeN', { n: backups.length }) : backups.length ? t('vmd.seeOne') : t('vmd.schedule')}</a>
 		</div>
 	</section>
 
 	{/if}
 	{#if tab === 'opciones'}
-	<section class="card mt-4" aria-label="Guardar como imagen">
-		<h2>Guardar como imagen</h2>
+	<section class="card mt-4" aria-label={t('vmd.saveImage')}>
+		<h2>{t('vmd.saveImage')}</h2>
 		{#if vm.observed_state === 'stopped'}
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveImage}>
 				<div>
-					<label for="tpl" class="mb-1 block text-sm">Nombre de la imagen</label>
+					<label for="tpl" class="mb-1 block text-sm">{t('img.imageName')}</label>
 					<input id="tpl" class="input" bind:value={tplName} required />
 				</div>
-				<button class="btn btn-primary" disabled={!tplName}>Guardar</button>
+				<button class="btn btn-primary" disabled={!tplName}>{t('common.save')}</button>
 			</form>
 		{:else}
-			<p class="text-sm text-slate-600">Para guardar el disco como imagen, apaga primero la VM.</p>
+			<p class="text-sm text-slate-600">{t('vmd.stopToSave')}</p>
 		{/if}
 	</section>
 
 	{/if}
 	{#if tab === 'migrar'}
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
-		<section class="card mt-4" aria-label="Migrar">
-			<h2>Migrar a otro nodo</h2>
+		<section class="card mt-4" aria-label={t('tab.migrate')}>
+			<h2>{t('vmd.migrateTitle')}</h2>
 			{#if vm.observed_state === 'stopped'}
 				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
 					<div>
-						<label for="migrate-node" class="mb-1 block text-sm">Nodo de destino</label>
+						<label for="migrate-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
 						<select id="migrate-node" class="input" bind:value={migrateTo} required>
-							<option value="" disabled>Elige un nodo</option>
+							<option value="" disabled>{t('vmd.chooseNode')}</option>
 							{#each nodes.filter((n) => n.id !== vm?.node) as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
 						</select>
 					</div>
-					<button class="btn btn-primary" disabled={!migrateTo}>Migrar</button>
+					<button class="btn btn-primary" disabled={!migrateTo}>{t('tab.migrate')}</button>
 				</form>
-				<p class="mt-2 text-sm text-slate-600">Las copias de seguridad se quedan en el nodo actual. Una VM con instantáneas no se puede migrar.</p>
+				<p class="mt-2 text-sm text-slate-600">{t('vmd.migrateHelp')}</p>
 			{:else}
-				<p class="text-sm text-slate-600">Para migrar la VM, apágala primero.</p>
+				<p class="text-sm text-slate-600">{t('vmd.stopToMigrate')}</p>
 			{/if}
 		</section>
 	{/if}
 
 	{/if}
 	{#if tab === 'consola'}
-	<section class="card mt-4" aria-label="Consolas">
-		<h2>Consolas</h2>
+	<section class="card mt-4" aria-label={t('vmd.consoles')}>
+		<h2>{t('vmd.consoles')}</h2>
 		<div class="mt-2 flex flex-wrap gap-2">
-			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>Consola serie</button>
-			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} disabled={!alive} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>Consola gráfica</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>{t('vmd.serial')}</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} disabled={!alive} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>
 		</div>
-		{#if !alive}<p class="mt-2 text-sm text-slate-600">Las consolas solo están disponibles con la VM en marcha.</p>{/if}
+		{#if !alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.consoleNeedsRun')}</p>{/if}
 		<div class="mt-3">
 			{#if alive && console_ === 'serial'}
 				{#key vm.id}<SerialConsole id={vm.id} />{/key}
@@ -656,13 +657,13 @@
 
 	{/if}
 	{#if tab === 'historial'}
-	<section class="card mt-4" aria-label="Historial">
-		<h2>Historial</h2>
+	<section class="card mt-4" aria-label={t('tab.history')}>
+		<h2>{t('tab.history')}</h2>
 		{#if events.length}
 			<div class="mt-2 overflow-x-auto">
 				<table class="w-full text-left text-sm">
 					<thead class="text-slate-600">
-						<tr><th class="py-1 pr-4 font-normal">Cuándo</th><th class="py-1 pr-4 font-normal">Acción</th><th class="py-1 pr-4 font-normal">Quién</th><th class="py-1 font-normal">Resultado</th></tr>
+						<tr><th class="py-1 pr-4 font-normal">{t('bk.when')}</th><th class="py-1 pr-4 font-normal">{t('vmd.action')}</th><th class="py-1 pr-4 font-normal">{t('vmd.who')}</th><th class="py-1 font-normal">{t('vmd.result')}</th></tr>
 					</thead>
 					<tbody>
 						{#each events as e, i (i)}
@@ -670,19 +671,19 @@
 								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(e.at)}</td>
 								<td class="py-1 pr-4">{actionLabel(e.action)}</td>
 								<td class="py-1 pr-4">{e.user ?? 'Nidal'}</td>
-								<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}correcto{/if}</td>
+								<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}{t('vmd.ok')}{/if}</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
 		{:else}
-			<p class="mt-2 text-sm text-slate-600">Sin acciones todavía.</p>
+			<p class="mt-2 text-sm text-slate-600">{t('vmd.noEvents')}</p>
 		{/if}
 	</section>
 	{/if}
 		</div>
 	</div>
 {:else if notFound}
-	<p>No existe esa máquina virtual.</p>
+	<p>{t('vmd.notFound')}</p>
 {/if}
