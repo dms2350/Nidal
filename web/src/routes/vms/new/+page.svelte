@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import {
@@ -14,7 +15,7 @@
 	import { buildRequest, DEFAULT_ISO_DISK_GB, suggestExtraIso, validateForm, type CreateForm } from '#lib/create.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
-	const STEPS = ['Origen', 'Recursos', 'Acceso', 'Revisión'];
+	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
 	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, network: 1, node: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
 
@@ -107,12 +108,12 @@
 	}
 </script>
 
-<svelte:head><title>Crear VM · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.createVm')} · Nidal</title></svelte:head>
 
-<h1 class="mb-2">Crear máquina virtual</h1>
-<ol class="mb-4 flex flex-wrap gap-2 text-sm" aria-label="Pasos">
+<h1 class="mb-2">{t('new.title')}</h1>
+<ol class="mb-4 flex flex-wrap gap-2 text-sm" aria-label={t('new.steps')}>
 	{#each STEPS as s, i (s)}
-		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-teal-300 font-medium text-[#0f172a]' : 'bg-slate-200'}">{i + 1}. {s}</li>
+		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-teal-300 font-medium text-[#0f172a]' : 'bg-slate-200'}">{i + 1}. {t(s)}</li>
 	{/each}
 </ol>
 <ErrorBanner message={error} />
@@ -126,30 +127,30 @@
 	}}
 >
 	{#if !loaded}
-		<p role="status">Cargando…</p>
+		<p role="status">{t('layout.loading')}</p>
 	{:else if step === 0}
 		<fieldset class="flex flex-col gap-2">
-			<legend class="mb-1 text-sm font-medium">Origen</legend>
-			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'cloud'} onchange={() => setSource('cloud')} /> Imagen de disco: cloud (arranca con SSH ya configurado) o importada de VMware</label>
-			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'iso'} onchange={() => setSource('iso')} /> ISO de instalación (disco vacío)</label>
+			<legend class="mb-1 text-sm font-medium">{t('new.source')}</legend>
+			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'cloud'} onchange={() => setSource('cloud')} /> {t('new.cloudOption')}</label>
+			<label class="flex items-center gap-2"><input type="radio" name="source" checked={form.source === 'iso'} onchange={() => setSource('iso')} /> {t('new.isoOption')}</label>
 		</fieldset>
 		<div>
-			<label for="image" class="mb-1 block text-sm font-medium">{form.source === 'cloud' ? 'Imagen' : 'ISO'}</label>
+			<label for="image" class="mb-1 block text-sm font-medium">{form.source === 'cloud' ? t('col.image') : 'ISO'}</label>
 			<select id="image" class="input" bind:value={form.image} aria-invalid={!!serverFields.image}>
-				<option value="">Elige…</option>
+				<option value="">{t('new.choose')}</option>
 				{#each choices as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
 			</select>
 			{#if choices.length === 0}
 				<p class="mt-1 text-sm text-slate-600">
-					No hay {form.source === 'cloud' ? 'imágenes de disco' : 'ISOs'}. <a class="underline" href="/images">{form.source === 'iso' ? 'Sube o descarga una' : 'Importa un disco'}</a>.
+					{form.source === 'cloud' ? t('new.noImages') : t('new.noIsos')} <a class="underline" href="/images">{form.source === 'iso' ? t('new.uploadOne') : t('new.importOne')}</a>.
 				</p>
 			{/if}
 			{#if serverFields.image}<p class="mt-1 text-sm text-red-800">{serverFields.image}</p>{/if}
 		</div>
 	{:else if step === 1}
 		<div>
-			<label for="name" class="mb-1 block text-sm font-medium">Nombre (opcional)</label>
-			<input id="name" class="input" bind:value={form.name} placeholder="se genera uno" aria-invalid={!!problem('name')} aria-describedby="name-err" />
+			<label for="name" class="mb-1 block text-sm font-medium">{t('new.nameOpt')}</label>
+			<input id="name" class="input" bind:value={form.name} placeholder={t('new.namePh')} aria-invalid={!!problem('name')} aria-describedby="name-err" />
 			<p id="name-err" class="mt-1 text-sm text-red-800">{problem('name') ?? ''}</p>
 		</div>
 		<div class="grid grid-cols-2 gap-3">
@@ -165,7 +166,7 @@
 			</div>
 		</div>
 		<div>
-			<label for="disk" class="mb-1 block text-sm font-medium">Disco (GiB){form.source === 'cloud' ? ' — vacío: 10' : ''}</label>
+			<label for="disk" class="mb-1 block text-sm font-medium">{t('new.diskGib')}{form.source === 'cloud' ? t('new.diskDefault') : ''}</label>
 			<input id="disk" type="number" class="input" bind:value={form.diskGb} min="1" max="2048" aria-invalid={!!problem('disk_gb')} aria-describedby="disk-err" />
 			<p id="disk-err" class="mt-1 text-sm text-red-800">{problem('disk_gb') ?? ''}</p>
 		</div>
@@ -178,117 +179,117 @@
 		</div>
 		<div class="grid gap-2 sm:grid-cols-2">
 			<div>
-				<label for="bus" class="mb-1 block text-sm font-medium">Bus del disco</label>
+				<label for="bus" class="mb-1 block text-sm font-medium">{t('new.diskBus')}</label>
 				<select id="bus" class="input" bind:value={form.diskBus} aria-describedby="hw-help">
-					<option value="virtio">virtio (recomendado)</option>
+					<option value="virtio">virtio ({t('new.recommended')})</option>
 					<option value="sata">SATA</option>
 				</select>
 			</div>
 			<div>
-				<label for="nic" class="mb-1 block text-sm font-medium">Tarjeta de red</label>
+				<label for="nic" class="mb-1 block text-sm font-medium">{t('new.nic')}</label>
 				<select id="nic" class="input" bind:value={form.nicModel} aria-describedby="hw-help">
-					<option value="virtio">virtio (recomendada)</option>
+					<option value="virtio">virtio ({t('new.recommended')})</option>
 					<option value="e1000">Intel e1000</option>
 					<option value="e1000e">Intel e1000e</option>
 					<option value="vmxnet3">VMware vmxnet3</option>
 				</select>
 			</div>
-			<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">SATA y e1000 funcionan sin drivers extra: úsalos para un Windows instalado sin virtio-win. Una VM importada de VMware con VMware Tools ya trae el driver de vmxnet3.</p>
+			<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">{t('new.hwHelp')}</p>
 		</div>
 		<div>
-			<label for="net" class="mb-1 block text-sm font-medium">Red</label>
+			<label for="net" class="mb-1 block text-sm font-medium">{t('new.network')}</label>
 			<select id="net" class="input" bind:value={form.network} aria-describedby="net-help" onchange={clearStaticIp}>
 				{#each networks as n (n.name)}
-					<option value={n.name}>{n.kind === 'bridge' ? `${n.name}: red local (puente ${n.bridge})` : `${n.name}: interna con NAT (${n.cidr})`}</option>
+					<option value={n.name}>{n.kind === 'bridge' ? t('new.netBridge', { name: n.name, bridge: n.bridge }) : t('new.netNat', { name: n.name, cidr: n.cidr })}</option>
 				{/each}
 			</select>
 			<p id="net-help" class="mt-1 text-sm text-slate-600">
-				{#if network?.kind === 'bridge'}La VM toma la IP del router de tu red y se ve como un equipo más.{:else}Nidal da la IP por DHCP y la VM sale a Internet por el host.{/if}
+				{#if network?.kind === 'bridge'}{t('new.bridgeHelp')}{:else}{t('new.natHelp')}{/if}
 			</p>
 			{#if serverFields.network}<p class="mt-1 text-sm text-red-800">{serverFields.network}</p>{/if}
 		</div>
 		{#if nodes.length > 1}
 			<div>
-				<label for="node" class="mb-1 block text-sm font-medium">Nodo</label>
+				<label for="node" class="mb-1 block text-sm font-medium">{t('col.node')}</label>
 				<select id="node" class="input" bind:value={form.node} aria-describedby="node-help">
-					<option value="">Automático</option>
+					<option value="">{t('new.auto')}</option>
 					{#each nodes as n (n.id)}<option value={n.id}>{n.name} ({n.instances} VMs)</option>{/each}
 				</select>
-				<p id="node-help" class="mt-1 text-sm text-slate-600">En automático va al nodo con más memoria libre que tenga la imagen. Un nodo remoto necesita tener la imagen.</p>
+				<p id="node-help" class="mt-1 text-sm text-slate-600">{t('new.nodeHelp')}</p>
 				{#if serverFields.node}<p class="mt-1 text-sm text-red-800">{serverFields.node}</p>{/if}
 			</div>
 		{/if}
 		{#if network?.kind === 'bridge'}
 			<fieldset class="grid gap-2 sm:grid-cols-2">
-				<legend class="mb-1 text-sm font-medium">IP fija (opcional)</legend>
+				<legend class="mb-1 text-sm font-medium">{t('new.staticIp')}</legend>
 				<div>
-					<label for="ip" class="mb-1 block text-sm">IP con prefijo</label>
+					<label for="ip" class="mb-1 block text-sm">{t('new.ipPrefix')}</label>
 					<input id="ip" class="input font-mono" placeholder="192.168.1.50/24" bind:value={form.ip} aria-invalid={!!problem('ip')} aria-describedby="ip-err" />
 					<p id="ip-err" class="mt-1 text-sm text-red-800">{problem('ip') ?? ''}</p>
 				</div>
 				<div>
-					<label for="gw" class="mb-1 block text-sm">Puerta de enlace</label>
+					<label for="gw" class="mb-1 block text-sm">{t('new.gateway')}</label>
 					<input id="gw" class="input font-mono" placeholder="192.168.1.1" bind:value={form.gateway} aria-invalid={!!problem('gateway')} aria-describedby="gw-err" />
 					<p id="gw-err" class="mt-1 text-sm text-red-800">{problem('gateway') ?? ''}</p>
 				</div>
-				<p class="text-sm text-slate-600 sm:col-span-2">Vacía, la VM pide la IP por DHCP al router y puede cambiar. Si pones una, elige una libre y fuera del rango DHCP del router.</p>
+				<p class="text-sm text-slate-600 sm:col-span-2">{t('new.staticHelp')}</p>
 			</fieldset>
 		{/if}
 	{:else if step === 2}
 		{#if form.source === 'cloud'}
 			<div>
-				<label for="keys" class="mb-1 block text-sm font-medium">Claves SSH públicas (una por línea)</label>
-				<p class="mb-1 text-sm text-slate-600">Con claves, Nidal configura la VM con cloud-init. Déjalo vacío para un disco importado (VMware…): arranca tal cual.</p>
+				<label for="keys" class="mb-1 block text-sm font-medium">{t('new.keys')}</label>
+				<p class="mb-1 text-sm text-slate-600">{t('new.keysHelp')}</p>
 				<textarea id="keys" rows="4" class="input font-mono text-xs" bind:value={form.sshKeys} aria-invalid={!!problem('ssh_keys')} aria-describedby="keys-err"></textarea>
 				<p id="keys-err" class="mt-1 text-sm text-red-800">{problem('ssh_keys') ?? ''}</p>
 			</div>
 		{:else}
 			<div>
-				<label for="extra" class="mb-1 block text-sm font-medium">Segundo CD (opcional, p. ej. virtio-win)</label>
+				<label for="extra" class="mb-1 block text-sm font-medium">{t('new.secondCd')}</label>
 				<select id="extra" class="input" bind:value={form.extraIso}>
-					<option value="">Ninguno</option>
+					<option value="">{t('new.none')}</option>
 					{#each isos as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
 				</select>
 				{#if serverFields.extra_iso}<p class="mt-1 text-sm text-red-800">{serverFields.extra_iso}</p>{/if}
 			</div>
 			<div class="rounded border border-sky-200 bg-sky-50 p-3 text-sm">
-				<p class="font-medium">Red del instalador</p>
+				<p class="font-medium">{t('new.installerNet')}</p>
 				<p>
 					{#if network?.kind === 'bridge'}
 						{#if form.ip.trim()}
-							Configura la red a mano en el instalador: dirección <code>{form.ip.trim()}</code>, puerta de enlace <code>{form.gateway.trim()}</code>{#if network.dns.length}, DNS <code>{network.dns.join(', ')}</code>{/if}. Estos datos se ven también en el detalle de la VM.
+							{t('new.manualNet')} <code>{form.ip.trim()}</code>, {t('new.gatewayLower')} <code>{form.gateway.trim()}</code>{#if network.dns.length}, DNS <code>{network.dns.join(', ')}</code>{/if}. {t('new.seenInDetail')}
 						{:else}
-							Deja la red en automático (DHCP): la IP la da el router de tu red local.
+							{t('new.dhcpRouter')}
 						{/if}
 					{:else}
-						Deja la red en automático (DHCP): Nidal le da siempre la misma IP, que se ve en el detalle de la VM.
-						{#if network}Si prefieres configurarla a mano: red <code>{network.cidr}</code>, puerta de enlace <code>{network.gateway}</code>, DNS <code>{network.dns.join(', ')}</code>.{/if}
+						{t('new.dhcpNidal')}
+						{#if network}{t('new.manualNat')} <code>{network.cidr}</code>, {t('new.gatewayLower')} <code>{network.gateway}</code>, DNS <code>{network.dns.join(', ')}</code>.{/if}
 					{/if}
 				</p>
 			</div>
 		{/if}
 	{:else}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-			<dt class="text-slate-600">Origen</dt><dd>{form.source === 'cloud' ? 'Imagen de disco' : 'ISO'} · {form.image}</dd>
-			<dt class="text-slate-600">Nombre</dt><dd>{form.name.trim() || '(automático)'}</dd>
-			<dt class="text-slate-600">Recursos</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()} · disco {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · red {form.nicModel}</dd>
-			<dt class="text-slate-600">Red</dt><dd>{form.network}{#if form.ip.trim()} · IP fija {form.ip.trim()}, puerta de enlace {form.gateway.trim()}{/if}</dd>
-			{#if nodes.length > 1}<dt class="text-slate-600">Nodo</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? 'automático'}</dd>{/if}
+			<dt class="text-slate-600">{t('new.source')}</dt><dd>{form.source === 'cloud' ? t('new.diskImage') : 'ISO'} · {form.image}</dd>
+			<dt class="text-slate-600">{t('col.name')}</dt><dd>{form.name.trim() || `(${t('new.autoLower')})`}</dd>
+			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
+			<dt class="text-slate-600">{t('new.network')}</dt><dd>{form.network}{#if form.ip.trim()} · {t('new.staticIpLower')} {form.ip.trim()}, {t('new.gatewayLower')} {form.gateway.trim()}{/if}</dd>
+			{#if nodes.length > 1}<dt class="text-slate-600">{t('col.node')}</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? t('new.autoLower')}</dd>{/if}
 			{#if form.source === 'cloud'}
-				<dt class="text-slate-600">Claves SSH</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
+				<dt class="text-slate-600">{t('new.sshKeys')}</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
 			{:else}
-				<dt class="text-slate-600">Segundo CD</dt><dd>{form.extraIso || 'ninguno'}</dd>
+				<dt class="text-slate-600">{t('new.secondCdShort')}</dt><dd>{form.extraIso || t('new.noneLower')}</dd>
 			{/if}
 		</dl>
-		{#if problems.length}<p class="text-sm text-red-800">Corrige: {problems.map((p) => p.message).join('; ')}</p>{/if}
+		{#if problems.length}<p class="text-sm text-red-800">{t('new.fix')}: {problems.map((p) => p.message).join('; ')}</p>{/if}
 	{/if}
 
 	<div class="flex justify-between gap-2">
-		<button type="button" class="btn" disabled={step === 0} onclick={() => (step -= 1)}>Atrás</button>
+		<button type="button" class="btn" disabled={step === 0} onclick={() => (step -= 1)}>{t('new.back')}</button>
 		{#if step < 3}
-			<button class="btn btn-primary" disabled={!stepOk}>Siguiente</button>
+			<button class="btn btn-primary" disabled={!stepOk}>{t('new.next')}</button>
 		{:else}
-			<button class="btn btn-primary" disabled={busy || problems.length > 0}>{busy ? 'Creando…' : 'Crear VM'}</button>
+			<button class="btn btn-primary" disabled={busy || problems.length > 0}>{busy ? t('new.creating') : t('nav.createVm')}</button>
 		{/if}
 	</div>
 </form>

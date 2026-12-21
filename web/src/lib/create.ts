@@ -1,4 +1,5 @@
 import type { CreateInstanceRequest, FieldError, ImageView, NicModel } from '#lib/api/client.ts';
+import { t } from '#lib/i18n/index.svelte.ts';
 
 export interface CreateForm {
 	source: 'cloud' | 'iso';
@@ -57,26 +58,26 @@ const IPV4 = /^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$/;
 export function validateForm(f: CreateForm, hostCpus: number): FieldError[] {
 	const errs: FieldError[] = [];
 	const bad = (field: string, message: string) => errs.push({ field, message });
-	if (!f.image) bad('image', 'elige una imagen');
+	if (!f.image) bad('image', t('val.image'));
 	if (f.name.trim() && !HOSTNAME.test(f.name.trim()))
-		bad('name', 'minúsculas, números y guiones; empieza por letra');
+		bad('name', t('val.name'));
 	if (!Number.isInteger(f.vcpus) || f.vcpus < 1 || f.vcpus > Math.max(hostCpus, 1))
-		bad('vcpus', `entre 1 y ${Math.max(hostCpus, 1)}`);
-	if (!Number.isInteger(f.memoryMb) || f.memoryMb < 256) bad('memory_mb', 'al menos 256 MiB');
+		bad('vcpus', t('val.vcpus', { max: Math.max(hostCpus, 1) }));
+	if (!Number.isInteger(f.memoryMb) || f.memoryMb < 256) bad('memory_mb', t('val.memory'));
 	if (f.diskGb !== null && (!Number.isInteger(f.diskGb) || f.diskGb < 1 || f.diskGb > 2048))
-		bad('disk_gb', 'entre 1 y 2048 GiB');
+		bad('disk_gb', t('val.disk'));
 	const [ip, gw] = [f.ip.trim(), f.gateway.trim()];
 	if (ip && !(/^[^/]+\/([89]|[12]\d|30)$/.test(ip) && IPV4.test(ip.split('/')[0])))
-		bad('ip', 'IP con prefijo, p. ej. 192.168.1.50/24');
-	if (gw && !IPV4.test(gw)) bad('gateway', 'p. ej. 192.168.1.1');
-	else if (ip && !gw) bad('gateway', 'con una IP fija hace falta la puerta de enlace');
-	else if (gw && !ip) bad('ip', 'falta la IP fija');
+		bad('ip', t('val.ip'));
+	if (gw && !IPV4.test(gw)) bad('gateway', t('val.gateway'));
+	else if (ip && !gw) bad('gateway', t('val.gatewayNeeded'));
+	else if (gw && !ip) bad('ip', t('val.ipMissing'));
 	if (f.source === 'cloud') {
 		const keys = f.sshKeys.split('\n').map((k) => k.trim()).filter(Boolean);
 		// Sin claves no hay cloud-init (discos importados): la IP fija no se aplicaría.
-		if (keys.length === 0 && ip) bad('ip', 'sin claves SSH no hay cloud-init que aplique la IP fija');
+		if (keys.length === 0 && ip) bad('ip', t('val.ipNoKeys'));
 		else if (keys.length && !keys.every((k) => /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-|sk-)/.test(k)))
-			bad('ssh_keys', 'una clave por línea, empezando por ssh-ed25519, ssh-rsa, ecdsa-sha2- o sk-');
+			bad('ssh_keys', t('val.keys'));
 	}
 	return errs;
 }
