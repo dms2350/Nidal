@@ -2324,7 +2324,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM ya no existe o no está apagada */
+            /** @description La VM ya no existe, no está apagada o está en otro nodo que la copia local */
             409: {
                 headers: {
                     [name: string]: unknown;

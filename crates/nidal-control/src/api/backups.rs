@@ -1,14 +1,15 @@
 //! Copias de seguridad: a mano o con tareas programadas (días de la semana y hora local del
 //! servidor), restaurar sobre la VM (apagada) o convertir una copia en imagen.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, FieldError, ObservedState,
-    Progress, is_image_name, is_iso_name,
+    BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, FieldError, NodeApi,
+    ObservedState, Progress, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -136,9 +137,20 @@ struct BackupRow {
     disk_gb: i64,
     /// Almacén donde está el fichero (`local` o un NFS).
     store: String,
+    /// Nodo que la hizo: el único que tiene las copias del almacén `local`.
+    node_id: String,
 }
 
 impl BackupRow {
+    /// Nodo que tiene el fichero; los almacenes NFS los montan todos, así que basta el local.
+    fn home(&self) -> &str {
+        if self.store == LOCAL {
+            &self.node_id
+        } else {
+            LOCAL
+        }
+    }
+
     fn instance_id(&self) -> Result<Option<Uuid>, ApiError> {
         self.instance_id
             .as_deref()
@@ -149,11 +161,17 @@ impl BackupRow {
 }
 
 async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
-    sqlx::query_as("SELECT instance_id, file, disk_gb, store FROM backups WHERE id = ?")
+    sqlx::query_as("SELECT instance_id, file, disk_gb, store, node_id FROM backups WHERE id = ?")
         .bind(id.to_string())
         .fetch_optional(&s.pool)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("no existe la copia {id}")))
+}
+
+/// El nodo `id` del clúster, o 404.
+fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
+    let node = s.nodes.read().unwrap().get(id).cloned();
+    node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))
 }
 
 /// Copia del disco de la VM, guardada en la tabla `backups`. La usan la API y las tareas
@@ -210,19 +228,24 @@ pub async fn do_backup(
     )
     .execute(&s.pool)
     .await?;
-    if store != LOCAL {
-        sqlx::query("UPDATE backups SET store = ? WHERE id = ?")
-            .bind(store)
-            .bind(&bid)
-            .execute(&s.pool)
-            .await?;
-    }
+    sqlx::query(
+        "UPDATE backups SET store = ?,
+           node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?), 'local')
+         WHERE id = ?",
+    )
+    .bind(store)
+    .bind(&sid)
+    .bind(&bid)
+    .execute(&s.pool)
+    .await?;
     Ok(())
 }
 
 /// Borra fichero y fila.
-async fn remove_backup(s: &AppState, id: Uuid, store: &str, file: &str) -> Result<(), ApiError> {
-    s.node.delete_backup(store, file).await?;
+async fn remove_backup(s: &AppState, id: Uuid, b: &BackupRow) -> Result<(), ApiError> {
+    node_by_id(s, b.home())?
+        .delete_backup(&b.store, &b.file)
+        .await?;
     let sid = id.to_string();
     sqlx::query!("DELETE FROM backups WHERE id = ?", sid)
         .execute(&s.pool)
@@ -232,8 +255,8 @@ async fn remove_backup(s: &AppState, id: Uuid, store: &str, file: &str) -> Resul
 
 /// Deja las `keep` copias más recientes de la VM hechas por la tarea.
 async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(), ApiError> {
-    let old: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, store, file FROM backups WHERE instance_id = ? AND job_id = ?
+    let old: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM backups WHERE instance_id = ? AND job_id = ?
          ORDER BY created_at DESC, id LIMIT -1 OFFSET ?",
     )
     .bind(instance.to_string())
@@ -241,9 +264,9 @@ async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(),
     .bind(keep)
     .fetch_all(&s.pool)
     .await?;
-    for (id, store, file) in old {
+    for id in old {
         let id = Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))?;
-        remove_backup(s, id, &store, &file).await?;
+        remove_backup(s, id, &fetch_backup(s, id).await?).await?;
     }
     Ok(())
 }
@@ -347,7 +370,7 @@ async fn delete_backup(
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
     let b = fetch_backup(&s, id).await?;
-    remove_backup(&s, id, &b.store, &b.file).await?;
+    remove_backup(&s, id, &b).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -355,7 +378,7 @@ async fn delete_backup(
     (status = 202, body = TaskRef, description = "Tarea `restore`: el disco de la VM vuelve al de la copia"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la copia"),
-    (status = 409, description = "La VM ya no existe o no está apagada"),
+    (status = 409, description = "La VM ya no existe, no está apagada o está en otro nodo que la copia local"),
 ))]
 async fn restore_backup(
     State(s): State<AppState>,
@@ -373,6 +396,16 @@ async fn restore_backup(
         return Err(ApiError::NotFound("copia no encontrada".into()));
     }
     u.require(Priv::VmBackup, Some(&svm))?;
+    let vm_node: Option<String> = sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
+        .bind(&svm)
+        .fetch_optional(&s.pool)
+        .await?;
+    if b.store == LOCAL && vm_node.as_deref().unwrap_or(LOCAL) != b.node_id {
+        return Err(ApiError::Conflict(format!(
+            "esta copia está en el almacén local del nodo {} y la VM ya no está en él",
+            b.node_id
+        )));
+    }
     let node = s.node_of(vm).await?;
     if node.observe(vm).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
@@ -464,15 +497,13 @@ async fn backup_to_image(
         )));
     }
     let b = fetch_backup(&s, id).await?;
-    let node_id = req.node.as_deref().unwrap_or(LOCAL);
-    let node = s.nodes.read().unwrap().get(node_id).cloned();
-    let node = node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {node_id}")))?;
-    // shortcut: una copia de `local` está en el nodo que la hizo, que la tabla no guarda; se
-    // supone el local. Guardar el nodo en `backups` si hace falta convertirlas en otro.
-    if node_id != LOCAL && b.store == LOCAL {
-        return Err(ApiError::Conflict(
-            "esta copia está en el almacén local: solo se puede usar en su nodo".into(),
-        ));
+    let node_id = req.node.as_deref().unwrap_or(b.home());
+    let node = node_by_id(&s, node_id)?;
+    if b.store == LOCAL && node_id != b.node_id {
+        return Err(ApiError::Conflict(format!(
+            "esta copia está en el almacén local del nodo {}: solo se puede usar en él",
+            b.node_id
+        )));
     }
     let state = s.clone();
     let name = req.name.clone();

@@ -1159,6 +1159,63 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT, "la usa una tarea programada");
     }
 
+    /// Una copia del almacén `local` se queda en el nodo que la hizo, aunque la VM se mueva.
+    #[tokio::test]
+    async fn local_backups_stay_on_the_node_that_made_them() {
+        let app = TestApp::new().await;
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id = v["id"].as_str().unwrap().to_owned();
+        let n2 = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), n2.clone());
+        let move_to = |node: &'static str| {
+            sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+                .bind(node)
+                .bind(id.clone())
+                .execute(&app.pool)
+        };
+        move_to("n2").await.unwrap();
+        let (_, v) = post(&app, "backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let bid = list[0]["id"].as_str().unwrap().to_owned();
+        let img = format!("/api/backups/{bid}/image");
+
+        // Sin nodo, la imagen se hace en el nodo de la copia; en otro, 409.
+        let (st, _) = app
+            .call("POST", &img, Some(json!({"name": "x", "node": "local"})))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (_, v) = app.call("POST", &img, Some(json!({"name": "y"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+
+        // La VM vuelve al nodo local: restaurar esa copia ya no se puede.
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        move_to("local").await.unwrap();
+        let (st, _) = app
+            .call("POST", &format!("/api/backups/{bid}/restore"), None)
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+
+        let (st, _) = app
+            .call("DELETE", &format!("/api/backups/{bid}"), None)
+            .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let calls = n2.calls();
+        for op in ["backup", "backup_to_image", "delete_backup"] {
+            assert!(
+                calls.iter().any(|c| c.starts_with(&format!("{op} web-"))),
+                "{op}: {calls:?}"
+            );
+        }
+        assert!(!app.node.calls().iter().any(|c| c.contains("backup")));
+    }
+
     /// Cortafuegos: valida, guarda limpio, aplica solo los activos y queda en el historial.
     #[tokio::test]
     async fn firewall_saved_validated_and_applied() {
