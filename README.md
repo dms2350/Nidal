@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.7.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.8.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -36,7 +36,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | Networking | NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules | VLANs, outbound rules |
 | Backups | Live and scheduled backups with retention, restore, backup to image | Off-host targets (NFS, S3) |
 | Users | Users with roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
-| Scale | Several nodes from one control, cold migration | Shared storage, live migration, HA |
+| Scale | Several nodes from one control, cold migration, live migration of VMs with disks on NFS | HA, other shared storage (Ceph, iSCSI) |
 
 **Built with:** Rust (`tokio`, `axum`, `sqlx`, `rustls` with post-quantum key exchange), SQLite, QEMU/KVM driven over QMP as systemd units, Linux bridges with `nftables` and `dnsmasq`, `cloud-init`, and a SvelteKit + Tailwind web UI (xterm.js, noVNC) embedded in the binary.
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.7.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.8.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -196,8 +196,9 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.5.1**: each backup remembers the node that made it. Deleting a backup in the local store, turning it into an image or restoring it now goes to that node, even when the VM has moved since; asking for another node is refused with a clear message instead of looking for the file in the wrong place.
 - **v0.6.0**: datacenter firewall. A new Firewall page (or `PUT /api/firewall`) holds inbound rules for every VM at once, such as "SSH only from the admin network"; they go before the rules of each VM that has its firewall on, so they win, and they never turn on the firewall of a VM that has it off. Changes are applied on every node right away. The rule editor is the same as on the VM page.
 - **v0.7.0**: datacenter quotas. A new Quotas page (or `PUT /api/quota`) caps the vCPUs, RAM and disk that can be allocated across all VMs, running or not, and shows what is allocated next to each limit. Creating a VM, giving it more CPU, RAM or disk, or adding a data disk is refused with a clear message when it would go over; lowering resources or deleting is always allowed, even above the limit.
+- **v0.8.0**: VM disks on shared storage and live migration. When creating a VM you can put its disks on an NFS store (the same stores used for backups) instead of the node's local folder. Such a VM moves to another node without copying its disks: switched off, in a cold migration; running, in a live migration from its Migrate tab (or `POST /api/instances/{id}/migrate` with `"online": true`), where only its memory travels and the guest keeps running. Live migration needs the same CPU model on both nodes, because VMs use the host CPU. A store holding VM disks cannot be removed.
 - **Phase 3**: LVM-thin, several projects.
-- **Phase 4**: multi-node (first part in v0.4.0; next: shared storage and live migration).
+- **Phase 4**: multi-node (v0.4.0 and v0.8.0; next: high availability).
 
 ## Contributing
 

@@ -98,7 +98,7 @@
 					<tr><th scope="row">Red</th><td>NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos</td><td>VLANs, reglas de salida</td></tr>
 					<tr><th scope="row">Copias de seguridad</th><td>Copias en caliente y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host</td><td>Destinos S3, copias incrementales</td></tr>
 					<tr><th scope="row">Usuarios</th><td>Usuarios con roles y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos</td><td>Varios proyectos e inicio de sesión externo (LDAP)</td></tr>
-					<tr><th scope="row">Escala</th><td>Varios nodos desde un control, migración en frío</td><td>Almacenamiento compartido, migración en vivo, HA</td></tr>
+					<tr><th scope="row">Escala</th><td>Varios nodos desde un control, migración en frío y en vivo de VMs con discos en NFS</td><td>HA, más almacenamiento compartido (Ceph, iSCSI)</td></tr>
 				</tbody>
 			</table>
 		</section>
@@ -109,7 +109,7 @@
 				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
 				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
 				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin y varios proyectos.</p></div>
-				<div class="card"><h3>Fase 4 · en marcha</h3><p>Multinodo: varios servidores gestionados juntos desde un mismo panel. La v0.4.0 trae unir nodos, elegir nodo por VM y migración en frío; después, almacenamiento compartido y migración en vivo.</p></div>
+				<div class="card"><h3>Fase 4 · en marcha</h3><p>Multinodo: varios servidores gestionados juntos desde un mismo panel. La v0.4.0 trae unir nodos, elegir nodo por VM y migración en frío; la v0.8.0, discos de VM en NFS y migración en vivo; después, alta disponibilidad.</p></div>
 			</div>
 		</section>
 
