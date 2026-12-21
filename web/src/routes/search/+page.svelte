@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type Instance, type NodeEntry } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -25,23 +26,23 @@
 	const disk = (v: Instance) => v.disk_gb + v.data_disks.reduce((s, d) => s + d.size_gb, 0);
 </script>
 
-<svelte:head><title>Buscar · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.search')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Buscar</h1>
+<h1 class="mb-4">{t('nav.search')}</h1>
 <ErrorBanner message={error} />
 <label class="mb-3 block max-w-md">
-	<span class="sr-only">Filtrar</span>
-	<input type="search" class="w-full" placeholder="Nombre, nodo, estado o etiqueta" bind:value={q} />
+	<span class="sr-only">{t('search.filter')}</span>
+	<input type="search" class="w-full" placeholder={t('search.placeholder')} bind:value={q} />
 </label>
 <div class="card table-wrap">
 	<table>
 		<thead>
-			<tr><th>Tipo</th><th>Nombre</th><th>Nodo</th><th>Estado</th><th>vCPU</th><th>RAM</th><th>Disco</th><th>Etiquetas</th></tr>
+			<tr><th>{t('task.kind')}</th><th>{t('col.name')}</th><th>{t('col.node')}</th><th>{t('col.state')}</th><th>vCPU</th><th>RAM</th><th>{t('col.disk')}</th><th>{t('col.tags')}</th></tr>
 		</thead>
 		<tbody>
 			{#each rows as r (r.kind + r.id)}
 				<tr>
-					<td>{r.kind === 'node' ? 'Nodo' : 'VM'}</td>
+					<td>{r.kind === 'node' ? t('col.node') : 'VM'}</td>
 					<td><a class="link" href={r.href}>{r.name}</a></td>
 					<td>{r.node}</td>
 					{#if r.vm}
@@ -51,11 +52,11 @@
 						<td>{disk(r.vm)} GB</td>
 						<td>{r.vm.tags.join(', ')}</td>
 					{:else}
-						<td colspan="5" class="text-slate-500">{r.vms} VM{r.vms === 1 ? '' : 's'}</td>
+						<td colspan="5" class="text-slate-500">{t(r.vms === 1 ? 'search.vm' : 'search.vms', { n: r.vms ?? 0 })}</td>
 					{/if}
 				</tr>
 			{:else}
-				<tr><td colspan="8" class="text-slate-500">Nada coincide.</td></tr>
+				<tr><td colspan="8" class="text-slate-500">{t('search.none')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type Notes } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -29,14 +30,14 @@
 	}
 </script>
 
-<svelte:head><title>Notas · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.notes')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Notas del centro de datos</h1>
+<h1 class="mb-4">{t('notes.title')}</h1>
 <ErrorBanner message={error} />
 <div class="card">
-	<label for="dc-notes" class="mb-2 block text-sm text-slate-600">Texto libre para todo el equipo: contactos, ubicación de los servidores, avisos…</label>
+	<label for="dc-notes" class="mb-2 block text-sm text-slate-600">{t('notes.hint')}</label>
 	<textarea id="dc-notes" class="input h-72 w-full" maxlength="20000" readonly={!can('Sys.Modify')} bind:value={notes}></textarea>
 	{#if can('Sys.Modify')}
-		<button type="button" class="btn btn-primary mt-3" disabled={busy || notes === saved} onclick={save}>Guardar</button>
+		<button type="button" class="btn btn-primary mt-3" disabled={busy || notes === saved} onclick={save}>{t('common.save')}</button>
 	{/if}
 </div>

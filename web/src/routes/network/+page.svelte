@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type NetworkView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -17,33 +18,33 @@
 	});
 </script>
 
-<svelte:head><title>Redes · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.networks')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Redes</h1>
+<h1 class="mb-4">{t('nav.networks')}</h1>
 <ErrorBanner message={error} />
 {#each networks as n (n.name)}
-	<section class="card mt-3" aria-label="Red {n.name}">
+	<section class="card mt-3" aria-label={t('net.label', { name: n.name })}>
 		{#if n.kind === 'bridge'}
-			<h2>{n.name} · red local (puente)</h2>
+			<h2>{n.name} · {t('net.bridgeKind')}</h2>
 			<p class="text-sm">
-				Bridge <code>{n.bridge}</code> del host. Las VMs salen a tu red física como un equipo más y toman la IP del router.
-				{#if !n.available}<strong class="text-red-800">El bridge {n.bridge} no existe ahora en el host: las VMs de esta red no pueden arrancar.</strong>{/if}
+				{t('net.bridgeHost')} <code>{n.bridge}</code>. {t('net.bridgeText')}
+				{#if !n.available}<strong class="text-red-800">{t('net.bridgeMissing', { bridge: n.bridge })}</strong>{/if}
 			</p>
-			<p class="mt-1 text-sm">VMs: {n.leases.map((l) => l.instance).join(', ') || 'ninguna'}</p>
+			<p class="mt-1 text-sm">VMs: {n.leases.map((l) => l.instance).join(', ') || t('net.noneVms')}</p>
 		{:else}
-			<h2>{n.name} · interna con NAT</h2>
+			<h2>{n.name} · {t('net.natKind')}</h2>
 			<p class="text-sm">
-				Bridge <code>{n.bridge}</code> · {n.cidr} · gateway {n.gateway} · DNS {n.dns.join(', ')} · {n.used} IPs usadas, {n.free} libres.
-				Nidal da a cada VM su IP por DHCP (siempre la misma) y la VM sale a Internet por el host.
+				Bridge <code>{n.bridge}</code> · {n.cidr} · gateway {n.gateway} · DNS {n.dns.join(', ')} · {t('net.usage', { used: n.used, free: n.free })}
+				{t('net.natText')}
 			</p>
 			<div class="table-wrap mt-2">
 				<table>
-					<thead><tr><th>IP</th><th>Instancia</th></tr></thead>
+					<thead><tr><th>IP</th><th>{t('col.instance')}</th></tr></thead>
 					<tbody>
 						{#each n.leases as l (l.instance)}
 							<tr><td>{l.ip}</td><td>{l.instance}</td></tr>
 						{:else}
-							<tr><td colspan="2">Ninguna IP asignada.</td></tr>
+							<tr><td colspan="2">{t('net.noIps')}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -51,10 +52,10 @@
 		{/if}
 	</section>
 {:else}
-	{#if loaded}<p class="text-slate-600">No hay redes.</p>{/if}
+	{#if loaded}<p class="text-slate-600">{t('net.none')}</p>{/if}
 {/each}
 {#if loaded && !networks.some((n) => n.kind === 'bridge')}
 	<p class="mt-4 text-sm text-slate-600">
-		¿Quieres que las VMs tomen IP de tu router? Crea un bridge <code>br0</code> con la interfaz de red del host (la ISO de Nidal lo crea al instalar) y reinicia <code>nidal-server</code>: aparecerá la red <code>lan</code>.
+		{t('net.lanHint1')} <code>br0</code> {t('net.lanHint2')} <code>nidal-server</code>{t('net.lanHint3')} <code>lan</code>.
 	</p>
 {/if}
