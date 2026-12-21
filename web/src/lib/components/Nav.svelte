@@ -11,6 +11,7 @@
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
 	const all: { href: string; label: string; need?: Priv }[] = [
 		{ href: '/', label: 'Panel' },
+		{ href: '/search', label: 'Buscar' },
 		{ href: '/vms', label: 'VMs' },
 		{ href: '/images', label: 'Imágenes', need: 'Datastore.Audit' },
 		{ href: '/storage', label: 'Discos', need: 'Datastore.Audit' },
