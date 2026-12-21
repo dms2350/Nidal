@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.12.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.12.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.12.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.12.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -190,6 +190,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.11.1**: menú nuevo en dos columnas. Una barra superior lleva buscar, «Crear VM», el usuario, el idioma, el modo claro/oscuro y salir. La primera columna es solo el árbol de recursos, a toda la altura: centro de datos, nodos, sus VMs con un punto de estado y las redes y almacenes de cada nodo. La segunda es el menú de lo elegido en el árbol, con iconos: el centro de datos (resumen, VMs, notas, tareas, nodos, permisos, cortafuegos, redes, almacenamiento), un nodo (resumen y sus VMs, imágenes, discos, redes y tareas) o una VM (sus pestañas: resumen, consola, hardware, opciones, cortafuegos, instantáneas, copias, historial, migrar). En el móvil las dos columnas van detrás del botón de menú. Capturas nuevas.
 - **v0.12.0**: plantillas y clonado. En la pestaña Opciones de una VM apagada, «Plantilla» la marca como plantilla: pierde el autoarranque y no se puede encender (o `PATCH /api/instances/{id}` con `{"template": true}`; no con HA). «Clonar», en la misma pestaña, crea una copia completa de cualquier VM apagada, plantilla o no, en el mismo nodo y almacén, con un nombre nuevo (o `POST /api/instances/{id}/clone` con `{"name": ...}`): misma CPU, RAM, modelo de CPU, firmware, buses, reglas de cortafuegos, discos copiados y tarjetas de red con MAC nuevas (e IP nueva en la red interna; una tarjeta en puente pide DHCP). Cloud-init recibe un seed nuevo para que el invitado tome otra identidad. Las instantáneas no se copian. Las plantillas llevan su propio icono en el árbol.
 - **v0.12.1**: clones más ligeros y con identidad propia. Un clon sigue apoyado en la misma imagen base que su origen en vez de llevar una copia entera de ella, así que ocupa solo lo que escribió la VM origen (unos 26 MB en lugar de 970 MB con un Debian 13 recién creado) y está listo en menos de un segundo en vez de en 12. Corregido: un clon, o una VM creada desde una imagen guardada de otra VM, conservaba el `machine-id` de la original; dos de esas VMs en la red `lan` podían pedir la misma IP por DHCP. Ahora las VMs nuevas con cloud-init lo renuevan en su primer arranque si el disco viene de otra VM, y se identifican ante el DHCP por su MAC. Los clones hechos con la v0.12.0 siguen con el `machine-id` repetido: vuelve a clonarlos, o ejecuta dentro `sudo rm /etc/machine-id && sudo systemd-machine-id-setup` y reinicia.
+- **v0.12.2**: clonar en otro nodo. Una VM apagada con los discos en un almacén NFS se puede clonar directamente en otro nodo: «Clonar», en la pestaña Opciones, deja elegir el nodo de destino (o `node` en `POST /api/instances/{id}/clone`). Así, una sola plantilla en el NAS sirve para repartir VMs por todos los nodos sin crearlas primero en el suyo y migrarlas después. El nodo elegido debe tener la imagen base de la VM y sus CD. Con los discos en la carpeta local del nodo, el clon sigue naciendo en el mismo nodo.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: LVM-thin, varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
