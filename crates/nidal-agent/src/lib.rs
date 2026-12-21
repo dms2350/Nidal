@@ -166,45 +166,6 @@ impl Agent {
         }
         Ok(())
     }
-
-    /// Destino de una migración en vivo: arranca QEMU esperando el estado y devuelve el puerto TCP
-    /// donde escucha (lo elige el sistema). Si falla, no deja QEMU encendido.
-    pub async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16> {
-        if systemd::is_active(spec.id).await? {
-            bail!("la instancia {} ya está en ejecución", spec.id);
-        }
-        let r = async {
-            self.do_start(spec, true).await?;
-            let mut q = self.qmp(spec.id).await?;
-            q.execute("migrate-incoming", Some(json!({ "uri": "tcp:0.0.0.0:0" })))
-                .await?;
-            let info = q.execute("query-migrate", None).await?;
-            qmp::incoming_port(&info).context("QEMU no dijo en qué puerto espera la migración")
-        }
-        .await;
-        if r.is_err() {
-            let _ = systemd::stop_unit(spec.id).await;
-        }
-        r
-    }
-
-    /// Origen: envía la VM al destino que espera en `host:port`. Vuelve en cuanto empieza.
-    pub async fn migrate_to(&self, id: Uuid, host: IpAddr, port: u16) -> anyhow::Result<()> {
-        // `SocketAddr` pone los corchetes de IPv6; la IP ya validada no puede inyectar opciones.
-        let uri = format!("tcp:{}", SocketAddr::new(host, port));
-        self.qmp(id)
-            .await?
-            .execute("migrate", Some(json!({ "uri": uri })))
-            .await?;
-        Ok(())
-    }
-
-    /// Progreso de la migración que sale de este nodo.
-    pub async fn migration_status(&self, id: Uuid) -> anyhow::Result<MigrationStatus> {
-        Ok(qmp::migration_status(
-            &self.qmp_cmd(id, "query-migrate").await?,
-        ))
-    }
 }
 
 /// Los errores de imagen esperables viajan como `ImageError` para que el control los traduzca a HTTP.
@@ -408,6 +369,45 @@ impl NodeApi for Agent {
             );
         }
         Ok(storage::link_instance_dir(&self.data_dir, spec.id, &shared).await?)
+    }
+
+    /// Destino de una migración en vivo: arranca QEMU esperando el estado y devuelve el puerto TCP
+    /// donde escucha (lo elige el sistema). Si falla, no deja QEMU encendido.
+    async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16> {
+        if systemd::is_active(spec.id).await? {
+            bail!("la instancia {} ya está en ejecución", spec.id);
+        }
+        let r = async {
+            self.do_start(spec, true).await?;
+            let mut q = self.qmp(spec.id).await?;
+            q.execute("migrate-incoming", Some(json!({ "uri": "tcp:0.0.0.0:0" })))
+                .await?;
+            let info = q.execute("query-migrate", None).await?;
+            qmp::incoming_port(&info).context("QEMU no dijo en qué puerto espera la migración")
+        }
+        .await;
+        if r.is_err() {
+            let _ = systemd::stop_unit(spec.id).await;
+        }
+        r
+    }
+
+    /// Origen: envía la VM al destino que espera en `host:port`. Vuelve en cuanto empieza.
+    async fn migrate_to(&self, id: Uuid, host: IpAddr, port: u16) -> anyhow::Result<()> {
+        // `SocketAddr` pone los corchetes de IPv6; la IP ya validada no puede inyectar opciones.
+        let uri = format!("tcp:{}", SocketAddr::new(host, port));
+        self.qmp(id)
+            .await?
+            .execute("migrate", Some(json!({ "uri": uri })))
+            .await?;
+        Ok(())
+    }
+
+    /// Progreso de la migración que sale de este nodo.
+    async fn migration_status(&self, id: Uuid) -> anyhow::Result<MigrationStatus> {
+        Ok(qmp::migration_status(
+            &self.qmp_cmd(id, "query-migrate").await?,
+        ))
     }
 
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {

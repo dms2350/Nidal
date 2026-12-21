@@ -1137,17 +1137,20 @@ async fn save_image(
 struct MigrateRequest {
     /// Nodo de destino (`GET /api/nodes`).
     node: String,
+    /// En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido.
+    #[serde(default)]
+    online: bool,
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/migrate", params(("id" = String, Path, description = "UUID o nombre")),
     request_body = MigrateRequest, responses(
-    (status = 202, body = TaskRef, description = "Tarea `vm_migrate` en curso"),
+    (status = 202, body = TaskRef, description = "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM no está parada, tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"),
+    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"),
 ))]
 /// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
-/// origen.
+/// origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
 // shortcut: las copias de seguridad se quedan en el nodo de origen; para restaurarlas tras
 // migrar habrá que moverlas también.
 async fn migrate_instance(
@@ -1184,9 +1187,26 @@ async fn migrate_instance(
     // adopta (docs/fase8-plan.md, D3).
     let shared = shared != "local";
     let src = s.node_of(id).await?;
-    if src.observe(id).await? != ObservedState::Stopped {
+    let observed = src.observe(id).await?;
+    if req.online {
+        if !shared {
+            return Err(ApiError::Conflict(
+                "la migración en vivo exige los discos en un almacén compartido".into(),
+            ));
+        }
+        if observed != ObservedState::Running {
+            return Err(ApiError::Conflict(
+                "la migración en vivo exige la VM encendida".into(),
+            ));
+        }
+    } else if observed != ObservedState::Stopped {
         return Err(ApiError::Conflict("la instancia debe estar parada".into()));
     }
+    let live = if req.online {
+        Some(migration_ip(&s, &current, &req.node).await?)
+    } else {
+        None
+    };
     let spec = load_spec(&s, id).await?;
     let images = dest.list_images().await?;
     let wanted = std::iter::once(&spec.image).chain(spec.cdroms.iter().flatten());
@@ -1207,12 +1227,20 @@ async fn migrate_instance(
     let task = tasks::spawn(
         &s,
         Some(&u.user_id),
-        "vm_migrate",
+        if live.is_some() {
+            "vm_migrate_live"
+        } else {
+            "vm_migrate"
+        },
         Some(&sid),
         move |progress| {
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
                 let _guard = state.locks.lock(id).await;
+                if let Some(ip) = live {
+                    let (src, dest) = (src.as_ref(), dest.as_ref());
+                    return migrate_live(&state, src, dest, &spec, ip, &to, &progress).await;
+                }
                 let moved = async {
                     if shared {
                         anyhow::ensure!(
@@ -1260,6 +1288,129 @@ async fn migrate_instance(
         Json(TaskRef {
             task_id: task.to_string(),
         }),
+    ))
+}
+
+/// Migración en vivo (docs/fase8-plan.md, D5): el destino adopta los discos compartidos y espera
+/// la RAM; el origen se la envía. Hasta que el destino la reanuda, si algo falla la VM sigue en el
+/// origen y el destino se limpia sin tocar los discos.
+async fn migrate_live(
+    state: &AppState,
+    src: &dyn nidal_common::NodeApi,
+    dest: &dyn nidal_common::NodeApi,
+    spec: &InstanceSpec,
+    ip: std::net::IpAddr,
+    to: &str,
+    progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
+) -> anyhow::Result<()> {
+    let id = spec.id;
+    let moved = async {
+        dest.adopt_instance(spec).await?;
+        let port = dest.start_incoming(spec).await?;
+        src.migrate_to(id, ip, port).await?;
+        follow_migration(src, id, progress).await?;
+        sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
+            .bind(to)
+            .bind(id.to_string())
+            .execute(&state.pool)
+            .await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = moved {
+        let _ = dest.release_instance(id).await;
+        // Si el envío llegó a terminar, QEMU deja el origen en pausa: se reanuda allí.
+        if src.observe(id).await.ok() == Some(ObservedState::Paused) {
+            let _ = src.resume(id).await;
+        }
+        return Err(e);
+    }
+    let resumed = dest.resume(id).await;
+    if let Err(e) = src.release_instance(id).await {
+        tracing::warn!("no se pudo soltar la VM {id} en el nodo de origen: {e:#}");
+    }
+    sync_dhcp_logged(state).await;
+    resumed.map_err(|e| e.context("la VM llegó al destino pero no se pudo reanudar"))
+}
+
+/// Sigue `query-migrate` en el origen hasta que acaba, con el porcentaje de RAM enviada.
+async fn follow_migration(
+    src: &dyn nidal_common::NodeApi,
+    id: Uuid,
+    progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
+) -> anyhow::Result<()> {
+    // Una migración que no converge (RAM que cambia más deprisa que la red) no espera siempre.
+    const LIMIT: Duration = Duration::from_secs(3600);
+    let follow = async {
+        let mut last = None;
+        loop {
+            let st = src.migration_status(id).await?;
+            match st.status.as_str() {
+                "completed" => return Ok(()),
+                "failed" | "cancelled" => anyhow::bail!(
+                    "la migración falló: {}",
+                    st.error.unwrap_or_else(|| st.status.clone())
+                ),
+                _ => {}
+            }
+            if let Some(pct) = st.transferred.saturating_mul(100).checked_div(st.total) {
+                let pct = pct.min(99) as u8;
+                if last != Some(pct) {
+                    let _ = progress.send(nidal_common::Progress::Percent(pct)).await;
+                    last = Some(pct);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::time::timeout(LIMIT, follow)
+        .await
+        .map_err(|_| anyhow::anyhow!("la migración no acabó en una hora"))?
+}
+
+/// IP del nodo `dest` a la que el nodo `src` puede enviar la VM.
+async fn migration_ip(s: &AppState, src: &str, dest: &str) -> Result<std::net::IpAddr, ApiError> {
+    if let Some(ip) = node_url_ip(s, dest).await? {
+        return Ok(ip);
+    }
+    // El destino es este host: su IP en la ruta hacia el origen. Conectar UDP no envía nada.
+    let to = node_url_ip(s, src)
+        .await?
+        .ok_or_else(|| ApiError::Conflict(format!("el nodo {src} no tiene URL")))?;
+    let route = || {
+        let sock = std::net::UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+        sock.connect((to, 9))?;
+        sock.local_addr()
+    };
+    route()
+        .map(|a| a.ip())
+        .map_err(|e| ApiError::Conflict(format!("no hay ruta de este nodo al nodo {src}: {e}")))
+}
+
+/// IP de la URL de un nodo unido; `None` para el nodo local.
+async fn node_url_ip(s: &AppState, node: &str) -> Result<Option<std::net::IpAddr>, ApiError> {
+    let url: Option<String> = sqlx::query_scalar("SELECT url FROM nodes WHERE id = ?")
+        .bind(node)
+        .fetch_optional(&s.pool)
+        .await?
+        .flatten();
+    let Some(url) = url else {
+        return Ok(None);
+    };
+    let bad = |why: &str| ApiError::Conflict(format!("la URL del nodo {node} no sirve: {why}"));
+    let url = reqwest::Url::parse(&url).map_err(|e| bad(&e.to_string()))?;
+    let host = url.host_str().ok_or_else(|| bad("sin host"))?;
+    if let Ok(ip) = host.trim_matches(|c| c == '[' || c == ']').parse() {
+        return Ok(Some(ip));
+    }
+    let mut addrs = tokio::net::lookup_host((host, 0))
+        .await
+        .map_err(|e| bad(&e.to_string()))?;
+    Ok(Some(
+        addrs
+            .next()
+            .ok_or_else(|| bad("el nombre no resuelve"))?
+            .ip(),
     ))
 }
 

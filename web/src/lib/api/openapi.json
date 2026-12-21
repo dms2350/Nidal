@@ -1311,7 +1311,7 @@
     },
     "/api/instances/{id}/migrate": {
       "post": {
-        "summary": "Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del\norigen.",
+        "summary": "Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del\norigen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.",
         "operationId": "migrate_instance",
         "parameters": [
           {
@@ -1336,7 +1336,7 @@
         },
         "responses": {
           "202": {
-            "description": "Tarea `vm_migrate` en curso",
+            "description": "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso",
             "content": {
               "application/json": {
                 "schema": {
@@ -1352,7 +1352,7 @@
             "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM no está parada, tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"
+            "description": "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes"
           }
         }
       }
@@ -3989,6 +3989,10 @@
           "node": {
             "type": "string",
             "description": "Nodo de destino (`GET /api/nodes`)."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido."
           }
         }
       },

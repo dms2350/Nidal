@@ -82,6 +82,13 @@ pub enum Call {
     DeleteInstance(Uuid),
     ReleaseInstance(Uuid),
     AdoptInstance(InstanceSpec),
+    StartIncoming(InstanceSpec),
+    MigrateTo {
+        id: Uuid,
+        host: std::net::IpAddr,
+        port: u16,
+    },
+    MigrationStatus(Uuid),
     Observe(Uuid),
     ListLive,
     HostInfo,

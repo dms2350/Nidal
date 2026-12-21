@@ -70,6 +70,13 @@ pub trait NodeApi: Send + Sync {
     async fn release_instance(&self, id: Uuid) -> anyhow::Result<()>;
     /// Enlaza los discos que la VM ya tiene en su almacén compartido, sin crear ninguno.
     async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()>;
+    /// Destino de una migración en vivo: arranca la VM (ya adoptada) parada, esperando el estado,
+    /// y devuelve el puerto TCP donde escucha.
+    async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16>;
+    /// Origen: empieza a enviar la VM al destino que espera en `host:port`.
+    async fn migrate_to(&self, id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()>;
+    /// Progreso de la migración que sale de este nodo.
+    async fn migration_status(&self, id: Uuid) -> anyhow::Result<crate::MigrationStatus>;
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState>;
     async fn list_live(&self) -> anyhow::Result<Vec<Uuid>>;
 

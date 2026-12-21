@@ -74,6 +74,7 @@ export default {
 	'taskKind.backup_to_image': 'Backup to image',
 	'taskKind.image_copy': 'Copy image to another node',
 	'taskKind.vm_migrate': 'Migrate VM',
+	'taskKind.vm_migrate_live': 'Live-migrate VM',
 	'taskStatus.queued': 'Queued',
 	'taskStatus.running': 'Running',
 	'taskStatus.succeeded': 'Succeeded',

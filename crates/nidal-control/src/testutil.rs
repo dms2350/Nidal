@@ -44,6 +44,8 @@ pub struct FakeNode {
     /// `observed_ips`: MAC → IP vista en la red.
     pub seen_ips: Mutex<HashMap<String, String>>,
     pub fail_start: AtomicBool,
+    /// `migration_status` da `failed`.
+    pub fail_migration: AtomicBool,
     /// Nombres de las VMs arrancadas, en orden.
     pub started: Mutex<Vec<String>>,
     /// `host_just_booted` devuelve esto (y lo pone a `false`, como la marca en /run).
@@ -227,6 +229,34 @@ impl NodeApi for FakeNode {
         self.record("adopt_instance");
         guard(&self.vms).insert(spec.id, ObservedState::Stopped);
         Ok(())
+    }
+
+    async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16> {
+        self.record("start_incoming");
+        guard(&self.vms).insert(spec.id, ObservedState::Paused);
+        Ok(4444)
+    }
+
+    async fn migrate_to(&self, _id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()> {
+        self.record(&format!("migrate_to {host}:{port}"));
+        Ok(())
+    }
+
+    async fn migration_status(&self, _id: Uuid) -> anyhow::Result<nidal_common::MigrationStatus> {
+        Ok(if self.fail_migration.load(Ordering::SeqCst) {
+            nidal_common::MigrationStatus {
+                status: "failed".into(),
+                error: Some("fallo programado".into()),
+                ..Default::default()
+            }
+        } else {
+            nidal_common::MigrationStatus {
+                status: "completed".into(),
+                transferred: 100,
+                total: 100,
+                error: None,
+            }
+        })
     }
 
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {

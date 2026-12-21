@@ -191,6 +191,15 @@ impl NodeApi for RemoteNode {
     async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
         self.call(Call::AdoptInstance(spec.clone())).await
     }
+    async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16> {
+        self.call(Call::StartIncoming(spec.clone())).await
+    }
+    async fn migrate_to(&self, id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()> {
+        self.call(Call::MigrateTo { id, host, port }).await
+    }
+    async fn migration_status(&self, id: Uuid) -> anyhow::Result<nidal_common::MigrationStatus> {
+        self.call(Call::MigrationStatus(id)).await
+    }
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
         self.call(Call::Observe(id)).await
     }

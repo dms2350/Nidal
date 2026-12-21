@@ -1072,6 +1072,71 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// Migración en vivo (docs/fase8-plan.md, S5): exige VM encendida y compartida; si el envío
+    /// falla, la VM sigue en el origen y el destino la suelta sin borrar discos.
+    #[tokio::test]
+    async fn live_migration_of_a_shared_vm() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        let store = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let local: uuid::Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        sqlx::query(
+            "INSERT INTO nodes (id, name, url, cert_fingerprint, created_at)
+             VALUES ('n2', 'n2', 'https://192.0.2.7:8007', 'x', 0)",
+        )
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+        let live = json!({"node": "n2", "online": true});
+        app.node.set_state(local, ObservedState::Running);
+        let (st, _) = post(&app, "migrate", Some(live.clone())).await;
+        assert_eq!(st, StatusCode::CONFLICT, "disco local");
+
+        let mut body = create_body(Some("db"));
+        body["store"] = json!("nas");
+        let (_, v) = app.call("POST", "/api/instances", Some(body)).await;
+        let id: uuid::Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        let url = "/api/instances/db/migrate";
+        app.node.set_state(id, ObservedState::Stopped);
+        let (st, _) = app.call("POST", url, Some(live.clone())).await;
+        assert_eq!(st, StatusCode::CONFLICT, "parada");
+
+        app.node.set_state(id, ObservedState::Running);
+        app.node.fail_migration.store(true, Ordering::SeqCst);
+        let (_, v) = app.call("POST", url, Some(live.clone())).await;
+        assert_eq!(finish(&app, &v).await["status"], "failed");
+        assert!(other.calls().contains(&"release_instance".to_owned()));
+        assert_eq!(app.node.observe_state(id), ObservedState::Running);
+        let (_, v) = app.call("GET", "/api/instances/db", None).await;
+        assert_ne!(v["node"], "n2");
+
+        app.node.fail_migration.store(false, Ordering::SeqCst);
+        let (st, v) = app.call("POST", url, Some(live)).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let calls = app.node.calls();
+        assert!(
+            calls.contains(&"migrate_to 192.0.2.7:4444".to_owned()),
+            "{calls:?}"
+        );
+        assert!(calls.contains(&"release_instance".to_owned()));
+        assert!(!calls.contains(&"delete_instance".to_owned()));
+        assert_eq!(other.observe_state(id), ObservedState::Running);
+        let (_, v) = app.call("GET", "/api/instances/db", None).await;
+        assert_eq!(v["node"], "n2");
+    }
+
     /// Discos en un almacén NFS: el agente lo recibe, el almacén no se puede borrar y, de momento,
     /// la VM no se migra (docs/fase8-plan.md, S1).
     #[tokio::test]

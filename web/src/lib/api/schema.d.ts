@@ -497,7 +497,7 @@ export interface paths {
         put?: never;
         /**
          * Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
-         *     origen.
+         *     origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
          */
         post: operations["migrate_instance"];
         delete?: never;
@@ -1498,6 +1498,8 @@ export interface components {
         MigrateRequest: {
             /** @description Nodo de destino (`GET /api/nodes`). */
             node: string;
+            /** @description En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido. */
+            online?: boolean;
         };
         NetworkView: {
             /** @description En una red puente: si el bridge existe ahora en el host. */
@@ -3279,7 +3281,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Tarea `vm_migrate` en curso */
+            /** @description Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -3302,7 +3304,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada, tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes */
+            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas, ya está en ese nodo o este no tiene sus imágenes */
             409: {
                 headers: {
                     [name: string]: unknown;
