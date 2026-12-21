@@ -488,5 +488,19 @@ export default {
 	'vmd.result': 'Resultado',
 	'vmd.ok': 'correcto',
 	'vmd.noEvents': 'Sin acciones todavía.',
-	'vmd.notFound': 'No existe esa máquina virtual.'
+	'vmd.notFound': 'No existe esa máquina virtual.',
+	'con.open': 'Conectada',
+	'con.connecting': 'Conectando…',
+	'con.closed': 'Desconectada',
+	'con.reconnect': 'Reconectar',
+	'con.serialFailed': 'No se pudo abrir o se cerró la consola serie. ¿La VM está parada u otra consola serie está abierta?',
+	'con.serialTerm': 'Terminal de la consola serie',
+	'con.cad': 'Ctrl+Alt+Supr',
+	'con.fullscreen': 'Pantalla completa',
+	'con.vncClosed': 'La consola gráfica se cerró.',
+	'con.vncFailed': 'No se pudo abrir la consola gráfica.',
+	'con.isStopped': '¿La VM está parada?',
+	'con.screen': 'Pantalla de la VM',
+	'upload.netError': 'error de red durante la subida',
+	'upload.cancelled': 'subida cancelada'
 };

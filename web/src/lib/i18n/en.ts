@@ -489,5 +489,19 @@ export default {
 	'vmd.result': 'Result',
 	'vmd.ok': 'ok',
 	'vmd.noEvents': 'No actions yet.',
-	'vmd.notFound': 'That virtual machine does not exist.'
+	'vmd.notFound': 'That virtual machine does not exist.',
+	'con.open': 'Connected',
+	'con.connecting': 'Connecting…',
+	'con.closed': 'Disconnected',
+	'con.reconnect': 'Reconnect',
+	'con.serialFailed': 'The serial console could not open or was closed. Is the VM stopped, or is another serial console open?',
+	'con.serialTerm': 'Serial console terminal',
+	'con.cad': 'Ctrl+Alt+Del',
+	'con.fullscreen': 'Full screen',
+	'con.vncClosed': 'The graphical console closed.',
+	'con.vncFailed': 'The graphical console could not open.',
+	'con.isStopped': 'Is the VM stopped?',
+	'con.screen': 'VM screen',
+	'upload.netError': 'network error during the upload',
+	'upload.cancelled': 'upload cancelled'
 } satisfies Record<keyof typeof es, string>;

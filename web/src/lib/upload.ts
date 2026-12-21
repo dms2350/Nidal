@@ -1,4 +1,5 @@
 import { ApiError } from '#lib/api/client.ts';
+import { t } from '#lib/i18n/index.svelte.ts';
 
 /** Misma regla que `is_iso_name` del servidor. */
 export function isIsoName(name: string): boolean {
@@ -54,8 +55,8 @@ export function uploadFile(url: string, file: File, onProgress: (pct: number) =>
 			}
 			reject(new ApiError(xhr.status, msg));
 		};
-		xhr.onerror = () => reject(new Error('error de red durante la subida'));
-		xhr.onabort = () => reject(new Error('subida cancelada'));
+		xhr.onerror = () => reject(new Error(t('upload.netError')));
+		xhr.onabort = () => reject(new Error(t('upload.cancelled')));
 		xhr.send(file);
 	});
 	return { done, abort: () => xhr.abort() };

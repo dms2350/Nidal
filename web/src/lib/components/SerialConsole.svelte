@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { wsUrl } from '#lib/api/ws.ts';
 
@@ -62,14 +63,14 @@
 <div class="flex flex-col gap-2">
 	<div class="flex items-center gap-3 text-sm">
 		<span role="status">
-			{status === 'open' ? 'Conectada' : status === 'connecting' ? 'Conectando…' : 'Desconectada'}
+			{status === 'open' ? t('con.open') : status === 'connecting' ? t('con.connecting') : t('con.closed')}
 		</span>
-		<button type="button" class="btn" onclick={connect}>Reconectar</button>
+		<button type="button" class="btn" onclick={connect}>{t('con.reconnect')}</button>
 	</div>
 	{#if status === 'closed'}
 		<p class="text-sm text-amber-900" role="alert">
-			No se pudo abrir o se cerró la consola serie. ¿La VM está parada u otra consola serie está abierta?
+			{t('con.serialFailed')}
 		</p>
 	{/if}
-	<div bind:this={host} class="min-h-72 rounded bg-black p-1" aria-label="Terminal de la consola serie"></div>
+	<div bind:this={host} class="min-h-72 rounded bg-black p-1" aria-label={t('con.serialTerm')}></div>
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { wsUrl } from '#lib/api/ws.ts';
 
@@ -44,16 +45,16 @@
 <div class="flex flex-col gap-2">
 	<div class="flex flex-wrap items-center gap-2 text-sm">
 		<span role="status">
-			{status === 'open' ? 'Conectada' : status === 'connecting' ? 'Conectando…' : 'Desconectada'}
+			{status === 'open' ? t('con.open') : status === 'connecting' ? t('con.connecting') : t('con.closed')}
 		</span>
-		<button type="button" class="btn" disabled={status !== 'open'} onclick={() => rfb?.sendCtrlAltDel()}>Ctrl+Alt+Supr</button>
-		<button type="button" class="btn" onclick={() => screen?.requestFullscreen()}>Pantalla completa</button>
-		<button type="button" class="btn" onclick={connect}>Reconectar</button>
+		<button type="button" class="btn" disabled={status !== 'open'} onclick={() => rfb?.sendCtrlAltDel()}>{t('con.cad')}</button>
+		<button type="button" class="btn" onclick={() => screen?.requestFullscreen()}>{t('con.fullscreen')}</button>
+		<button type="button" class="btn" onclick={connect}>{t('con.reconnect')}</button>
 	</div>
 	{#if status === 'closed'}
 		<p class="text-sm text-amber-900" role="alert">
-			{clean ? 'La consola gráfica se cerró.' : 'No se pudo abrir la consola gráfica.'} ¿La VM está parada?
+			{clean ? t('con.vncClosed') : t('con.vncFailed')} {t('con.isStopped')}
 		</p>
 	{/if}
-	<div bind:this={screen} class="h-[28rem] overflow-hidden rounded bg-black" aria-label="Pantalla de la VM"></div>
+	<div bind:this={screen} class="h-[28rem] overflow-hidden rounded bg-black" aria-label={t('con.screen')}></div>
 </div>
