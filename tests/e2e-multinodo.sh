@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # M9: test E2E multinodo de la v0.4. Un control y un agente (`--agent-only`) en el mismo host,
 # con puertos y directorios distintos: unir el nodo con token, copiar la imagen, crear la VM
-# en el nodo remoto y entrar por SSH, y migrarla en frío al control.
-# Requiere root, KVM, systemd, jq y la imagen debian-13 (scripts/fetch-image.sh).
+# en el nodo remoto y entrar por SSH, y migrarla en frío al control. v0.5: con un servidor NFS
+# en el propio host (si hay `exportfs`), copia en caliente a un almacén NFS que montan los dos
+# nodos y convertirla en imagen en el otro nodo.
+# Requiere root, KVM, systemd, jq y la imagen debian-13 (scripts/fetch-image.sh); para el paso
+# NFS, nfs-kernel-server y nfs-common.
 # Uso: sudo -E bash tests/e2e-multinodo.sh   (desde la raíz del repositorio)
 # Variables: IMAGES_DIR (/var/lib/nidal-dev/images), NIDAL_SERVER_BIN, NIDAL_BIN.
 set -euo pipefail
@@ -31,6 +34,7 @@ export NIDAL_CONFIG="$WORK/cli.json"
 export NIDAL_ADMIN_PASSWORD="e2e-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 export NIDAL_PASSWORD="$NIDAL_ADMIN_PASSWORD"
 AGENT_PID=""
+NFS_DIR=""
 
 # shellcheck source=tests/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -41,6 +45,9 @@ cleanup_all() {
     log "--- log del agente ---"; tail -n 40 "$WORK2/agent.log"
     mkdir -p "${E2E_LOG_DIR:-/tmp}" && cp "$WORK2/agent.log" "${E2E_LOG_DIR:-/tmp}/agent.log" || true
   fi
+  # Desmontar antes de borrar: rm -rf no debe entrar en el recurso NFS.
+  umount -l "$WORK"/backup-stores/* "$WORK2"/backup-stores/* 2>/dev/null || true
+  if [ -n "$NFS_DIR" ]; then exportfs -u "127.0.0.1:$NFS_DIR" 2>/dev/null || true; rm -rf "$NFS_DIR"; fi
   rm -rf "$WORK2" "$RUN_DIR2"
   (exit "$code"); cleanup
 }
@@ -121,6 +128,36 @@ run_task "/api/instances/$ID/migrate" '{"node": "local"}' 300
 [ ! -e "$WORK2/instances/$ID" ] || fail "quedaron los ficheros en el nodo de origen"
 nidal vm start e2e-nodo
 wait_ssh 120 || fail "SSH no volvió tras migrar"
+
+if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
+  log "5b. almacén NFS compartido: copia en caliente y a imagen en el otro nodo"
+  NFS_DIR="$(mktemp -d /srv/nidal-e2e-nfs.XXXXXX)"
+  systemctl start nfs-server
+  exportfs -o rw,sync,no_root_squash,no_subtree_check "127.0.0.1:$NFS_DIR"
+  jpost /api/backup-stores "$(jq -nc --arg e "$NFS_DIR" '{name: "nas", server: "127.0.0.1", export: $e}')" \
+    | jq -e '.name == "nas"' >/dev/null || fail "no se creó el almacén"
+  # El reconciliador lo monta en cada nodo en su próxima vuelta (cada 30 s).
+  for _ in $(seq 90); do
+    mountpoint -q "$WORK/backup-stores/nas" && mountpoint -q "$WORK2/backup-stores/nas" && break
+    sleep 1
+  done
+  mountpoint -q "$WORK/backup-stores/nas" || fail "el control no montó el almacén"
+  mountpoint -q "$WORK2/backup-stores/nas" || fail "el nodo no montó el almacén"
+  run_task "/api/instances/$ID/backup" '{"store": "nas"}' 300
+  ls "$NFS_DIR"/e2e-nodo-*.qcow2 >/dev/null || fail "la copia no está en el servidor NFS"
+  BID="$(api "$SERVER_URL/api/backups" | jq -r '.[] | select(.store == "nas") | .id')"
+  [ -n "$BID" ] || fail "la copia no figura en el almacén nas"
+  run_task "/api/backups/$BID/image" "$(jq -nc --arg n "$NODE" '{name: "de-nas", node: $n}')" 300
+  [ -f "$WORK2/images/de-nas.qcow2" ] || fail "la imagen no se creó en el nodo"
+  api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
+  ls "$NFS_DIR"/e2e-nodo-*.qcow2 >/dev/null 2>&1 && fail "borrar la copia no borró el fichero del NAS"
+  [ "$(api -o /dev/null -w '%{http_code}' -X DELETE "$SERVER_URL/api/backup-stores/nas")" = 204 ] \
+    || fail "no se pudo quitar el almacén"
+  ! mountpoint -q "$WORK/backup-stores/nas" || fail "el almacén sigue montado en el control"
+  ! mountpoint -q "$WORK2/backup-stores/nas" || fail "el almacén sigue montado en el nodo"
+else
+  log "5b. sin exportfs o mount.nfs: se omite la prueba del almacén NFS"
+fi
 
 log "6. limpieza"
 nidal vm delete e2e-nodo
