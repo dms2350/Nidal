@@ -1,6 +1,7 @@
 //! API REST de recursos (todo en el proyecto `default`).
 
 pub mod about;
+pub mod backup_stores;
 pub mod backups;
 pub mod console;
 pub mod disks;
@@ -26,6 +27,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(history::routes())
         .merge(snapshots::routes())
         .merge(backups::routes())
+        .merge(backup_stores::routes())
         .merge(firewall::routes())
         .merge(nics::routes())
         .merge(disks::routes())

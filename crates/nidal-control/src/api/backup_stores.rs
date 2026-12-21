@@ -1,0 +1,268 @@
+//! Almacenes de copias de seguridad: `local` (la carpeta de cada nodo, siempre presente) y
+//! recursos NFS que cada nodo monta (plan en docs/fase5-plan.md).
+
+use std::net::IpAddr;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use nidal_common::{FieldError, is_hostname};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::AppState;
+use crate::auth::{AuthUser, now};
+use crate::error::ApiError;
+use crate::perm::Priv;
+
+pub const LOCAL: &str = "local";
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_stores, create_store))
+        .routes(routes!(delete_store))
+}
+
+#[derive(Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct BackupStore {
+    /// `local` o el nombre dado al crearlo.
+    pub name: String,
+    /// Servidor NFS (nombre o IP); `null` en `local`.
+    pub server: Option<String>,
+    /// Ruta exportada, p. ej. `/srv/nidal`; `null` en `local`.
+    pub export: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateBackupStore {
+    pub name: String,
+    pub server: String,
+    pub export: String,
+}
+
+/// Nombre DNS (con puntos) o dirección IP.
+fn is_server(s: &str) -> bool {
+    s.parse::<IpAddr>().is_ok()
+        || (s.len() <= 253
+            && s.split('.').all(|l| {
+                // Las etiquetas pueden empezar por cifra (p. ej. `1nas`).
+                is_hostname(&format!("a{l}")) && !l.is_empty() && !l.starts_with('-')
+            }))
+}
+
+/// Ruta absoluta sin `..`, espacios, comas ni dos puntos (van en `servidor:export` de mount).
+fn is_export(s: &str) -> bool {
+    s.starts_with('/')
+        && s.len() <= 255
+        && !s.split('/').any(|c| c == "..")
+        && s.chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, ',' | ':' | '\\'))
+}
+
+fn validate(req: &CreateBackupStore) -> Result<(), ApiError> {
+    let mut errs = Vec::new();
+    if !is_hostname(&req.name) || req.name == LOCAL {
+        errs.push(FieldError {
+            field: "name",
+            message: "minúsculas, cifras y guiones, empezando por letra; `local` está reservado"
+                .into(),
+        });
+    }
+    if !is_server(&req.server) {
+        errs.push(FieldError {
+            field: "server",
+            message: "nombre DNS o dirección IP".into(),
+        });
+    }
+    if !is_export(&req.export) {
+        errs.push(FieldError {
+            field: "export",
+            message: "ruta absoluta sin espacios, comas, dos puntos ni `..`".into(),
+        });
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(errs))
+    }
+}
+
+pub async fn fetch_stores(s: &AppState) -> Result<Vec<BackupStore>, ApiError> {
+    let mut stores = vec![BackupStore {
+        name: LOCAL.into(),
+        server: None,
+        export: None,
+    }];
+    stores.extend(
+        sqlx::query_as::<_, BackupStore>(
+            "SELECT name, server, export FROM backup_stores ORDER BY name",
+        )
+        .fetch_all(&s.pool)
+        .await?,
+    );
+    Ok(stores)
+}
+
+#[utoipa::path(get, path = "/api/backup-stores", responses(
+    (status = 200, body = Vec<BackupStore>, description = "`local` primero"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Audit"),
+))]
+async fn list_stores(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<BackupStore>>, ApiError> {
+    u.require(Priv::DatastoreAudit, None)?;
+    Ok(Json(fetch_stores(&s).await?))
+}
+
+#[utoipa::path(post, path = "/api/backup-stores", request_body = CreateBackupStore, responses(
+    (status = 201, body = BackupStore),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Allocate"),
+    (status = 409, description = "Ya existe uno con ese nombre"),
+))]
+async fn create_store(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(req): Json<CreateBackupStore>,
+) -> Result<(StatusCode, Json<BackupStore>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
+    validate(&req)?;
+    sqlx::query("INSERT INTO backup_stores (name, server, export, created_at) VALUES (?, ?, ?, ?)")
+        .bind(&req.name)
+        .bind(&req.server)
+        .bind(&req.export)
+        .bind(now())
+        .execute(&s.pool)
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(d) if d.is_unique_violation() => {
+                ApiError::Conflict(format!("ya existe el almacén {}", req.name))
+            }
+            _ => e.into(),
+        })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(BackupStore {
+            name: req.name,
+            server: Some(req.server),
+            export: Some(req.export),
+        }),
+    ))
+}
+
+#[utoipa::path(delete, path = "/api/backup-stores/{name}", params(("name" = String, Path, description = "Almacén")), responses(
+    (status = 204, description = "Borrado (las copias del recurso NFS no se tocan)"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Allocate"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Es `local` o aún tiene copias registradas"),
+))]
+async fn delete_store(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
+    if name == LOCAL {
+        return Err(ApiError::Conflict("el almacén local no se borra".into()));
+    }
+    let used: i64 = sqlx::query_scalar("SELECT count(*) FROM backups WHERE store = ?")
+        .bind(&name)
+        .fetch_one(&s.pool)
+        .await?;
+    if used > 0 {
+        return Err(ApiError::Conflict(format!(
+            "el almacén {name} tiene {used} copias: bórralas antes"
+        )));
+    }
+    let gone = sqlx::query("DELETE FROM backup_stores WHERE name = ?")
+        .bind(&name)
+        .execute(&s.pool)
+        .await?
+        .rows_affected();
+    if gone == 0 {
+        return Err(ApiError::NotFound(format!("almacén {name} no encontrado")));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    use super::{is_export, is_server};
+    use crate::testutil::TestApp;
+
+    #[test]
+    fn validates_servers_and_exports() {
+        for ok in [
+            "nas",
+            "nas.lan",
+            "1nas.example.com",
+            "192.168.1.5",
+            "fd00::5",
+        ] {
+            assert!(is_server(ok), "{ok}");
+        }
+        for bad in ["", "NAS", "nas..lan", "-nas", "nas lan", "nas:/x"] {
+            assert!(!is_server(bad), "{bad}");
+        }
+        assert!(is_export("/srv/nidal-copias"));
+        for bad in ["srv", "/srv/../etc", "/srv/a b", "/srv,ro", "/a:b"] {
+            assert!(!is_export(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stores_are_listed_created_and_deleted() {
+        let app = TestApp::new().await;
+        let (st, v) = app.call("GET", "/api/backup-stores", None).await;
+        assert_eq!(
+            (st, v),
+            (
+                StatusCode::OK,
+                json!([{"name": "local", "server": null, "export": null}])
+            )
+        );
+
+        let nas = json!({"name": "nas", "server": "192.168.1.5", "export": "/srv/nidal"});
+        let (st, _) = app
+            .call("POST", "/api/backup-stores", Some(nas.clone()))
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (st, _) = app.call("POST", "/api/backup-stores", Some(nas)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let bad = json!({"name": "local", "server": "nas", "export": "x"});
+        let (st, v) = app.call("POST", "/api/backup-stores", Some(bad)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+
+        let (_, v) = app.call("GET", "/api/backup-stores", None).await;
+        assert_eq!(v[1]["export"], "/srv/nidal");
+
+        sqlx::query(
+            "INSERT INTO backups (id, project_id, instance_name, created_at, size_bytes, file, vcpus, memory_mb, disk_gb, store)
+             VALUES ('b1', (SELECT id FROM projects LIMIT 1), 'web', 0, 0, 'b1.qcow2', 1, 512, 10, 'nas')",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        sqlx::query("DELETE FROM backups")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = app.call("DELETE", "/api/backup-stores/local", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+}

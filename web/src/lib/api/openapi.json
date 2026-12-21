@@ -274,6 +274,101 @@
         }
       }
     },
+    "/api/backup-stores": {
+      "get": {
+        "operationId": "list_stores",
+        "responses": {
+          "200": {
+            "description": "`local` primero",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackupStore"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Audit"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_store",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBackupStore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStore"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "409": {
+            "description": "Ya existe uno con ese nombre"
+          }
+        }
+      }
+    },
+    "/api/backup-stores/{name}": {
+      "delete": {
+        "operationId": "delete_store",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Almacén",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrado (las copias del recurso NFS no se tocan)"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Es `local` o aún tiene copias registradas"
+          }
+        }
+      }
+    },
     "/api/backups": {
       "get": {
         "operationId": "list_backups",
@@ -2650,6 +2745,32 @@
           }
         }
       },
+      "BackupStore": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "export": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ruta exportada, p. ej. `/srv/nidal`; `null` en `local`."
+          },
+          "name": {
+            "type": "string",
+            "description": "`local` o el nombre dado al crearlo."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Servidor NFS (nombre o IP); `null` en `local`."
+          }
+        }
+      },
       "BackupView": {
         "type": "object",
         "description": "Copia de seguridad del disco de una VM (qcow2 comprimido en `backups/`).",
@@ -2740,6 +2861,25 @@
           "node": {
             "type": "string",
             "description": "Nodo de destino (`GET /api/nodes`)."
+          }
+        }
+      },
+      "CreateBackupStore": {
+        "type": "object",
+        "required": [
+          "name",
+          "server",
+          "export"
+        ],
+        "properties": {
+          "export": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
           }
         }
       },

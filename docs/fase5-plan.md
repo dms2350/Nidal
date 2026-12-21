@@ -6,7 +6,7 @@
 ## Decisiones
 
 - **D1. Destino NFS, no un protocolo propio.** Casi cualquier NAS exporta NFS, y el kernel ya lo monta. SMB y S3 quedan fuera: SMB pide credenciales guardadas y S3 no se monta como carpeta.
-- **D2. Nidal monta el recurso él mismo.** Un almacén de copias es `{nombre, servidor, export, opciones}` en la DB del control. Cada agente lo monta en `/var/lib/nidal/backup-stores/<nombre>` con `mount -t nfs` (`nfs-common` pasa a ser dependencia del `.deb` y de la ISO). Nada de editar `/etc/fstab` a mano.
+- **D2. Nidal monta el recurso él mismo.** Un almacén de copias es `{nombre, servidor, export}` en la DB del control (del clúster, sin `project_id`; las opciones de montaje las fija Nidal). Cada agente lo monta en `/var/lib/nidal/backup-stores/<nombre>` con `mount -t nfs` (`nfs-common` pasa a ser dependencia del `.deb` y de la ISO). Nada de editar `/etc/fstab` a mano.
 - **D3. El almacén `local` existe siempre** y es la carpeta de hoy (`/var/lib/nidal/backups`): las copias que ya hay no se mueven.
 - **D4. El agente sigue trabajando con carpetas.** `backups_dir(data_dir)` pasa a `store_dir(data_dir, store)`; el resto del código de copias no cambia. La copia se escribe en un temporal `.part-` en el propio almacén y se renombra al acabar, como hoy.
 - **D5. Tabla `backups` con columna `store`.** Restaurar o convertir en imagen usa el almacén de la copia. Con un almacén NFS montado en todos los nodos, se puede restaurar en otro nodo (el control elige el nodo de la VM; si la VM ya no existe, el nodo que se pida).

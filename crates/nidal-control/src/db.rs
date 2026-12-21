@@ -208,6 +208,7 @@ mod tests {
             "sessions",
             "nodes",
             "node_tokens",
+            "backup_stores",
             "_sqlx_migrations",
         ];
         let mut checked = 0;
