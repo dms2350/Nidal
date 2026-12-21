@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { i18n, t } from '#lib/i18n/index.svelte.ts';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, errorText, type ImageView, type Instance, type NodeView } from '#lib/api/client.ts';
@@ -38,41 +39,41 @@
 	let diskPct = $derived(c && c.disk_total ? (diskUsed / c.disk_total) * 100 : 0);
 </script>
 
-<svelte:head><title>Nodo {id} · Nidal</title></svelte:head>
+<svelte:head><title>{t('tree.node', { name: id })} · Nidal</title></svelte:head>
 
 <div class="mb-4 flex flex-wrap items-baseline gap-x-4">
-	<h1>Nodo {id}</h1>
+	<h1>{t('tree.node', { name: id })}</h1>
 	{#if node}<p class="text-sm text-slate-600">{node.info.hostname} · {formatQemu(node.info.qemu_version)} · kernel {node.info.kernel}</p>{/if}
 </div>
 <ErrorBanner message={error} />
 
 {#if node && c}
-	<section aria-label="Resumen del nodo" class="mt-3 grid gap-3 sm:grid-cols-3">
+	<section aria-label={t('node.summary')} class="mt-3 grid gap-3 sm:grid-cols-3">
 		<div class="card flex flex-col gap-1">
 			<h2 class="stat-label">CPU</h2>
 			<p class="stat-value">{node.info.cpus}</p>
-			<p class="text-xs text-slate-600">carga {c.load1.toFixed(2).replace('.', ',')}</p>
+			<p class="text-xs text-slate-600">{t('dash.load')} {c.load1.toLocaleString(i18n.lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
 		</div>
 		<div class="card flex flex-col gap-1">
-			<h2 class="stat-label">Memoria</h2>
+			<h2 class="stat-label">{t('dash.memory')}</h2>
 			<p class="stat-value">{formatBytes(memUsed)}</p>
-			<UsageBar pct={memPct} label="Uso de memoria" />
-			<p class="text-xs text-slate-600">de {formatBytes(c.mem_total)} ({formatPct(memPct)})</p>
+			<UsageBar pct={memPct} label={t('dash.memUse')} />
+			<p class="text-xs text-slate-600">{t('dash.of', { total: formatBytes(c.mem_total), pct: formatPct(memPct) })}</p>
 		</div>
 		<div class="card flex flex-col gap-1">
-			<h2 class="stat-label">Disco de datos</h2>
+			<h2 class="stat-label">{t('dash.disk')}</h2>
 			<p class="stat-value">{formatBytes(diskUsed)}</p>
-			<UsageBar pct={diskPct} label="Uso del disco de datos" />
-			<p class="text-xs text-slate-600">de {formatBytes(c.disk_total)} ({formatPct(diskPct)})</p>
+			<UsageBar pct={diskPct} label={t('dash.diskUse')} />
+			<p class="text-xs text-slate-600">{t('dash.of', { total: formatBytes(c.disk_total), pct: formatPct(diskPct) })}</p>
 		</div>
 	</section>
 {/if}
 
 <section class="card table-wrap mt-4" aria-labelledby="vms-h">
-	<h2 id="vms-h">Máquinas virtuales</h2>
+	<h2 id="vms-h">{t('vms.title')}</h2>
 	{#if vms.length}
 		<table>
-			<thead><tr><th>Nombre</th><th>Estado</th><th>vCPU</th><th>RAM</th></tr></thead>
+			<thead><tr><th>{t('col.name')}</th><th>{t('col.state')}</th><th>vCPU</th><th>RAM</th></tr></thead>
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
@@ -85,16 +86,16 @@
 			</tbody>
 		</table>
 	{:else}
-		<p class="text-sm text-slate-600">No hay VMs en este nodo.</p>
+		<p class="text-sm text-slate-600">{t('node.noVms')}</p>
 	{/if}
 </section>
 
 {#if can('Datastore.Audit')}
 	<section class="card table-wrap mt-4" aria-labelledby="img-h">
-		<h2 id="img-h">Imágenes</h2>
+		<h2 id="img-h">{t('nav.images')}</h2>
 		{#if images.length}
 			<table>
-				<thead><tr><th>Nombre</th><th>Formato</th><th>Tamaño</th></tr></thead>
+				<thead><tr><th>{t('col.name')}</th><th>{t('col.format')}</th><th>{t('col.size')}</th></tr></thead>
 				<tbody>
 					{#each images as img (img.name)}
 						<tr><td>{img.name}</td><td>{img.format === 'iso' ? 'ISO' : 'qcow2'}</td><td>{formatBytes(img.size_bytes)}</td></tr>
@@ -102,7 +103,7 @@
 				</tbody>
 			</table>
 		{:else}
-			<p class="text-sm text-slate-600">No hay imágenes en este nodo.</p>
+			<p class="text-sm text-slate-600">{t('node.noImages')}</p>
 		{/if}
 	</section>
 {/if}

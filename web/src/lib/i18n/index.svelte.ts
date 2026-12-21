@@ -23,6 +23,6 @@ export function setLang(lang: Lang) {
 }
 
 /** Texto de `key` en el idioma activo; `{nombre}` se sustituye por `vars.nombre`. */
-export function t(key: Key, vars: Record<string, string | number> = {}): string {
-	return dicts[i18n.lang][key].replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+export function t(key: Key, vars: Record<string, string | number | null | undefined> = {}): string {
+	return dicts[i18n.lang][key].replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? '') : m));
 }

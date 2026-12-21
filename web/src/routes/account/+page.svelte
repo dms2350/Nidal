@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { api, errorText } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { session } from '#lib/session.svelte.ts';
@@ -29,35 +30,35 @@
 	let vmCount = $derived(Object.keys(session.me?.vm_privileges ?? {}).length);
 </script>
 
-<svelte:head><title>Mi cuenta · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.account')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Mi cuenta</h1>
+<h1 class="mb-4">{t('nav.account')}</h1>
 {#if session.me}
 	<section class="card" aria-labelledby="perm-h">
 		<h2 id="perm-h">{session.me.username}</h2>
 		<p class="text-sm">
 			{#if session.me.privileges.length}
-				Permisos en todo el nodo: {session.me.privileges.join(', ')}.
+				{t('account.privs', { list: session.me.privileges.join(', ') })}
 			{:else}
-				Sin permisos para todo el nodo.
+				{t('account.noPrivs')}
 			{/if}
-			{#if vmCount}Además tienes permisos en {vmCount} {vmCount === 1 ? 'VM' : 'VMs'}.{/if}
+			{#if vmCount}{t(vmCount === 1 ? 'account.vmPriv' : 'account.vmPrivs', { n: vmCount })}{/if}
 		</p>
 	</section>
 
 	<form class="card mt-3 grid max-w-md gap-3" onsubmit={change} aria-labelledby="pw-h">
-		<h2 id="pw-h">Cambiar la contraseña</h2>
+		<h2 id="pw-h">{t('account.changePw')}</h2>
 		<ErrorBanner message={error} />
 		<div>
-			<label for="pw" class="mb-1 block text-sm font-medium">Contraseña nueva</label>
+			<label for="pw" class="mb-1 block text-sm font-medium">{t('account.newPw')}</label>
 			<input id="pw" class="input w-full" type="password" autocomplete="new-password" minlength="8" required bind:value={password} />
 		</div>
 		<div>
-			<label for="pw2" class="mb-1 block text-sm font-medium">Repítela</label>
+			<label for="pw2" class="mb-1 block text-sm font-medium">{t('account.repeat')}</label>
 			<input id="pw2" class="input w-full" type="password" autocomplete="new-password" required bind:value={repeat} aria-invalid={mismatch} aria-describedby="pw2-help" />
-			<p id="pw2-help" class="mt-1 text-sm {mismatch ? 'text-red-800' : 'text-slate-600'}">{mismatch ? 'No coinciden.' : 'Al menos 8 caracteres.'}</p>
+			<p id="pw2-help" class="mt-1 text-sm {mismatch ? 'text-red-800' : 'text-slate-600'}">{mismatch ? t('account.mismatch') : t('account.min8')}</p>
 		</div>
-		<div><button class="btn btn-primary" disabled={busy || mismatch || !password}>Cambiar</button></div>
-		{#if done}<p role="status" class="text-sm text-green-800">Contraseña cambiada.</p>{/if}
+		<div><button class="btn btn-primary" disabled={busy || mismatch || !password}>{t('account.change')}</button></div>
+		{#if done}<p role="status" class="text-sm text-green-800">{t('account.changed')}</p>{/if}
 	</form>
 {/if}

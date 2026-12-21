@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type AboutView, type UpgradeStarted } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -23,7 +24,7 @@
 
 	async function upgrade() {
 		if (!about?.latest) return;
-		if (!confirm(`¿Actualizar Nidal a la ${about.latest}? El servidor se reiniciará unos segundos; las VMs siguen encendidas.`)) return;
+		if (!confirm(t('about.confirm', { v: about.latest }))) return;
 		error = null;
 		upgrading = about.latest;
 		try {
@@ -41,7 +42,7 @@
 				return;
 			}
 		}
-		error = `La actualización a la ${upgrading} no terminó en 5 minutos. Mira el detalle en el servidor con: journalctl -u nidal-upgrade`;
+		error = t('about.timeout', { v: upgrading });
 		upgrading = null;
 	}
 
@@ -56,54 +57,54 @@
 	let deb = $derived(about?.latest ? `nidal_${about.latest}-1_amd64.deb` : '');
 </script>
 
-<svelte:head><title>Acerca de · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.about')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">Acerca de Nidal</h1>
+<h1 class="mb-4">{t('about.title')}</h1>
 <ErrorBanner message={error} />
 {#if about}
-	<section class="card max-w-2xl" aria-label="Versión">
+	<section class="card max-w-2xl" aria-label={t('about.version')}>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-			<dt class="text-slate-600">Versión instalada</dt>
+			<dt class="text-slate-600">{t('about.installed')}</dt>
 			<dd>{about.version}</dd>
-			<dt class="text-slate-600">Última publicada</dt>
+			<dt class="text-slate-600">{t('about.latest')}</dt>
 			<dd>
 				{#if about.update_available}
-					<strong class="text-red-700">{about.latest} (hay una versión nueva)</strong>
+					<strong class="text-red-700">{about.latest}{t('nav.newVersion')}</strong>
 				{:else if about.latest}
-					{about.latest} · estás al día
+					{about.latest} · {t('about.upToDate')}
 				{:else}
-					no se pudo consultar (sin Internet o consulta desactivada con <code>NIDAL_UPDATE_CHECK=false</code>)
+					{t('about.noCheck')} <code>NIDAL_UPDATE_CHECK=false</code>)
 				{/if}
 			</dd>
 		</dl>
 		{#if about.update_available}
 			<div class="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm">
 				<p>
-					<a class="font-medium text-red-800 underline" href={about.release_url} target="_blank" rel="noopener noreferrer">Ver las novedades de la {about.latest}</a>.
-					Las VMs y los datos se conservan; las VMs en marcha siguen encendidas.
+					<a class="font-medium text-red-800 underline" href={about.release_url} target="_blank" rel="noopener noreferrer">{t('about.whatsNew', { v: about.latest })}</a>.
+					{t('about.keep')}
 				</p>
 				{#if can('Sys.Modify')}
 				<button type="button" class="btn btn-primary mt-2" onclick={upgrade} disabled={upgrading !== null}>
-					{upgrading ? `Actualizando a la ${upgrading}…` : `Actualizar a la ${about.latest}`}
+					{upgrading ? t('about.upgrading', { v: upgrading }) : t('about.upgrade', { v: about.latest })}
 				</button>
 				{/if}
 				{#if upgrading}
 					<p class="mt-2" role="status">
-						Descargando, comprobando e instalando el paquete. El servidor se reiniciará y esta página se recargará sola.
+						{t('about.installing')}
 					</p>
 				{/if}
 				<details class="mt-2">
-					<summary class="cursor-pointer">O actualiza a mano en el servidor (como root)</summary>
+					<summary class="cursor-pointer">{t('about.manual')}</summary>
 					<pre class="mt-2 overflow-x-auto rounded bg-white p-2 text-xs"><code>curl -LO https://github.com/dms2350/Nidal/releases/download/v{about.latest}/{deb}
 apt install ./{deb}</code></pre>
 				</details>
 			</div>
 		{/if}
 	</section>
-	<section class="card mt-4 max-w-2xl text-sm" aria-label="Proyecto">
-		<p>Plataforma ligera de virtualización con QEMU/KVM. Software libre bajo licencia AGPL-3.0.</p>
-		<p class="mt-1"><a class="underline" href="https://github.com/dms2350/Nidal" target="_blank" rel="noopener noreferrer">Código fuente y documentación en GitHub</a></p>
+	<section class="card mt-4 max-w-2xl text-sm" aria-label={t('about.project')}>
+		<p>{t('about.blurb')}</p>
+		<p class="mt-1"><a class="underline" href="https://github.com/dms2350/Nidal" target="_blank" rel="noopener noreferrer">{t('about.source')}</a></p>
 	</section>
 {:else if !error}
-	<p role="status">Cargando…</p>
+	<p role="status">{t('layout.loading')}</p>
 {/if}
