@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
-	import { formatTime, taskLabel } from '#lib/format.ts';
+	import { formatTime, taskLabel, TASK_STATUS } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let tasks = $state<TaskView[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
-
-	const STATUS: Record<string, string> = { queued: 'En cola', running: 'En curso', succeeded: 'Completada', failed: 'Fallida' };
 
 	async function load() {
 		try {
@@ -41,7 +39,7 @@
 				<tr>
 					<td><a class="link" href="/tasks/{t.id}">{taskLabel(t.kind)}</a></td>
 					<td>{t.target_id ?? '–'}</td>
-					<td>{STATUS[t.status] ?? t.status}{t.error ? ` (${t.error})` : ''}</td>
+					<td>{TASK_STATUS[t.status] ?? t.status}{t.error ? ` (${t.error})` : ''}</td>
 					<td>{t.progress != null ? `${t.progress} %` : '–'}</td>
 					<td>{formatTime(t.started_at ?? t.created_at)}</td>
 					<td>{formatTime(t.finished_at)}</td>

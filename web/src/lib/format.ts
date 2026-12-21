@@ -103,6 +103,9 @@ export function taskLabel(kind: string): string {
 	return TASK_KINDS[kind] ?? kind;
 }
 
+/** Nombre del estado de una tarea. */
+export const TASK_STATUS: Record<string, string> = { queued: 'En cola', running: 'En curso', succeeded: 'Completada', failed: 'Fallida' };
+
 /** Nombre del modelo de tarjeta de red, como en los formularios. */
 export const NIC_MODELS: Record<NicModel, string> = {
 	virtio: 'virtio',

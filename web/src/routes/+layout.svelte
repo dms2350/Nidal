@@ -8,6 +8,7 @@
 	import { loadSession, session } from '#lib/session.svelte.ts';
 	import Nav from '#lib/components/Nav.svelte';
 	import UploadStatus from '#lib/components/UploadStatus.svelte';
+	import TaskPanel from '#lib/components/TaskPanel.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -37,7 +38,7 @@
 {#if session.me}
 	<Nav username={session.me.username} onlogout={logout} />
 {/if}
-<div class={session.me ? 'md:pl-56' : ''}>
+<div class={session.me ? 'md:pb-48 md:pl-56' : ''}>
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
 	<main id="main" class="mx-auto max-w-6xl px-4 py-4">
 		{#if session.ready && (session.me || onLogin)}
@@ -47,3 +48,4 @@
 		{/if}
 	</main>
 </div>
+{#if session.me && !page.url.pathname.startsWith('/tasks')}<TaskPanel />{/if}
