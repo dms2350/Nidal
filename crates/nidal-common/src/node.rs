@@ -178,6 +178,14 @@ pub trait NodeApi: Send + Sync {
         store: Option<&str>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
+    /// Copia los discos y las variables UEFI de la VM apagada `src` a la VM `id`, ya creada en este
+    /// nodo. El disco del sistema sigue apoyado en su imagen base; las instantáneas no se copian.
+    async fn clone_vm_files(
+        &self,
+        src: Uuid,
+        id: Uuid,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
     /// Abre un fichero (`is_vm_file`) de una VM apagada para copiarlo a otro nodo; devuelve su
     /// tamaño y su contenido. `disk0.qcow2` sale aplanado, sin disco base ni instantáneas.
     async fn read_vm_file(

@@ -28,6 +28,12 @@ pub struct Rendered {
     pub network_config: String,
 }
 
+/// Un disco que ya arrancó en otra VM (clon o imagen guardada) trae su `machine-id`: se renueva una
+/// vez, en el primer arranque de la VM nueva.
+const NEW_MACHINE_ID: &str = "set -- /var/lib/cloud/instances/*; [ $# -gt 1 ] && command -v systemd-machine-id-setup || exit 0; \
+     rm -f /etc/machine-id /var/lib/dbus/machine-id; systemd-machine-id-setup; \
+     [ ! -d /var/lib/dbus ] || ln -s /etc/machine-id /var/lib/dbus/machine-id";
+
 pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
     let meta: Value = json!({ "instance-id": spec.id, "local-hostname": spec.name });
     let user: Value = json!({
@@ -39,6 +45,7 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
         }],
         "ssh_pwauth": false,
         "package_update": false,
+        "bootcmd": [["cloud-init-per", "instance", "nidal-machine-id", "sh", "-c", NEW_MACHINE_ID]],
     });
     let nic = match (&spec.nic.ip_cidr, &spec.nic.gateway) {
         (Some(ip), Some(gw)) => json!({
@@ -53,6 +60,8 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
             "match": { "macaddress": spec.nic.mac },
             "set-name": "eth0",
             "dhcp4": true,
+            // Con el identificador por defecto (machine-id), un clon pediría la IP de la origen.
+            "dhcp-identifier": "mac",
         }),
     };
     let net: Value = json!({ "version": 2, "ethernets": { "nic0": nic } });
@@ -156,6 +165,7 @@ mod tests {
         let net: Value = serde_json::from_str(&render(&s).unwrap().network_config).unwrap();
         let nic = &net["ethernets"]["nic0"];
         assert_eq!(nic["dhcp4"], true);
+        assert_eq!(nic["dhcp-identifier"], "mac");
         assert!(nic.get("addresses").is_none());
     }
 

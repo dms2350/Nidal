@@ -417,6 +417,16 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn clone_vm_files(
+        &self,
+        src: Uuid,
+        _id: Uuid,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("clone_vm_files de {src}"));
+        Ok(())
+    }
+
     async fn read_vm_file(
         &self,
         id: Uuid,

@@ -1522,12 +1522,11 @@ async fn clone_instance(
                     let spec = load_spec(&state, id)
                         .await
                         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                    let disks = crate::api::disks::data_disks(&state, Some(&sid))
-                        .await
-                        .map_err(|e| anyhow::anyhow!("{e:?}"))?
-                        .remove(&sid)
-                        .unwrap_or_default();
-                    copy_vm(node.as_ref(), src, node.as_ref(), &spec, &disks, &progress).await
+                    if node.observe(src).await? != ObservedState::Stopped {
+                        anyhow::bail!("la VM origen debe estar parada");
+                    }
+                    node.create_instance(&spec).await?;
+                    node.clone_vm_files(src, id, progress).await
                 }
                 .await;
                 if let Err(e) = copied {
@@ -1670,7 +1669,7 @@ async fn migrate_instance(
                         );
                         dest.adopt_instance(&spec).await?;
                     } else {
-                        copy_vm(src.as_ref(), id, dest.as_ref(), &spec, &disks, &progress).await?;
+                        copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
                     }
                     sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
                         .bind(&to)
@@ -1838,14 +1837,13 @@ async fn node_url_ip(s: &AppState, node: &str) -> Result<Option<std::net::IpAddr
 /// Crea la VM en `dest` y le copia de `src` los discos y, con UEFI, sus variables.
 async fn copy_vm(
     src: &dyn nidal_common::NodeApi,
-    src_id: Uuid,
     dest: &dyn nidal_common::NodeApi,
     spec: &InstanceSpec,
     disks: &[nidal_common::DataDiskView],
     progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
 ) -> anyhow::Result<()> {
     use nidal_common::Progress;
-    if src.observe(src_id).await? != ObservedState::Stopped {
+    if src.observe(spec.id).await? != ObservedState::Stopped {
         anyhow::bail!("la instancia debe estar parada");
     }
     dest.create_instance(spec).await?;
@@ -1861,7 +1859,7 @@ async fn copy_vm(
         let _ = progress
             .send(Progress::Log(format!("copiando {file}")))
             .await;
-        let (size, data) = src.read_vm_file(src_id, file).await?;
+        let (size, data) = src.read_vm_file(spec.id, file).await?;
         dest.write_vm_file(spec.id, file, data, size).await?;
         let pct = (i + 1) * 100 / files.len();
         let _ = progress.send(Progress::Percent(pct as u8)).await;

@@ -166,6 +166,10 @@ pub enum Task {
         id: Uuid,
         store: Option<String>,
     },
+    CloneVmFiles {
+        src: Uuid,
+        id: Uuid,
+    },
 }
 
 /// Una línea de la respuesta de una `Task`: avances y, al final, `Done` o `Error`.

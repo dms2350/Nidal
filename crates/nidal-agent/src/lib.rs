@@ -640,6 +640,19 @@ impl NodeApi for Agent {
         Ok(())
     }
 
+    async fn clone_vm_files(
+        &self,
+        src: Uuid,
+        id: Uuid,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        if systemd::is_active(src).await? || systemd::is_active(id).await? {
+            bail!("las dos VMs deben estar apagadas");
+        }
+        storage::clone_vm_files(&self.data_dir, src, id, progress).await?;
+        Ok(())
+    }
+
     async fn read_vm_file(
         &self,
         id: Uuid,

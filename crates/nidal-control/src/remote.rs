@@ -385,6 +385,16 @@ impl NodeApi for RemoteNode {
         Ok(())
     }
 
+    async fn clone_vm_files(
+        &self,
+        src: Uuid,
+        id: Uuid,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.task(Task::CloneVmFiles { src, id }, progress).await?;
+        Ok(())
+    }
+
     async fn read_vm_file(
         &self,
         id: Uuid,

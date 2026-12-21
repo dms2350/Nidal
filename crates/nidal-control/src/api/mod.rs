@@ -1307,11 +1307,8 @@ mod tests {
         assert_ne!(b["mac"], a["mac"]);
         assert_ne!(b["ip"], a["ip"]);
         let calls = app.node.calls();
-        assert_eq!(
-            calls.iter().filter(|c| *c == "write_vm_file").count(),
-            2,
-            "disk0 y disk1: {calls:?}"
-        );
+        let copy = format!("clone_vm_files de {}", a["id"].as_str().unwrap());
+        assert!(calls.contains(&copy), "{calls:?}");
     }
 
     /// Restaurar, convertir y borrar usan el almacén donde está la copia.

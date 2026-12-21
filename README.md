@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.12.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.12.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.12.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.12.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -201,6 +201,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.10.0**: CPU model per VM. When creating a VM, or later in its settings while it is stopped, you can pick its CPU model: `host` (the default) passes the node CPU through as is and is the fastest; `qemu64`, `Nehalem`, `Haswell-noTSX` or `EPYC` show the guest a generic CPU, so the VM can migrate live between nodes whose CPUs differ (the node needs at least that generation). The API takes it as `cpu` when creating or in `PATCH /api/instances/{id}`.
 - **v0.11.1**: a new two-column menu. A top bar holds search, "Create VM", the user, language, light/dark mode and log out. The first column is only the resource tree, full height: datacenter, nodes, their VMs with a status dot, and each node's networks and stores. The second column is the menu of whatever is selected in the tree, with icons: the datacenter (summary, VMs, notes, tasks, nodes, permissions, firewall, networks, storage), a node (summary and its VMs, images, disks, networks and tasks) or a VM (its tabs: summary, console, hardware, options, firewall, snapshots, backups, history, migrate). On mobile both columns sit behind the menu button. New screenshots.
 - **v0.12.0**: templates and cloning. In the Options tab of a stopped VM, "Template" marks it as a template: it loses autostart and cannot be started (or `PATCH /api/instances/{id}` with `{"template": true}`; not with HA). "Clone" in the same tab creates a full copy of any stopped VM, template or not, on the same node and store, with a new name (or `POST /api/instances/{id}/clone` with `{"name": ...}`): same CPU, RAM, CPU model, firmware, buses, firewall rules, copied disks and network cards with new MACs (and a new IP on the internal network; a bridged card asks for DHCP). Cloud-init gets a new seed so the guest takes a new identity. Snapshots are not copied. Templates show their own icon in the tree.
+- **v0.12.1**: lighter clones with their own identity. A clone now keeps relying on the same base image as its source instead of carrying a full copy of it, so it takes up only what the source VM wrote (about 26 MB instead of 970 MB for a fresh Debian 13) and is ready in under a second instead of 12. Fixed: a clone, or a VM created from an image saved from another VM, kept the `machine-id` of the original; two such VMs on the `lan` network could ask for the same IP by DHCP. New VMs with cloud-init now renew it on their first boot when the disk comes from another VM, and ask DHCP for an address by their MAC. Clones made with v0.12.0 keep the repeated `machine-id`: clone them again, or run `sudo rm /etc/machine-id && sudo systemd-machine-id-setup` inside and reboot.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -22,3 +22,10 @@
 | S4 | Cierre: README, sitio, openapi, versión 0.12.0 | `README*.md`, `docs/`, `Cargo.toml` | CI e ISO en verde |
 
 Fuera de la v0.12: clones enlazados (qcow2 con respaldo en la plantilla), clonar una VM encendida, clonar a otro nodo con disco local.
+
+## v0.12.1
+
+Una prueba con QEMU real mostró dos fallos del clonado, ya corregidos:
+
+- El clon aplanaba la imagen base. `NodeApi::clone_vm_files` copia ahora los ficheros dentro del nodo y el disco del sistema sigue apoyado en su imagen (sustituye en el clonado a `copy_vm`, que queda para la migración en frío).
+- El clon conservaba el `machine-id`. El seed lo renueva una vez si el disco ya arrancó en otra VM, y las tarjetas con DHCP se identifican por su MAC. Una VM sin cloud-init (sin claves SSH) no pasa por aquí: hay que cambiarlo a mano.

@@ -42,6 +42,8 @@ pub enum StorageError {
 struct ImgInfo {
     #[serde(rename = "virtual-size")]
     virtual_size: u64,
+    #[serde(rename = "backing-filename")]
+    backing: Option<PathBuf>,
 }
 
 pub(crate) async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, StorageError> {
@@ -56,9 +58,13 @@ pub(crate) async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, Stora
     Ok(out.stdout)
 }
 
-async fn virtual_size(path: &Path) -> Result<u64, StorageError> {
+async fn img_info(path: &Path) -> Result<ImgInfo, StorageError> {
     let out = qemu_img(&["info".as_ref(), "--output=json".as_ref(), path.as_os_str()]).await?;
-    Ok(serde_json::from_slice::<ImgInfo>(&out)?.virtual_size)
+    Ok(serde_json::from_slice(&out)?)
+}
+
+async fn virtual_size(path: &Path) -> Result<u64, StorageError> {
+    Ok(img_info(path).await?.virtual_size)
 }
 
 /// Lista `images/`: las qcow2 (`<nombre>.qcow2`, tamaño virtual) y las ISO (`<nombre>.iso`,
@@ -436,6 +442,54 @@ pub async fn move_instance_dir(
     ignore_missing(tokio::fs::remove_dir_all(old).await)
 }
 
+/// Copia los ficheros de la VM `src` a la carpeta, ya creada, de la VM `id`. Un disco apoyado en
+/// una imagen base sigue apoyado en ella: solo se copia lo que la VM escribió.
+pub async fn clone_vm_files(
+    data_dir: &Path,
+    src: Uuid,
+    id: Uuid,
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    let (from, to) = (instance_dir(data_dir, src), instance_dir(data_dir, id));
+    let mut dir = tokio::fs::read_dir(&from).await?;
+    while let Some(entry) = dir.next_entry().await? {
+        let name = entry.file_name();
+        let Some(file) = name.to_str().filter(|f| nidal_common::is_vm_file(f)) else {
+            continue;
+        };
+        let _ = progress
+            .send(Progress::Log(format!("copiando {file}")))
+            .await;
+        let path = entry.path();
+        let tmp = to.join(format!(".{file}.part-{}", Uuid::new_v4()));
+        let copied = async {
+            if !file.ends_with(".qcow2") {
+                tokio::fs::copy(&path, &tmp).await?;
+                return Ok(());
+            }
+            let backing = img_info(&path).await?.backing;
+            let mut args: Vec<&std::ffi::OsStr> = vec!["-O".as_ref(), "qcow2".as_ref()];
+            if let Some(b) = &backing {
+                args.extend([
+                    "-B".as_ref(),
+                    b.as_os_str(),
+                    "-F".as_ref(),
+                    "qcow2".as_ref(),
+                ]);
+            }
+            args.extend([path.as_os_str(), tmp.as_os_str()]);
+            convert(&args, progress.clone()).await
+        }
+        .await;
+        if let Err(e) = copied {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+        tokio::fs::rename(&tmp, to.join(file)).await?;
+    }
+    Ok(())
+}
+
 fn ignore_missing(r: std::io::Result<()>) -> Result<(), StorageError> {
     match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -621,6 +675,53 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(v["virtual-size"], GIB);
         assert_eq!(v["backing-filename"], base.to_str().unwrap());
+    }
+
+    #[tokio::test]
+    async fn clone_keeps_the_base_image_and_drops_snapshots() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, id) = (Uuid::new_v4(), Uuid::new_v4());
+        let (from, to) = (instance_dir(tmp.path(), src), instance_dir(tmp.path(), id));
+        tokio::fs::create_dir_all(&from).await.unwrap();
+        tokio::fs::create_dir_all(&to).await.unwrap();
+        let base = make_base(tmp.path(), "base.qcow2", "64M").await;
+        create_disk(&base, &from.join("disk0.qcow2"), 1)
+            .await
+            .unwrap();
+        create_blank_disk(&from.join("disk1.qcow2"), 2)
+            .await
+            .unwrap();
+        tokio::fs::write(from.join("OVMF_VARS.fd"), b"vars")
+            .await
+            .unwrap();
+        tokio::fs::write(from.join("seed.iso"), b"origen")
+            .await
+            .unwrap();
+        snapshot(tmp.path(), src, SnapshotOp::Create, "antes")
+            .await
+            .unwrap();
+
+        let (tx, mut rx) = mpsc::channel(8);
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        clone_vm_files(tmp.path(), src, id, tx).await.unwrap();
+        drain.await.unwrap();
+
+        let disk = to.join("disk0.qcow2");
+        let info = img_info(&disk).await.unwrap();
+        assert_eq!(info.backing.as_deref(), Some(base.as_path()));
+        assert_eq!(info.virtual_size, GIB);
+        let list = qemu_img(&["snapshot".as_ref(), "-l".as_ref(), disk.as_os_str()])
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&list).contains("antes"));
+        let data = img_info(&to.join("disk1.qcow2")).await.unwrap();
+        assert_eq!((data.virtual_size, data.backing), (2 * GIB, None));
+        assert_eq!(std::fs::read(to.join("OVMF_VARS.fd")).unwrap(), b"vars");
+        // El seed es el de la VM nueva, y no quedan parciales.
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 3);
     }
 
     #[tokio::test]
