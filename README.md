@@ -13,14 +13,14 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
 <p align="center">
-  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="800">
+  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: resource tree with nodes and VMs, node CPU, memory, disk and VM counts with live charts, and recent tasks" width="800">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/vm-list.jpg" alt="Virtual machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
   <img src="docs/assets/screenshots/vm-detail.jpg" alt="Virtual machine detail with its network, image, resources and live CPU and memory charts" width="395">
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/console.webp" alt="Graphical console in the browser showing an Ubuntu desktop running inside a VM" width="800">
+  <img src="docs/assets/screenshots/console.jpg" alt="Graphical console in the browser showing a Debian VM, with the resource tree and recent tasks" width="800">
 </p>
 
 The web UI is in Spanish for now; an English translation is [open for contributions](https://github.com/dms2350/Nidal/issues/4).
