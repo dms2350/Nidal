@@ -421,6 +421,9 @@ async fn restore_backup(
 struct ToImageRequest {
     /// Nombre de la imagen qcow2 resultante.
     name: String,
+    /// Nodo donde crear la imagen; sin él, `local`. Otro nodo solo si la copia está en un
+    /// almacén NFS (lo montan todos): así se recupera una VM en otro nodo.
+    node: Option<String>,
 }
 
 #[utoipa::path(post, path = "/api/backups/{id}/image", params(("id" = Uuid, Path, description = "Copia")),
@@ -428,8 +431,8 @@ struct ToImageRequest {
     (status = 202, body = TaskRef, description = "Tarea `backup_to_image`"),
     (status = 400, description = "Nombre no válido"),
     (status = 401, description = "Sin credenciales"),
-    (status = 404, description = "No existe la copia"),
-    (status = 409, description = "Ya hay una imagen con ese nombre"),
+    (status = 404, description = "No existe la copia o el nodo"),
+    (status = 409, description = "Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo"),
 ))]
 async fn backup_to_image(
     State(s): State<AppState>,
@@ -459,6 +462,16 @@ async fn backup_to_image(
         )));
     }
     let b = fetch_backup(&s, id).await?;
+    let node_id = req.node.as_deref().unwrap_or(LOCAL);
+    let node = s.nodes.read().unwrap().get(node_id).cloned();
+    let node = node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {node_id}")))?;
+    // shortcut: una copia de `local` está en el nodo que la hizo, que la tabla no guarda; se
+    // supone el local. Guardar el nodo en `backups` si hace falta convertirlas en otro.
+    if node_id != LOCAL && b.store == LOCAL {
+        return Err(ApiError::Conflict(
+            "esta copia está en el almacén local: solo se puede usar en su nodo".into(),
+        ));
+    }
     let state = s.clone();
     let name = req.name.clone();
     let task = tasks::spawn(
@@ -468,9 +481,7 @@ async fn backup_to_image(
         Some(&req.name),
         move |progress| {
             Box::pin(async move {
-                state
-                    .node
-                    .backup_to_image(&b.store, &b.file, &name, progress)
+                node.backup_to_image(&b.store, &b.file, &name, progress)
                     .await?;
                 reconcile::sync_images(&state)
                     .await

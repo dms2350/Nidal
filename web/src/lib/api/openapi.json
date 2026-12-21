@@ -480,10 +480,10 @@
             "description": "Sin credenciales"
           },
           "404": {
-            "description": "No existe la copia"
+            "description": "No existe la copia o el nodo"
           },
           "409": {
-            "description": "Ya hay una imagen con ese nombre"
+            "description": "Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo"
           }
         }
       }
@@ -4298,6 +4298,13 @@
           "name": {
             "type": "string",
             "description": "Nombre de la imagen qcow2 resultante."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nodo donde crear la imagen; sin él, `local`. Otro nodo solo si la copia está en un\nalmacén NFS (lo montan todos): así se recupera una VM en otro nodo."
           }
         }
       },

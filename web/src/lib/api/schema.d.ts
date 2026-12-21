@@ -1611,6 +1611,11 @@ export interface components {
         ToImageRequest: {
             /** @description Nombre de la imagen qcow2 resultante. */
             name: string;
+            /**
+             * @description Nodo donde crear la imagen; sin él, `local`. Otro nodo solo si la copia está en un
+             *     almacén NFS (lo montan todos): así se recupera una VM en otro nodo.
+             */
+            node?: string | null;
         };
         TokenCreated: {
             id: string;
@@ -2266,14 +2271,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No existe la copia */
+            /** @description No existe la copia o el nodo */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Ya hay una imagen con ese nombre */
+            /** @description Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo */
             409: {
                 headers: {
                     [name: string]: unknown;

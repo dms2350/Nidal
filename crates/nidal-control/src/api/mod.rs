@@ -1098,6 +1098,28 @@ mod tests {
             )
             .await;
         assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        // En otro nodo, que también monta el almacén.
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        let img = format!("/api/backups/{bid}/image");
+        let (st, _) = app
+            .call("POST", &img, Some(json!({"name": "x", "node": "n3"})))
+            .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (_, v) = app
+            .call("POST", &img, Some(json!({"name": "en-n2", "node": "n2"})))
+            .await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(
+            other
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("backup_to_image nas/web-"))
+        );
         app.call("DELETE", &format!("/api/backups/{bid}"), None)
             .await;
         let calls = app.node.calls();
