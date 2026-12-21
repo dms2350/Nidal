@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.8.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.9.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -34,7 +34,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 | Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
 | Usuarios | Usuarios con roles y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos | Varios proyectos e inicio de sesión externo (LDAP) |
-| Escala | Varios nodos desde un control, migración en frío y en vivo de VMs con discos en NFS | HA, más almacenamiento compartido (Ceph, iSCSI) |
+| Escala | Varios nodos desde un control, migración en frío y en vivo y alta disponibilidad de VMs con discos en NFS | Cerco por watchdog de hardware, más almacenamiento compartido (Ceph, iSCSI) |
 
 **Con qué está hecho:** Rust (`tokio`, `axum`, `sqlx`, `rustls` con intercambio de claves poscuántico), SQLite, QEMU/KVM controlado por QMP como unidades de systemd, bridges de Linux con `nftables` y `dnsmasq`, `cloud-init`, y una interfaz web en SvelteKit + Tailwind (xterm.js, noVNC) dentro del binario.
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.8.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.9.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -185,8 +185,9 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.6.0**: cortafuegos del centro de datos. Una página Cortafuegos nueva (o `PUT /api/firewall`) guarda reglas de entrada para todas las VMs a la vez, como «SSH solo desde la red de administración»; van delante de las reglas de cada VM que tiene su cortafuegos activado, así que mandan, y nunca encienden el cortafuegos de una VM que lo tiene apagado. Los cambios se aplican en el acto en todos los nodos. El editor de reglas es el mismo que el de la página de la VM.
 - **v0.7.0**: cuotas del centro de datos. Una página Cuotas nueva (o `PUT /api/quota`) pone un tope a las vCPU, la RAM y el disco que se pueden asignar entre todas las VMs, encendidas o no, y muestra lo asignado junto a cada límite. Crear una VM, darle más CPU, RAM o disco o añadirle un disco de datos se rechaza con un mensaje claro si se pasaría; bajar recursos o borrar siempre se puede, aunque se esté por encima.
 - **v0.8.0**: discos de VM en almacenamiento compartido y migración en vivo. Al crear una VM se pueden poner sus discos en un almacén NFS (los mismos de las copias) en vez de en la carpeta local del nodo. Esa VM pasa a otro nodo sin copiar sus discos: apagada, con migración en frío; encendida, con migración en vivo desde su pestaña Migrar (o `POST /api/instances/{id}/migrate` con `"online": true`), en la que solo viaja la memoria y el invitado sigue funcionando. La migración en vivo exige el mismo modelo de CPU en ambos nodos, porque las VMs usan la CPU del host. No se puede quitar un almacén que guarde discos de VMs.
+- **v0.9.0**: alta disponibilidad básica. Una VM con los discos en un almacén NFS se puede marcar como HA en sus ajustes (con ella apagada). El plano de control llama a cada nodo remoto cada 10 segundos; si uno deja de responder 2 minutos, sus VMs HA que debían estar encendidas se encienden en el nodo en línea con menos VMs, y el historial y la lista de tareas lo cuentan. Para que la misma VM nunca corra dos veces, un nodo que no sabe nada del plano de control durante un minuto apaga él solo sus VMs HA; cuando vuelve, el control le pide que suelte las VMs que ya corren en otro. Las VMs del propio nodo del plano de control no quedan protegidas, porque solo hay un plano de control. La página de Nodos muestra si cada nodo está en línea.
 - **Fase 3**: LVM-thin, varios proyectos.
-- **Fase 4**: multinodo (v0.4.0 y v0.8.0; después: alta disponibilidad).
+- **Fase 4**: multinodo (v0.4.0, v0.8.0 y v0.9.0).
 
 ## Contribuir
 

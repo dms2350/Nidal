@@ -99,7 +99,7 @@
 					<tr><th scope="row">Networking</th><td>NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules</td><td>VLANs, outbound rules</td></tr>
 					<tr><th scope="row">Backups</th><td>Live and scheduled backups with retention, restore, backup to image, NFS stores off the host</td><td>S3 targets, incremental backups</td></tr>
 					<tr><th scope="row">Users</th><td>Users with roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas</td><td>Several projects and external sign-in (LDAP)</td></tr>
-					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration of VMs with disks on NFS</td><td>HA, other shared storage (Ceph, iSCSI)</td></tr>
+					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS</td><td>Fencing by hardware watchdog, other shared storage (Ceph, iSCSI)</td></tr>
 				</tbody>
 			</table>
 		</section>
@@ -110,7 +110,7 @@
 				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
 				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
 				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage and several projects.</p></div>
-				<div class="card"><h3>Phase 4 · in progress</h3><p>Multi-node: several servers managed together from one panel. v0.4.0 brings joining nodes, choosing a node per VM and cold migration; v0.8.0 adds VM disks on NFS and live migration; high availability comes next.</p></div>
+				<div class="card"><h3>Phase 4 · in progress</h3><p>Multi-node: several servers managed together from one panel. v0.4.0 brings joining nodes, choosing a node per VM and cold migration; v0.8.0 adds VM disks on NFS and live migration; v0.9.0, basic high availability.</p></div>
 			</div>
 		</section>
 
