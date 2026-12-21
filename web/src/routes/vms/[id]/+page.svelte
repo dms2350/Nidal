@@ -39,6 +39,20 @@
 	let tplName = $state('');
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
+	// Menú de la VM: cada sección en su pestaña, con `?tab=` para poder enlazarla.
+	const TABS = [
+		['resumen', 'Resumen'],
+		['consola', 'Consola'],
+		['hardware', 'Hardware'],
+		['opciones', 'Opciones'],
+		['cortafuegos', 'Cortafuegos'],
+		['instantaneas', 'Instantáneas'],
+		['copias', 'Copias'],
+		['historial', 'Historial'],
+		['migrar', 'Migrar']
+	] as const;
+	let tabs = $derived(TABS.filter(([id]) => id !== 'migrar' || (nodes.length > 1 && !!vm && can('VM.Allocate', vm.id))));
+	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
 	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
 	let runtime = $state<RuntimeInfo>();
 	let events = $state<InstanceEvent[]>([]);
@@ -259,6 +273,14 @@
 	</div>
 	<VmActions {vm} onchange={load} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
+	<div class="mt-4 lg:flex lg:gap-4">
+		<nav aria-label="Secciones de la VM" class="mb-2 flex flex-wrap gap-1 lg:mb-0 lg:w-40 lg:shrink-0 lg:flex-col">
+			{#each tabs as [id, name] (id)}
+				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{name}</a>
+			{/each}
+		</nav>
+		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0">
+	{#if tab === 'resumen'}
 	<section class="card mt-4" aria-label="Datos">
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
 			<dt class="text-slate-600">Red</dt><dd>{vm.network}</dd>
@@ -286,6 +308,8 @@
 		</dl>
 	</section>
 
+	{/if}
+	{#if tab === 'opciones'}
 	{#if settings}
 		<section class="card mt-4" aria-label="Notas y arranque">
 			<h2>Notas y arranque</h2>
@@ -321,6 +345,8 @@
 		</section>
 	{/if}
 
+	{/if}
+	{#if tab === 'hardware'}
 	<section class="card mt-4" aria-label="Recursos">
 		<h2>Recursos</h2>
 		{#if vm.observed_state !== 'stopped' && vm.observed_state !== 'running'}
@@ -354,6 +380,8 @@
 		{/if}
 	</section>
 
+	{/if}
+	{#if tab === 'resumen'}
 	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}
 		<section class="card mt-4" aria-label="Red para el instalador">
 			<h2>Red para el instalador</h2>
@@ -387,6 +415,8 @@
 		</div>
 	</section>
 
+	{/if}
+	{#if tab === 'hardware'}
 	<section class="card mt-4" aria-label="Unidades de CD">
 		<h2>Unidades de CD</h2>
 		{#each [0, 1] as slot (slot)}
@@ -462,6 +492,8 @@
 		</form>
 	</section>
 
+	{/if}
+	{#if tab === 'instantaneas'}
 	<section class="card mt-4" aria-label="Instantáneas">
 		<h2>Instantáneas</h2>
 		<p class="text-sm text-slate-600">
@@ -503,6 +535,8 @@
 		</form>
 	</section>
 
+	{/if}
+	{#if tab === 'cortafuegos'}
 	<section class="card mt-4" aria-labelledby="fw-h">
 		<h2 id="fw-h">Cortafuegos</h2>
 		<p class="mb-2 text-sm text-slate-600">Filtra lo que <strong>entra</strong> a la VM; lo que ella abre hacia fuera siempre puede volver. Las reglas se miran en orden y gana la primera que coincide; lo demás se descarta.</p>
@@ -541,6 +575,8 @@
 		</form>
 	</section>
 
+	{/if}
+	{#if tab === 'copias'}
 	<section class="card mt-4" aria-labelledby="bk-h">
 		<h2 id="bk-h">Copias de seguridad</h2>
 		<p class="mb-2 text-sm text-slate-600">Copia completa y comprimida del disco, aparte de él: sirve aunque el disco se estropee o se borre la VM. Se hace sin apagarla.</p>
@@ -560,6 +596,8 @@
 		</div>
 	</section>
 
+	{/if}
+	{#if tab === 'opciones'}
 	<section class="card mt-4" aria-label="Guardar como imagen">
 		<h2>Guardar como imagen</h2>
 		{#if vm.observed_state === 'stopped'}
@@ -575,6 +613,8 @@
 		{/if}
 	</section>
 
+	{/if}
+	{#if tab === 'migrar'}
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
 		<section class="card mt-4" aria-label="Migrar">
 			<h2>Migrar a otro nodo</h2>
@@ -596,6 +636,8 @@
 		</section>
 	{/if}
 
+	{/if}
+	{#if tab === 'consola'}
 	<section class="card mt-4" aria-label="Consolas">
 		<h2>Consolas</h2>
 		<div class="mt-2 flex flex-wrap gap-2">
@@ -612,6 +654,8 @@
 		</div>
 	</section>
 
+	{/if}
+	{#if tab === 'historial'}
 	<section class="card mt-4" aria-label="Historial">
 		<h2>Historial</h2>
 		{#if events.length}
@@ -636,6 +680,9 @@
 			<p class="mt-2 text-sm text-slate-600">Sin acciones todavía.</p>
 		{/if}
 	</section>
+	{/if}
+		</div>
+	</div>
 {:else if notFound}
 	<p>No existe esa máquina virtual.</p>
 {/if}
