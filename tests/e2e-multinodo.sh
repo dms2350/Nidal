@@ -3,7 +3,8 @@
 # con puertos y directorios distintos: unir el nodo con token, copiar la imagen, crear la VM
 # en el nodo remoto y entrar por SSH, y migrarla en frío al control. v0.5: con un servidor NFS
 # en el propio host (si hay `exportfs`), copia en caliente a un almacén NFS que montan los dos
-# nodos y convertirla en imagen en el otro nodo.
+# nodos y convertirla en imagen en el otro nodo. v0.8: una VM con discos en ese almacén se migra
+# en vivo al otro nodo sin reiniciarse.
 # Requiere root, KVM, systemd, jq y la imagen debian-13 (scripts/fetch-image.sh); para el paso
 # NFS, nfs-kernel-server y nfs-common.
 # Uso: sudo -E bash tests/e2e-multinodo.sh   (desde la raíz del repositorio)
@@ -151,6 +152,25 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   [ -f "$WORK2/images/de-nas.qcow2" ] || fail "la imagen no se creó en el nodo"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
   ls "$NFS_DIR"/e2e-nodo-*.qcow2 >/dev/null 2>&1 && fail "borrar la copia no borró el fichero del NAS"
+
+  log "5c. v0.8: VM con discos en el almacén NFS, migrada en vivo al otro nodo"
+  vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
+    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-vivo", store: "nas", ssh_keys: [$k]}')")"
+  ID2="$(echo "$vm" | jq -r .id)"
+  [ "$ID2" != null ] || fail "no se creó la VM en el almacén: $vm"
+  [ -L "$WORK/instances/$ID2" ] && [ -d "$NFS_DIR/vms/$ID2" ] || fail "los discos no están en el NFS"
+  IP_NODO="$IP"; IP="$(echo "$vm" | jq -r .ip)"
+  wait_ssh 120 || fail "SSH no respondió en la VM del almacén ($IP)"
+  BOOT="$(ssh_vm cat /proc/sys/kernel/random/boot_id)"
+  run_task "/api/instances/$ID2/migrate" "$(jq -nc --arg n "$NODE" '{node: $n, online: true}')" 300
+  [ "$(api "$SERVER_URL/api/instances/$ID2" | jq -r .node)" = "$NODE" ] || fail "la VM no pasó a $NODE"
+  [ -L "$WORK2/instances/$ID2" ] || fail "el destino no enlazó los discos"
+  [ ! -e "$WORK/instances/$ID2" ] || fail "el origen conserva el enlace"
+  wait_ssh 30 || fail "SSH no respondió tras la migración en vivo"
+  [ "$(ssh_vm cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || fail "la VM se reinició al migrar en vivo"
+  nidal vm delete e2e-vivo
+  [ ! -e "$NFS_DIR/vms/$ID2" ] || fail "borrar la VM no borró sus discos del NFS"
+  IP="$IP_NODO"
   [ "$(api -o /dev/null -w '%{http_code}' -X DELETE "$SERVER_URL/api/backup-stores/nas")" = 204 ] \
     || fail "no se pudo quitar el almacén"
   ! mountpoint -q "$WORK/backup-stores/nas" || fail "el almacén sigue montado en el control"
