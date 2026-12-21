@@ -92,8 +92,11 @@
 			{/each}
 		</nav>
 	</div>
-	<div class="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-sm">
-		<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title={t('nav.account')}>{username}</a>
-		<div class="flex items-center gap-2"><LangSelect /><button type="button" onclick={onlogout} class="btn">{t('nav.logout')}</button></div>
+	<div class="flex flex-col gap-2 border-t border-slate-200 px-4 py-3 text-sm">
+		<div class="flex items-center justify-between gap-2">
+			<a href="/account" class="truncate text-slate-600 underline-offset-2 hover:underline" title={t('nav.account')}>{username}</a>
+			<button type="button" onclick={onlogout} class="btn whitespace-nowrap">{t('nav.logout')}</button>
+		</div>
+		<LangSelect />
 	</div>
 </aside>
