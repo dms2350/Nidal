@@ -40,6 +40,7 @@
 	let tplName = $state('');
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
+	let moveTo = $state('');
 	// Menú de la VM: cada sección en su pestaña, con `?tab=` para poder enlazarla.
 	const TABS = [
 		['resumen', 'tab.summary'],
@@ -206,6 +207,16 @@
 		e.preventDefault();
 		try {
 			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: tplName });
+			await goto(`/tasks/${res.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
+	async function moveStore(e: SubmitEvent) {
+		e.preventDefault();
+		try {
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/move-store`, { store: moveTo });
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
@@ -448,6 +459,19 @@
 			<button class="btn" disabled={alive || snapBusy || vm.data_disks.length >= 3}>{t('action.disk_add')}</button>
 			{#if alive}<p class="text-sm text-slate-600">{t('vmd.stopForDisks')}</p>{/if}
 		</form>
+		{#if stores.length > 1 && can('Datastore.Allocate')}
+			<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={moveStore}>
+				<div>
+					<label for="move-store" class="block text-sm">{t('vmd.moveDisks')} ({t('vmd.nowIn', { store: vm.store === 'local' ? t('new.localDisk') : vm.store })})</label>
+					<select id="move-store" class="input" bind:value={moveTo} required>
+						<option value="" disabled>{t('vmd.chooseStore')}</option>
+						{#each stores.filter((s) => s.name !== vm?.store && !(s.name === 'local' && vm?.ha)) as s (s.name)}<option value={s.name}>{s.name === 'local' ? t('new.localDisk') : s.name}</option>{/each}
+					</select>
+				</div>
+				<button class="btn" disabled={alive || snapBusy || !moveTo}>{t('vmd.move')}</button>
+				<p class="w-full text-sm text-slate-600">{t(alive ? 'vmd.stopToMove' : 'vmd.moveHelp')}</p>
+			</form>
+		{/if}
 	</section>
 
 	<section class="card mt-4" aria-labelledby="nic-h">
