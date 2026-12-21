@@ -30,9 +30,9 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
 | Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM, modelo de CPU elegible, mover discos entre almacenamientos, plantillas y clones, e importación desde VMware (OVA/VMDK) | Clones enlazados |
-| Almacenamiento | Archivos qcow2 | LVM-thin y después más tipos |
+| Almacenamiento | Archivos qcow2, en el disco local o en NFS | LVM-thin y después más tipos |
 | Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
-| Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen | Destinos fuera del host (NFS, S3) |
+| Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host | Destinos S3, copias incrementales |
 | Usuarios | Usuarios con roles y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos | Varios proyectos e inicio de sesión externo (LDAP) |
 | Escala | Varios nodos desde un control, migración en frío y en vivo y alta disponibilidad de VMs con discos en NFS | Cerco por watchdog de hardware, más almacenamiento compartido (Ceph, iSCSI) |
 

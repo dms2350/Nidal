@@ -32,9 +32,9 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
 | Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model, storage migration, templates and clones, and import from VMware (OVA/VMDK) | Linked clones |
-| Storage | qcow2 files | LVM-thin, then more backends |
+| Storage | qcow2 files, on the local disk or NFS | LVM-thin, then more backends |
 | Networking | NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules | VLANs, outbound rules |
-| Backups | Live and scheduled backups with retention, restore, backup to image | Off-host targets (NFS, S3) |
+| Backups | Live and scheduled backups with retention, restore, backup to image, off-host NFS stores | S3 targets, incremental backups |
 | Users | Users with roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
 | Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS | Fencing by hardware watchdog, other shared storage (Ceph, iSCSI) |
 
