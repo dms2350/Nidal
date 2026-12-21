@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nidal_common::DesiredState;
+use nidal_common::{DesiredState, NodeApi};
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -44,18 +44,70 @@ pub async fn beat(s: &AppState) {
             tokio::time::timeout(BEAT_TIMEOUT, node.list_live()).await,
             Ok(Ok(_))
         );
-        let mut down = s.down.0.lock().unwrap();
-        match (ok, down.contains_key(&id)) {
-            (true, true) => {
-                down.remove(&id);
-                info!(node = %id, "el nodo vuelve a responder");
+        {
+            let mut down = s.down.0.lock().unwrap();
+            match (ok, down.contains_key(&id)) {
+                (true, true) => {
+                    down.remove(&id);
+                    info!(node = %id, "el nodo vuelve a responder");
+                }
+                (false, false) => {
+                    down.insert(id.clone(), now());
+                    warn!(node = %id, "el nodo no responde");
+                }
+                _ => {}
             }
-            (false, false) => {
-                down.insert(id.clone(), now());
-                warn!(node = %id, "el nodo no responde");
-            }
-            _ => {}
         }
+        if ok {
+            cleanup(s, &id, node.as_ref()).await;
+        }
+    }
+}
+
+/// D6: el nodo que vuelve suelta las VMs que se encendieron en otro mientras no respondía (si
+/// el autocerco no llegó a pararlas, `release_instance` las destruye). Si falla, en la siguiente
+/// vuelta.
+async fn cleanup(s: &AppState, node_id: &str, node: &dyn NodeApi) {
+    // Solo si la VM no ha vuelto a este nodo desde entonces.
+    let ids: Vec<String> = match sqlx::query_scalar(
+        "SELECT c.instance_id FROM ha_cleanup c JOIN instances i ON i.id = c.instance_id
+         WHERE c.node_id = ? AND i.node_id != c.node_id",
+    )
+    .bind(node_id)
+    .fetch_all(&s.pool)
+    .await
+    {
+        Ok(ids) => ids,
+        Err(e) => return error!(node = %node_id, "limpieza HA: {e}"),
+    };
+    for sid in ids {
+        let Ok(id) = Uuid::parse_str(&sid) else {
+            continue;
+        };
+        if let Err(e) = node.release_instance(id).await {
+            warn!(%id, node = %node_id, "limpieza HA: {e:#}");
+            continue;
+        }
+        info!(%id, node = %node_id, "limpieza HA: el nodo soltó la VM recuperada en otro");
+        let r = sqlx::query("DELETE FROM ha_cleanup WHERE instance_id = ? AND node_id = ?")
+            .bind(&sid)
+            .bind(node_id)
+            .execute(&s.pool)
+            .await;
+        if let Err(e) = r {
+            error!(node = %node_id, "limpieza HA: {e}");
+        }
+    }
+    // Las de VMs que volvieron a este nodo o se borraron.
+    let r = sqlx::query(
+        "DELETE FROM ha_cleanup WHERE node_id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM instances i WHERE i.id = instance_id AND i.node_id != ?1)",
+    )
+    .bind(node_id)
+    .execute(&s.pool)
+    .await;
+    if let Err(e) = r {
+        error!(node = %node_id, "limpieza HA: {e}");
     }
 }
 
@@ -174,6 +226,13 @@ async fn recover_one(s: &AppState, id: Uuid, from: &str) -> anyhow::Result<Strin
         match boot(s, &spec).await {
             Ok(()) => {
                 info!(%id, from = %from, to = %to, "VM HA recuperada");
+                sqlx::query(
+                    "INSERT OR IGNORE INTO ha_cleanup (instance_id, node_id) VALUES (?, ?)",
+                )
+                .bind(&sid)
+                .bind(from)
+                .execute(&s.pool)
+                .await?;
                 return Ok(to);
             }
             Err(e) => {
@@ -269,7 +328,7 @@ mod tests {
         n3.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
         {
             let mut nodes = app.state.nodes.write().unwrap();
-            nodes.insert("n2".into(), n2);
+            nodes.insert("n2".into(), n2.clone());
             nodes.insert("n3".into(), n3.clone());
         }
         beat(&app.state).await;
@@ -301,5 +360,15 @@ mod tests {
         assert_eq!(n3.calls(), ["adopt_instance", "start"]);
         assert_eq!(node("plain").await, "n2");
         assert_eq!(node("busy").await, "local");
+        // n2 vuelve: suelta web (y solo web), una sola vez.
+        n2.down.store(false, Ordering::SeqCst);
+        beat(&app.state).await;
+        beat(&app.state).await;
+        let released = n2
+            .calls()
+            .iter()
+            .filter(|c| *c == "release_instance")
+            .count();
+        assert_eq!(released, 1);
     }
 }

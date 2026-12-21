@@ -209,6 +209,8 @@ mod tests {
             "nodes",
             "node_tokens",
             "backup_stores",
+            // Interna de la alta disponibilidad (una fila por VM recuperada y nodo caído).
+            "ha_cleanup",
             "_sqlx_migrations",
         ];
         let mut checked = 0;
