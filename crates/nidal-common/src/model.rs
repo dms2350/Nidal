@@ -113,6 +113,8 @@ pub struct UpdateInstanceRequest {
     pub ha: Option<bool>,
     /// Modelo de CPU; solo con la VM apagada.
     pub cpu: Option<String>,
+    /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
+    pub template: Option<bool>,
 }
 
 impl UpdateInstanceRequest {
@@ -170,6 +172,8 @@ pub struct Instance {
     pub ha: bool,
     /// Modelo de CPU (`host` = la del nodo).
     pub cpu: String,
+    /// Plantilla: no se enciende; sirve de origen para clonar.
+    pub template: bool,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).

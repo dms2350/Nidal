@@ -3678,7 +3678,8 @@
           "node",
           "store",
           "ha",
-          "cpu"
+          "cpu",
+          "template"
         ],
         "properties": {
           "autostart": {
@@ -3835,6 +3836,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "template": {
+            "type": "boolean",
+            "description": "Plantilla: no se enciende; sirve de origen para clonar."
           },
           "vcpus": {
             "type": "integer",
@@ -4704,6 +4709,13 @@
               "type": "string"
             },
             "description": "Reemplaza todas las etiquetas."
+          },
+          "template": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Plantilla: no se enciende y sirve para clonar; solo con la VM apagada."
           },
           "vcpus": {
             "type": [

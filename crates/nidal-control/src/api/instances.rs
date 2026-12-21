@@ -255,16 +255,16 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    let mut stores: std::collections::HashMap<String, (String, bool, String)> =
-        sqlx::query_as::<_, (String, String, bool, String)>(
-            "SELECT id, store, ha, cpu FROM instances WHERE (? IS NULL OR id = ?)",
+    let mut stores: std::collections::HashMap<String, (String, bool, String, bool)> =
+        sqlx::query_as::<_, (String, String, bool, String, bool)>(
+            "SELECT id, store, ha, cpu, template FROM instances WHERE (? IS NULL OR id = ?)",
         )
         .bind(only.as_deref())
         .bind(only.as_deref())
         .fetch_all(&s.pool)
         .await?
         .into_iter()
-        .map(|(id, store, ha, cpu)| (id, (store, ha, cpu)))
+        .map(|(id, store, ha, cpu, template)| (id, (store, ha, cpu, template)))
         .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -297,9 +297,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&r.observed)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
-            let (store, ha, cpu) = stores
+            let (store, ha, cpu, template) = stores
                 .remove(&r.id)
-                .unwrap_or_else(|| ("local".into(), false, "host".into()));
+                .unwrap_or_else(|| ("local".into(), false, "host".into(), false));
             Ok(Instance {
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
@@ -310,6 +310,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 store,
                 ha,
                 cpu,
+                template,
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 vcpus: r.vcpus,
@@ -537,6 +538,9 @@ async fn update_instance(
     if let Some(cpu) = &req.cpu {
         set_cpu(&s, id, cpu).await?;
     }
+    if let Some(template) = req.template {
+        set_template(&s, id, template).await?;
+    }
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
@@ -561,6 +565,11 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
     if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
             "apaga la VM para cambiar la alta disponibilidad".into(),
+        ));
+    }
+    if ha && template_of(s, id).await? {
+        return Err(ApiError::Conflict(
+            "una plantilla no tiene alta disponibilidad".into(),
         ));
     }
     sqlx::query("UPDATE instances SET ha = ? WHERE id = ?")
@@ -593,6 +602,49 @@ async fn set_cpu(s: &AppState, id: Uuid, cpu: &str) -> Result<(), ApiError> {
         .bind(&sid)
         .execute(&s.pool)
         .await?;
+    Ok(())
+}
+
+pub(crate) async fn template_of(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT template FROM instances WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_one(&s.pool)
+            .await?,
+    )
+}
+
+/// Plantilla (D1, D2): con la VM apagada y sin HA; deja de arrancar sola.
+async fn set_template(s: &AppState, id: Uuid, template: bool) -> Result<(), ApiError> {
+    let sid = id.to_string();
+    let (current, ha, observed): (bool, bool, String) =
+        sqlx::query_as("SELECT template, ha, observed_state FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
+    if template == current {
+        return Ok(());
+    }
+    if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM para convertirla en plantilla o en VM".into(),
+        ));
+    }
+    if template && ha {
+        return Err(ApiError::Conflict(
+            "quita la alta disponibilidad antes de convertirla en plantilla".into(),
+        ));
+    }
+    sqlx::query(
+        "UPDATE instances SET template = ?1,
+                autostart = CASE WHEN ?1 THEN 0 ELSE autostart END,
+                desired_state = CASE WHEN ?1 THEN 'stopped' ELSE desired_state END
+         WHERE id = ?2",
+    )
+    .bind(template)
+    .bind(&sid)
+    .execute(&s.pool)
+    .await?;
     Ok(())
 }
 
@@ -970,6 +1022,11 @@ async fn start_instance(
         if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
             return Err(ApiError::Conflict(
                 "la instancia ya está en ejecución".into(),
+            ));
+        }
+        if template_of(&s, id).await? {
+            return Err(ApiError::Conflict(
+                "es una plantilla: clónala o quítale la marca para encenderla".into(),
             ));
         }
         boot(&s, &load_spec(&s, id).await?).await?;

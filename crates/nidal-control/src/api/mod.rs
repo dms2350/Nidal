@@ -1245,6 +1245,31 @@ mod tests {
         assert_eq!((st, &v["cpu"]), (StatusCode::OK, &json!("host")));
     }
 
+    /// Una plantilla se marca con la VM apagada, no arranca ni sola ni a mano y vuelve a ser VM.
+    #[tokio::test]
+    async fn template_flag() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let on = Some(json!({"template": true}));
+        let (st, _) = app.call("PATCH", "/api/instances/web", on.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "solo con la VM apagada");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, v) = app.call("PATCH", "/api/instances/web", on).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (&v["template"], &v["autostart"]),
+            (&json!(true), &json!(false))
+        );
+        let (st, _) = post(&app, "start", None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "una plantilla no arranca");
+        let off = Some(json!({"template": false}));
+        let (st, v) = app.call("PATCH", "/api/instances/web", off).await;
+        assert_eq!((st, &v["template"]), (StatusCode::OK, &json!(false)));
+        let (st, _) = post(&app, "start", None).await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
     /// Restaurar, convertir y borrar usan el almacén donde está la copia.
     #[tokio::test]
     async fn backups_use_their_own_store() {

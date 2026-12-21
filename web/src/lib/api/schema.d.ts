@@ -1450,6 +1450,8 @@ export interface components {
             /** @description Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido. */
             store: string;
             tags: string[];
+            /** @description Plantilla: no se enciende; sirve de origen para clonar. */
+            template: boolean;
             /** Format: int32 */
             vcpus: number;
         };
@@ -1758,6 +1760,8 @@ export interface components {
             start_order?: number | null;
             /** @description Reemplaza todas las etiquetas. */
             tags?: string[] | null;
+            /** @description Plantilla: no se enciende y sirve para clonar; solo con la VM apagada. */
+            template?: boolean | null;
             /** Format: int32 */
             vcpus?: number | null;
         };
