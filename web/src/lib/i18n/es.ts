@@ -193,6 +193,8 @@ export default {
 	'nodes.refresh': 'Actualizar la lista',
 	'nodes.address': 'Dirección',
 	'nodes.thisHost': 'este equipo (plano de control)',
+	'nodes.online': 'en línea',
+	'nodes.downSince': 'sin respuesta desde',
 	'node.summary': 'Resumen del nodo',
 	'node.noVms': 'No hay VMs en este nodo.',
 	'node.noImages': 'No hay imágenes en este nodo.',

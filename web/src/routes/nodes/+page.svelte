@@ -63,7 +63,7 @@ nidal-server --agent-only --client-ca /var/lib/nidal/tls/control-ca.pem</code
 	<div class="card table-wrap mt-3">
 		<table>
 			<thead>
-				<tr><th>{t('col.name')}</th><th>Id</th><th>{t('nodes.address')}</th><th>VMs</th></tr>
+				<tr><th>{t('col.name')}</th><th>Id</th><th>{t('nodes.address')}</th><th>{t('col.state')}</th><th>VMs</th></tr>
 			</thead>
 			<tbody>
 				{#each nodes as n (n.id)}
@@ -71,6 +71,17 @@ nidal-server --agent-only --client-ca /var/lib/nidal/tls/control-ca.pem</code
 						<td><a class="link" href="/nodes/{n.id}">{n.name}</a></td>
 						<td><code>{n.id}</code></td>
 						<td>{n.url ?? t('nodes.thisHost')}</td>
+						<td>
+							{#if n.online}
+								<span class="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-900"
+									><span class="h-1.5 w-1.5 rounded-full bg-green-500" aria-hidden="true"></span>{t('nodes.online')}</span
+								>
+							{:else}
+								<span class="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900"
+									><span class="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true"></span>{t('nodes.downSince')} {formatTime(n.down_since)}</span
+								>
+							{/if}
+						</td>
 						<td>{n.instances}</td>
 					</tr>
 				{/each}

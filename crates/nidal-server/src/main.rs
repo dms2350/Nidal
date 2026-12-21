@@ -153,6 +153,7 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     reconcile::spawn_periodic(state.clone());
+    nidal_control::ha::spawn_heartbeat(state.clone());
     nidal_control::api::backups::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
 

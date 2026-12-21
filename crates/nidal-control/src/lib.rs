@@ -5,6 +5,7 @@ pub mod auth;
 pub mod ca;
 pub mod db;
 pub mod error;
+pub mod ha;
 pub mod metrics;
 pub mod perm;
 pub mod reconcile;
@@ -94,6 +95,8 @@ pub struct AppState {
     pub notify_webhook: Option<String>,
     /// CA que firma los certificados de los nodos que se unen; sin ella no se admiten nodos.
     pub ca: Option<Arc<ca::ControlCa>>,
+    /// Nodos remotos que no responden al latido (alta disponibilidad).
+    pub down: Arc<ha::Down>,
 }
 
 impl AppState {
@@ -115,6 +118,7 @@ impl AppState {
             update_check: Arc::default(),
             notify_webhook: None,
             ca: None,
+            down: Arc::default(),
         }
     }
 

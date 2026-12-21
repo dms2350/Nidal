@@ -46,6 +46,8 @@ pub struct FakeNode {
     pub fail_start: AtomicBool,
     /// `migration_status` da `failed`.
     pub fail_migration: AtomicBool,
+    /// Nodo caído: `list_live` falla (el latido lo da por caído).
+    pub down: AtomicBool,
     /// Nombres de las VMs arrancadas, en orden.
     pub started: Mutex<Vec<String>>,
     /// `host_just_booted` devuelve esto (y lo pone a `false`, como la marca en /run).
@@ -267,6 +269,9 @@ impl NodeApi for FakeNode {
     }
 
     async fn list_live(&self) -> anyhow::Result<Vec<Uuid>> {
+        if self.down.load(Ordering::SeqCst) {
+            anyhow::bail!("nodo caído");
+        }
         Ok(guard(&self.vms)
             .iter()
             .filter(|(_, st)| matches!(st, ObservedState::Running | ObservedState::Paused))

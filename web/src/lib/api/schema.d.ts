@@ -1530,6 +1530,11 @@ export interface components {
          */
         NicModel: "virtio" | "e1000" | "e1000e" | "vmxnet3";
         NodeEntry: {
+            /**
+             * Format: int64
+             * @description Desde cuándo no responde (segundos Unix); `null` si está en línea.
+             */
+            down_since?: number | null;
             id: string;
             /**
              * Format: int64
@@ -1537,6 +1542,8 @@ export interface components {
              */
             instances: number;
             name: string;
+            /** @description Responde al latido del control (el nodo local, siempre). */
+            online: boolean;
             /** @description URL del agente remoto; `null` en el nodo local. */
             url?: string | null;
         };

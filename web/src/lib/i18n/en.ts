@@ -194,6 +194,8 @@ export default {
 	'nodes.refresh': 'Refresh the list',
 	'nodes.address': 'Address',
 	'nodes.thisHost': 'this machine (control plane)',
+	'nodes.online': 'online',
+	'nodes.downSince': 'not responding since',
 	'node.summary': 'Node summary',
 	'node.noVms': 'No VMs on this node.',
 	'node.noImages': 'No images on this node.',

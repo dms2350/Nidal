@@ -90,6 +90,17 @@ pub struct NodeEntry {
     pub url: Option<String>,
     /// Número de VMs que viven en el nodo.
     pub instances: i64,
+    /// Responde al latido del control (el nodo local, siempre).
+    pub online: bool,
+    /// Desde cuándo no responde (segundos Unix); `null` si está en línea.
+    pub down_since: Option<i64>,
+}
+
+struct NodeRow {
+    id: String,
+    name: String,
+    url: Option<String>,
+    instances: i64,
 }
 
 #[utoipa::path(get, path = "/api/nodes", responses(
@@ -102,14 +113,28 @@ async fn list_nodes(
 ) -> Result<Json<Vec<NodeEntry>>, ApiError> {
     u.require(Priv::SysAudit, None)?;
     let rows = sqlx::query_as!(
-        NodeEntry,
+        NodeRow,
         r#"SELECT n.id AS "id!", n.name, n.url,
                   (SELECT COUNT(*) FROM instances i WHERE i.node_id = n.id) AS "instances!: i64"
            FROM nodes n ORDER BY n.id = 'local' DESC, n.name"#
     )
     .fetch_all(&s.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| {
+                let down_since = s.down.since(&r.id);
+                NodeEntry {
+                    online: down_since.is_none(),
+                    down_since,
+                    id: r.id,
+                    name: r.name,
+                    url: r.url,
+                    instances: r.instances,
+                }
+            })
+            .collect(),
+    ))
 }
 
 /// Validez de un token para unir un nodo.
@@ -446,7 +471,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(
             v,
-            json!([{"id": "local", "name": "local", "url": null, "instances": 1}])
+            json!([{"id": "local", "name": "local", "url": null, "instances": 1, "online": true, "down_since": null}])
         );
 
         let (st, v) = app.call("GET", "/api/nodes/local", None).await;

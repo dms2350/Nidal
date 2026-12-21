@@ -4077,9 +4077,18 @@
         "required": [
           "id",
           "name",
-          "instances"
+          "instances",
+          "online"
         ],
         "properties": {
+          "down_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Desde cuándo no responde (segundos Unix); `null` si está en línea."
+          },
           "id": {
             "type": "string"
           },
@@ -4090,6 +4099,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Responde al latido del control (el nodo local, siempre)."
           },
           "url": {
             "type": [
