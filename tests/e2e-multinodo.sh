@@ -158,7 +158,7 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
 
   log "5c. v0.8: VM con discos en el almacén NFS, migrada en frío al otro nodo sin copiarlos"
   vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
-    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nfs", store: "nas", ssh_keys: [$k]}')")"
+    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nfs", store: "nas", node: "local", ssh_keys: [$k]}')")"
   ID2="$(echo "$vm" | jq -r .id)"
   [ "$ID2" != null ] || fail "no se creó la VM en el almacén: $vm"
   [ -L "$WORK/instances/$ID2" ] && [ -d "$NFS_DIR/vms/$ID2" ] || fail "los discos no están en el NFS"
