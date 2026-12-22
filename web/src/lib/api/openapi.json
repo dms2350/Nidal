@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.36.0"
+    "version": "0.37.0"
   },
   "paths": {
     "/api/about": {
@@ -4509,6 +4509,17 @@
           },
           "qemu_version": {
             "type": "string"
+          },
+          "watchdog": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WatchdogState",
+                "description": "`null`: el nodo del control, que no se cerca, o un agente anterior a la v0.37."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5832,6 +5843,16 @@
             "format": "int64"
           }
         }
+      },
+      "WatchdogState": {
+        "type": "string",
+        "description": "Watchdog de un nodo secundario (`NIDAL_WATCHDOG`).",
+        "enum": [
+          "off",
+          "idle",
+          "armed",
+          "failed"
+        ]
       }
     }
   }

@@ -215,6 +215,7 @@ pub async fn host_info() -> anyhow::Result<HostInfo> {
         kernel: trimmed("/proc/sys/kernel/osrelease").await?,
         qemu_version: qemu_version().await,
         agent_version: VERSION.to_owned(),
+        watchdog: None,
     })
 }
 

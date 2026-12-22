@@ -131,7 +131,8 @@ JOIN="$(jpost /api/nodes/tokens '{}' | jq -r .token)"
 nidal node join "$SERVER_URL" "$JOIN" --name nodo2 --url "https://localhost:$AGENT_PORT" \
   --ca-cert "$WORK/tls/ca.pem" --data-dir "$WORK2"
 "$SERVER_BIN" --agent-only --client-ca "$WORK2/tls/control-ca.pem" --data-dir "$WORK2" \
-  --run-dir "$RUN_DIR2" --listen "127.0.0.1:$AGENT_PORT" >>"$WORK2/agent.log" 2>&1 &
+  --run-dir "$RUN_DIR2" --listen "127.0.0.1:$AGENT_PORT" --watchdog "$WORK2/sin-watchdog" \
+  >>"$WORK2/agent.log" 2>&1 &
 AGENT_PID=$!
 NODE="$(api "$SERVER_URL/api/nodes" | jq -r '.[] | select(.name == "nodo2") | .id')"
 [ -n "$NODE" ] || fail "nodo2 no figura en /api/nodes"
@@ -143,6 +144,15 @@ for _ in $(seq 50); do
   sleep 0.2
 done
 ss -ltn | grep -q ":$AGENT_PORT " || fail "el agente no escucha"
+# Un watchdog que no existe se ve en la ficha del nodo; el del control no se cerca.
+for _ in $(seq 20); do
+  DOG="$(api "$SERVER_URL/api/nodes/$NODE" | jq -r .info.watchdog)"
+  [ "$DOG" = failed ] && break
+  sleep 0.5
+done
+[ "$DOG" = failed ] || fail "watchdog de nodo2: $DOG"
+[ "$(api "$SERVER_URL/api/nodes/local" | jq -r .info.watchdog)" = null ] || fail "watchdog en el nodo local"
+[ -s "$RUN_DIR2/contact" ] || fail "no se guardó la hora del último contacto"
 [ "$code" = 000 ] || fail "el agente respondió sin certificado de cliente (HTTP $code)"
 
 log "3. copiar la imagen al nodo"

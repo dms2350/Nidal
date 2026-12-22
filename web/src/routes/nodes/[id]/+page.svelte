@@ -44,6 +44,9 @@
 <div class="mb-4 flex flex-wrap items-baseline gap-x-4">
 	<h1>{t('tree.node', { name: id })}</h1>
 	{#if node}<p class="text-sm text-slate-600">{node.info.hostname} · {formatQemu(node.info.qemu_version)} · kernel {node.info.kernel}</p>{/if}
+	{#if node?.info.watchdog}
+		<p class="text-sm {node.info.watchdog === 'failed' ? 'text-red-700' : 'text-slate-600'}">Watchdog: {t(`node.watchdog.${node.info.watchdog}`)}</p>
+	{/if}
 </div>
 <ErrorBanner message={error} />
 

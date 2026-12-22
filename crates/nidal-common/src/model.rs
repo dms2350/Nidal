@@ -478,6 +478,23 @@ pub struct HostInfo {
     pub kernel: String,
     pub qemu_version: String,
     pub agent_version: String,
+    /// `null`: el nodo del control, que no se cerca, o un agente anterior a la v0.37.
+    #[serde(default)]
+    pub watchdog: Option<WatchdogState>,
+}
+
+/// Watchdog de un nodo secundario (`NIDAL_WATCHDOG`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WatchdogState {
+    /// Sin configurar.
+    Off,
+    /// El dispositivo existe; no cuenta porque no hay VMs HA encendidas.
+    Idle,
+    /// Contando.
+    Armed,
+    /// No existe o no se pudo usar: el registro del nodo dice por qué.
+    Failed,
 }
 
 /// Descarga de una ISO por URL (la valida el control y la vuelve a comprobar el agente).

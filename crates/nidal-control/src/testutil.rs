@@ -312,6 +312,7 @@ impl NodeApi for FakeNode {
             kernel: "6.0-fake".into(),
             qemu_version: "QEMU emulator version 0.0.0".into(),
             agent_version: "test".into(),
+            watchdog: None,
         })
     }
 

@@ -6,6 +6,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
+use nidal_common::WatchdogState;
 
 /// Con los 60 s de `FENCE_AFTER`, el host se reinicia antes de los 120 s del control.
 const TIMEOUT_SECS: libc::c_int = 40;
@@ -101,5 +102,15 @@ impl Watchdog {
 
     pub fn armed(&self) -> bool {
         self.dev.is_some()
+    }
+
+    pub fn state(&self) -> WatchdogState {
+        if self.armed() {
+            WatchdogState::Armed
+        } else if self.warned || !self.path.exists() {
+            WatchdogState::Failed
+        } else {
+            WatchdogState::Idle
+        }
     }
 }

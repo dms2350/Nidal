@@ -1,6 +1,6 @@
 //! Rutas HTTP del `NodeApi` para `nidal-server --agent-only` (el mTLS lo pone el servidor).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use hyper_util::rt::TokioIo;
 use nidal_common::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMAGE_PATH, IMPORT_PATH,
     ISO_PATH, ImageQuery, NodeApi, Progress, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery,
-    VM_FILE_PATH, VM_FILE_SIZE, VmFileQuery,
+    VM_FILE_PATH, VM_FILE_SIZE, VmFileQuery, WatchdogState,
 };
 use serde_json::{Value, to_value as v};
 use tokio::signal::unix::{SignalKind, signal};
@@ -41,13 +41,55 @@ pub fn router(node: Arc<dyn NodeApi>) -> Router {
 /// HA. El control las enciende en otro nodo pasado el doble.
 pub const FENCE_AFTER: Duration = Duration::from_secs(60);
 
+/// Lo que el autocerco deja al latido del control (cada 10 s, hasta 5 de espera) cuando el agente
+/// vuelve. Más retrasaría el watchdog por encima de los 120 s del control.
+const RESUME_GRACE: Duration = Duration::from_secs(15);
+
+/// Hora del último contacto, en segundos desde el arranque del host, en el directorio de ejecución.
+const CONTACT_FILE: &str = "contact";
+
 /// `router` más el autocerco, para `--agent-only`. `watchdog`: dispositivo que reinicia el host si
 /// el autocerco no funciona.
 pub fn router_with_fence(agent: Arc<crate::Agent>, watchdog: Option<PathBuf>) -> Router {
-    let last = Arc::new(Mutex::new(Instant::now()));
+    let last = Arc::new(Mutex::new(restore_contact(&agent.run_dir)));
     let dog = watchdog.map(Watchdog::new);
     tokio::spawn(fence_loop(agent.clone(), last.clone(), dog));
     track_contact(router(agent), last)
+}
+
+fn uptime() -> Option<f64> {
+    let s = std::fs::read_to_string("/proc/uptime").ok()?;
+    s.split_whitespace().next()?.parse().ok()
+}
+
+fn save_contact(run_dir: &Path, silent: Duration) {
+    let Some(up) = uptime() else { return };
+    let at = up - silent.as_secs_f64();
+    if let Err(e) = std::fs::write(run_dir.join(CONTACT_FILE), at.to_string()) {
+        tracing::warn!("no se pudo guardar la hora del último contacto: {e}");
+    }
+}
+
+/// Último contacto antes de reiniciarse el agente, para que la cuenta del autocerco no empiece de
+/// cero. Sin él (primer arranque del host), ahora.
+fn restore_contact(run_dir: &Path) -> Instant {
+    let now = Instant::now();
+    let saved = std::fs::read_to_string(run_dir.join(CONTACT_FILE))
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .zip(uptime())
+        // Negativo: el fichero es de antes de reiniciar el host.
+        .and_then(|(at, up)| Duration::try_from_secs_f64(up - at).ok());
+    let Some(silent) = saved else {
+        save_contact(run_dir, Duration::ZERO);
+        return now;
+    };
+    let silent = if silent < FENCE_AFTER {
+        silent.min(FENCE_AFTER - RESUME_GRACE)
+    } else {
+        silent
+    };
+    now.checked_sub(silent).unwrap_or(now)
 }
 
 /// Apunta en `last` la hora de cada petición (solo el control puede llamar: mTLS).
@@ -65,6 +107,8 @@ async fn fence_loop(
 ) {
     let mut term = signal(SignalKind::terminate()).expect("manejador de SIGTERM");
     let mut tick = tokio::time::interval(Duration::from_secs(5));
+    // Solo se guarda un contacto nuevo: el restaurado lleva el margen de `RESUME_GRACE`.
+    let mut saved = *last.lock().unwrap();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
@@ -81,8 +125,15 @@ async fn fence_loop(
                 continue;
             }
         }
-        let silent = last.lock().unwrap().elapsed();
+        let contact = *last.lock().unwrap();
+        let silent = contact.elapsed();
+        if contact != saved {
+            save_contact(&agent.run_dir, silent);
+            saved = contact;
+        }
         fence_step(&agent, silent, dog.as_mut()).await;
+        let state = dog.as_ref().map_or(WatchdogState::Off, Watchdog::state);
+        *agent.watchdog.lock().unwrap() = Some(state);
     }
 }
 
@@ -399,6 +450,39 @@ mod tests {
         assert!(last.lock().unwrap().elapsed() < FENCE_AFTER);
     }
 
+    /// El silencio sobrevive al reinicio del agente, con un margen que no se guarda.
+    #[test]
+    fn a_restart_keeps_the_silence() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path();
+        let restored = || restore_contact(run).elapsed().as_secs();
+        assert_eq!(restored(), 0, "sin fichero, ahora");
+        assert!(run.join(CONTACT_FILE).exists());
+        for (silent, expected) in [(30, 30), (55, 45), (90, 90)] {
+            save_contact(run, Duration::from_secs(silent));
+            for _ in 0..2 {
+                let got = restored();
+                assert!((expected..expected + 3).contains(&got), "{silent}: {got}");
+            }
+        }
+        let future = uptime().unwrap() + 1000.0;
+        std::fs::write(run.join(CONTACT_FILE), future.to_string()).unwrap();
+        assert_eq!(restored(), 0, "de antes de reiniciar el host");
+    }
+
+    #[test]
+    fn a_missing_watchdog_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path().join("watchdog");
+        let mut dog = Watchdog::new(dev.clone());
+        assert_eq!(dog.state(), WatchdogState::Failed);
+        std::fs::write(&dev, b"").unwrap();
+        assert_eq!(dog.state(), WatchdogState::Idle);
+        // Existe, pero no es un watchdog.
+        dog.arm();
+        assert_eq!(dog.state(), WatchdogState::Failed);
+    }
+
     #[tokio::test]
     async fn answers_results_and_typed_errors() {
         let dir = tempfile::tempdir().unwrap();
@@ -500,6 +584,7 @@ mod tests {
         start();
         fence_step(&agent, Duration::ZERO, Some(&mut dog)).await;
         assert_eq!(state(), "active");
+        assert_eq!(dog.state(), WatchdogState::Armed);
         assert_eq!(
             sh("cat /sys/class/watchdog/watchdog0/timeout").unwrap(),
             "40"

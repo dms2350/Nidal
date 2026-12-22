@@ -25,6 +25,7 @@ pub mod watchdog;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -32,8 +33,8 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo,
-    SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, is_iso_name,
-    is_snapshot_name, is_vm_file, nic_tap_name,
+    SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, WatchdogState,
+    is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -57,6 +58,8 @@ pub struct Agent {
     data_dir: PathBuf,
     run_dir: PathBuf,
     arp: arp::ArpTable,
+    /// Lo pone el autocerco; sin él (nodo del control), `None`.
+    watchdog: Mutex<Option<WatchdogState>>,
 }
 
 impl Agent {
@@ -65,6 +68,7 @@ impl Agent {
             data_dir,
             run_dir,
             arp: arp::ArpTable::default(),
+            watchdog: Mutex::new(None),
         }
     }
 
@@ -601,7 +605,9 @@ impl NodeApi for Agent {
     }
 
     async fn host_info(&self) -> anyhow::Result<HostInfo> {
-        metrics::host_info().await
+        let mut info = metrics::host_info().await?;
+        info.watchdog = *self.watchdog.lock().unwrap();
+        Ok(info)
     }
 
     async fn host_sample(&self) -> anyhow::Result<HostCounters> {

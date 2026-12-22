@@ -1635,6 +1635,7 @@ export interface components {
             hostname: string;
             kernel: string;
             qemu_version: string;
+            watchdog?: components["schemas"]["WatchdogState"] | null;
         };
         HostPoint: {
             /** Format: double */
@@ -2088,6 +2089,11 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        /**
+         * @description Watchdog de un nodo secundario (`NIDAL_WATCHDOG`).
+         * @enum {string}
+         */
+        WatchdogState: "off" | "idle" | "armed" | "failed";
     };
     responses: never;
     parameters: never;
