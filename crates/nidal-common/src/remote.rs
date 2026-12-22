@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec, LiveResize,
-    NetworkSpec, Progress, ShutdownTimeout, SnapshotOp, VmFirewall,
+    BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec,
+    LiveResize, NetworkSpec, Progress, ShutdownTimeout, SnapshotOp, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -152,6 +152,11 @@ pub enum Call {
         store: String,
         file: String,
     },
+    HasBackupBase {
+        id: Uuid,
+        store: String,
+        chain: BackupChain,
+    },
     MountBackupStore {
         name: String,
         server: String,
@@ -173,6 +178,13 @@ pub enum Task {
         id: Uuid,
         store: String,
         file: String,
+    },
+    /// Nueva en la v0.33: un nodo anterior la rechaza.
+    BackupIncremental {
+        id: Uuid,
+        store: String,
+        file: String,
+        chain: BackupChain,
     },
     RestoreDisks {
         id: Uuid,

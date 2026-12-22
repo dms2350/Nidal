@@ -28,11 +28,11 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
-    ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware, HostCounters, HostInfo,
-    ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, MAX_EXTRA_NICS,
-    MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, SECURE_VARS,
-    ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, is_iso_name, is_snapshot_name,
-    is_vm_file, nic_tap_name,
+    BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
+    HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
+    MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo,
+    SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, is_iso_name,
+    is_snapshot_name, is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -973,6 +973,7 @@ impl NodeApi for Agent {
         id: Uuid,
         store: &str,
         file: &str,
+        chain: Option<&BackupChain>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         let dir = backup::store_dir(&self.data_dir, store).await?;
@@ -984,6 +985,7 @@ impl NodeApi for Agent {
                 &self.qga_sock(id),
                 &storage::vm_disks(&self.data_dir, id),
                 file,
+                chain,
                 progress,
             )
             .await
@@ -991,6 +993,22 @@ impl NodeApi for Agent {
             backup::offline(&self.data_dir, &dir, id, file, progress).await
         };
         r.map_err(image_err)
+    }
+
+    async fn has_backup_base(
+        &self,
+        id: Uuid,
+        store: &str,
+        chain: &BackupChain,
+    ) -> anyhow::Result<bool> {
+        if !systemd::is_active(id).await? {
+            return Ok(false);
+        }
+        let dir = backup::store_dir(&self.data_dir, store).await?;
+        let blocks = self.qmp(id).await?.execute("query-block", None).await?;
+        Ok(storage::vm_disks(&self.data_dir, id)
+            .into_iter()
+            .any(|slot| backup::base_of(&blocks, &dir, &format!("disk{slot}"), chain).is_some()))
     }
 
     async fn restore_backup(
@@ -1460,7 +1478,7 @@ mod tests {
             n
         });
         let size = agent
-            .backup(id, "local", "en-marcha.qcow2", tx)
+            .backup(id, "local", "en-marcha.qcow2", None, tx)
             .await
             .unwrap();
         assert!(size > 0);
@@ -1483,6 +1501,102 @@ mod tests {
             )),
             "0"
         );
+
+        // Copias incrementales: la primera es completa; las siguientes, solo lo que cambia.
+        let job = Uuid::new_v4();
+        let chain = |base: Option<&str>| nidal_common::BackupChain {
+            job,
+            base: base.map(str::to_owned),
+        };
+        let write = |cmd: &str| {
+            let args = json!({ "command-line": format!("qemu-io disk1 \"{cmd}\"") });
+            let agent = &agent;
+            async move {
+                let mut qmp = agent.qmp(id).await.unwrap();
+                qmp.execute("human-monitor-command", Some(args))
+                    .await
+                    .unwrap()
+            }
+        };
+        let incremental = |file: &'static str, base: Option<&'static str>| {
+            let (agent, chain) = (&agent, chain(base));
+            async move {
+                let (tx, mut rx) = mpsc::channel(64);
+                tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                agent.backup(id, "local", file, Some(&chain), tx).await
+            }
+        };
+        let same = |file: &str| {
+            let other = data.join("backups").join(file);
+            sh(&format!(
+                "qemu-img compare -U {} {} >/dev/null; echo $?",
+                disk1.display(),
+                other.display()
+            ))
+        };
+        incremental("i1.qcow2", None).await.unwrap();
+        assert!(
+            agent
+                .has_backup_base(id, "local", &chain(Some("i1.qcow2")))
+                .await
+                .unwrap()
+        );
+        for no in [None, Some("en-marcha.qcow2")] {
+            let has = agent.has_backup_base(id, "local", &chain(no)).await;
+            assert!(!has.unwrap(), "{no:?}");
+        }
+        // Datos nuevos, y ceros donde había datos: los ceros también tienen que ir en la copia.
+        write("write -P 7 30M 1M").await;
+        write("write -z 1M 1M").await;
+        // Una que falla (nombre cogido) no pierde la cuenta de lo cambiado.
+        std::fs::write(data.join("backups/i2.disk1.qcow2"), b"x").unwrap();
+        incremental("i2.qcow2", Some("i1.qcow2")).await.unwrap_err();
+        std::fs::remove_file(data.join("backups/i2.disk1.qcow2")).unwrap();
+        write("write -P 8 40M 1M").await;
+        incremental("i2.qcow2", Some("i1.qcow2")).await.unwrap();
+        assert_eq!(same("i2.disk1.qcow2"), "0");
+        let info = sh(&format!(
+            "qemu-img info {}/backups/i2.disk1.qcow2",
+            data.display()
+        ));
+        assert!(info.contains("backing file: i1.disk1.qcow2"), "{info}");
+        // Solo lleva los 3 MiB cambiados.
+        let map: Value = serde_json::from_str(&sh(&format!(
+            "qemu-img map --output=json {}/backups/i2.disk1.qcow2",
+            data.display()
+        )))
+        .unwrap();
+        let own = map.as_array().unwrap().iter().filter(|m| m["depth"] == 0);
+        let own: u64 = own.map(|m| m["length"].as_u64().unwrap()).sum();
+        assert_eq!(own, 3 << 20, "{map}");
+        // Las instantáneas en caliente no estorban a la cuenta de lo cambiado.
+        agent
+            .snapshot(id, SnapshotOp::Create, "con-mapa")
+            .await
+            .unwrap();
+        write("write -P 9 110M 64k").await;
+        agent
+            .snapshot(id, SnapshotOp::Delete, "con-mapa")
+            .await
+            .unwrap();
+        incremental("i3.qcow2", Some("i2.qcow2")).await.unwrap();
+        assert_eq!(same("i3.disk1.qcow2"), "0");
+        assert_ne!(same("i2.disk1.qcow2"), "0", "no lleva lo escrito después");
+        // Un solo mapa por disco, el de la última copia. Sin fichero o mapa de la base: completa.
+        let blk = agent.qmp_cmd(id, "query-block").await.unwrap().to_string();
+        assert_eq!(blk.matches(&format!("nidal-{job}-i3")).count(), 2, "{blk}");
+        assert_eq!(blk.matches(&format!("nidal-{job}")).count(), 2, "{blk}");
+        incremental("i4.qcow2", Some("i1.qcow2")).await.unwrap();
+        assert_eq!(same("i4.disk1.qcow2"), "0");
+        let info = sh(&format!(
+            "qemu-img info {}/backups/i4.disk1.qcow2",
+            data.display()
+        ));
+        assert!(!info.contains("backing file"), "{info}");
+        for file in ["i1.qcow2", "i2.qcow2", "i3.qcow2", "i4.qcow2"] {
+            agent.delete_backup("local", file).await.unwrap();
+        }
+        assert_eq!(std::fs::read_dir(data.join("backups")).unwrap().count(), 2);
 
         // Clonado en caliente: los dos discos en una transacción, cada uno con su base.
         let copy = Uuid::new_v4();

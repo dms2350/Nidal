@@ -117,7 +117,15 @@ async fn run_task(
     match t {
         Task::DownloadIso(spec) => return Ok(Some(node.download_iso(&spec, p).await?)),
         Task::BackupDisks { id, store, file } => {
-            return Ok(Some(node.backup(id, &store, &file, p).await?));
+            return Ok(Some(node.backup(id, &store, &file, None, p).await?));
+        }
+        Task::BackupIncremental {
+            id,
+            store,
+            file,
+            chain,
+        } => {
+            return Ok(Some(node.backup(id, &store, &file, Some(&chain), p).await?));
         }
         Task::ImportDisk { token, name } => node.import_disk(token, &name, p).await?,
         Task::RestoreDisks {
@@ -302,6 +310,9 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::SnapshotDisks { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
         Call::DeleteBackup { store, file } => v(node.delete_backup(&store, &file).await?)?,
+        Call::HasBackupBase { id, store, chain } => {
+            v(node.has_backup_base(id, &store, &chain).await?)?
+        }
         Call::MountBackupStore {
             name,
             server,

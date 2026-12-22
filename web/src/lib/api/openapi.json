@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.32.0"
+    "version": "0.33.0"
   },
   "paths": {
     "/api/about": {
@@ -433,6 +433,9 @@
           },
           "404": {
             "description": "No existe"
+          },
+          "409": {
+            "description": "Otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente)"
           }
         }
       }
@@ -3498,7 +3501,8 @@
           "instances",
           "keep_last",
           "enabled",
-          "store"
+          "store",
+          "incremental"
         ],
         "properties": {
           "days": {
@@ -3516,6 +3520,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "incremental": {
+            "type": "boolean",
+            "description": "Guarda solo lo que cambió desde la copia anterior, si la VM no se ha apagado entre las dos."
           },
           "instances": {
             "type": "array",
@@ -3568,6 +3576,9 @@
             }
           },
           "enabled": {
+            "type": "boolean"
+          },
+          "incremental": {
             "type": "boolean"
           },
           "instances": {
@@ -3673,6 +3684,14 @@
           "store"
         ],
         "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Copia de la que parte, si es incremental: hace falta para restaurarla."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"

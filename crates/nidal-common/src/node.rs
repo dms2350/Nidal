@@ -13,6 +13,15 @@ use crate::{
     VmFirewall,
 };
 
+/// Copia incremental de una tarea programada (docs/fase33-plan.md).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BackupChain {
+    /// Cada tarea programada lleva su propia cuenta de lo que cambia.
+    pub job: Uuid,
+    /// Fichero de la copia anterior de la tarea; sin él, la copia es completa.
+    pub base: Option<String>,
+}
+
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
 #[derive(Debug, thiserror::Error)]
 #[error("el invitado no se apagó dentro del plazo")]
@@ -144,14 +153,23 @@ pub trait NodeApi: Send + Sync {
     /// Copia de todos los discos de la VM (encendida o apagada) en el almacén `store` (`local` es
     /// `backups/`; los demás, montados por NFS): el del sistema en `<file>` y los de datos al lado
     /// (`backup_disk_file`), con las variables UEFI y el TPM (`backup_state_file`); devuelve lo que
-    /// ocupan.
+    /// ocupan. Con `chain` y la VM encendida, los discos con lo cambiado desde `chain.base` se apoyan
+    /// en esa copia, y QEMU empieza a apuntar lo que cambia desde esta.
     async fn backup(
         &self,
         id: Uuid,
         store: &str,
         file: &str,
+        chain: Option<&BackupChain>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
+    /// `true` si algún disco de la VM puede copiarse solo con lo cambiado desde `chain.base`.
+    async fn has_backup_base(
+        &self,
+        id: Uuid,
+        store: &str,
+        chain: &BackupChain,
+    ) -> anyhow::Result<bool>;
     /// Vuelve a los de la copia el disco del sistema y los de datos `data_disks` de una VM apagada;
     /// sus demás discos se quedan como están, sin instantáneas. Vuelven también las variables UEFI y
     /// el TPM si la copia los lleva.

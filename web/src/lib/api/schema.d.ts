@@ -1281,6 +1281,8 @@ export interface components {
             enabled: boolean;
             /** Format: uuid */
             id: string;
+            /** @description Guarda solo lo que cambió desde la copia anterior, si la VM no se ha apagado entre las dos. */
+            incremental: boolean;
             /** @description Vacío = todas las VMs. */
             instances: string[];
             /** Format: int32 */
@@ -1296,6 +1298,7 @@ export interface components {
         BackupJobRequest: {
             days: number[];
             enabled?: boolean;
+            incremental?: boolean;
             instances?: string[];
             /** Format: int32 */
             keep_last: number;
@@ -1329,6 +1332,11 @@ export interface components {
         };
         /** @description Copia de seguridad de los discos de una VM (un qcow2 comprimido por disco). */
         BackupView: {
+            /**
+             * Format: uuid
+             * @description Copia de la que parte, si es incremental: hace falta para restaurarla.
+             */
+            base?: string | null;
             /** Format: int64 */
             created_at: number;
             /** @description Discos de datos que lleva; vacío en las copias anteriores a la v0.18. */
@@ -2598,6 +2606,13 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

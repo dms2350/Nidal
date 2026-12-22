@@ -9,9 +9,9 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
-    ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageError,
-    ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
+    BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
+    ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
+    ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -49,6 +49,8 @@ pub struct FakeNode {
     pub fail_start: AtomicBool,
     /// `migration_status` da `failed`.
     pub fail_migration: AtomicBool,
+    /// QEMU sabe qué cambió desde la copia anterior.
+    pub backup_base: AtomicBool,
     /// `plug_nic` y `unplug_nic` fallan.
     pub fail_plug: AtomicBool,
     /// Nodo caído: `list_live` falla (el latido lo da por caído).
@@ -556,11 +558,24 @@ impl NodeApi for FakeNode {
         _id: Uuid,
         store: &str,
         file: &str,
+        chain: Option<&BackupChain>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         self.record(&format!("backup {}", in_store(store, file)));
+        if let Some(chain) = chain {
+            self.record(&format!("incremental {file} sobre {:?}", chain.base));
+        }
         self.long_job(&progress).await?;
         Ok(4096)
+    }
+
+    async fn has_backup_base(
+        &self,
+        _id: Uuid,
+        _store: &str,
+        _chain: &BackupChain,
+    ) -> anyhow::Result<bool> {
+        Ok(self.backup_base.load(Ordering::SeqCst))
     }
 
     async fn restore_backup(

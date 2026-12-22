@@ -330,14 +330,24 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"
   [ "$code" = 204 ] || fail "quitar el segundo disco en caliente dio HTTP $code"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
-  # Borrada la VM, la copia vuelve como VM nueva con sus discos, sus variables UEFI y su TPM.
+  # Borrada la VM, vuelve como VM nueva desde una copia incremental, con sus discos, sus variables
+  # UEFI y su TPM.
   jpost "/api/instances/$ID/disks" '{"size_gb": 1}' | jq -e '.slot == 1' >/dev/null || fail "no se conectó el disco de datos"
   wait_disk 1073741824 || fail "el invitado no vio el disco de datos"
-  ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L nueva "/dev/$D" && sudo mkdir -p /nueva && sudo mount LABEL=nueva /nueva && echo vuelve | sudo tee /nueva/marca >/dev/null && sync' \
+  ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L nueva "/dev/$D" && sudo mkdir -p /nueva && sudo mount LABEL=nueva /nueva && sync' \
     || fail "la VM no preparó el disco de datos"
   TPM_RESETS="$(tpm_resets)"
-  run_task "/api/instances/$ID/backup" '{"store": "local"}' 300
-  BID="$(api "$SERVER_URL/api/backups" | jq -r '.[0].id')"
+  JOB="$(jpost /api/backup-jobs "$(jq -nc --arg id "$ID" '{name: "inc", days: [0], time: "00:00", keep_last: 7, enabled: false, incremental: true, instances: [$id]}')" | jq -r .id)"
+  run_task "/api/backup-jobs/$JOB/run" '{}' 300
+  BASE="$(api "$SERVER_URL/api/backups" | jq -r '.[0].id')"
+  ssh_vm 'echo vuelve | sudo tee /nueva/marca >/dev/null && sync' || fail "la VM no escribió en el disco de datos"
+  run_task "/api/backup-jobs/$JOB/run" '{}' 300
+  BID="$(api "$SERVER_URL/api/backups" | jq -r --arg base "$BASE" '.[] | select(.base == $base) | .id')"
+  [ -n "$BID" ] || fail "la segunda copia no es incremental: $(api "$SERVER_URL/api/backups")"
+  api "$SERVER_URL/api/backups" | jq -e 'map({(if .base then "inc" else "full" end): .size_bytes}) | add | .inc * 4 < .full' >/dev/null \
+    || fail "la copia incremental ocupa demasiado: $(api "$SERVER_URL/api/backups")"
+  code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/backups/$BASE" || true)"
+  [ "$code" = 409 ] || fail "se borró una copia de la que parte otra: HTTP $code"
   nidal vm delete e2e-nodo
   run_task "/api/backups/$BID/instance" '{"name": "e2e-nodo"}' 300
   vm="$(api "$SERVER_URL/api/instances/e2e-nodo")"
@@ -356,6 +366,8 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"
   [ "$code" = 204 ] || fail "quitar el disco de la VM nueva dio HTTP $code"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
+  api -X DELETE "$SERVER_URL/api/backups/$BASE" >/dev/null
+  api -X DELETE "$SERVER_URL/api/backup-jobs/$JOB" >/dev/null
   [ -z "$(ls "$WORK/backups")" ] || fail "borrar la copia dejó ficheros: $(ls "$WORK/backups")"
 else
   log "5a. la VM no pudo instalar qemu-guest-agent: se omite"

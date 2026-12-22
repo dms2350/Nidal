@@ -590,6 +590,8 @@ pub struct BackupView {
     pub data_disks: Vec<DataDiskView>,
     /// Almacén donde está (`local` o un NFS).
     pub store: String,
+    /// Copia de la que parte, si es incremental: hace falta para restaurarla.
+    pub base: Option<Uuid>,
 }
 
 /// Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
@@ -609,6 +611,8 @@ pub struct BackupJob {
     pub last_run_at: Option<i64>,
     /// Almacén donde se guardan sus copias.
     pub store: String,
+    /// Guarda solo lo que cambió desde la copia anterior, si la VM no se ha apagado entre las dos.
+    pub incremental: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -624,6 +628,8 @@ pub struct BackupJobRequest {
     /// Almacén de destino; sin él, `local`.
     #[serde(default = "local_store")]
     pub store: String,
+    #[serde(default)]
+    pub incremental: bool,
 }
 
 fn yes() -> bool {

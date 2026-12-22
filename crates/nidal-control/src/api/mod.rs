@@ -1267,6 +1267,87 @@ mod tests {
         assert_eq!(now["data_disks"], saved);
     }
 
+    /// Copias incrementales: cadena, vuelta a una completa, retención y borrado.
+    #[tokio::test]
+    async fn incremental_jobs_chain_their_backups() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let body = |incremental: bool| {
+            Some(
+                json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 3, "incremental": incremental}),
+            )
+        };
+        let (_, j) = app.call("POST", "/api/backup-jobs", body(false)).await;
+        assert_eq!(j["incremental"], false);
+        let url = format!("/api/backup-jobs/{}", j["id"].as_str().unwrap());
+        let (_, j) = app.call("PUT", &url, body(true)).await;
+        assert_eq!(j["incremental"], true);
+        // Ids de las copias, de la más vieja a la más nueva, y la base de cada una.
+        let backups = async || -> Vec<(String, Option<String>)> {
+            sqlx::query_as("SELECT id, base_id FROM backups ORDER BY rowid")
+                .fetch_all(&app.pool)
+                .await
+                .unwrap()
+        };
+        let run = async || {
+            let (_, v) = app.call("POST", &format!("{url}/run"), None).await;
+            assert_eq!(finish(&app, &v).await["status"], "succeeded");
+            backups().await
+        };
+        // Sin mapa de cambios (VM recién encendida), completa aunque haya una anterior.
+        run().await;
+        let b = run().await;
+        assert!(b.iter().all(|(_, base)| base.is_none()), "{b:?}");
+        app.node.backup_base.store(true, Ordering::SeqCst);
+        run().await;
+        let b = run().await;
+        // La primera ya sobra (keep_last = 3): quedan completa ← incremental ← incremental.
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[1].1.as_ref(), Some(&b[0].0));
+        assert_eq!(b[2].1.as_ref(), Some(&b[1].0));
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let shown = list.as_array().unwrap().iter();
+        assert_eq!(shown.filter(|b| b["base"].is_string()).count(), 2);
+
+        // Una copia a mano ni parte de la cadena ni la alarga.
+        let (_, v) = post(&app, "backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let incremental = app.node.calls();
+        let incremental = incremental.iter().filter(|c| c.starts_with("incremental"));
+        assert_eq!(incremental.count(), 4);
+        sqlx::query("DELETE FROM backups WHERE job_id IS NULL")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+
+        // De una copia parten otras: no se borra. La última sí, salvo con la VM ocupada.
+        let del = async |id: &str| {
+            let url = format!("/api/backups/{id}");
+            app.call("DELETE", &url, None).await.0
+        };
+        assert_eq!(del(&b[0].0).await, StatusCode::CONFLICT);
+        let vm: String = sqlx::query_scalar("SELECT id FROM instances")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        let busy = app.state.locks.lock(vm.parse().unwrap()).await;
+        assert_eq!(del(&b[2].0).await, StatusCode::CONFLICT);
+        drop(busy);
+
+        // La cadena llegó a keep_last: la siguiente es completa, y las viejas se quedan mientras
+        // las necesite alguna de las que se guardan.
+        let b = run().await;
+        assert_eq!((b.len(), &b[3].1), (4, &None));
+        run().await;
+        let b = run().await;
+        assert_eq!(b.len(), 3, "la cadena vieja se fue entera: {b:?}");
+        assert_eq!(b[2].1.as_ref(), Some(&b[1].0));
+        assert_eq!(del(&b[2].0).await, StatusCode::NO_CONTENT);
+        assert_eq!(del(&b[1].0).await, StatusCode::NO_CONTENT);
+    }
+
     /// Migración en vivo (docs/fase8-plan.md, S5): exige VM encendida y compartida; si el envío
     /// falla, la VM sigue en el origen y el destino la suelta sin borrar discos.
     #[tokio::test]

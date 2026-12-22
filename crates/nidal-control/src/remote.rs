@@ -9,11 +9,11 @@ use std::time::Duration;
 use anyhow::Context;
 use futures_util::TryStreamExt;
 use nidal_common::{
-    CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery, ConsoleStream,
-    DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostInfo, IMAGE_PATH, IMPORT_PATH,
-    ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
-    Progress, RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery,
-    VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
+    ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostInfo,
+    IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize,
+    NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH,
+    Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -336,13 +336,34 @@ impl NodeApi for RemoteNode {
         id: Uuid,
         store: &str,
         file: &str,
+        chain: Option<&BackupChain>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         let (store, file) = (store.to_owned(), file.to_owned());
-        let bytes = self
-            .task(Task::BackupDisks { id, store, file }, progress)
-            .await?;
+        let t = match chain.cloned() {
+            None => Task::BackupDisks { id, store, file },
+            Some(chain) => Task::BackupIncremental {
+                id,
+                store,
+                file,
+                chain,
+            },
+        };
+        let bytes = self.task(t, progress).await?;
         bytes.context("el nodo no dijo el tamaño de la copia")
+    }
+    async fn has_backup_base(
+        &self,
+        id: Uuid,
+        store: &str,
+        chain: &BackupChain,
+    ) -> anyhow::Result<bool> {
+        self.call(Call::HasBackupBase {
+            id,
+            store: store.to_owned(),
+            chain: chain.clone(),
+        })
+        .await
     }
     async fn restore_backup(
         &self,

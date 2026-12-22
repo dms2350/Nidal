@@ -1,7 +1,7 @@
 //! Copias de seguridad: a mano o con tareas programadas (días de la semana y hora local del
 //! servidor), restaurar sobre la VM (apagada) o convertir una copia en imagen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,8 +9,9 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView, FieldError, NodeApi,
-    ObservedState, Progress, backup_disk_file, is_hostname, is_image_name, is_iso_name,
+    BackupChain, BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView,
+    FieldError, NodeApi, ObservedState, Progress, backup_disk_file, is_hostname, is_image_name,
+    is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -106,12 +107,13 @@ fn parse_disks(json: &str) -> Result<Vec<DataDiskView>, ApiError> {
 
 async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
-    let mut disks: HashMap<String, String> =
-        sqlx::query_as("SELECT id, data_disks FROM backups WHERE project_id = ?")
+    let mut extra: HashMap<String, (String, Option<String>)> =
+        sqlx::query_as("SELECT id, data_disks, base_id FROM backups WHERE project_id = ?")
             .bind(&project)
             .fetch_all(&s.pool)
             .await?
             .into_iter()
+            .map(|(id, disks, base)| (id, (disks, base)))
             .collect();
     let rows = sqlx::query!(
         r#"SELECT b.id AS "id!", b.instance_id AS "instance_id?", b.instance_name AS "instance_name!",
@@ -130,8 +132,10 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
     rows.into_iter()
         .map(|r| {
             let id = |s: &str| Uuid::parse_str(s).map_err(|e| ApiError::Internal(e.to_string()));
+            let (disks, base) = extra.remove(&r.id).unwrap_or_else(|| ("[]".into(), None));
             Ok(BackupView {
-                data_disks: parse_disks(&disks.remove(&r.id).unwrap_or_else(|| "[]".into()))?,
+                data_disks: parse_disks(&disks)?,
+                base: base.as_deref().map(id).transpose()?,
                 id: id(&r.id)?,
                 instance_id: r.instance_id.as_deref().map(id).transpose()?,
                 instance_name: r.instance_name,
@@ -228,13 +232,46 @@ fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
     node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))
 }
 
+/// Copias seguidas de una tarea incremental antes de volver a hacer una completa, como mucho.
+const MAX_CHAIN: i64 = 30;
+
+/// Última copia de la VM hecha por la tarea (id y fichero), si la siguiente puede partir de ella:
+/// su cadena no llega a `keep_last` copias ni a `MAX_CHAIN`.
+async fn chain_base(
+    s: &AppState,
+    vm: &str,
+    job: &BackupJob,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let last: Option<(String, String)> = sqlx::query_as(
+        "SELECT id, file FROM backups WHERE instance_id = ? AND job_id = ?
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(vm)
+    .bind(job.id.to_string())
+    .fetch_optional(&s.pool)
+    .await?;
+    let Some((id, file)) = last else {
+        return Ok(None);
+    };
+    let len: i64 = sqlx::query_scalar(
+        "WITH RECURSIVE chain (base_id) AS (
+             SELECT base_id FROM backups WHERE id = ?
+             UNION ALL SELECT b.base_id FROM backups b JOIN chain c ON b.id = c.base_id)
+         SELECT count(*) FROM chain",
+    )
+    .bind(&id)
+    .fetch_one(&s.pool)
+    .await?;
+    Ok((len < i64::from(job.keep_last).min(MAX_CHAIN)).then_some((id, file)))
+}
+
 /// Copia de los discos de la VM, sus variables UEFI y su TPM, guardada en la tabla `backups`. La
 /// usan la API y las tareas programadas (`job`).
 pub async fn do_backup(
     s: &AppState,
     id: Uuid,
     store: &str,
-    job: Option<Uuid>,
+    job: Option<&BackupJob>,
     user_id: Option<&str>,
     progress: mpsc::Sender<Progress>,
 ) -> anyhow::Result<()> {
@@ -255,23 +292,38 @@ pub async fn do_backup(
         &Uuid::new_v4().simple().to_string()[..6]
     );
     // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
-    // cambios de disco a medias; las demás acciones esperan a que acabe.
+    // cambios de disco a medias; las demás acciones esperan a que acabe. Tampoco se borra la copia
+    // de la que parte esta (`delete_backup`) hasta que queda apuntada.
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let (disks, config, r) = {
-        let _guard = s.locks.lock(id).await;
-        let mut disks = data_disks(s, Some(&sid))
-            .await
-            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let config: String = sqlx::query_scalar(CONFIG_SQL)
-            .bind(&sid)
-            .fetch_one(&s.pool)
-            .await?;
-        (
-            disks.remove(&sid).unwrap_or_default(),
-            config,
-            node.backup(id, store, &file, progress).await,
-        )
-    };
+    let _guard = s.locks.lock(id).await;
+    let disks = data_disks(s, Some(&sid))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+        .remove(&sid)
+        .unwrap_or_default();
+    let config: String = sqlx::query_scalar(CONFIG_SQL)
+        .bind(&sid)
+        .fetch_one(&s.pool)
+        .await?;
+    let (mut chain, mut base_id) = (None, None);
+    if let Some(job) = job.filter(|j| j.incremental) {
+        let mut c = BackupChain {
+            job: job.id,
+            base: None,
+        };
+        if let Some((id_, base)) = chain_base(s, &sid, job).await? {
+            c.base = Some(base);
+            if node.has_backup_base(id, store, &c).await? {
+                base_id = Some(id_);
+            } else {
+                c.base = None;
+            }
+        }
+        chain = Some(c);
+    }
+    let r = node
+        .backup(id, store, &file, chain.as_ref(), progress)
+        .await;
     history::record_as(
         s,
         id,
@@ -284,28 +336,32 @@ pub async fn do_backup(
     let (bid, project, job) = (
         Uuid::new_v4().to_string(),
         DEFAULT_PROJECT_ID.to_string(),
-        job.map(|j| j.to_string()),
+        job.map(|j| j.id.to_string()),
     );
     let size = i64::try_from(size).unwrap_or(i64::MAX);
+    // Las dos a la vez: sin su `base_id`, se podría borrar la copia de la que parte.
+    let mut tx = s.pool.begin().await?;
     sqlx::query!(
         "INSERT INTO backups (id, project_id, instance_id, instance_name, job_id, created_at, size_bytes, file, vcpus, memory_mb, disk_gb)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         bid, project, sid, inst.name, job, created, size, file, inst.vcpus, inst.memory_mb, inst.disk_gb
     )
-    .execute(&s.pool)
+    .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE backups SET store = ?, data_disks = ?, config = ?,
+        "UPDATE backups SET store = ?, data_disks = ?, config = ?, base_id = ?,
            node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?), 'local')
          WHERE id = ?",
     )
     .bind(store)
     .bind(serde_json::to_string(&disks)?)
     .bind(config)
+    .bind(base_id)
     .bind(&sid)
     .bind(&bid)
-    .execute(&s.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -345,6 +401,14 @@ async fn restored(
     Ok(())
 }
 
+/// ¿Parten otras copias de esta?
+async fn is_base(s: &AppState, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM backups WHERE base_id = ?)")
+        .bind(id.to_string())
+        .fetch_one(&s.pool)
+        .await
+}
+
 /// Borra ficheros y fila.
 async fn remove_backup(s: &AppState, id: Uuid, b: &BackupRow) -> Result<(), ApiError> {
     node_by_id(s, b.home())?
@@ -357,11 +421,12 @@ async fn remove_backup(s: &AppState, id: Uuid, b: &BackupRow) -> Result<(), ApiE
     Ok(())
 }
 
-/// Deja las `keep` copias más recientes de la VM hechas por la tarea.
+/// Deja las `keep` copias más recientes de la VM hechas por la tarea, y las más antiguas de las que
+/// estas parten.
 async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(), ApiError> {
     let old: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM backups WHERE instance_id = ? AND job_id = ?
-         ORDER BY created_at DESC, id LIMIT -1 OFFSET ?",
+         ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?",
     )
     .bind(instance.to_string())
     .bind(job.to_string())
@@ -370,7 +435,11 @@ async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(),
     .await?;
     for id in old {
         let id = Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))?;
-        remove_backup(s, id, &fetch_backup(s, id).await?).await?;
+        // De la más nueva a la más vieja: cuando le toca a una, ya no están las que sobran y
+        // partían de ella.
+        if !is_base(s, id).await? {
+            remove_backup(s, id, &fetch_backup(s, id).await?).await?;
+        }
     }
     Ok(())
 }
@@ -466,6 +535,7 @@ async fn backup_now(
     (status = 204, description = "Borrada"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
+    (status = 409, description = "Otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente)"),
 ))]
 async fn delete_backup(
     State(s): State<AppState>,
@@ -474,6 +544,25 @@ async fn delete_backup(
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
     let b = fetch_backup(&s, id).await?;
+    let incremental: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM backups b JOIN backup_jobs j ON j.id = b.job_id
+                        WHERE b.id = ? AND j.incremental = 1)",
+    )
+    .bind(id.to_string())
+    .fetch_one(&s.pool)
+    .await?;
+    // Podría estar en marcha una copia que parte de esta.
+    let _guard = match b.instance_id()?.filter(|_| incremental) {
+        Some(vm) => Some(s.locks.try_lock(vm).ok_or_else(|| {
+            ApiError::Conflict("la VM tiene otra operación en curso: espera a que acabe".into())
+        })?),
+        None => None,
+    };
+    if is_base(&s, id).await? {
+        return Err(ApiError::Conflict(
+            "otras copias incrementales parten de esta: borra antes las posteriores".into(),
+        ));
+    }
     remove_backup(&s, id, &b).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -906,6 +995,12 @@ async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiErr
 
 async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
+    let incremental: HashSet<String> =
+        sqlx::query_scalar("SELECT id FROM backup_jobs WHERE incremental = 1")
+            .fetch_all(&s.pool)
+            .await?
+            .into_iter()
+            .collect();
     let rows = sqlx::query!(
         r#"SELECT id AS "id!", name AS "name!", days AS "days!", time AS "time!", instances AS "instances!",
                   keep_last AS "keep_last!: u32", enabled AS "enabled!: bool", last_run_at AS "last_run_at?",
@@ -920,6 +1015,7 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
     rows.into_iter()
         .map(|r| {
             Ok(BackupJob {
+                incremental: incremental.contains(&r.id),
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 days: mask_days(r.days),
@@ -983,11 +1079,22 @@ async fn create_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     // last_run_at = ahora: la primera copia es en la próxima hora programada, no al crearla.
-    sqlx::query!(
-        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        sid, project, name, days, req.time, instances, req.keep_last, req.enabled, t, t, req.store
+    sqlx::query(
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store, incremental)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(sid)
+    .bind(project)
+    .bind(name)
+    .bind(days)
+    .bind(&req.time)
+    .bind(instances)
+    .bind(req.keep_last)
+    .bind(req.enabled)
+    .bind(t)
+    .bind(t)
+    .bind(&req.store)
+    .bind(req.incremental)
     .execute(&s.pool)
     .await
     .map_err(name_conflict)?;
@@ -1019,10 +1126,18 @@ async fn update_job(
     );
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
-    sqlx::query!(
-        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ? WHERE id = ?",
-        name, days, req.time, instances, req.keep_last, req.enabled, req.store, sid
+    sqlx::query(
+        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ? WHERE id = ?",
     )
+    .bind(name)
+    .bind(days)
+    .bind(&req.time)
+    .bind(instances)
+    .bind(req.keep_last)
+    .bind(req.enabled)
+    .bind(&req.store)
+    .bind(req.incremental)
+    .bind(sid)
     .execute(&s.pool)
     .await
     .map_err(name_conflict)?;
@@ -1103,7 +1218,7 @@ pub async fn run_job(
                 // El avance de cada copia no se mezcla con el del conjunto.
                 let (tx, mut rx) = mpsc::channel(16);
                 tokio::spawn(async move { while rx.recv().await.is_some() {} });
-                let r = do_backup(&state, *vm, &job.store, Some(job.id), user.as_deref(), tx).await;
+                let r = do_backup(&state, *vm, &job.store, Some(&job), user.as_deref(), tx).await;
                 let line = match &r {
                     Ok(()) => {
                         if let Err(e) = prune(&state, *vm, job.id, i64::from(job.keep_last)).await {

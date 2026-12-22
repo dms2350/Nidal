@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure};
 use nidal_common::{
-    ImageError, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file, backup_state_file,
-    is_export, is_hostname, is_image_name, is_server,
+    BackupChain, ImageError, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file,
+    backup_state_file, is_export, is_hostname, is_image_name, is_server,
 };
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
@@ -226,29 +226,25 @@ async fn save_state(vm: &Path, dir: &Path, file: &str) -> Result<State, StorageE
     Ok(ready)
 }
 
-/// Copia comprimida de `disks` (hueco y fichero: discos de la VM o temporales de la copia en
-/// caliente). La publica junto con `ready`, todos los ficheros o ninguno, y devuelve lo que ocupan.
+/// Copia comprimida de `disks` (hueco, fichero y copia de `dir` en la que se apoya, si es
+/// incremental: discos de la VM o temporales de la copia en caliente). La publica junto con
+/// `ready`, todos los ficheros o ninguno, y devuelve lo que ocupan.
 async fn compress(
     dir: &Path,
-    disks: &[(u8, &Path)],
+    disks: &[(u8, &Path, Option<&str>)],
     mut ready: State,
     file: &str,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
-    for (i, (slot, src)) in disks.iter().enumerate() {
+    for (i, (slot, src, base)) in disks.iter().enumerate() {
         let name = backup_disk_file(file, *slot);
         let tmp = Temp::new(dir, &name);
-        convert(
-            &[
-                "-c".as_ref(),
-                "-O".as_ref(),
-                "qcow2".as_ref(),
-                src.as_os_str(),
-                tmp.0.as_os_str(),
-            ],
-            part(&progress, i, disks.len()),
-        )
-        .await?;
+        let mut args: Vec<&std::ffi::OsStr> = vec!["-c".as_ref(), "-O".as_ref(), "qcow2".as_ref()];
+        if let Some(base) = base {
+            args.extend(["-F", "qcow2", "-B", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
+        }
+        args.extend([src.as_os_str(), tmp.0.as_os_str()]);
+        convert(&args, part(&progress, i, disks.len())).await?;
         ready.push((tmp, dir.join(name)));
     }
     let mut size = 0;
@@ -281,14 +277,16 @@ pub async fn offline(
         .into_iter()
         .map(|slot| (slot, from.join(format!("disk{slot}.qcow2"))))
         .collect();
-    let disks: Vec<_> = paths.iter().map(|(n, p)| (*n, p.as_path())).collect();
+    let disks: Vec<_> = paths.iter().map(|(n, p)| (*n, p.as_path(), None)).collect();
     let state = save_state(&from, dir, file).await?;
     compress(dir, &disks, state, file, progress).await
 }
 
 /// Copia de los discos `slots` de una VM encendida, sin pararla y todos del mismo instante; las
 /// variables UEFI y el TPM, de justo antes. `vm` es su carpeta, `qmp` su socket QMP y `qga` el de su
-/// Guest Agent.
+/// Guest Agent. Con `chain`, cada disco se apoya en la copia anterior si QEMU sabe qué cambió desde
+/// ella.
+#[allow(clippy::too_many_arguments)]
 pub async fn live(
     vm: &Path,
     dir: &Path,
@@ -296,28 +294,87 @@ pub async fn live(
     qga: &Path,
     slots: &[u8],
     file: &str,
+    chain: Option<&BackupChain>,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
     check_file(file)?;
     tokio::fs::create_dir_all(dir).await?;
     let state = save_state(vm, dir, file).await?;
     let devices: Vec<_> = slots.iter().map(|slot| format!("disk{slot}")).collect();
-    let temps = copy_to_temps(
-        dir,
-        &mut qmp,
-        qga,
-        &devices,
-        "nidal-backup",
-        false,
-        &phase(&progress, 0, 50),
-    )
-    .await?;
-    let disks: Vec<_> = slots
-        .iter()
-        .copied()
-        .zip(temps.iter().map(|t| t.0.as_path()))
-        .collect();
-    compress(dir, &disks, state, file, phase(&progress, 50, 100)).await
+    let what = chain.map_or(What::Full, |chain| What::Chain(chain, file));
+    let done = async {
+        let temps = copy_to_temps(
+            dir,
+            &mut qmp,
+            qga,
+            &devices,
+            "nidal-backup",
+            what,
+            &phase(&progress, 0, 50),
+        )
+        .await?;
+        let disks: Vec<_> = slots
+            .iter()
+            .zip(&temps)
+            .map(|(slot, (tmp, base))| (*slot, tmp.0.as_path(), base.as_deref()))
+            .collect();
+        compress(dir, &disks, state, file, phase(&progress, 50, 100)).await
+    }
+    .await;
+    if let Some(chain) = chain {
+        // Si falló, la siguiente copia sigue partiendo de la última buena.
+        let new = bitmap(chain, file);
+        let old = |name: &str| (name == new) != done.is_ok();
+        if let Err(e) = drop_bitmaps(&mut qmp, chain, old).await {
+            tracing::warn!("no se quitaron los mapas de cambios que sobran: {e}");
+        }
+    }
+    done
+}
+
+/// Nombre del mapa de bits con lo que cambió en un disco desde la copia `file`.
+fn bitmap(chain: &BackupChain, file: &str) -> String {
+    format!("nidal-{}-{file}", chain.job)
+}
+
+/// Mapas de bits de `device` según `query-block`.
+fn bitmaps<'a>(blocks: &'a Value, device: &str) -> impl Iterator<Item = &'a str> {
+    blocks
+        .as_array()
+        .and_then(|b| b.iter().find(|d| d["device"] == device))
+        .and_then(|d| d["inserted"]["dirty-bitmaps"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|b| b["name"].as_str())
+}
+
+/// Fichero de la copia anterior en la que se puede apoyar la de `device`: está en `dir` y QEMU
+/// sabe qué cambió desde ella.
+pub fn base_of(blocks: &Value, dir: &Path, device: &str, chain: &BackupChain) -> Option<String> {
+    let base = chain.base.as_deref()?;
+    check_file(base).ok()?;
+    let known = bitmap(chain, base);
+    let slot = device.strip_prefix("disk")?.parse().ok()?;
+    let file = backup_disk_file(base, slot);
+    (bitmaps(blocks, device).any(|b| b == known) && dir.join(&file).exists()).then_some(file)
+}
+
+/// Quita de todos los discos los mapas de la tarea de `chain` que cumplan `which`.
+async fn drop_bitmaps(
+    qmp: &mut Qmp<UnixStream>,
+    chain: &BackupChain,
+    which: impl Fn(&str) -> bool,
+) -> Result<(), crate::qmp::QmpError> {
+    let blocks = qmp.execute("query-block", None).await?;
+    let prefix = bitmap(chain, "");
+    for device in blocks.as_array().into_iter().flatten() {
+        let device = device["device"].as_str().unwrap_or_default();
+        for name in bitmaps(&blocks, device).filter(|b| b.starts_with(&prefix) && which(b)) {
+            let args = json!({ "node": device, "name": name });
+            qmp.execute("block-dirty-bitmap-remove", Some(args)).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Copia los discos `files` (`diskN.qcow2`) de una VM encendida a la carpeta `to` de la VM `id`,
@@ -336,30 +393,43 @@ pub async fn clone_disks(
         .map(|f| f.trim_end_matches(".qcow2").to_owned())
         .collect();
     let prefix = format!("clone-{}", &id.simple().to_string()[..12]);
-    let temps = copy_to_temps(to, &mut qmp, qga, &devices, &prefix, true, &progress).await?;
-    for (tmp, file) in temps.iter().zip(files) {
+    let temps = copy_to_temps(to, &mut qmp, qga, &devices, &prefix, What::Top, &progress).await?;
+    for ((tmp, _), file) in temps.iter().zip(files) {
         tokio::fs::rename(&tmp.0, to.join(file)).await?;
     }
     Ok(())
 }
 
+/// Qué lleva cada copia de `copy_to_temps`.
+#[derive(Clone, Copy)]
+enum What<'a> {
+    /// El disco entero.
+    Full,
+    /// Lo que la VM escribió, apoyado en la misma base que su origen.
+    Top,
+    /// Lo que cambió desde la copia anterior, apoyado en ella; si no se sabe, el disco entero. QEMU
+    /// empieza a apuntar lo que cambia desde esta copia, la del fichero dado.
+    Chain(&'a BackupChain, &'a str),
+}
+
 /// Copia a temporales de `dir` los discos `devices` de una VM encendida, todos en el mismo
-/// instante, y hace que QEMU los suelte pase lo que pase. Con `keep_base`, cada copia se apoya en
-/// la base de su origen y solo lleva lo que la VM escribió; sin él, lleva el disco entero.
-/// `prefix` distingue los nodos de QEMU de cada operación.
+/// instante, y hace que QEMU los suelte pase lo que pase. Devuelve cada temporal con el fichero en
+/// el que se apoya. `prefix` distingue los nodos de QEMU de cada operación.
 async fn copy_to_temps(
     dir: &Path,
     qmp: &mut Qmp<UnixStream>,
     qga: &Path,
     devices: &[String],
     prefix: &str,
-    keep_base: bool,
+    what: What<'_>,
     progress: &mpsc::Sender<Progress>,
-) -> Result<Vec<Temp>, StorageError> {
+) -> Result<Vec<(Temp, Option<String>)>, StorageError> {
     let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
     let blocks = qmp.execute("query-block", None).await.map_err(qerr)?;
     let mut temps = vec![];
-    let mut copies = vec![];
+    let mut targets = vec![];
+    // Los mapas nuevos van antes que las copias, que ponen un filtro encima de cada disco.
+    let (mut marks, mut copies) = (vec![], vec![]);
     let copied = async {
         for device in devices {
             let image = blocks
@@ -380,7 +450,12 @@ async fn copy_to_temps(
                 "-f".as_ref(),
                 "qcow2".as_ref(),
             ];
-            if let Some(base) = image["backing-filename"].as_str().filter(|_| keep_base) {
+            let base = match what {
+                What::Full => None,
+                What::Top => image["backing-filename"].as_str().map(str::to_owned),
+                What::Chain(chain, _) => base_of(&blocks, dir, device, chain),
+            };
+            if let Some(base) = &base {
                 args.extend(["-F", "qcow2", "-b", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
             }
             args.extend([tmp.0.as_os_str(), size.as_ref()]);
@@ -392,46 +467,53 @@ async fn copy_to_temps(
                 "node-name": target,
                 "file": { "driver": "file", "filename": tmp.0.to_string_lossy() }
             });
-            temps.push(tmp);
             qmp.execute("blockdev-add", Some(node))
                 .await
                 .map_err(qerr)?;
-            copies.push((device.to_owned(), target));
+            let mut copy = json!({
+                "job-id": target,
+                "device": device,
+                "target": target,
+                "sync": if matches!(what, What::Top) { "top" } else { "full" },
+                "auto-dismiss": false
+            });
+            if let What::Chain(chain, file) = what {
+                marks.push(json!({ "type": "block-dirty-bitmap-add", "data": {
+                    "node": device, "name": bitmap(chain, file)
+                }}));
+                if let Some(old) = chain.base.as_deref().filter(|_| base.is_some()) {
+                    copy["sync"] = "bitmap".into();
+                    copy["bitmap"] = bitmap(chain, old).into();
+                    // El mapa viejo no se toca hasta que la copia esté publicada.
+                    copy["bitmap-mode"] = "never".into();
+                }
+            }
+            copies.push(json!({ "type": "blockdev-backup", "data": copy }));
+            targets.push(target);
+            temps.push((tmp, base));
         }
-        let sync = if keep_base { "top" } else { "full" };
-        copy_live(qmp, qga, &copies, sync, progress).await
+        marks.append(&mut copies);
+        copy_live(qmp, qga, marks, &targets, progress).await
     }
     .await;
-    for (_, target) in &copies {
+    for target in &targets {
         release_target(qmp, target).await;
     }
     copied?;
     Ok(temps)
 }
 
-/// Copia a la vez cada (disco, nodo de destino) con `blockdev-backup`, en una transacción para que
-/// todas sean del mismo instante (con el invitado congelado, si tiene Guest Agent), y espera a que
-/// acaben, informando del avance.
+/// Lanza `actions` (las copias a los nodos `targets`) en una transacción, para que todas sean del
+/// mismo instante (con el invitado congelado, si tiene Guest Agent), y espera a que acaben,
+/// informando del avance.
 async fn copy_live(
     qmp: &mut Qmp<UnixStream>,
     qga: &Path,
-    copies: &[(String, String)],
-    sync: &str,
+    actions: Vec<Value>,
+    targets: &[String],
     progress: &mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
-    let actions: Vec<Value> = copies
-        .iter()
-        .map(|(device, target)| {
-            json!({ "type": "blockdev-backup", "data": {
-                "job-id": target,
-                "device": device,
-                "target": target,
-                "sync": sync,
-                "auto-dismiss": false
-            }})
-        })
-        .collect();
     let start = qmp.execute("transaction", Some(json!({ "actions": actions })));
     let (started, frozen) = crate::qga::with_frozen_fs(qga, start).await;
     started.map_err(qerr)?;
@@ -444,7 +526,7 @@ async fn copy_live(
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         let jobs = qmp.execute("query-jobs", None).await.map_err(qerr)?;
-        match jobs_state(&jobs, copies.iter().map(|(_, target)| target.as_str())) {
+        match jobs_state(&jobs, targets.iter().map(String::as_str)) {
             JobState::Running(p) => {
                 let _ = progress.send(Progress::Percent(p)).await;
             }
