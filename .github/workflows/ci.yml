@@ -62,7 +62,7 @@ jobs:
     needs: [check, web]
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common
       - name: Activar KVM para todos
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
