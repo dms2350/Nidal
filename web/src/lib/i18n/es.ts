@@ -556,7 +556,7 @@ export default {
 	'vmd.cloneLinkedHelp': 'Un clon enlazado se crea al instante y solo ocupa lo que escriba, porque lee el resto de los discos de la plantilla. Mientras tenga clones enlazados, la plantilla no se puede borrar, desmarcar ni mover.',
 	'vmd.linkedClone': 'clon enlazado de una plantilla',
 	'vmd.cloneSameNode': 'El mismo nodo',
-	'vmd.stopToClone': 'Para clonarla, apaga primero la VM.',
+	'vmd.cloneLiveHelp': 'La VM sigue en marcha: la copia toma todos sus discos en el mismo instante, como tras un corte de luz. Si lleva una base de datos con mucho uso, apágala antes o para ese servicio mientras se clona.',
 	'vmd.migrateTitle': 'Migrar a otro nodo',
 	'vmd.targetNode': 'Nodo de destino',
 	'vmd.chooseNode': 'Elige un nodo',

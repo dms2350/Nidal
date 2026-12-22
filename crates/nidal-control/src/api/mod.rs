@@ -1298,15 +1298,21 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
     }
 
-    /// Clonar: solo con la origen apagada; la copia lleva sus discos, tarjetas con MAC e IP nuevas.
+    /// Clonar, con la origen encendida o apagada: la copia nace apagada y lleva sus discos, tarjetas con MAC e IP nuevas.
     #[tokio::test]
     async fn clone_copies_disks_and_renews_nics() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
         let body = Some(json!({"name": "web2"}));
-        let (st, _) = post(&app, "clone", body.clone()).await;
-        assert_eq!(st, StatusCode::CONFLICT, "la origen está encendida");
+        let hot = Some(json!({"name": "en-marcha"}));
+        let (st, v) = post(&app, "clone", hot).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "la origen está encendida: {v}");
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        for (vm, state) in [("web", "running"), ("en-marcha", "stopped")] {
+            let (_, v) = app.call("GET", &format!("/api/instances/{vm}"), None).await;
+            assert_eq!(v["observed_state"], state, "{vm}");
+        }
         post(&app, "stop", Some(json!({"force": true}))).await;
         app.call(
             "POST",

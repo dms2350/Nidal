@@ -480,9 +480,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Clonado de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
+         * Clonado de una VM (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
          *     discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
-         *     no (docs/fase12-plan.md).
+         *     no (docs/fase12-plan.md). Con la VM encendida, los discos son los de un mismo instante, como tras
+         *     un corte de luz, y la VM no se para (docs/fase16-plan.md).
          */
         post: operations["clone_instance"];
         delete?: never;
@@ -3522,7 +3523,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM origen no está parada, no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen */
+            /** @description La VM origen está en error o no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen */
             409: {
                 headers: {
                     [name: string]: unknown;

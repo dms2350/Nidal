@@ -616,7 +616,7 @@
 	{#if can('VM.Allocate')}
 	<section class="card mt-4" aria-labelledby="clone-h">
 		<h2 id="clone-h">{t('vmd.clone')}</h2>
-		{#if vm.observed_state === 'stopped'}
+		{#if vm.observed_state !== 'error'}
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={cloneVm}>
 				<div>
 					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
@@ -640,8 +640,7 @@
 			</form>
 			<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHelp')}</p>
 			{#if vm.template}<p id="linked-help" class="mt-2 text-sm text-slate-600">{t('vmd.cloneLinkedHelp')}</p>{/if}
-		{:else}
-			<p class="text-sm text-slate-600">{t('vmd.stopToClone')}</p>
+			{#if vm.observed_state !== 'stopped'}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneLiveHelp')}</p>{/if}
 		{/if}
 	</section>
 	{/if}

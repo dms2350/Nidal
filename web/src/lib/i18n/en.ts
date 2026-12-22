@@ -557,7 +557,7 @@ export default {
 	'vmd.cloneLinkedHelp': 'A linked clone is created instantly and only takes up what it writes, because it reads the rest from the template disks. While it has linked clones, the template cannot be deleted, unmarked or moved.',
 	'vmd.linkedClone': 'linked clone of a template',
 	'vmd.cloneSameNode': 'Same node',
-	'vmd.stopToClone': 'To clone it, shut down the VM first.',
+	'vmd.cloneLiveHelp': 'The VM keeps running: the copy takes all its disks at the same instant, as after a power cut. If it runs a busy database, shut it down first or stop that service while cloning.',
 	'vmd.migrateTitle': 'Migrate to another node',
 	'vmd.targetNode': 'Target node',
 	'vmd.chooseNode': 'Choose a node',

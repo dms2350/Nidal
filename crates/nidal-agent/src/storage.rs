@@ -10,9 +10,12 @@ use nidal_common::{
 };
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+use crate::qmp::Qmp;
 
 pub const OVMF_CODE: &str = "/usr/share/OVMF/OVMF_CODE_4M.fd";
 pub const OVMF_VARS: &str = "/usr/share/OVMF/OVMF_VARS_4M.fd";
@@ -474,15 +477,18 @@ async fn flatten_linked(src: &Path, dst: &Path) -> Result<(), StorageError> {
 
 /// Copia los ficheros de la VM `src` a la carpeta, ya creada, de la VM `id`. Un disco apoyado en
 /// una imagen base sigue apoyado en ella: solo se copia lo que la VM escribió. Con `linked`, los
-/// discos nacen vacíos y apoyados en los de `src` (docs/fase13-plan.md, D2).
+/// discos nacen vacíos y apoyados en los de `src` (docs/fase13-plan.md, D2). Con `src` encendida,
+/// `qmp` es su socket QMP y es QEMU quien copia los discos (docs/fase16-plan.md).
 pub async fn clone_vm_files(
     data_dir: &Path,
     src: Uuid,
     id: Uuid,
     linked: bool,
+    qmp: Option<Qmp<UnixStream>>,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let (from, to) = (instance_dir(data_dir, src), instance_dir(data_dir, id));
+    let mut live = vec![];
     let mut dir = tokio::fs::read_dir(&from).await?;
     while let Some(entry) = dir.next_entry().await? {
         let name = entry.file_name();
@@ -492,6 +498,10 @@ pub async fn clone_vm_files(
         let _ = progress
             .send(Progress::Log(format!("copiando {file}")))
             .await;
+        if qmp.is_some() && file.ends_with(".qcow2") {
+            live.push(file.to_owned());
+            continue;
+        }
         let path = entry.path();
         let tmp = to.join(format!(".{file}.part-{}", Uuid::new_v4()));
         let copied = async {
@@ -533,6 +543,9 @@ pub async fn clone_vm_files(
             return Err(e);
         }
         tokio::fs::rename(&tmp, to.join(file)).await?;
+    }
+    if let Some(qmp) = qmp {
+        crate::backup::clone_disks(&to, id, qmp, &live, progress).await?;
     }
     Ok(())
 }
@@ -753,7 +766,7 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel(8);
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-        clone_vm_files(tmp.path(), src, id, false, tx)
+        clone_vm_files(tmp.path(), src, id, false, None, tx)
             .await
             .unwrap();
         drain.await.unwrap();
@@ -804,7 +817,7 @@ mod tests {
         }
         let clone = async |src, dst, linked| {
             let (tx, _) = mpsc::channel(1);
-            clone_vm_files(tmp.path(), src, dst, linked, tx)
+            clone_vm_files(tmp.path(), src, dst, linked, None, tx)
                 .await
                 .unwrap();
         };

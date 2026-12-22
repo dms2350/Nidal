@@ -173,19 +173,24 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   nidal vm start e2e-nfs
   wait_ssh 120 || fail "SSH no volvió tras migrar la VM del almacén"
   [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el disco migrado no es el mismo"
-  nidal vm stop e2e-nfs
+  # Clon de la VM encendida: no se para, y lo escrito desde que arrancó también va en la copia.
+  ssh_vm 'echo caliente | sudo tee /var/marca-viva >/dev/null && sync'
+  ARRANQUE="$(ssh_vm cat /proc/sys/kernel/random/boot_id)"
   run_task "/api/instances/$ID2/clone" '{"name": "e2e-clon", "node": "local"}' 300
   clon="$(api "$SERVER_URL/api/instances/e2e-clon")"
   ID3="$(echo "$clon" | jq -r .id)"
   [ "$(echo "$clon" | jq -r .node)" = local ] || fail "el clon no nació en el otro nodo: $clon"
+  [ "$(ssh_vm cat /proc/sys/kernel/random/boot_id)" = "$ARRANQUE" ] || fail "clonar reinició la VM origen"
   [ -L "$WORK/instances/$ID3" ] || fail "el nodo del clon no enlazó sus discos"
   [ ! -L "$WORK2/instances/$ID3" ] || fail "el nodo de la origen conserva el enlace del clon"
   nidal vm start e2e-clon
   IP="$(echo "$clon" | jq -r .ip)"
   wait_ssh 120 || fail "SSH no respondió en el clon ($IP)"
   [ "$(ssh_vm cat /var/marca-nfs)" = nidal ] || fail "el clon no lleva los datos de la origen"
+  [ "$(ssh_vm cat /var/marca-viva)" = caliente ] || fail "el clon no lleva lo último que escribió la origen"
   nidal vm delete e2e-clon
   [ -f "$NFS_DIR/vms/$ID2/disk0.qcow2" ] || fail "borrar el clon borró los discos de la origen"
+  nidal vm stop e2e-nfs
   # Clon enlazado: el disco se apoya en el de la plantilla, que no se puede borrar mientras exista.
   code() { api -o /dev/null -w '%{http_code}' "$@"; }
   [ "$(code -X PATCH -H 'content-type: application/json' -d '{"template": true}' "$SERVER_URL/api/instances/$ID2")" = 200 ] \

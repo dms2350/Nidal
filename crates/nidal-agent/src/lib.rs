@@ -647,10 +647,18 @@ impl NodeApi for Agent {
         linked: bool,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        if systemd::is_active(src).await? || systemd::is_active(id).await? {
-            bail!("las dos VMs deben estar apagadas");
+        if systemd::is_active(id).await? {
+            bail!("la VM nueva debe estar apagada");
         }
-        storage::clone_vm_files(&self.data_dir, src, id, linked, progress).await?;
+        let qmp = if systemd::is_active(src).await? {
+            if linked {
+                bail!("un clon enlazado exige la VM origen apagada");
+            }
+            Some(self.qmp(src).await?)
+        } else {
+            None
+        };
+        storage::clone_vm_files(&self.data_dir, src, id, linked, qmp, progress).await?;
         Ok(())
     }
 
@@ -997,7 +1005,7 @@ mod tests {
             disk_bus: nidal_common::DiskBus::Sata,
             nic_model: nidal_common::NicModel::E1000,
             extra_nics: vec![],
-            data_disks: vec![],
+            data_disks: vec![1],
             store: None,
             ha: false,
             cpu: None,
@@ -1014,6 +1022,16 @@ mod tests {
         };
         agent.create_instance(&spec).await.unwrap();
         assert!(!storage::instance_dir(&data, id).join("seed.iso").exists());
+        // Disco de datos apoyado en una base y con datos propios encima.
+        let base = images.join("base.qcow2");
+        let disk1 = storage::instance_dir(&data, id).join("disk1.qcow2");
+        sh(&format!(
+            "set -e; qemu-img create -q -f qcow2 {b} 64M; qemu-io -c 'write -P 1 0 8M' {b} >/dev/null; \
+             qemu-img create -q -f qcow2 -F qcow2 -b {b} {d} 128M; \
+             qemu-io -c 'write -P 2 4M 8M' -c 'write -P 3 100M 1M' {d} >/dev/null",
+            b = base.display(),
+            d = disk1.display()
+        ));
         // parada: no hace nada y no falla
         agent.change_cdrom(id, 0, None).await.unwrap();
         agent.start(&spec).await.unwrap();
@@ -1085,6 +1103,52 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["en-marcha.qcow2"]);
+
+        // Clonado en caliente: los dos discos en una transacción, cada uno con su base.
+        let copy = Uuid::new_v4();
+        let copy_dir = storage::instance_dir(&data, copy);
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let (tx, mut rx) = mpsc::channel(64);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        assert!(
+            agent
+                .clone_vm_files(id, copy, true, tx.clone())
+                .await
+                .is_err(),
+            "enlazado con la origen encendida"
+        );
+        agent.clone_vm_files(id, copy, false, tx).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+        let blk = agent.qmp_cmd(id, "query-named-block-nodes").await.unwrap();
+        assert!(!blk.to_string().contains("clone-disk"), "{blk}");
+        let jobs = agent.qmp_cmd(id, "query-jobs").await.unwrap();
+        assert_eq!(jobs, serde_json::json!([]));
+        // Compara el contenido (no solo la cabecera): los datos escritos y lo que se lee de la base.
+        for (disk, backing) in [("disk0.qcow2", None), ("disk1.qcow2", Some(&base))] {
+            let (from, to) = (
+                storage::instance_dir(&data, id).join(disk),
+                copy_dir.join(disk),
+            );
+            assert_eq!(
+                sh(&format!(
+                    "qemu-img compare -U {} {} >/dev/null; echo $?",
+                    from.display(),
+                    to.display()
+                )),
+                "0",
+                "{disk}"
+            );
+            let info = sh(&format!("qemu-img info {}", to.display()));
+            assert_eq!(
+                info.lines()
+                    .find_map(|l| l.strip_prefix("backing file: "))
+                    .map(str::to_owned),
+                backing.map(|b| b.display().to_string()),
+                "{disk}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(&copy_dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&copy_dir).unwrap();
         assert!(
             agent
                 .restore_backup(id, "local", "en-marcha.qcow2", mpsc::channel(4).0)

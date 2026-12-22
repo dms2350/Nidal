@@ -1408,11 +1408,12 @@ struct CloneRequest {
     (status = 400, description = "Nombre no válido"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM origen no está parada, no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"),
+    (status = 409, description = "La VM origen está en error o no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"),
 ))]
-/// Clonado de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
+/// Clonado de una VM (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
 /// discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
-/// no (docs/fase12-plan.md).
+/// no (docs/fase12-plan.md). Con la VM encendida, los discos son los de un mismo instante, como tras
+/// un corte de luz, y la VM no se para (docs/fase16-plan.md).
 async fn clone_instance(
     State(s): State<AppState>,
     u: AuthUser,
@@ -1439,8 +1440,8 @@ async fn clone_instance(
     }
     let (ssrc, project) = (src.to_string(), project());
     let node = s.node_of(src).await?;
-    if node.observe(src).await? != ObservedState::Stopped {
-        return Err(ApiError::Conflict("la VM origen debe estar parada".into()));
+    if node.observe(src).await? == ObservedState::Error {
+        return Err(ApiError::Conflict("la VM origen está en error".into()));
     }
     let (current, store): (String, String) =
         sqlx::query_as("SELECT COALESCE(node_id, 'local'), store FROM instances WHERE id = ?")
@@ -1595,9 +1596,6 @@ async fn clone_instance(
                     let spec = load_spec(&state, id)
                         .await
                         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                    if node.observe(src).await? != ObservedState::Stopped {
-                        anyhow::bail!("la VM origen debe estar parada");
-                    }
                     node.create_instance(&spec).await?;
                     node.clone_vm_files(src, id, req.linked, progress).await?;
                     // La copia se hace en el nodo de la origen; el pedido adopta el resultado.

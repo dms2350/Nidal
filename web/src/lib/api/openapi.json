@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.15.0"
+    "version": "0.16.0"
   },
   "paths": {
     "/api/about": {
@@ -1290,7 +1290,7 @@
     },
     "/api/instances/{id}/clone": {
       "post": {
-        "summary": "Clonado de una VM apagada (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,\ndiscos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas\nno (docs/fase12-plan.md).",
+        "summary": "Clonado de una VM (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,\ndiscos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas\nno (docs/fase12-plan.md). Con la VM encendida, los discos son los de un mismo instante, como tras\nun corte de luz, y la VM no se para (docs/fase16-plan.md).",
         "operationId": "clone_instance",
         "parameters": [
           {
@@ -1334,7 +1334,7 @@
             "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM origen no está parada, no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"
+            "description": "La VM origen está en error o no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"
           }
         }
       }

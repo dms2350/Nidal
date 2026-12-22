@@ -2,7 +2,8 @@
 //! base) y su vuelta: restaurar sobre la VM o convertirlas en imagen.
 //!
 //! Con la VM encendida, QEMU copia un instante del disco sin pararla (`blockdev-backup`) a un
-//! qcow2 temporal, que después se comprime; apagada, basta `qemu-img convert`.
+//! qcow2 temporal, que después se comprime; apagada, basta `qemu-img convert`. El clonado de una VM
+//! encendida usa el mismo mecanismo (`clone_disks`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -265,43 +266,113 @@ pub async fn live(
     qmp.execute("blockdev-add", Some(node))
         .await
         .map_err(qerr)?;
-    let copied = copy_live(&mut qmp, &phase(&progress, 0, 50)).await;
+    let copied = copy_live(
+        &mut qmp,
+        &[("disk0".into(), "nidal-backup".into())],
+        "full",
+        &phase(&progress, 0, 50),
+    )
+    .await;
     // Pase lo que pase, QEMU suelta el fichero temporal.
-    let _ = qmp
-        .execute("job-dismiss", Some(json!({ "id": "nidal-backup" })))
-        .await;
-    let _ = qmp
-        .execute("blockdev-del", Some(json!({ "node-name": "nidal-backup" })))
-        .await;
+    release_target(&mut qmp, "nidal-backup").await;
     copied?;
     compress(dir, &tmp.0, file, phase(&progress, 50, 100)).await
 }
 
-/// Lanza `blockdev-backup` y espera a que acabe, informando del avance.
+/// Copia los discos `files` (`diskN.qcow2`) de una VM encendida a la carpeta `to` de la VM `id`,
+/// todos en el mismo instante. Cada copia sigue apoyada en la misma base que su origen: solo se
+/// copia lo que la VM escribió. `qmp` es el socket QMP de la VM origen.
+pub async fn clone_disks(
+    to: &Path,
+    id: Uuid,
+    mut qmp: Qmp<UnixStream>,
+    files: &[String],
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
+    let blocks = qmp.execute("query-block", None).await.map_err(qerr)?;
+    let mut temps = vec![];
+    let mut copies = vec![];
+    let copied = async {
+        for file in files {
+            let device = file.trim_end_matches(".qcow2");
+            let image = blocks
+                .as_array()
+                .and_then(|b| b.iter().find(|d| d["device"] == device))
+                .map(|d| &d["inserted"]["image"])
+                .ok_or_else(|| {
+                    std::io::Error::other(format!("la VM no tiene el disco {device}"))
+                })?;
+            let size = image["virtual-size"]
+                .as_u64()
+                .ok_or_else(|| std::io::Error::other(format!("QEMU no da el tamaño de {device}")))?
+                .to_string();
+            let tmp = Temp::new(to, file);
+            let mut args: Vec<&std::ffi::OsStr> = vec![
+                "create".as_ref(),
+                "-q".as_ref(),
+                "-f".as_ref(),
+                "qcow2".as_ref(),
+            ];
+            if let Some(base) = image["backing-filename"].as_str() {
+                args.extend(["-F", "qcow2", "-b", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
+            }
+            args.extend([tmp.0.as_os_str(), size.as_ref()]);
+            qemu_img(&args).await?;
+            // Los nombres de nodo de QEMU no pasan de 31 caracteres.
+            let target = format!("clone-{device}-{}", &id.simple().to_string()[..12]);
+            let node = json!({
+                "driver": "qcow2",
+                "node-name": target,
+                "file": { "driver": "file", "filename": tmp.0.to_string_lossy() }
+            });
+            temps.push(tmp);
+            qmp.execute("blockdev-add", Some(node))
+                .await
+                .map_err(qerr)?;
+            copies.push((device.to_owned(), target));
+        }
+        copy_live(&mut qmp, &copies, "top", &progress).await
+    }
+    .await;
+    for (_, target) in &copies {
+        release_target(&mut qmp, target).await;
+    }
+    copied?;
+    for (tmp, file) in temps.iter().zip(files) {
+        tokio::fs::rename(&tmp.0, to.join(file)).await?;
+    }
+    Ok(())
+}
+
+/// Copia a la vez cada (disco, nodo de destino) con `blockdev-backup`, en una transacción para que
+/// todas sean del mismo instante, y espera a que acaben, informando del avance.
 async fn copy_live(
     qmp: &mut Qmp<UnixStream>,
+    copies: &[(String, String)],
+    sync: &str,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
-    let args = json!({
-        "job-id": "nidal-backup",
-        "device": "disk0",
-        "target": "nidal-backup",
-        "sync": "full",
-        "auto-dismiss": false
-    });
-    qmp.execute("blockdev-backup", Some(args))
+    let actions: Vec<Value> = copies
+        .iter()
+        .map(|(device, target)| {
+            json!({ "type": "blockdev-backup", "data": {
+                "job-id": target,
+                "device": device,
+                "target": target,
+                "sync": sync,
+                "auto-dismiss": false
+            }})
+        })
+        .collect();
+    qmp.execute("transaction", Some(json!({ "actions": actions })))
         .await
         .map_err(qerr)?;
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         let jobs = qmp.execute("query-jobs", None).await.map_err(qerr)?;
-        let job = jobs
-            .as_array()
-            .and_then(|j| j.iter().find(|j| j["id"] == "nidal-backup"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        match job_state(&job) {
+        match jobs_state(&jobs, copies.iter().map(|(_, target)| target.as_str())) {
             JobState::Running(p) => {
                 let _ = progress.send(Progress::Percent(p)).await;
             }
@@ -311,11 +382,59 @@ async fn copy_live(
     }
 }
 
+/// Hace que QEMU suelte el destino `target` de una copia, cancelándola si sigue en marcha (otra de
+/// la misma transacción falló). El trabajo se llama igual que el nodo.
+async fn release_target(qmp: &mut Qmp<UnixStream>, target: &str) {
+    let _ = qmp
+        .execute("job-cancel", Some(json!({ "id": target })))
+        .await;
+    for _ in 0..20 {
+        let _ = qmp
+            .execute("job-dismiss", Some(json!({ "id": target })))
+            .await;
+        match qmp
+            .execute("blockdev-del", Some(json!({ "node-name": target })))
+            .await
+        {
+            // Aún en uso: la cancelación no ha terminado.
+            Err(crate::qmp::QmpError::Command { .. }) => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            _ => return,
+        }
+    }
+    tracing::warn!("QEMU no suelta el destino de la copia {target}");
+}
+
 #[derive(Debug, PartialEq)]
 enum JobState {
     Running(u8),
     Done,
     Failed(String),
+}
+
+/// Estado conjunto de los trabajos `ids` de `query-jobs`: falla si falla uno y acaba con el último.
+fn jobs_state<'a>(jobs: &Value, ids: impl Iterator<Item = &'a str>) -> JobState {
+    let (mut sum, mut total, mut done) = (0, 0, 0);
+    for id in ids {
+        let job = jobs
+            .as_array()
+            .and_then(|j| j.iter().find(|j| j["id"] == id))
+            .unwrap_or(&Value::Null);
+        total += 1;
+        match job_state(job) {
+            JobState::Running(p) => sum += u32::from(p),
+            JobState::Done => {
+                sum += 100;
+                done += 1;
+            }
+            failed => return failed,
+        }
+    }
+    if done == total {
+        return JobState::Done;
+    }
+    JobState::Running((sum / total) as u8)
 }
 
 /// Estado de un trabajo de `query-jobs` (`Null` = desapareció).
