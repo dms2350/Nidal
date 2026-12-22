@@ -305,12 +305,19 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   jpost "/api/instances/$ID/snapshots" '{"name": "dos-discos"}' >/dev/null
   ssh_vm 'sudo rm /datos/marca /var/marca-congelada && sync'
   nidal vm stop e2e-nodo
+  # Las variables UEFI y el TPM también tienen que volver de la instantánea.
+  rm "$WORK/instances/$ID/OVMF_VARS.ms.fd" "$WORK/instances/$ID/tpm.state"
   api -X POST "$SERVER_URL/api/instances/$ID/snapshots/dos-discos/revert" >/dev/null
   nidal vm start e2e-nodo
   wait_ssh 120 || fail "SSH no volvió tras la instantánea"
   [ "$(ssh_vm 'sudo mount LABEL=datos /datos && cat /datos/marca /var/marca-congelada | sort -u')" = congelada ] \
     || fail "la instantánea no guardó los dos discos"
+  [ "$(ssh_vm "sudo cat $EFIVAR | tail -c +5")" = nidal ] || fail "la instantánea no devolvió las variables UEFI"
+  TPM_RESETS="$RESETS"
+  RESETS="$(tpm_resets)"
+  [ "${RESETS:-0}" -gt "$TPM_RESETS" ] || fail "la instantánea no devolvió el TPM: $TPM_RESETS -> $RESETS"
   api -X DELETE "$SERVER_URL/api/instances/$ID/snapshots/dos-discos" >/dev/null
+  [ ! -e "$WORK/instances/$ID/snapshots/dos-discos" ] || fail "quedó el estado de la instantánea borrada"
   # También se quita con ella encendida: el invitado lo suelta y el fichero se borra.
   ssh_vm sudo umount /datos
   code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"

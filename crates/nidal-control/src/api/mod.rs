@@ -1318,6 +1318,15 @@ mod tests {
         assert_ne!(v["node"], "n2");
 
         app.node.fail_migration.store(false, Ordering::SeqCst);
+        // El origen lo envió todo, pero el destino no lo pudo cargar.
+        other.fail_migration.store(true, Ordering::SeqCst);
+        let (_, v) = app.call("POST", url, Some(live.clone())).await;
+        assert_eq!(finish(&app, &v).await["status"], "failed");
+        assert!(!app.node.calls().contains(&"release_instance".to_owned()));
+        let (_, v) = app.call("GET", "/api/instances/db", None).await;
+        assert_ne!(v["node"], "n2");
+
+        other.fail_migration.store(false, Ordering::SeqCst);
         let (st, v) = app.call("POST", url, Some(live)).await;
         assert_eq!(st, StatusCode::ACCEPTED);
         assert_eq!(finish(&app, &v).await["status"], "succeeded");

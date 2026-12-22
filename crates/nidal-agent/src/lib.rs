@@ -790,9 +790,11 @@ impl NodeApi for Agent {
         let disks = storage::vm_disks(&self.data_dir, id)
             .into_iter()
             .map(|slot| format!("disk{slot}"));
+        let dir = storage::instance_dir(&self.data_dir, id);
         let mut qmp = self.qmp(id).await?;
         match op {
             SnapshotOp::Create => {
+                storage::save_snapshot_state(&dir, name).await?;
                 // En una transacción: todos los discos del mismo instante, o ninguno.
                 let actions: Vec<_> = disks
                     .map(|device| {
@@ -804,7 +806,11 @@ impl NodeApi for Agent {
                     .collect();
                 let args = serde_json::json!({ "actions": actions });
                 let run = qmp.execute("transaction", Some(args));
-                qga::with_frozen_fs(&self.qga_sock(id), run).await.0?;
+                let done = qga::with_frozen_fs(&self.qga_sock(id), run).await.0;
+                if done.is_err() {
+                    let _ = storage::drop_snapshot_state(&dir, name).await;
+                }
+                done?;
             }
             SnapshotOp::Delete => {
                 let blocks = qmp.execute("query-block", None).await?;
@@ -820,6 +826,7 @@ impl NodeApi for Agent {
                             .await?;
                     }
                 }
+                storage::drop_snapshot_state(&dir, name).await?;
             }
             SnapshotOp::Revert => bail!("apaga la VM antes de volver a una instantánea"),
         }
@@ -1265,6 +1272,15 @@ mod tests {
             .await
             .unwrap();
         drop(to);
+        // El destino dice que la cargó antes de reanudarla (docs/fase32-plan.md, D6).
+        let loaded = async {
+            while agent.migration_status(id).await.unwrap().status != "completed" {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), loaded)
+            .await
+            .unwrap();
         agent.resume(id).await.unwrap();
         assert!(!incoming.exists());
         assert!(std::fs::metadata(&state).unwrap().len() > 1000);

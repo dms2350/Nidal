@@ -125,7 +125,7 @@ pub trait NodeApi: Send + Sync {
     async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()>;
     /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
-    /// Instantánea de todos los discos: crear y borrar valen en caliente; volver, solo con la VM
+    /// Instantánea de todos los discos, las variables UEFI y el TPM: crear y borrar valen en caliente; volver, solo con la VM
     /// apagada. Volver y borrar actúan sobre los discos que la tienen.
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()>;
     /// Recibe el fichero de un disco a importar (VMDK, OVA, VHDX...); devuelve su identificador.

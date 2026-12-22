@@ -1859,6 +1859,8 @@ async fn migrate_live(
         let port = dest.start_incoming(spec).await?;
         src.migrate_to(id, ip, port).await?;
         follow_migration(src, id, progress).await?;
+        // Aún sin reanudar: si no pudo cargarla, la VM vuelve a seguir en el origen.
+        follow_migration(dest, id, progress).await?;
         sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
             .bind(to)
             .bind(id.to_string())
@@ -1883,7 +1885,7 @@ async fn migrate_live(
     resumed.map_err(|e| e.context("la VM llegó al destino pero no se pudo reanudar"))
 }
 
-/// Sigue `query-migrate` en el origen hasta que acaba, con el porcentaje de RAM enviada.
+/// Sigue `query-migrate` en un nodo, el origen o el destino, hasta que acaba, con el porcentaje de RAM enviada.
 async fn follow_migration(
     src: &dyn nidal_common::NodeApi,
     id: Uuid,

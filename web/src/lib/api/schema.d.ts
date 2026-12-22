@@ -4610,7 +4610,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Los discos vuelven al estado de la instantánea; lo posterior se pierde. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia */
+            /** @description Los discos, las variables UEFI y el TPM vuelven al estado de la instantánea; lo posterior se pierde. Lo que no lleve (las anteriores a la v0.32, solo los discos) no cambia. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia */
             204: {
                 headers: {
                     [name: string]: unknown;

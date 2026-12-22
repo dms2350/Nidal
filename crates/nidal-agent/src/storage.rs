@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use nidal_common::{
     ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SECURE_VARS, SnapshotOp,
-    TPM_STATE, is_image_name, is_iso_name,
+    TPM_STATE, VM_STATE_FILES, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -16,6 +16,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::backup::Temp;
 use crate::qmp::Qmp;
 
 pub const OVMF_CODE: &str = "/usr/share/OVMF/OVMF_CODE_4M.fd";
@@ -23,6 +24,9 @@ pub const OVMF_VARS: &str = "/usr/share/OVMF/OVMF_VARS_4M.fd";
 /// Firmware que exige SMM y variables con las claves de Microsoft y Secure Boot activado.
 pub const OVMF_CODE_SECURE: &str = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd";
 const OVMF_VARS_SECURE: &str = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd";
+
+/// En la carpeta de la VM: una subcarpeta por instantánea con sus variables UEFI y su TPM.
+const SNAPSHOTS_DIR: &str = "snapshots";
 
 const GIB: u64 = 1 << 30;
 
@@ -421,8 +425,45 @@ pub(crate) async fn drop_snapshots(disk: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Instantánea interna de todos los discos con la VM apagada (`qemu-img snapshot -c/-a/-d`). Volver
-/// y borrar actúan sobre los que la tienen; volver exige que la tenga el del sistema.
+/// Variables UEFI y TPM de la instantánea `name`, en la carpeta `vm` de la VM.
+fn snapshot_state_dir(vm: &Path, name: &str) -> PathBuf {
+    vm.join(SNAPSHOTS_DIR).join(name)
+}
+
+/// Guarda las variables UEFI y el TPM que tenga la VM para la instantánea `name`, sustituyendo los
+/// restos de otra que no llegó a hacerse.
+pub(crate) async fn save_snapshot_state(vm: &Path, name: &str) -> Result<(), StorageError> {
+    drop_snapshot_state(vm, name).await?;
+    let to = snapshot_state_dir(vm, name);
+    let r = async {
+        tokio::fs::create_dir_all(&to).await?;
+        for state in VM_STATE_FILES {
+            let src = vm.join(state);
+            if tokio::fs::try_exists(&src).await? {
+                copy_state(&src, &to.join(state)).await?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+    if r.is_err() {
+        let _ = drop_snapshot_state(vm, name).await;
+    }
+    r
+}
+
+pub(crate) async fn drop_snapshot_state(vm: &Path, name: &str) -> Result<(), StorageError> {
+    ignore_missing(tokio::fs::remove_dir_all(snapshot_state_dir(vm, name)).await)
+}
+
+/// Borra el estado de todas las instantáneas de la VM.
+pub(crate) async fn drop_all_snapshot_state(vm: &Path) -> Result<(), StorageError> {
+    ignore_missing(tokio::fs::remove_dir_all(vm.join(SNAPSHOTS_DIR)).await)
+}
+
+/// Instantánea interna de todos los discos con la VM apagada (`qemu-img snapshot -c/-a/-d`), junto
+/// con las variables UEFI y el TPM. Volver y borrar actúan sobre los discos que la tienen; volver
+/// exige que la tenga el del sistema, y deja como esté el estado que ella no lleve.
 pub async fn snapshot(
     data_dir: &Path,
     id: Uuid,
@@ -440,6 +481,8 @@ pub async fn snapshot(
             without.push((slot, disk));
         }
     }
+    // Preparado antes de tocar los discos: sin sitio, la VM sigue como estaba.
+    let mut state_back = vec![];
     let flag = match op {
         SnapshotOp::Create => {
             // qemu-img admite dos con el mismo nombre, y volver usaría la vieja.
@@ -449,8 +492,10 @@ pub async fn snapshot(
                 ))
                 .into());
             }
+            save_snapshot_state(&dir, name).await?;
             for (i, (_, disk)) in without.iter().enumerate() {
                 if let Err(e) = img_snapshot(disk, "-c", name).await {
+                    let _ = drop_snapshot_state(&dir, name).await;
                     for (_, done) in &without[..i] {
                         let _ = img_snapshot(done, "-d", name).await;
                     }
@@ -466,12 +511,26 @@ pub async fn snapshot(
                 ))
                 .into());
             }
+            for state in VM_STATE_FILES {
+                let src = snapshot_state_dir(&dir, name).join(state);
+                if tokio::fs::try_exists(&src).await? {
+                    let tmp = Temp::new(&dir, state);
+                    copy_state(&src, &tmp.0).await?;
+                    state_back.push((tmp, dir.join(state)));
+                }
+            }
             "-a"
         }
         SnapshotOp::Delete => "-d",
     };
     for (_, disk) in &with {
         img_snapshot(disk, flag, name).await?;
+    }
+    for (tmp, dst) in &state_back {
+        tokio::fs::rename(&tmp.0, dst).await?;
+    }
+    if op == SnapshotOp::Delete {
+        drop_snapshot_state(&dir, name).await?;
     }
     Ok(())
 }
@@ -1435,9 +1494,14 @@ mod tests {
                 .output()
                 .is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("failed"))
         };
+        // El estado de fuera de los discos: el TPM llega después de la instantánea.
+        let (vars, tpm) = (dir.join("OVMF_VARS.fd"), dir.join(TPM_STATE));
+        std::fs::write(&vars, b"entonces").unwrap();
         snapshot(tmp.path(), id, SnapshotOp::Create, "antes")
             .await
             .unwrap();
+        std::fs::write(&vars, b"ahora").unwrap();
+        std::fs::write(&tpm, b"claves").unwrap();
         assert_eq!(
             (names(0).await, names(1).await),
             (vec!["antes".into()], vec!["antes".into()])
@@ -1463,6 +1527,8 @@ mod tests {
             .await
             .unwrap();
         assert!(filled(0, "0") && filled(1, "0") && filled(2, "7"));
+        assert_eq!(std::fs::read(&vars).unwrap(), b"entonces");
+        assert_eq!(std::fs::read(&tpm).unwrap(), b"claves", "no lo llevaba");
         assert!(
             snapshot(tmp.path(), id, SnapshotOp::Revert, "no-existe")
                 .await
@@ -1472,6 +1538,8 @@ mod tests {
             .await
             .unwrap();
         assert!(names(0).await.is_empty() && names(1).await.is_empty());
+        let saved = || files(&dir.join(SNAPSHOTS_DIR));
+        assert!(saved().is_empty(), "{:?}", saved());
         // Si un disco falla, los anteriores no se quedan con la instantánea.
         std::fs::write(disk(3), b"no es un qcow2").unwrap();
         assert!(
@@ -1479,6 +1547,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(names(0).await.is_empty());
+        assert!(names(0).await.is_empty() && saved().is_empty());
+        assert!(files(&dir).iter().all(|f| !f.contains(".part-")));
     }
 }

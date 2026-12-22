@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use crate::qmp::Qmp;
 use crate::storage::{
-    StorageError, convert, copy_state, drop_snapshots, instance_dir, qemu_img, vm_disks,
+    StorageError, convert, copy_state, drop_all_snapshot_state, drop_snapshots, instance_dir,
+    qemu_img, vm_disks,
 };
 
 /// Nombre de fichero de copia aceptable: sin rutas y acabado en `.qcow2`.
@@ -151,10 +152,10 @@ pub async fn unmount_store(data_dir: &Path, name: &str) -> anyhow::Result<()> {
 }
 
 /// Fichero temporal que se borra al soltarlo. Contiene `.part-` (lo limpia `cleanup_partials`).
-struct Temp(PathBuf);
+pub(crate) struct Temp(pub PathBuf);
 
 impl Temp {
-    fn new(dir: &Path, name: &str) -> Self {
+    pub fn new(dir: &Path, name: &str) -> Self {
         Temp(dir.join(format!(".{name}.part-{}", Uuid::new_v4())))
     }
 }
@@ -597,7 +598,7 @@ pub async fn restore(
     for (tmp, disk) in &ready {
         tokio::fs::rename(&tmp.0, disk).await?;
     }
-    Ok(())
+    drop_all_snapshot_state(&dir).await
 }
 
 /// Convierte la copia en la imagen `images/<name>.qcow2` (para crear otra VM con ella).
@@ -803,6 +804,7 @@ mod tests {
             assert_eq!(std::fs::read(state(name)).unwrap(), want, "{name}");
         }
         assert!(!io("read -P 6 0 1M", &data_disk(1)).contains("failed"));
+        assert!(!state("snapshots").exists(), "se fueron con los discos");
         crate::storage::snapshot(data, id, snap, "s").await.unwrap();
         delete(store, "vm-2.qcow2").await.unwrap();
         to_image(data, store, "vm-1.qcow2", "desde-copia", tx.clone())
