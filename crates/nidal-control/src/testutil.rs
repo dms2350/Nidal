@@ -46,6 +46,8 @@ pub struct FakeNode {
     pub fail_start: AtomicBool,
     /// `migration_status` da `failed`.
     pub fail_migration: AtomicBool,
+    /// `plug_nic` y `unplug_nic` fallan.
+    pub fail_plug: AtomicBool,
     /// Nodo caído: `list_live` falla (el latido lo da por caído).
     pub down: AtomicBool,
     /// Nombres de las VMs arrancadas, en orden.
@@ -391,6 +393,18 @@ impl NodeApi for FakeNode {
 
     async fn delete_data_disk(&self, _id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.record(&format!("delete_data_disk {slot}"));
+        Ok(())
+    }
+
+    async fn plug_nic(&self, _id: Uuid, nic: &nidal_common::ExtraNic) -> anyhow::Result<()> {
+        self.record(&format!("plug_nic {} en {}", nic.slot, nic.bridge));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
+    async fn unplug_nic(&self, _id: Uuid, slot: u8) -> anyhow::Result<()> {
+        self.record(&format!("unplug_nic {slot}"));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
         Ok(())
     }
 

@@ -13,6 +13,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::api::disks::node_error;
 use crate::api::history;
 use crate::api::instances::{from_db, pick_ip, random_mac, resolve_as, to_db};
 use crate::auth::AuthUser;
@@ -61,12 +62,18 @@ pub(crate) async fn extra_nics(
 /// Lo que necesita el agente para arrancar la VM.
 pub(crate) async fn extra_nic_specs(s: &AppState, id: Uuid) -> Result<Vec<ExtraNic>, ApiError> {
     let sid = id.to_string();
+    let fixed: Vec<u8> =
+        sqlx::query_scalar("SELECT slot FROM nics WHERE instance_id = ? AND fixed_pci = 1")
+            .bind(&sid)
+            .fetch_all(&s.pool)
+            .await?;
     Ok(extra_nics(s, Some(&sid))
         .await?
         .remove(&sid)
         .unwrap_or_default()
         .into_iter()
         .map(|(v, bridge)| ExtraNic {
+            port: !fixed.contains(&v.slot),
             slot: v.slot,
             mac: v.mac,
             bridge,
@@ -75,23 +82,47 @@ pub(crate) async fn extra_nic_specs(s: &AppState, id: Uuid) -> Result<Vec<ExtraN
         .collect())
 }
 
-/// Los cambios de tarjetas solo con la VM apagada.
-// shortcut: sin conexión en caliente (device_add de QMP); añadirla si hace falta sin parar la VM.
-async fn ensure_stopped(s: &AppState, id: Uuid) -> Result<(), ApiError> {
-    if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
+/// Las tarjetas cambian con la VM apagada o encendida. Devuelve si está encendida.
+async fn ensure_changeable(s: &AppState, id: Uuid, slot: Option<u8>) -> Result<bool, ApiError> {
+    match s.node_of(id).await?.observe(id).await? {
+        ObservedState::Stopped => return Ok(false),
+        ObservedState::Running => {}
+        _ => {
+            return Err(ApiError::Conflict(
+                "la VM debe estar encendida o apagada para cambiar sus tarjetas de red".into(),
+            ));
+        }
+    }
+    let fixed: Option<bool> =
+        sqlx::query_scalar("SELECT fixed_pci FROM nics WHERE instance_id = ? AND slot = ?")
+            .bind(id.to_string())
+            .bind(slot)
+            .fetch_optional(&s.pool)
+            .await?;
+    if slot.is_some() && fixed.is_none() {
+        return Err(ApiError::NotFound("la VM no tiene esa tarjeta".into()));
+    }
+    if fixed == Some(true) {
         return Err(ApiError::Conflict(
-            "apaga la VM para cambiar sus tarjetas de red".into(),
+            "esta tarjeta se añadió con una versión anterior a la 0.21: apaga la VM para quitarla"
+                .into(),
         ));
     }
-    Ok(())
+    Ok(true)
+}
+
+async fn sync_dhcp(s: &AppState) {
+    if let Err(e) = reconcile::sync_dhcp(s).await {
+        tracing::error!("reservas de DHCP: {e:?}");
+    }
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/nics", params(("id" = String, Path, description = "UUID o nombre")),
     request_body = AddNicRequest, responses(
-    (status = 201, body = ExtraNicView, description = "Añadida; la VM la verá al encenderla"),
+    (status = 201, body = ExtraNicView, description = "Añadida; una VM encendida la ve enseguida"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM o la red"),
-    (status = 409, description = "VM encendida, sin hueco (máximo 7 extra) o sin IPs libres en la red"),
+    (status = 409, description = "Sin hueco (máximo 7 extra), sin IPs libres en la red, VM en pausa o arrancada antes de la v0.21"),
 ))]
 async fn add_nic(
     State(s): State<AppState>,
@@ -101,17 +132,46 @@ async fn add_nic(
 ) -> Result<(StatusCode, Json<ExtraNicView>), ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
-    ensure_stopped(&s, id).await?;
-    let r = add(&s, id, &req).await;
-    history::record(&s, id, Some(&u), "nic_add", &r).await;
-    let view = r?;
-    // El cortafuegos no cambia: su regla cubre todos los taps de la VM.
-    if view.ip.is_some()
-        && let Err(e) = reconcile::sync_dhcp(&s).await
-    {
-        tracing::error!("reservas de DHCP: {e:?}");
+    let live = ensure_changeable(&s, id, None).await?;
+    let mut r = add(&s, id, &req).await;
+    // La reserva de DHCP, antes de que el invitado vea la tarjeta y pida su IP.
+    if matches!(&r, Ok(v) if v.ip.is_some()) {
+        sync_dhcp(&s).await;
     }
-    Ok((StatusCode::CREATED, Json(view)))
+    if live && let Ok(view) = &r {
+        let slot = view.slot;
+        if let Err(e) = plug(&s, id, slot).await {
+            delete_row(&s, id, slot).await?;
+            sync_dhcp(&s).await;
+            r = Err(e);
+        }
+    }
+    history::record(&s, id, Some(&u), "nic_add", &r).await;
+    // El cortafuegos no cambia: su regla cubre todos los taps de la VM.
+    Ok((StatusCode::CREATED, Json(r?)))
+}
+
+async fn plug(s: &AppState, id: Uuid, slot: u8) -> Result<(), ApiError> {
+    let nic = extra_nic_specs(s, id)
+        .await?
+        .into_iter()
+        .find(|n| n.slot == slot)
+        .ok_or_else(|| ApiError::Internal(format!("falta la tarjeta {slot}")))?;
+    let node = s.node_of(id).await?;
+    node.plug_nic(id, &nic).await.map_err(node_error(true))
+}
+
+/// Devuelve si existía.
+async fn delete_row(s: &AppState, id: Uuid, slot: u8) -> Result<bool, ApiError> {
+    let sid = id.to_string();
+    let done = sqlx::query!(
+        "DELETE FROM nics WHERE instance_id = ? AND slot = ?",
+        sid,
+        slot
+    )
+    .execute(&s.pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView, ApiError> {
@@ -182,10 +242,10 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
     ("id" = String, Path, description = "UUID o nombre"),
     ("slot" = u8, Path, description = "1 a 7; la principal (0) no se quita"),
 ), responses(
-    (status = 204, description = "Quitada"),
+    (status = 204, description = "Quitada; con la VM encendida, cuando el invitado la suelta"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "VM encendida"),
+    (status = 409, description = "VM en pausa, o encendida y la tarjeta no se puede quitar en caliente o el invitado no la suelta"),
 ))]
 async fn remove_nic(
     State(s): State<AppState>,
@@ -199,29 +259,23 @@ async fn remove_nic(
         ));
     }
     let _guard = s.locks.lock(id).await;
-    ensure_stopped(&s, id).await?;
-    let sid = id.to_string();
-    let r = sqlx::query!(
-        "DELETE FROM nics WHERE instance_id = ? AND slot = ?",
-        sid,
-        slot
-    )
-    .execute(&s.pool)
-    .await
-    .map_err(ApiError::from)
-    .and_then(|done| {
-        if done.rows_affected() == 0 {
-            Err(ApiError::NotFound(format!(
-                "la VM no tiene la tarjeta {slot}"
-            )))
-        } else {
-            Ok(())
-        }
-    });
+    let live = ensure_changeable(&s, id, Some(slot)).await?;
+    let r = remove(&s, id, slot, live).await;
     history::record(&s, id, Some(&u), "nic_remove", &r).await;
     r?;
-    if let Err(e) = reconcile::sync_dhcp(&s).await {
-        tracing::error!("reservas de DHCP: {e:?}");
-    }
+    sync_dhcp(&s).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove(s: &AppState, id: Uuid, slot: u8, live: bool) -> Result<(), ApiError> {
+    if live {
+        let node = s.node_of(id).await?;
+        node.unplug_nic(id, slot).await.map_err(node_error(true))?;
+    }
+    if !delete_row(s, id, slot).await? {
+        return Err(ApiError::NotFound(format!(
+            "la VM no tiene la tarjeta {slot}"
+        )));
+    }
+    Ok(())
 }

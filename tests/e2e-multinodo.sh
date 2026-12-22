@@ -72,6 +72,9 @@ wait_disk() { # wait_disk <bytes>: el invitado ve un disco de ese tamaño
   for _ in $(seq 20); do ssh_vm "lsblk -dnbo SIZE | grep -qw $1" && return 0; sleep 1; done
   return 1
 }
+nic_name() { # nic_name <mac>: cómo se llama en el invitado la tarjeta con esa MAC (vacío si no está)
+  ssh_vm "grep -lix $1 /sys/class/net/*/address" | cut -d/ -f5
+}
 # run_task <ruta> <cuerpo> <máx s>: lanza la tarea y falla si no termina bien
 run_task() {
   local id t
@@ -129,6 +132,16 @@ ID="$(echo "$vm" | jq -r .id)"
 IP="$(echo "$vm" | jq -r .ip)"
 wait_ssh 120 || fail "SSH no respondió en la VM del nodo remoto ($IP)"
 
+log "4a. tarjeta de red en caliente en el nodo remoto"
+nic="$(jpost "/api/instances/$ID/nics" '{"network": "default"}')"
+MAC="$(echo "$nic" | jq -r .mac)"
+[ "$MAC" != null ] || fail "no se conectó la tarjeta: $nic"
+for _ in $(seq 20); do IF="$(nic_name "$MAC")"; [ -n "$IF" ] && break; sleep 0.5; done
+[ -n "$IF" ] || fail "el invitado no vio la tarjeta nueva"
+# Con su IP pasa tráfico: el tap está en el bridge.
+ssh_vm "sudo ip addr add $(echo "$nic" | jq -r .ip)/32 dev $IF && sudo ip link set $IF up && sudo ip route add 10.77.0.1 dev $IF && for i in 1 2 3 4 5; do ping -c1 -W1 -I $IF 10.77.0.1 >/dev/null && exit 0; done; exit 1" \
+  || fail "la tarjeta nueva no llega al bridge"
+
 log "5. migración en frío al control"
 nidal vm stop e2e-nodo
 run_task "/api/instances/$ID/migrate" '{"node": "local"}' 300
@@ -137,6 +150,18 @@ run_task "/api/instances/$ID/migrate" '{"node": "local"}' 300
 [ ! -e "$WORK2/instances/$ID" ] || fail "quedaron los ficheros en el nodo de origen"
 nidal vm start e2e-nodo
 wait_ssh 120 || fail "SSH no volvió tras migrar"
+# La tarjeta añadida en caliente conserva su nombre al reiniciar, y se quita con la VM encendida.
+[ "$(nic_name "$MAC")" = "$IF" ] || fail "la tarjeta $IF cambió de nombre: $(nic_name "$MAC")"
+code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/nics/1")"
+[ "$code" = 204 ] || fail "quitar la tarjeta en caliente dio HTTP $code"
+[ -z "$(nic_name "$MAC")" ] || fail "el invitado sigue viendo la tarjeta quitada"
+TAP="nv$(echo "$ID" | tr -d - | cut -c1-12)1"
+for _ in $(seq 10); do [ -e "/sys/class/net/$TAP" ] || break; sleep 0.2; done
+[ ! -e "/sys/class/net/$TAP" ] || fail "quedó el tap de la tarjeta quitada"
+# El hueco se vuelve a usar sin reiniciar.
+jpost "/api/instances/$ID/nics" '{"network": "default", "model": "vmxnet3"}' | jq -e '.slot == 1' >/dev/null || fail "no se reutilizó el hueco"
+code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/nics/1")"
+[ "$code" = 204 ] || fail "quitar la segunda tarjeta en caliente dio HTTP $code"
 
 log "5a. copia de la VM encendida con el invitado congelado (Guest Agent)"
 if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yqq qemu-guest-agent' >/dev/null 2>&1; then

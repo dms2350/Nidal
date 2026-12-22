@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nidal_common::{DiskBus, MAX_DATA_DISKS, NicModel};
+use nidal_common::{DiskBus, ExtraNic, MAX_DATA_DISKS, MAX_EXTRA_NICS, NicModel};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareCfg {
@@ -35,8 +35,8 @@ pub struct QemuConfig {
     pub nic_model: NicModel,
     /// Discos de datos: (hueco 1 a 3, ruta, en su puerto PCIe), en el mismo bus que el del sistema.
     pub data_disks: Vec<(u8, PathBuf, bool)>,
-    /// Tarjetas adicionales: (tap, mac, modelo).
-    pub extra_nics: Vec<(String, String, NicModel)>,
+    /// Tarjetas adicionales, con su tap.
+    pub extra_nics: Vec<(String, ExtraNic)>,
     pub qmp_sock: PathBuf,
     pub serial_sock: PathBuf,
     /// Canal del QEMU Guest Agent (si el invitado lo tiene instalado).
@@ -96,7 +96,7 @@ pub fn data_drive(slot: u8, p: &Path) -> Result<String, QemuError> {
     ))
 }
 
-fn nic_device(m: NicModel) -> &'static str {
+pub fn nic_device(m: NicModel) -> &'static str {
     match m {
         NicModel::Virtio => "virtio-net-pci",
         NicModel::E1000 => "e1000",
@@ -240,20 +240,42 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         }
     }
 
-    for (n, (tap, mac, model)) in cfg.extra_nics.iter().enumerate() {
-        let tap = text("tap", tap)?;
+    // Otro por tarjeta extra, sea cual sea el bus de los discos. En las funciones de una sola
+    // dirección, al final del bus, para no mover nada de lo que ya hay en él.
+    for slot in 1..=MAX_EXTRA_NICS {
+        let multi = if slot == 1 { ",multifunction=on" } else { "" };
+        a.extend([
+            "-device".into(),
+            format!(
+                "pcie-root-port,id=np{slot},bus=pcie.0,chassis={},slot={slot},addr=0x1e.{}{multi}",
+                MAX_DATA_DISKS + slot,
+                slot - 1
+            ),
+        ]);
+    }
+    for (tap, nic) in &cfg.extra_nics {
+        let (tap, slot, mac) = (text("tap", tap)?, nic.slot, &nic.mac);
         if !is_mac(mac) {
             return Err(QemuError::InvalidValue {
                 field: "mac",
                 value: mac.clone(),
             });
         }
-        let n = n + 1;
+        if !(1..=MAX_EXTRA_NICS).contains(&slot) {
+            return Err(QemuError::InvalidValue {
+                field: "extra_nics",
+                value: slot.to_string(),
+            });
+        }
+        let port = match nic.port {
+            true => format!(",id=nic{slot},bus=np{slot}"),
+            false => String::new(),
+        };
         a.extend([
             "-netdev".into(),
-            format!("tap,id=net{n},ifname={tap},script=no,downscript=no"),
+            format!("tap,id=net{slot},ifname={tap},script=no,downscript=no"),
             "-device".into(),
-            format!("{},netdev=net{n},mac={mac}", nic_device(*model)),
+            format!("{}{port},netdev=net{slot},mac={mac}", nic_device(nic.model)),
         ]);
     }
 
@@ -366,15 +388,30 @@ mod tests {
         let mut c = cfg(FirmwareCfg::Bios);
         c.extra_nics = vec![(
             "nv123456789abc1".into(),
-            "52:54:00:aa:bb:cc".into(),
-            NicModel::Vmxnet3,
+            ExtraNic {
+                slot: 1,
+                mac: "52:54:00:aa:bb:cc".into(),
+                bridge: "nidalbr0".into(),
+                model: NicModel::Vmxnet3,
+                port: false,
+            },
         )];
         let args = qemu_args(&c).unwrap();
         assert!(
             args.contains(&"tap,id=net1,ifname=nv123456789abc1,script=no,downscript=no".to_owned())
         );
         assert!(args.contains(&"vmxnet3,netdev=net1,mac=52:54:00:aa:bb:cc".to_owned()));
-        c.extra_nics[0].1 = "52:54:00:aa:bb".into();
+        // Con puerto propio (v0.21) lleva el `id` con el que se quita en caliente.
+        c.extra_nics[0].1.port = true;
+        assert!(
+            qemu_args(&c)
+                .unwrap()
+                .contains(&"vmxnet3,id=nic1,bus=np1,netdev=net1,mac=52:54:00:aa:bb:cc".to_owned())
+        );
+        c.extra_nics[0].1.slot = 8;
+        assert!(qemu_args(&c).is_err());
+        c.extra_nics[0].1.slot = 1;
+        c.extra_nics[0].1.mac = "52:54:00:aa:bb".into();
         assert!(qemu_args(&c).is_err());
     }
 
@@ -392,7 +429,9 @@ mod tests {
         );
         // El AHCI no admite iothread.
         assert!(!args.iter().any(|a| a.starts_with("iothread")));
-        assert!(!args.iter().any(|a| a.starts_with("pcie-root-port")));
+        // Ni sus discos necesitan puerto; las tarjetas de red, sí.
+        assert!(!args.iter().any(|a| a.starts_with("pcie-root-port,id=hp")));
+        assert!(args.iter().any(|a| a.starts_with("pcie-root-port,id=np7")));
     }
 
     #[test]

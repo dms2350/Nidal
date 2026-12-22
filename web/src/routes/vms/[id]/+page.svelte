@@ -70,6 +70,7 @@
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
 	/** Encendida, solo se conectan y quitan discos virtio. */
 	let disksLocked = $derived(alive && !(vm?.observed_state === 'running' && vm.disk_bus === 'virtio'));
+	let nicsLocked = $derived(vm?.observed_state === 'paused');
 
 	async function load() {
 		try {
@@ -505,7 +506,7 @@
 				{#each vm.extra_nics as n (n.slot)}
 					<tr>
 						<td>{n.slot}</td><td>{n.network}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? t('vmd.byDhcp')}</td>
-						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeNic(n.slot)}>{t('users.remove')}</button></td>
+						<td><button type="button" class="btn" disabled={nicsLocked || snapBusy} onclick={() => removeNic(n.slot)}>{t('users.remove')}</button></td>
 					</tr>
 				{/each}
 			</tbody>
@@ -523,9 +524,10 @@
 					{#each Object.entries(NIC_MODELS) as [v, label] (v)}<option value={v}>{label}</option>{/each}
 				</select>
 			</div>
-			<button class="btn" disabled={alive || snapBusy || vm.extra_nics.length >= 7}>{t('vmd.addNic')}</button>
-			{#if alive}<p class="text-sm text-slate-600">{t('vmd.stopForNics')}</p>{/if}
+			<button class="btn" disabled={nicsLocked || snapBusy || vm.extra_nics.length >= 7}>{t('vmd.addNic')}</button>
+			{#if nicsLocked}<p class="text-sm text-slate-600">{t('vmd.stopForNics')}</p>{/if}
 		</form>
+		<p class="mt-2 text-sm text-slate-600">{t('vmd.nicsHelp')}</p>
 	</section>
 
 	{/if}

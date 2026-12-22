@@ -1804,18 +1804,14 @@ mod tests {
         assert_eq!(st, StatusCode::FORBIDDEN);
     }
 
-    /// Tarjetas extra: solo con la VM apagada, IP de la red NAT reservada en el DHCP, y el agente
+    /// Tarjetas extra: IP de la red NAT reservada en el DHCP, y el agente
     /// las recibe en la especificación.
     #[tokio::test]
-    async fn extra_nics_added_and_removed_while_stopped() {
+    async fn extra_nics_added_and_removed() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
         let nic = json!({"network": "default", "model": "vmxnet3"});
-        let (st, _) = app
-            .call("POST", "/api/instances/web/nics", Some(nic.clone()))
-            .await;
-        assert_eq!(st, StatusCode::CONFLICT, "la VM está encendida");
         post(&app, "stop", None).await;
         let (st, v) = app
             .call("POST", "/api/instances/web/nics", Some(nic.clone()))
@@ -1851,6 +1847,67 @@ mod tests {
         assert!(!app.node.dhcp.lock().unwrap().iter().any(|h| h.ip == ip));
         let (st, _) = app.call("DELETE", "/api/instances/web/nics/1", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    /// Con la VM encendida la tarjeta se conecta en el nodo; si falla, no queda ni en la DB ni en el
+    /// DHCP. Las de antes de la v0.21 no tienen puerto propio.
+    #[tokio::test]
+    async fn extra_nics_hot_plug_rules() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        let nics = "/api/instances/web/nics";
+        let nic = Some(json!({"network": "default"}));
+        let (_, vm) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+        let extra = async || {
+            let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+            vm["extra_nics"].as_array().unwrap().len()
+        };
+        for _ in 0..2 {
+            let (st, v) = app.call("POST", nics, nic.clone()).await;
+            assert_eq!(st, StatusCode::CREATED, "{v}");
+        }
+        assert_eq!(app.node.dhcp.lock().unwrap().len(), 3);
+        let calls = app.node.calls.lock().unwrap().clone();
+        assert!(
+            calls.contains(&"plug_nic 2 en nidalbr0".to_owned()),
+            "{calls:?}"
+        );
+
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        let (st, v) = app.call("POST", nics, nic.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        assert!(v.to_string().contains("fallo programado"), "{v}");
+        let (st, _) = app.call("DELETE", &format!("{nics}/1"), None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "el invitado no la suelta");
+        assert_eq!(extra().await, 2);
+        assert_eq!(app.node.dhcp.lock().unwrap().len(), 3);
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+
+        sqlx::query("UPDATE nics SET fixed_pci = 1 WHERE slot = 2")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        let ports: Vec<_> = spec.extra_nics.iter().map(|n| (n.slot, n.port)).collect();
+        assert_eq!(ports, [(1, true), (2, false)]);
+        let (st, v) = app.call("DELETE", &format!("{nics}/2"), None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        let (st, _) = app.call("DELETE", &format!("{nics}/1"), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = app.call("DELETE", &format!("{nics}/1"), None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        app.node.set_state(id, ObservedState::Paused);
+        let (st, _) = app.call("POST", nics, nic).await;
+        assert_eq!(st, StatusCode::CONFLICT, "en pausa");
+        app.node.set_state(id, ObservedState::Stopped);
+        let (st, _) = app.call("DELETE", &format!("{nics}/2"), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert_eq!(extra().await, 0);
     }
 
     /// Discos de datos: hasta 3, y el agente los recibe en la especificación.

@@ -28,10 +28,10 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
-    ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, Firmware, HostCounters, HostInfo,
-    ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, MigrationStatus, NetworkSpec,
-    NodeApi, ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters,
-    VmFirewall, is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
+    ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware, HostCounters, HostInfo,
+    ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, MAX_EXTRA_NICS,
+    MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, ShutdownTimeout,
+    SnapshotOp, VmCounters, VmFirewall, is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -44,7 +44,7 @@ use uuid::Uuid;
 /// Fichero en el directorio de ejecución de una VM arrancada con alta disponibilidad.
 const HA_MARK: &str = "ha";
 
-/// Cuánto se espera a que el invitado suelte un disco que se quita en caliente.
+/// Cuánto se espera a que el invitado suelte un disco o una tarjeta de red que se quita en caliente.
 const UNPLUG_WAIT: Duration = Duration::from_secs(20);
 
 pub struct Agent {
@@ -113,25 +113,41 @@ impl Agent {
 
     /// Quita el disco de datos `slot` de una VM en marcha y espera a que QEMU lo suelte.
     async fn unplug_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
-        let plugged = async || hotplug::disk_plugged(&self.qmp_cmd(id, "query-block").await?, slot);
-        if !plugged().await? {
-            return Ok(());
+        if !self.unplug(id, "data", slot).await? {
+            bail!(
+                "el sistema invitado no soltó el disco {slot} en {} s; no se ha borrado: desmóntalo e inténtalo otra vez, o apaga la VM",
+                UNPLUG_WAIT.as_secs()
+            )
         }
-        let args = json!({ "id": format!("data{slot}") });
+        Ok(())
+    }
+
+    /// ¿Sigue el invitado con el disco (`data`) o la tarjeta (`nic`) `slot`?
+    async fn plugged(&self, id: Uuid, kind: &str, slot: u8) -> anyhow::Result<bool> {
+        if kind == "data" {
+            return hotplug::disk_plugged(&self.qmp_cmd(id, "query-block").await?, slot);
+        }
+        let info = hotplug::hmp(&mut self.qmp(id).await?, "info network").await?;
+        hotplug::nic_plugged(&info, slot)
+    }
+
+    /// Pide al invitado que suelte un dispositivo (ver `plugged`). `false`: no lo hizo a tiempo.
+    async fn unplug(&self, id: Uuid, kind: &str, slot: u8) -> anyhow::Result<bool> {
+        if !self.plugged(id, kind, slot).await? {
+            return Ok(true);
+        }
+        let args = json!({ "id": format!("{kind}{slot}") });
         let asked = self.qmp(id).await?.execute("device_del", Some(args)).await;
         // Una conexión por consulta: QEMU atiende a un solo cliente y el resto del agente espera.
         for _ in 0..UNPLUG_WAIT.as_secs() * 2 {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            if !plugged().await? {
-                return Ok(());
+            if !self.plugged(id, kind, slot).await? {
+                return Ok(true);
             }
         }
         // Repetir la orden con una expulsión pendiente también da error: solo importa si no salió.
         asked?;
-        bail!(
-            "el sistema invitado no soltó el disco {slot} en {} s; no se ha borrado: desmóntalo e inténtalo otra vez, o apaga la VM",
-            UNPLUG_WAIT.as_secs()
-        )
+        Ok(false)
     }
 
     async fn do_start(&self, spec: &InstanceSpec, incoming: bool) -> anyhow::Result<()> {
@@ -195,7 +211,7 @@ impl Agent {
             extra_nics: spec
                 .extra_nics
                 .iter()
-                .map(|n| (nic_tap_name(id, n.slot), n.mac.clone(), n.model))
+                .map(|n| (nic_tap_name(id, n.slot), n.clone()))
                 .collect(),
             qmp_sock: rdir.join("qmp.sock"),
             serial_sock: rdir.join("serial.sock"),
@@ -626,6 +642,28 @@ impl NodeApi for Agent {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+
+    async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()> {
+        // El hueco acaba en el nombre del tap.
+        if !(1..=MAX_EXTRA_NICS).contains(&nic.slot) {
+            bail!("tarjeta {} fuera de rango", nic.slot);
+        }
+        hotplug::plug_nic(&mut self.qmp(id).await?, nic, &nic_tap_name(id, nic.slot)).await
+    }
+
+    async fn unplug_nic(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        if !systemd::is_active(id).await? {
+            return Ok(());
+        }
+        if !self.unplug(id, "nic", slot).await? {
+            bail!(
+                "el sistema invitado no soltó la tarjeta {slot} en {} s; inténtalo otra vez o apaga la VM",
+                UNPLUG_WAIT.as_secs()
+            )
+        }
+        hotplug::drop_netdev(&mut self.qmp(id).await?, slot).await;
+        Ok(())
     }
 
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
@@ -1343,6 +1381,31 @@ mod tests {
         assert!(!data_disk_path(&data, id, 2).unwrap().exists());
         assert!(agent.delete_data_disk(id, 1).await.is_err());
         assert!(disk1.exists());
+        // Una tarjeta en caliente no depende del bus de los discos: su tap queda en el bridge.
+        let nic = nidal_common::ExtraNic {
+            slot: 1,
+            mac: "52:54:00:aa:bb:03".into(),
+            bridge: "nidalbr0".into(),
+            model: nidal_common::NicModel::E1000,
+            port: true,
+        };
+        agent.plug_nic(id, &nic).await.unwrap();
+        let tap = nic_tap_name(id, 1);
+        assert!(sh(&format!("ip link show {tap}")).contains("master nidalbr0"));
+        assert!(agent.plug_nic(id, &nic).await.is_err(), "hueco ocupado");
+        assert!(sh(&format!("ip link show {tap}")).contains("master nidalbr0"));
+        // Si no se puede conectar, no queda su tap.
+        let bad = nidal_common::ExtraNic {
+            slot: 2,
+            bridge: "noexiste0".into(),
+            ..nic
+        };
+        assert!(agent.plug_nic(id, &bad).await.is_err());
+        assert_eq!(
+            sh(&format!("ip link show {} 2>/dev/null", nic_tap_name(id, 2))),
+            ""
+        );
+        agent.unplug_nic(id, 2).await.unwrap();
         // Un disco de datos crece en marcha y apagado, y no se reduce de ninguna de las dos formas.
         agent.resize_data_disk(id, 1, 2).await.unwrap();
         assert!(agent.resize_data_disk(id, 1, 1).await.is_err());

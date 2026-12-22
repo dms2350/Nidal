@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    ConsoleKind, DhcpHost, DownloadSpec, HostCounters, HostInfo, ImageInfo, InstanceSpec,
+    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostInfo, ImageInfo, InstanceSpec,
     LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp, VmCounters,
     VmFirewall,
 };
@@ -113,6 +113,11 @@ pub trait NodeApi: Send + Sync {
     /// Borra el disco de datos; con la VM en marcha espera antes a que el invitado lo suelte. Si no
     /// existe no es un error.
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
+    /// Conecta una tarjeta de red adicional a una VM en marcha.
+    async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()>;
+    /// Quita la tarjeta adicional `slot` de una VM en marcha y espera a que el invitado la suelte. Si
+    /// no la tiene no es un error.
+    async fn unplug_nic(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
     /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
     /// Instantánea de todos los discos: crear y borrar valen en caliente; volver, solo con la VM

@@ -1541,14 +1541,14 @@ async fn clone_instance(
                 .execute(&mut *tx)
                 .await?;
         }
-        let nics: Vec<(String, i64, String, String, String, String)> = sqlx::query_as(
-            "SELECT n.network_id, n.slot, n.model, net.kind, net.cidr, net.gateway
+        let nics: Vec<(String, i64, String, bool, String, String, String)> = sqlx::query_as(
+            "SELECT n.network_id, n.slot, n.model, n.fixed_pci, net.kind, net.cidr, net.gateway
              FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = ?",
         )
         .bind(&ssrc)
         .fetch_all(&mut *tx)
         .await?;
-        for (net_id, slot, model, kind, cidr, gateway) in nics {
+        for (net_id, slot, model, fixed_pci, kind, cidr, gateway) in nics {
             // En la red interna, IP nueva del IPAM; en la puente, DHCP de la red física.
             let ip = if kind == "nat" {
                 let used: Vec<Option<String>> =
@@ -1574,7 +1574,7 @@ async fn clone_instance(
             {
                 mac = random_mac()?;
             }
-            sqlx::query("INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(Uuid::new_v4().to_string())
                 .bind(&project)
                 .bind(&sid)
@@ -1583,6 +1583,7 @@ async fn clone_instance(
                 .bind(ip)
                 .bind(slot)
                 .bind(model)
+                .bind(fixed_pci)
                 .execute(&mut *tx)
                 .await?;
         }

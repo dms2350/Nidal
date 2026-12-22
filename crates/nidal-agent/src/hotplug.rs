@@ -1,11 +1,13 @@
 //! Cambios de recursos con la VM en marcha, por QMP: vCPU (`device_add` de las CPUs que QEMU
 //! ofrece hasta `maxcpus`), RAM (`pc-dimm` en las ranuras de `-m slots=`) y disco
 //! (`block_resize`). Solo se aumenta: reducir exige apagar la VM. Los discos de datos virtio
-//! también se conectan y se quitan (`device_add` y `device_del` en su puerto PCIe).
+//! y las tarjetas de red adicionales también se conectan y se quitan (`device_add` y `device_del` en
+//! su puerto PCIe).
 
 use std::path::Path;
 
 use anyhow::{Context, bail};
+use nidal_common::ExtraNic;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -123,7 +125,7 @@ pub async fn plug_disk<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(())
 }
 
-async fn hmp<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn hmp<S: AsyncRead + AsyncWrite + Unpin>(
     qmp: &mut Qmp<S>,
     line: &str,
 ) -> anyhow::Result<String> {
@@ -151,6 +153,61 @@ pub fn disk_plugged(blocks: &Value, slot: u8) -> anyhow::Result<bool> {
         bail!("el disco {slot} no se puede quitar en caliente: apaga la VM");
     }
     Ok(true)
+}
+
+/// Conecta una tarjeta de red adicional en su puerto PCIe, con su tap ya en el bridge. Si falla,
+/// QEMU cierra el tap y este desaparece.
+pub async fn plug_nic<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    nic: &ExtraNic,
+    tap: &str,
+) -> anyhow::Result<()> {
+    let (slot, netdev) = (nic.slot, format!("net{}", nic.slot));
+    let backend = json!({
+        "type": "tap", "id": netdev, "ifname": tap, "script": "no", "downscript": "no",
+    });
+    qmp.execute("netdev_add", Some(backend)).await?;
+    let device = json!({
+        "driver": crate::qemu::nic_device(nic.model), "id": format!("nic{slot}"),
+        "bus": format!("np{slot}"), "netdev": netdev, "mac": nic.mac,
+    });
+    let r = async {
+        crate::net::attach_tap(tap, &nic.bridge).await?;
+        qmp.execute("device_add", Some(device)).await.map_err(|e| {
+            anyhow::anyhow!(
+                "no se pudo conectar la tarjeta en caliente ({e}); si la VM arrancó con una versión de Nidal anterior a la 0.21, apágala y enciéndela una vez"
+            )
+        })?;
+        anyhow::Ok(())
+    }
+    .await;
+    if r.is_err() {
+        drop_netdev(qmp, slot).await;
+    }
+    r
+}
+
+/// Cierra el tap de una tarjeta que ya no está; si no existe, nada que hacer.
+pub async fn drop_netdev<S: AsyncRead + AsyncWrite + Unpin>(qmp: &mut Qmp<S>, slot: u8) {
+    let args = json!({ "id": format!("net{slot}") });
+    let _ = qmp.execute("netdev_del", Some(args)).await;
+}
+
+/// ¿Sigue el invitado con la tarjeta `slot`? `info` es la respuesta de `info network`: cada tarjeta
+/// en una línea y, debajo, ` \ netN: …`. Error si no está en un puerto que admita quitarla.
+pub fn nic_plugged(info: &str, slot: u8) -> anyhow::Result<bool> {
+    let backend = format!("\\ net{slot}:");
+    let mut nic = "";
+    for line in info.lines() {
+        if line.trim_start().starts_with(&backend) {
+            if !nic.starts_with(&format!("nic{slot}:")) {
+                bail!("la tarjeta {slot} no se puede quitar en caliente: apaga la VM");
+            }
+            return Ok(true);
+        }
+        nic = line;
+    }
+    Ok(false)
 }
 
 pub async fn apply<S: AsyncRead + AsyncWrite + Unpin>(
@@ -239,6 +296,18 @@ mod tests {
         assert!(disk_plugged(&blocks, 1).is_err());
         assert!(disk_plugged(&blocks, 2).unwrap());
         assert!(!disk_plugged(&blocks, 3).unwrap());
+    }
+
+    #[test]
+    fn only_nics_on_their_own_port_can_be_unplugged() {
+        let info = "virtio-net-pci.0: index=0,type=nic,model=virtio-net-pci,macaddr=52:54:00:00:00:01\r\n \\ net0: index=0,type=tap,ifname=nvx\r\n\
+            vmxnet3.0: index=0,type=nic,model=vmxnet3,macaddr=52:54:00:00:01:01\r\n \\ net1: index=0,type=tap,ifname=nvx1\r\n\
+            nic2: index=0,type=nic,model=e1000,macaddr=52:54:00:00:01:02\r\n \\ net2: index=0,type=tap,ifname=nvx2\r\n\
+            net3: index=0,type=tap,ifname=nvx3\r\n";
+        assert!(nic_plugged(info, 1).is_err());
+        assert!(nic_plugged(info, 2).unwrap());
+        assert!(!nic_plugged(info, 3).unwrap(), "solo queda su tap");
+        assert!(!nic_plugged(info, 4).unwrap());
     }
 
     #[test]

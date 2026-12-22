@@ -10,8 +10,8 @@ use anyhow::Context;
 use futures_util::TryStreamExt;
 use nidal_common::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery, ConsoleStream,
-    DhcpHost, DownloadSpec, HostCounters, HostInfo, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo,
-    ImageQuery, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState, Progress,
+    DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostInfo, IMAGE_PATH, IMPORT_PATH, ISO_PATH,
+    ImageInfo, ImageQuery, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState, Progress,
     RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH,
     VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
@@ -272,6 +272,13 @@ impl NodeApi for RemoteNode {
     }
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.call(Call::DeleteDataDisk { id, slot }).await
+    }
+    async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()> {
+        let nic = nic.clone();
+        self.call(Call::PlugNic { id, nic }).await
+    }
+    async fn unplug_nic(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        self.call(Call::UnplugNic { id, slot }).await
     }
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
         let change = change.clone();

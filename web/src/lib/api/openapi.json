@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.20.0"
+    "version": "0.21.0"
   },
   "paths": {
     "/api/about": {
@@ -1805,7 +1805,7 @@
         },
         "responses": {
           "201": {
-            "description": "Añadida; la VM la verá al encenderla",
+            "description": "Añadida; una VM encendida la ve enseguida",
             "content": {
               "application/json": {
                 "schema": {
@@ -1821,7 +1821,7 @@
             "description": "No existe la VM o la red"
           },
           "409": {
-            "description": "VM encendida, sin hueco (máximo 7 extra) o sin IPs libres en la red"
+            "description": "Sin hueco (máximo 7 extra), sin IPs libres en la red, VM en pausa o arrancada antes de la v0.21"
           }
         }
       }
@@ -1853,7 +1853,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Quitada"
+            "description": "Quitada; con la VM encendida, cuando el invitado la suelta"
           },
           "401": {
             "description": "Sin credenciales"
@@ -1862,7 +1862,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "VM encendida"
+            "description": "VM en pausa, o encendida y la tarjeta no se puede quitar en caliente o el invitado no la suelta"
           }
         }
       }

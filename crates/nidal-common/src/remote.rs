@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ConsoleKind, DhcpHost, DownloadSpec, ImageError, InstanceSpec, LiveResize, NetworkSpec,
-    Progress, ShutdownTimeout, SnapshotOp, VmFirewall,
+    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec, LiveResize,
+    NetworkSpec, Progress, ShutdownTimeout, SnapshotOp, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -115,6 +115,14 @@ pub enum Call {
         size_gb: u32,
     },
     DeleteDataDisk {
+        id: Uuid,
+        slot: u8,
+    },
+    PlugNic {
+        id: Uuid,
+        nic: ExtraNic,
+    },
+    UnplugNic {
         id: Uuid,
         slot: u8,
     },

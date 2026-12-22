@@ -100,7 +100,7 @@ async fn ensure_changeable(s: &AppState, id: Uuid, slot: Option<u8>) -> Result<b
 }
 
 /// Con la VM encendida, el error del agente dice qué hacer: no es interno.
-fn node_error(live: bool) -> impl Fn(anyhow::Error) -> ApiError {
+pub(crate) fn node_error(live: bool) -> impl Fn(anyhow::Error) -> ApiError {
     move |e| match live {
         true => ApiError::Conflict(format!("{e:#}")),
         false => e.into(),

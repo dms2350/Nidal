@@ -333,6 +333,9 @@ pub struct ExtraNic {
     pub mac: String,
     pub bridge: String,
     pub model: NicModel,
+    /// En un puerto PCIe propio (se quita en caliente); `false`, en el bus raíz, como antes de la v0.21.
+    #[serde(default)]
+    pub port: bool,
 }
 
 impl InstanceSpec {

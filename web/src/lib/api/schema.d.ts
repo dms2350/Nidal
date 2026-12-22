@@ -4024,7 +4024,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Añadida; la VM la verá al encenderla */
+            /** @description Añadida; una VM encendida la ve enseguida */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -4047,7 +4047,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description VM encendida, sin hueco (máximo 7 extra) o sin IPs libres en la red */
+            /** @description Sin hueco (máximo 7 extra), sin IPs libres en la red, VM en pausa o arrancada antes de la v0.21 */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4070,7 +4070,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Quitada */
+            /** @description Quitada; con la VM encendida, cuando el invitado la suelta */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -4091,7 +4091,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description VM encendida */
+            /** @description VM en pausa, o encendida y la tarjeta no se puede quitar en caliente o el invitado no la suelta */
             409: {
                 headers: {
                     [name: string]: unknown;
