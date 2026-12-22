@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.25.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.26.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -31,10 +31,10 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots of all the disks, several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | Backups that include the UEFI variables and the TPM |
+| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots of all the disks, several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | Restoring a backup as a new VM |
 | Storage | qcow2 files, on the local disk or NFS | LVM-thin, then more backends |
 | Networking | NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules | VLANs, outbound rules |
-| Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent) and scheduled backups with retention, restore, backup to image, off-host NFS stores | S3 targets, incremental backups |
+| Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, restore, backup to image, off-host NFS stores | S3 targets, incremental backups |
 | Users | Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
 | Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS | Fencing by hardware watchdog, other shared storage (Ceph, iSCSI) |
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.25.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.26.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -216,6 +216,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.23.0**: setting, changing or removing the fixed IP of a VM on `lan` after creating it, running or shut down. In the Hardware tab, type the IP and the gateway, or leave them empty to go back to DHCP (or `PATCH /api/instances/{id}/nics/0` with `{"network": "lan", "ip": "192.168.1.50/24", "gateway": "192.168.1.1"}`). A cloud image applies it when the VM restarts (on the second restart if it was created before v0.22). On a VM installed from an ISO, Nidal only records it: change it inside too. An imported disk without SSH keys has nothing to apply it, so it is refused. It is only for the main card. In the API, sending `{"network": "lan"}` again without `ip` removes the fixed IP; it used to do nothing.
 - **v0.24.0**: a virtual TPM 2.0 per VM. Tick it when creating the VM or, with the VM shut down, in the Options tab (or `"tpm": true` in `POST /api/instances` and `PATCH /api/instances/{id}`). Systems such as Windows 11 ask for one (Windows 11 also checks Secure Boot, which Nidal does not offer yet), and it can be used for disk encryption. The keys live in the VM folder: they follow it when it is cloned, migrated while shut down, moved to another store or restarted by high availability. They are not in snapshots or backups: restoring a backup onto the same VM keeps its keys, but a new VM created from a backup does not have them, so keep the recovery key of the encryption somewhere else. Removing the TPM does not delete the keys, unless you migrate the VM with a local disk while it is off. A VM with a TPM is not live-migrated. The package now depends on `swtpm`. On several nodes, update all of them: one with an earlier version starts the VM without the TPM.
 - **v0.25.0**: Secure Boot in the VMs. Tick it when creating a VM with UEFI firmware or, with the VM shut down, in the Options tab (or `"secure_boot": true` in `POST /api/instances`, along with `"firmware": "uefi"`, and in `PATCH /api/instances/{id}`). The VM then only boots systems signed with the Microsoft keys, which includes Windows and the most common Linux distributions. With the TPM of v0.24, it covers the two requirements of Windows 11 that were missing; installing Windows 11 has not been tested yet. A BIOS VM cannot use it, and the firmware is still chosen when creating the VM. Each mode keeps its own UEFI variables, so turning it on or off loses nothing: they follow the VM when it is cloned, migrated or moved to another store, but they are not in snapshots or backups. On several nodes, update all of them: one with an earlier version starts the VM without Secure Boot. The VM page shows the firmware again, which v0.24 had dropped by mistake.
+- **v0.26.0**: backups include the UEFI variables and the TPM. Until now they only saved the disks, so if the VM lost its TPM keys, a disk encrypted with them could not be opened without its recovery key. There is nothing to enable: each new backup, by hand or scheduled, also saves them next to its disks, and restoring brings them back. Earlier backups still work: the VM keeps the variables and the TPM it has, and the task log says so. Restoring does not change the VM settings: if you removed the TPM or Secure Boot after the backup, they stay removed. The TPM keys are now in the backup store: anyone who can read that folder or NFS share can read them. Snapshots still leave them out, and "To image" still takes a single disk, so a new VM created from a backup has no keys. On several nodes, update all of them: one with an earlier version only saves and restores the disks.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

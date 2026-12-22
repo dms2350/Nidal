@@ -907,6 +907,7 @@ impl NodeApi for Agent {
         let dir = backup::store_dir(&self.data_dir, store).await?;
         let r = if systemd::is_active(id).await? {
             backup::live(
+                &storage::instance_dir(&self.data_dir, id),
                 &dir,
                 self.qmp(id).await?,
                 &self.qga_sock(id),

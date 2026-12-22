@@ -141,7 +141,8 @@ pub trait NodeApi: Send + Sync {
     ) -> anyhow::Result<()>;
     /// Copia de todos los discos de la VM (encendida o apagada) en el almacén `store` (`local` es
     /// `backups/`; los demás, montados por NFS): el del sistema en `<file>` y los de datos al lado
-    /// (`backup_disk_file`); devuelve lo que ocupan.
+    /// (`backup_disk_file`), con las variables UEFI y el TPM (`backup_state_file`); devuelve lo que
+    /// ocupan.
     async fn backup(
         &self,
         id: Uuid,
@@ -150,7 +151,8 @@ pub trait NodeApi: Send + Sync {
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
     /// Vuelve a los de la copia el disco del sistema y los de datos `data_disks` de una VM apagada;
-    /// sus demás discos se quedan como están, sin instantáneas.
+    /// sus demás discos se quedan como están, sin instantáneas. Vuelven también las variables UEFI y
+    /// el TPM si la copia los lleva.
     async fn restore_backup(
         &self,
         id: Uuid,
@@ -234,11 +236,13 @@ pub const TPM_STATE: &str = "tpm.state";
 /// Variables UEFI con Secure Boot, aparte de las normales: ponerlo o quitarlo no pierde ninguna.
 pub const SECURE_VARS: &str = "OVMF_VARS.ms.fd";
 
+/// Lo que una VM guarda fuera de sus discos: las variables UEFI y el TPM. Cada una tiene solo los
+/// ficheros que usa o ha usado.
+pub const VM_STATE_FILES: [&str; 3] = ["OVMF_VARS.fd", SECURE_VARS, TPM_STATE];
+
 /// Ficheros de una VM que se copian al migrarla: sus discos, las variables UEFI y el TPM.
 pub fn is_vm_file(name: &str) -> bool {
-    name == "OVMF_VARS.fd"
-        || name == SECURE_VARS
-        || name == TPM_STATE
+    VM_STATE_FILES.contains(&name)
         || (0..=crate::MAX_DATA_DISKS).any(|slot| name == format!("disk{slot}.qcow2"))
 }
 
@@ -252,12 +256,22 @@ pub fn backup_disk_file(file: &str, slot: u8) -> String {
     format!("{stem}.disk{slot}.qcow2")
 }
 
+/// Fichero de la copia `file` con `state`, uno de `VM_STATE_FILES`: `<copia>.<state>`.
+pub fn backup_state_file(file: &str, state: &str) -> String {
+    let stem = file.strip_suffix(".qcow2").unwrap_or(file);
+    format!("{stem}.{state}")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn each_disk_of_a_backup_has_its_file() {
         assert_eq!(super::backup_disk_file("vm-1.qcow2", 0), "vm-1.qcow2");
         assert_eq!(super::backup_disk_file("vm-1.qcow2", 2), "vm-1.disk2.qcow2");
+        assert_eq!(
+            super::backup_state_file("vm-1.qcow2", super::TPM_STATE),
+            "vm-1.tpm.state"
+        );
     }
 
     #[test]

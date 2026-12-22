@@ -2600,7 +2600,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian */
+            /** @description Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian. También las variables UEFI y el TPM, si la copia los lleva */
             202: {
                 headers: {
                     [name: string]: unknown;

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.25.0"
+    "version": "0.26.0"
   },
   "paths": {
     "/api/about": {
@@ -505,7 +505,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian",
+            "description": "Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian. También las variables UEFI y el TPM, si la copia los lleva",
             "content": {
               "application/json": {
                 "schema": {

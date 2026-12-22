@@ -10,7 +10,7 @@ use nidal_common::{
     TPM_STATE, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -168,6 +168,29 @@ pub async fn ensure_secure_vars(dir: &Path) -> Result<(), StorageError> {
         let _ = tokio::fs::remove_file(&tmp).await;
     }
     Ok(r?)
+}
+
+/// Copia un fichero de `VM_STATE_FILES`, que la VM puede estar escribiendo: lo da por bueno cuando
+/// dos lecturas seguidas coinciden. Solo lo lee root: el TPM guarda claves.
+pub async fn copy_state(src: &Path, dst: &Path) -> Result<(), StorageError> {
+    let mut data = tokio::fs::read(src).await?;
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let again = tokio::fs::read(src).await?;
+        if again == data {
+            let mut new = tokio::fs::OpenOptions::new();
+            let mut out = new
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(dst)
+                .await?;
+            out.write_all(&data).await?;
+            return Ok(out.sync_all().await?);
+        }
+        data = again;
+    }
+    Err(std::io::Error::other(format!("{} no deja de cambiar", src.display())).into())
 }
 
 /// Disco vacío para una VM que arranca desde ISO.
@@ -608,8 +631,7 @@ pub async fn clone_vm_files(
         let tmp = to.join(format!(".{file}.part-{}", Uuid::new_v4()));
         let copied = async {
             if !file.ends_with(".qcow2") {
-                tokio::fs::copy(&path, &tmp).await?;
-                return Ok(());
+                return copy_state(&path, &tmp).await;
             }
             if linked {
                 let base = format!("../{src}/{file}");

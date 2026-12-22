@@ -1,6 +1,6 @@
 //! Copias de seguridad de los discos de cada VM (un `.qcow2` por disco, comprimido y sin disco
-//! base; `backup_disk_file` da su nombre) y su vuelta: restaurar sobre la VM o convertirlas en
-//! imagen.
+//! base; `backup_disk_file` da su nombre), con sus variables UEFI y su TPM (`backup_state_file`), y
+//! su vuelta: restaurar sobre la VM o convertirlas en imagen.
 //!
 //! Con la VM encendida, QEMU copia un instante de los discos sin pararla (`blockdev-backup`) a
 //! qcow2 temporales, que después se comprimen; apagada, basta `qemu-img convert`. El clonado de una
@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure};
 use nidal_common::{
-    ImageError, MAX_DATA_DISKS, Progress, backup_disk_file, is_export, is_hostname, is_image_name,
-    is_server,
+    ImageError, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file, backup_state_file,
+    is_export, is_hostname, is_image_name, is_server,
 };
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
@@ -21,7 +21,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::qmp::Qmp;
-use crate::storage::{StorageError, convert, drop_snapshots, instance_dir, qemu_img, vm_disks};
+use crate::storage::{
+    StorageError, convert, copy_state, drop_snapshots, instance_dir, qemu_img, vm_disks,
+};
 
 /// Nombre de fichero de copia aceptable: sin rutas y acabado en `.qcow2`.
 pub fn is_backup_file(name: &str) -> bool {
@@ -205,15 +207,33 @@ fn part(out: &mpsc::Sender<Progress>, i: usize, n: usize) -> mpsc::Sender<Progre
     phase(out, (i * 100 / n) as u8, ((i + 1) * 100 / n) as u8)
 }
 
+/// Temporales con las variables UEFI y el TPM que haya, y el nombre definitivo de cada uno.
+type State = Vec<(Temp, PathBuf)>;
+
+/// Prepara en `dir` la copia `file` de las variables UEFI y el TPM de la VM de la carpeta `vm`.
+async fn save_state(vm: &Path, dir: &Path, file: &str) -> Result<State, StorageError> {
+    let mut ready = vec![];
+    for state in VM_STATE_FILES {
+        let src = vm.join(state);
+        if tokio::fs::try_exists(&src).await? {
+            let name = backup_state_file(file, state);
+            let tmp = Temp::new(dir, &name);
+            copy_state(&src, &tmp.0).await?;
+            ready.push((tmp, dir.join(name)));
+        }
+    }
+    Ok(ready)
+}
+
 /// Copia comprimida de `disks` (hueco y fichero: discos de la VM o temporales de la copia en
-/// caliente). Publica todos los ficheros o ninguno y devuelve lo que ocupan.
+/// caliente). La publica junto con `ready`, todos los ficheros o ninguno, y devuelve lo que ocupan.
 async fn compress(
     dir: &Path,
     disks: &[(u8, &Path)],
+    mut ready: State,
     file: &str,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
-    let mut ready = vec![];
     for (i, (slot, src)) in disks.iter().enumerate() {
         let name = backup_disk_file(file, *slot);
         let tmp = Temp::new(dir, &name);
@@ -261,12 +281,15 @@ pub async fn offline(
         .map(|slot| (slot, from.join(format!("disk{slot}.qcow2"))))
         .collect();
     let disks: Vec<_> = paths.iter().map(|(n, p)| (*n, p.as_path())).collect();
-    compress(dir, &disks, file, progress).await
+    let state = save_state(&from, dir, file).await?;
+    compress(dir, &disks, state, file, progress).await
 }
 
-/// Copia de los discos `slots` de una VM encendida, sin pararla y todos del mismo instante. `qmp`
-/// es su socket QMP y `qga` el de su Guest Agent.
+/// Copia de los discos `slots` de una VM encendida, sin pararla y todos del mismo instante; las
+/// variables UEFI y el TPM, de justo antes. `vm` es su carpeta, `qmp` su socket QMP y `qga` el de su
+/// Guest Agent.
 pub async fn live(
+    vm: &Path,
     dir: &Path,
     mut qmp: Qmp<UnixStream>,
     qga: &Path,
@@ -276,6 +299,7 @@ pub async fn live(
 ) -> Result<u64, StorageError> {
     check_file(file)?;
     tokio::fs::create_dir_all(dir).await?;
+    let state = save_state(vm, dir, file).await?;
     let devices: Vec<_> = slots.iter().map(|slot| format!("disk{slot}")).collect();
     let temps = copy_to_temps(
         dir,
@@ -292,7 +316,7 @@ pub async fn live(
         .copied()
         .zip(temps.iter().map(|t| t.0.as_path()))
         .collect();
-    compress(dir, &disks, file, phase(&progress, 50, 100)).await
+    compress(dir, &disks, state, file, phase(&progress, 50, 100)).await
 }
 
 /// Copia los discos `files` (`diskN.qcow2`) de una VM encendida a la carpeta `to` de la VM `id`,
@@ -518,7 +542,8 @@ fn backup_path(dir: &Path, file: &str) -> Result<PathBuf, StorageError> {
 
 /// Vuelve a los de la copia el disco del sistema y los de datos `data_disks` de una VM apagada
 /// (quedan sin disco base ni instantáneas); si falta alguno, no toca nada. Los demás discos solo
-/// pierden sus instantáneas, que sin las de los restaurados ya no sirven.
+/// pierden sus instantáneas, que sin las de los restaurados ya no sirven. Las variables UEFI y el TPM
+/// vuelven si la copia los lleva (las anteriores a la v0.26, no); si no, se quedan los de la VM.
 pub async fn restore(
     data_dir: &Path,
     store: &Path,
@@ -552,6 +577,17 @@ pub async fn restore(
         )
         .await?;
         ready.push((tmp, dir.join(disk)));
+    }
+    for state in VM_STATE_FILES {
+        let src = store.join(backup_state_file(file, state));
+        if tokio::fs::try_exists(&src).await? {
+            let tmp = Temp::new(&dir, state);
+            copy_state(&src, &tmp.0).await?;
+            ready.push((tmp, dir.join(state)));
+        } else if tokio::fs::try_exists(dir.join(state)).await? {
+            let log = format!("la copia no lleva {state}: se queda el de la VM");
+            let _ = progress.send(Progress::Log(log)).await;
+        }
     }
     for slot in vm_disks(data_dir, id) {
         if !slots.contains(&slot) {
@@ -599,8 +635,10 @@ pub async fn to_image(
 /// Borra los ficheros de una copia; si no existen no es un error.
 pub async fn delete(dir: &Path, file: &str) -> Result<(), StorageError> {
     check_file(file)?;
-    for slot in 0..=MAX_DATA_DISKS {
-        match tokio::fs::remove_file(dir.join(backup_disk_file(file, slot))).await {
+    let disks = (0..=MAX_DATA_DISKS).map(|slot| backup_disk_file(file, slot));
+    let state = VM_STATE_FILES.map(|state| backup_state_file(file, state));
+    for name in disks.chain(state) {
+        match tokio::fs::remove_file(dir.join(name)).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
@@ -713,6 +751,10 @@ mod tests {
             String::from_utf8(out.stdout).unwrap()
         };
         io("write -P 5 0 1M", &data_disk(2));
+        // Las variables UEFI y el TPM van en la copia y vuelven con ella; lo que no lleva, se queda.
+        let state = |name: &str| instance_dir(data, id).join(name);
+        std::fs::write(state("OVMF_VARS.fd"), b"entonces").unwrap();
+        std::fs::write(state("tpm.state"), b"claves").unwrap();
         // Si un nombre está cogido, no se publica ninguno.
         std::fs::write(store.join("vm-2.disk2.qcow2"), b"x").unwrap();
         assert!(
@@ -725,6 +767,14 @@ mod tests {
         offline(data, store, id, "vm-2.qcow2", tx.clone())
             .await
             .unwrap();
+        let mode = std::fs::metadata(store.join("vm-2.tpm.state")).unwrap();
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&mode.permissions()) & 0o777,
+            0o600
+        );
+        std::fs::write(state("OVMF_VARS.fd"), b"ahora").unwrap();
+        std::fs::remove_file(state("tpm.state")).unwrap();
+        std::fs::write(state("OVMF_VARS.ms.fd"), b"de la VM").unwrap();
         std::fs::remove_file(data_disk(2)).unwrap();
         // Uno añadido después de la copia se queda, pero sin sus instantáneas.
         crate::storage::create_blank_disk(&data_disk(1), 1)
@@ -740,10 +790,18 @@ mod tests {
             "falta el fichero del disco 3"
         );
         assert!(!data_disk(2).exists(), "no se tocó nada");
+        assert_eq!(std::fs::read(state("OVMF_VARS.fd")).unwrap(), b"ahora");
         restore(data, store, id, "vm-2.qcow2", &[2], tx.clone())
             .await
             .unwrap();
         assert!(!io("read -P 5 0 1M", &data_disk(2)).contains("failed"));
+        for (name, want) in [
+            ("OVMF_VARS.fd", &b"entonces"[..]),
+            ("tpm.state", b"claves"),
+            ("OVMF_VARS.ms.fd", b"de la VM"),
+        ] {
+            assert_eq!(std::fs::read(state(name)).unwrap(), want, "{name}");
+        }
         assert!(!io("read -P 6 0 1M", &data_disk(1)).contains("failed"));
         crate::storage::snapshot(data, id, snap, "s").await.unwrap();
         delete(store, "vm-2.qcow2").await.unwrap();

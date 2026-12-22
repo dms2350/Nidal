@@ -193,8 +193,8 @@ fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
     node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))
 }
 
-/// Copia de los discos de la VM, guardada en la tabla `backups`. La usan la API y las tareas
-/// programadas (`job`).
+/// Copia de los discos de la VM, sus variables UEFI y su TPM, guardada en la tabla `backups`. La
+/// usan la API y las tareas programadas (`job`).
 pub async fn do_backup(
     s: &AppState,
     id: Uuid,
@@ -438,7 +438,7 @@ async fn delete_backup(
 }
 
 #[utoipa::path(post, path = "/api/backups/{id}/restore", params(("id" = Uuid, Path, description = "Copia")), responses(
-    (status = 202, body = TaskRef, description = "Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian"),
+    (status = 202, body = TaskRef, description = "Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian. También las variables UEFI y el TPM, si la copia los lleva"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la copia"),
     (status = 409, description = "La VM ya no existe, no está apagada, está en otro nodo que la copia local o se pasaría la cuota de disco"),
