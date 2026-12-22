@@ -126,6 +126,7 @@ mod tests {
             nic_model: Default::default(),
             extra_nics: vec![],
             data_disks: vec![],
+            port_disks: vec![],
             store: None,
             ha: false,
             cpu: None,

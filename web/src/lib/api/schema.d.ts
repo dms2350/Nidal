@@ -3614,7 +3614,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Creado vacío; la VM lo verá al encenderla */
+            /** @description Creado vacío; una VM encendida lo ve enseguida */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -3644,7 +3644,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description VM encendida o sin hueco (máximo 3) */
+            /** @description Sin hueco (máximo 3), o VM encendida que no admite discos en caliente (bus SATA, o arrancada antes de la v0.20) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3667,7 +3667,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Borrado con sus datos */
+            /** @description Borrado con sus datos; con la VM encendida, cuando el invitado lo suelta */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -3688,7 +3688,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description VM encendida o con instantáneas */
+            /** @description VM con instantáneas, o encendida y el disco no se puede quitar en caliente o el invitado no lo suelta */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -44,6 +44,9 @@ use uuid::Uuid;
 /// Fichero en el directorio de ejecución de una VM arrancada con alta disponibilidad.
 const HA_MARK: &str = "ha";
 
+/// Cuánto se espera a que el invitado suelte un disco que se quita en caliente.
+const UNPLUG_WAIT: Duration = Duration::from_secs(20);
+
 pub struct Agent {
     data_dir: PathBuf,
     run_dir: PathBuf,
@@ -108,6 +111,29 @@ impl Agent {
         Ok(ids)
     }
 
+    /// Quita el disco de datos `slot` de una VM en marcha y espera a que QEMU lo suelte.
+    async fn unplug_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        let plugged = async || hotplug::disk_plugged(&self.qmp_cmd(id, "query-block").await?, slot);
+        if !plugged().await? {
+            return Ok(());
+        }
+        let args = json!({ "id": format!("data{slot}") });
+        let asked = self.qmp(id).await?.execute("device_del", Some(args)).await;
+        // Una conexión por consulta: QEMU atiende a un solo cliente y el resto del agente espera.
+        for _ in 0..UNPLUG_WAIT.as_secs() * 2 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if !plugged().await? {
+                return Ok(());
+            }
+        }
+        // Repetir la orden con una expulsión pendiente también da error: solo importa si no salió.
+        asked?;
+        bail!(
+            "el sistema invitado no soltó el disco {slot} en {} s; no se ha borrado: desmóntalo e inténtalo otra vez, o apaga la VM",
+            UNPLUG_WAIT.as_secs()
+        )
+    }
+
     async fn do_start(&self, spec: &InstanceSpec, incoming: bool) -> anyhow::Result<()> {
         let id = spec.id;
         let (idir, rdir) = (
@@ -161,7 +187,10 @@ impl Agent {
             data_disks: spec
                 .data_disks
                 .iter()
-                .map(|&s| data_disk_path(&self.data_dir, id, s).map(|p| (s, p)))
+                .map(|&s| {
+                    data_disk_path(&self.data_dir, id, s)
+                        .map(|p| (s, p, spec.port_disks.contains(&s)))
+                })
                 .collect::<anyhow::Result<_>>()?,
             extra_nics: spec
                 .extra_nics
@@ -559,13 +588,19 @@ impl NodeApi for Agent {
 
     async fn create_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
         let disk = data_disk_path(&self.data_dir, id, slot)?;
-        if systemd::is_active(id).await? {
-            bail!("apaga la VM antes de añadirle un disco");
-        }
         if disk.exists() {
             bail!("la VM ya tiene el disco {slot}");
         }
-        Ok(storage::create_blank_disk(&disk, size_gb).await?)
+        storage::create_blank_disk(&disk, size_gb).await?;
+        if !systemd::is_active(id).await? {
+            return Ok(());
+        }
+        let plugged = async { hotplug::plug_disk(&mut self.qmp(id).await?, slot, &disk).await };
+        let r = plugged.await;
+        if r.is_err() {
+            let _ = tokio::fs::remove_file(&disk).await;
+        }
+        r
     }
 
     async fn resize_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
@@ -585,7 +620,7 @@ impl NodeApi for Agent {
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
         let disk = data_disk_path(&self.data_dir, id, slot)?;
         if systemd::is_active(id).await? {
-            bail!("apaga la VM antes de quitarle un disco");
+            self.unplug_disk(id, slot).await?;
         }
         match tokio::fs::remove_file(&disk).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -935,6 +970,7 @@ mod tests {
             nic_model: Default::default(),
             extra_nics: vec![],
             data_disks: vec![],
+            port_disks: vec![],
             store: None,
             ha: false,
             cpu: None,
@@ -1064,6 +1100,7 @@ mod tests {
             nic_model: nidal_common::NicModel::E1000,
             extra_nics: vec![],
             data_disks: vec![1],
+            port_disks: vec![],
             store: None,
             ha: false,
             cpu: None,
@@ -1301,6 +1338,11 @@ mod tests {
             disk["inserted"]["image"]["virtual-size"].as_u64(),
             Some(2 << 30)
         );
+        // SATA no admite discos en caliente: ni entran, ni salen, ni queda el fichero.
+        assert!(agent.create_data_disk(id, 2, 1).await.is_err());
+        assert!(!data_disk_path(&data, id, 2).unwrap().exists());
+        assert!(agent.delete_data_disk(id, 1).await.is_err());
+        assert!(disk1.exists());
         // Un disco de datos crece en marcha y apagado, y no se reduce de ninguna de las dos formas.
         agent.resize_data_disk(id, 1, 2).await.unwrap();
         assert!(agent.resize_data_disk(id, 1, 1).await.is_err());

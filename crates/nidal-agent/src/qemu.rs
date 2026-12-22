@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nidal_common::{DiskBus, NicModel};
+use nidal_common::{DiskBus, MAX_DATA_DISKS, NicModel};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareCfg {
@@ -33,8 +33,8 @@ pub struct QemuConfig {
     pub mac: String,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
-    /// Discos de datos: (hueco 1 a 3, ruta), en el mismo bus que el del sistema.
-    pub data_disks: Vec<(u8, PathBuf)>,
+    /// Discos de datos: (hueco 1 a 3, ruta, en su puerto PCIe), en el mismo bus que el del sistema.
+    pub data_disks: Vec<(u8, PathBuf, bool)>,
     /// Tarjetas adicionales: (tap, mac, modelo).
     pub extra_nics: Vec<(String, String, NicModel)>,
     pub qmp_sock: PathBuf,
@@ -87,6 +87,14 @@ fn is_mac(s: &str) -> bool {
 /// TRIM: lo que el invitado libera (fstrim, o discard en el montaje) se devuelve al qcow2, y los
 /// bloques escritos a cero se liberan igual.
 const DISCARD: &str = "discard=unmap,detect-zeroes=unmap";
+
+/// `-drive` del disco de datos `slot`; en caliente se da igual, por `drive_add`.
+pub fn data_drive(slot: u8, p: &Path) -> Result<String, QemuError> {
+    let p = path("data_disk", p)?;
+    Ok(format!(
+        "file={p},if=none,id=disk{slot},format=qcow2,{DISCARD}"
+    ))
+}
 
 fn nic_device(m: NicModel) -> &'static str {
     match m {
@@ -193,20 +201,36 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         a.extend(["-incoming".into(), "defer".into()]);
     }
 
-    for (slot, p) in &cfg.data_disks {
+    // Un puerto PCIe por hueco: el bus raíz de q35 no admite conectar discos en caliente. Con
+    // dirección fija, para no mover las tarjetas de red, que toman la primera libre.
+    if cfg.disk_bus == DiskBus::Virtio {
+        for slot in 1..=MAX_DATA_DISKS {
+            a.extend([
+                "-device".into(),
+                format!(
+                    "pcie-root-port,id=hp{slot},bus=pcie.0,chassis={slot},addr=0x{:x}",
+                    0x10 + slot
+                ),
+            ]);
+        }
+    }
+
+    for (slot, p, port) in &cfg.data_disks {
         // ide.3 a ide.5: los puertos AHCI que quedan tras los CD (0, 1) y el sistema (2).
-        if !(1..=3).contains(slot) {
+        if !(1..=MAX_DATA_DISKS).contains(slot) {
             return Err(QemuError::InvalidValue {
                 field: "data_disks",
                 value: slot.to_string(),
             });
         }
-        let p = path("data_disk", p)?;
         a.extend([
             "-drive".into(),
-            format!("file={p},if=none,id=disk{slot},format=qcow2,{DISCARD}"),
+            data_drive(*slot, p)?,
             "-device".into(),
             match cfg.disk_bus {
+                DiskBus::Virtio if *port => {
+                    format!("virtio-blk-pci,id=data{slot},bus=hp{slot},drive=disk{slot},iothread=io{slot}")
+                }
                 DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot},iothread=io{slot}"),
                 DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}", slot + 2),
             },
@@ -312,7 +336,7 @@ mod tests {
     #[test]
     fn data_disks_follow_the_system_disk_bus() {
         let mut c = cfg(FirmwareCfg::Bios);
-        c.data_disks = vec![(1, "/var/lib/nidal/instances/X/disk1.qcow2".into())];
+        c.data_disks = vec![(1, "/var/lib/nidal/instances/X/disk1.qcow2".into(), false)];
         let args = qemu_args(&c).unwrap();
         assert!(args.contains(
             &"file=/var/lib/nidal/instances/X/disk1.qcow2,if=none,id=disk1,format=qcow2,discard=unmap,detect-zeroes=unmap"
@@ -320,6 +344,13 @@ mod tests {
         ));
         assert!(args.contains(&"virtio-blk-pci,drive=disk1,iothread=io1".to_owned()));
         assert!(args.contains(&"iothread,id=io1".to_owned()));
+        // Con puerto propio (v0.20) lleva el `id` con el que se quita en caliente.
+        c.data_disks[0].2 = true;
+        assert!(
+            qemu_args(&c)
+                .unwrap()
+                .contains(&"virtio-blk-pci,id=data1,bus=hp1,drive=disk1,iothread=io1".to_owned())
+        );
         c.disk_bus = DiskBus::Sata;
         assert!(
             qemu_args(&c)
@@ -361,6 +392,7 @@ mod tests {
         );
         // El AHCI no admite iothread.
         assert!(!args.iter().any(|a| a.starts_with("iothread")));
+        assert!(!args.iter().any(|a| a.starts_with("pcie-root-port")));
     }
 
     #[test]

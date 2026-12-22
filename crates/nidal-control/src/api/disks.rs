@@ -67,22 +67,53 @@ fn bad_size(message: String) -> ApiError {
     }])
 }
 
-async fn ensure_stopped(s: &AppState, id: Uuid) -> Result<(), ApiError> {
-    if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "apaga la VM para cambiar sus discos".into(),
-        ));
+/// Añadir o quitar un disco: con la VM apagada o, si sus discos son virtio, encendida. Devuelve si
+/// está encendida.
+async fn ensure_changeable(s: &AppState, id: Uuid, slot: Option<u8>) -> Result<bool, ApiError> {
+    let observed = s.node_of(id).await?.observe(id).await?;
+    if observed == ObservedState::Stopped {
+        return Ok(false);
     }
-    Ok(())
+    let conflict = |m: &str| Err(ApiError::Conflict(m.into()));
+    if observed != ObservedState::Running {
+        return conflict("la VM debe estar encendida o apagada para cambiar sus discos");
+    }
+    let bus: String = sqlx::query_scalar("SELECT disk_bus FROM instances WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_one(&s.pool)
+        .await?;
+    if bus != "virtio" {
+        return conflict("con el bus SATA, apaga la VM para añadir o quitar discos");
+    }
+    let fixed: Option<bool> =
+        sqlx::query_scalar("SELECT fixed_pci FROM volumes WHERE instance_id = ? AND slot = ?")
+            .bind(id.to_string())
+            .bind(slot)
+            .fetch_optional(&s.pool)
+            .await?;
+    if fixed == Some(true) {
+        return conflict(
+            "este disco se añadió con una versión anterior a la 0.20: apaga la VM para quitarlo",
+        );
+    }
+    Ok(true)
+}
+
+/// Con la VM encendida, el error del agente dice qué hacer: no es interno.
+fn node_error(live: bool) -> impl Fn(anyhow::Error) -> ApiError {
+    move |e| match live {
+        true => ApiError::Conflict(format!("{e:#}")),
+        false => e.into(),
+    }
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/disks", params(("id" = String, Path, description = "UUID o nombre")),
     request_body = AddDiskRequest, responses(
-    (status = 201, body = DataDiskView, description = "Creado vacío; la VM lo verá al encenderla"),
+    (status = 201, body = DataDiskView, description = "Creado vacío; una VM encendida lo ve enseguida"),
     (status = 400, description = "Tamaño fuera de rango"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM"),
-    (status = 409, description = "VM encendida o sin hueco (máximo 3)"),
+    (status = 409, description = "Sin hueco (máximo 3), o VM encendida que no admite discos en caliente (bus SATA, o arrancada antes de la v0.20)"),
 ))]
 async fn add_disk(
     State(s): State<AppState>,
@@ -93,13 +124,13 @@ async fn add_disk(
     check_size(req.size_gb)?;
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
-    ensure_stopped(&s, id).await?;
-    let r = add(&s, id, req.size_gb).await;
+    let live = ensure_changeable(&s, id, None).await?;
+    let r = add(&s, id, req.size_gb, live).await;
     history::record(&s, id, Some(&u), "disk_add", &r).await;
     Ok((StatusCode::CREATED, Json(r?)))
 }
 
-async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiError> {
+async fn add(s: &AppState, id: Uuid, size_gb: u32, live: bool) -> Result<DataDiskView, ApiError> {
     let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
     let used: Vec<u8> = sqlx::query_scalar!(
         r#"SELECT slot AS "slot!: u8" FROM volumes WHERE instance_id = ?"#,
@@ -123,7 +154,8 @@ async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiEr
     s.node_of(id)
         .await?
         .create_data_disk(id, slot, size_gb)
-        .await?;
+        .await
+        .map_err(node_error(live))?;
     let (vol_id, path, bytes) = (
         Uuid::new_v4().to_string(),
         format!("instances/{sid}/disk{slot}.qcow2"),
@@ -224,10 +256,10 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<DataDisk
     ("id" = String, Path, description = "UUID o nombre"),
     ("slot" = u8, Path, description = "1 a 3; el disco del sistema (0) no se quita"),
 ), responses(
-    (status = 204, description = "Borrado con sus datos"),
+    (status = 204, description = "Borrado con sus datos; con la VM encendida, cuando el invitado lo suelta"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "VM encendida o con instantáneas"),
+    (status = 409, description = "VM con instantáneas, o encendida y el disco no se puede quitar en caliente o el invitado no lo suelta"),
 ))]
 async fn remove_disk(
     State(s): State<AppState>,
@@ -243,19 +275,19 @@ async fn remove_disk(
     let _guard = s.locks.lock(id).await;
     crate::api::instances::ensure_unprotected(&s, id).await?;
     crate::api::instances::ensure_no_clones(&s, id).await?;
-    ensure_stopped(&s, id).await?;
+    let live = ensure_changeable(&s, id, Some(slot)).await?;
     if super::snapshots::count(&s, id).await? > 0 {
         return Err(ApiError::Conflict(
             "borra las instantáneas de la VM antes de quitarle un disco: quedarían sin él".into(),
         ));
     }
-    let r = remove(&s, id, slot).await;
+    let r = remove(&s, id, slot, live).await;
     history::record(&s, id, Some(&u), "disk_remove", &r).await;
     r?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn remove(s: &AppState, id: Uuid, slot: u8) -> Result<(), ApiError> {
+async fn remove(s: &AppState, id: Uuid, slot: u8, live: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
     let found = sqlx::query_scalar!(
         r#"SELECT id AS "id!" FROM volumes WHERE instance_id = ? AND slot = ?"#,
@@ -265,7 +297,11 @@ async fn remove(s: &AppState, id: Uuid, slot: u8) -> Result<(), ApiError> {
     .fetch_optional(&s.pool)
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene el disco {slot}")))?;
-    s.node_of(id).await?.delete_data_disk(id, slot).await?;
+    s.node_of(id)
+        .await?
+        .delete_data_disk(id, slot)
+        .await
+        .map_err(node_error(live))?;
     sqlx::query!("DELETE FROM volumes WHERE id = ?", found)
         .execute(&s.pool)
         .await?;

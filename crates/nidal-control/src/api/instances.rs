@@ -424,6 +424,12 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             .into_iter()
             .map(|d| d.slot)
             .collect(),
+        port_disks: sqlx::query_scalar(
+            "SELECT slot FROM volumes WHERE instance_id = ? AND slot > 0 AND fixed_pci = 0 ORDER BY slot",
+        )
+        .bind(&sid)
+        .fetch_all(&s.pool)
+        .await?,
         user: r.cloud_user,
         ssh_keys: serde_json::from_str(&r.ssh_keys)
             .map_err(|e| ApiError::Internal(e.to_string()))?,
@@ -1516,14 +1522,14 @@ async fn clone_instance(
         .execute(&mut *tx)
         .await?;
         // `disk<slot>.qcow2` se llama igual en la carpeta de la VM nueva.
-        let vols: Vec<(String, i64, i64, Option<String>)> = sqlx::query_as(
-            "SELECT path, slot, size_bytes, backing_image_id FROM volumes WHERE instance_id = ?",
+        let vols: Vec<(String, i64, i64, Option<String>, bool)> = sqlx::query_as(
+            "SELECT path, slot, size_bytes, backing_image_id, fixed_pci FROM volumes WHERE instance_id = ?",
         )
         .bind(&ssrc)
         .fetch_all(&mut *tx)
         .await?;
-        for (path, slot, size, backing) in vols {
-            sqlx::query("INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, backing_image_id, slot) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        for (path, slot, size, backing, fixed_pci) in vols {
+            sqlx::query("INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, backing_image_id, slot, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(Uuid::new_v4().to_string())
                 .bind(&project)
                 .bind(&sid)
@@ -1531,6 +1537,7 @@ async fn clone_instance(
                 .bind(size)
                 .bind(backing)
                 .bind(slot)
+                .bind(fixed_pci)
                 .execute(&mut *tx)
                 .await?;
         }

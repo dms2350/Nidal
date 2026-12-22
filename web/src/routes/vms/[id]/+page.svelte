@@ -68,6 +68,8 @@
 
 	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
+	/** Encendida, solo se conectan y quitan discos virtio. */
+	let disksLocked = $derived(alive && !(vm?.observed_state === 'running' && vm.disk_bus === 'virtio'));
 
 	async function load() {
 		try {
@@ -464,7 +466,7 @@
 						<td>{d.slot}</td><td>{d.size_gb} GiB</td><td>{t('vmd.dataDisk')}</td>
 						<td>
 							<button type="button" class="btn" disabled={snapBusy} onclick={() => growDisk(d.slot, d.size_gb)}>{t('action.disk_resize')}</button>
-							<button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeDisk(d.slot)}>{t('users.remove')}</button>
+							<button type="button" class="btn" disabled={disksLocked || snapBusy} onclick={() => removeDisk(d.slot)}>{t('users.remove')}</button>
 						</td>
 					</tr>
 				{/each}
@@ -476,8 +478,8 @@
 				<label for="disk-gb" class="block text-sm">{t('vmd.sizeGib')}</label>
 				<input id="disk-gb" class="input w-28" type="number" min="1" max="2048" required bind:value={diskGb} />
 			</div>
-			<button class="btn" disabled={alive || snapBusy || vm.data_disks.length >= 3}>{t('action.disk_add')}</button>
-			{#if alive}<p class="text-sm text-slate-600">{t('vmd.stopForDisks')}</p>{/if}
+			<button class="btn" disabled={disksLocked || snapBusy || vm.data_disks.length >= 3}>{t('action.disk_add')}</button>
+			{#if disksLocked}<p class="text-sm text-slate-600">{t('vmd.stopForDisks')}</p>{/if}
 		</form>
 		{#if stores.length > 1 && can('Datastore.Allocate')}
 			<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={moveStore}>

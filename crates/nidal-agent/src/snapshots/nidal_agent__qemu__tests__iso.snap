@@ -49,6 +49,12 @@ virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56
 virtio-rng-pci
 -object
 iothread,id=io0
+-device
+pcie-root-port,id=hp1,bus=pcie.0,chassis=1,addr=0x11
+-device
+pcie-root-port,id=hp2,bus=pcie.0,chassis=2,addr=0x12
+-device
+pcie-root-port,id=hp3,bus=pcie.0,chassis=3,addr=0x13
 -drive
 if=none,id=cd0,media=cdrom,readonly=on,file=/var/lib/nidal/images/alpine-virt.iso,format=raw
 -device

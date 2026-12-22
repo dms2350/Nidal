@@ -1,6 +1,9 @@
 //! Cambios de recursos con la VM en marcha, por QMP: vCPU (`device_add` de las CPUs que QEMU
 //! ofrece hasta `maxcpus`), RAM (`pc-dimm` en las ranuras de `-m slots=`) y disco
-//! (`block_resize`). Solo se aumenta: reducir exige apagar la VM.
+//! (`block_resize`). Solo se aumenta: reducir exige apagar la VM. Los discos de datos virtio
+//! también se conectan y se quitan (`device_add` y `device_del` en su puerto PCIe).
+
+use std::path::Path;
 
 use anyhow::{Context, bail};
 use serde_json::{Map, Value, json};
@@ -86,6 +89,70 @@ pub async fn grow_disk<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// Conecta el disco de datos `slot`, ya creado, en su puerto PCIe. Si falla, QEMU suelta el fichero.
+pub async fn plug_disk<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    slot: u8,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let (disk, io) = (format!("disk{slot}"), format!("io{slot}"));
+    // El hilo de un disco quitado antes sigue ahí.
+    let _ = qmp.execute("object-del", Some(json!({ "id": io }))).await;
+    qmp.execute(
+        "object-add",
+        Some(json!({ "qom-type": "iothread", "id": io })),
+    )
+    .await?;
+    // `drive_add` y no `blockdev-add`: la unidad se llama como las del arranque y QEMU la cierra al
+    // quitar el disco. Solo existe en HMP, que entiende las comillas y escapes de JSON.
+    let drive = Value::from(crate::qemu::data_drive(slot, path)?);
+    let out = hmp(qmp, &format!("drive_add 0 {drive}")).await?;
+    if out.trim() != "OK" {
+        bail!("no se pudo abrir el disco nuevo: {}", out.trim());
+    }
+    let device = json!({
+        "driver": "virtio-blk-pci", "id": format!("data{slot}"), "bus": format!("hp{slot}"),
+        "drive": disk, "iothread": io,
+    });
+    if let Err(e) = qmp.execute("device_add", Some(device)).await {
+        let _ = hmp(qmp, &format!("drive_del {disk}")).await;
+        bail!(
+            "no se pudo conectar el disco en caliente ({e}); si la VM arrancó con una versión de Nidal anterior a la 0.20, apágala y enciéndela una vez"
+        );
+    }
+    Ok(())
+}
+
+async fn hmp<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    line: &str,
+) -> anyhow::Result<String> {
+    let args = json!({ "command-line": line });
+    let out = qmp.execute("human-monitor-command", Some(args)).await?;
+    Ok(out.as_str().unwrap_or_default().to_owned())
+}
+
+/// ¿Sigue QEMU con el disco de datos `slot`? Error si no está en un puerto que admita quitarlo.
+pub fn disk_plugged(blocks: &Value, slot: u8) -> anyhow::Result<bool> {
+    let device = format!("disk{slot}");
+    let Some(disk) = blocks
+        .as_array()
+        .context("query-block no devolvió una lista")?
+        .iter()
+        .find(|d| d["device"] == device.as_str())
+    else {
+        return Ok(false);
+    };
+    // `qdev` es el `id` del dispositivo o, si no tiene, su ruta.
+    if disk["qdev"]
+        .as_str()
+        .is_some_and(|q| !q.contains(&format!("data{slot}")))
+    {
+        bail!("el disco {slot} no se puede quitar en caliente: apaga la VM");
+    }
+    Ok(true)
+}
+
 pub async fn apply<S: AsyncRead + AsyncWrite + Unpin>(
     qmp: &mut Qmp<S>,
     vcpus: Option<u32>,
@@ -160,6 +227,18 @@ mod tests {
         assert_eq!(max_vcpus(16, 8), 16);
         assert_eq!(max_memory_mb(1024, 7_950), 7_936);
         assert_eq!(max_memory_mb(16_384, 7_950), 16_384);
+    }
+
+    #[test]
+    fn only_disks_on_their_own_port_can_be_unplugged() {
+        let blocks = json!([
+            { "device": "disk0", "qdev": "/machine/peripheral-anon/device[4]/virtio-backend" },
+            { "device": "disk1", "qdev": "/machine/peripheral-anon/device[7]/virtio-backend" },
+            { "device": "disk2", "qdev": "/machine/peripheral/data2/virtio-backend" }
+        ]);
+        assert!(disk_plugged(&blocks, 1).is_err());
+        assert!(disk_plugged(&blocks, 2).unwrap());
+        assert!(!disk_plugged(&blocks, 3).unwrap());
     }
 
     #[test]

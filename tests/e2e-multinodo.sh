@@ -44,6 +44,7 @@ NFS_DIR=""
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cleanup_all() {
   code=$?
+  set +e # con errexit, `(exit "$code")` cortaría la limpieza justo cuando algo falló
   [ -n "$AGENT_PID" ] && kill -TERM "$AGENT_PID" 2>/dev/null || true
   if [ "$code" -ne 0 ] && [ -f "$WORK2/agent.log" ]; then
     log "--- log del agente ---"; tail -n 40 "$WORK2/agent.log"
@@ -65,6 +66,10 @@ ssh_vm() {
 }
 wait_ssh() { # wait_ssh <máx s>
   for _ in $(seq "$1"); do ssh_vm true 2>/dev/null && return 0; sleep 1; done
+  return 1
+}
+wait_disk() { # wait_disk <bytes>: el invitado ve un disco de ese tamaño
+  for _ in $(seq 20); do ssh_vm "lsblk -dnbo SIZE | grep -qw $1" && return 0; sleep 1; done
   return 1
 }
 # run_task <ruta> <cuerpo> <máx s>: lanza la tarea y falla si no termina bien
@@ -136,10 +141,9 @@ wait_ssh 120 || fail "SSH no volvió tras migrar"
 log "5a. copia de la VM encendida con el invitado congelado (Guest Agent)"
 if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yqq qemu-guest-agent' >/dev/null 2>&1; then
   # Con un disco de datos: la copia lo lleva y restaurar lo devuelve aunque se haya quitado.
-  nidal vm stop e2e-nodo
-  jpost "/api/instances/$ID/disks" '{"size_gb": 1}' >/dev/null
-  nidal vm start e2e-nodo
-  wait_ssh 120 || fail "SSH no volvió con el disco de datos"
+  # Se conecta con la VM encendida: el invitado lo ve sin reiniciar.
+  jpost "/api/instances/$ID/disks" '{"size_gb": 1}' | jq -e '.slot == 1' >/dev/null || fail "no se conectó el disco de datos"
+  wait_disk 1073741824 || fail "el invitado no vio el disco nuevo"
   ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L datos "/dev/$D" && sudo mkdir /datos && sudo mount LABEL=datos /datos' \
     || fail "la VM no montó el disco de datos"
   # Crece con la VM encendida: el invitado ve el tamaño nuevo sin reiniciar.
@@ -182,11 +186,18 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   wait_ssh 120 || fail "SSH no volvió tras la instantánea"
   [ "$(ssh_vm 'sudo mount LABEL=datos /datos && cat /datos/marca /var/marca-congelada | sort -u')" = congelada ] \
     || fail "la instantánea no guardó los dos discos"
-  nidal vm stop e2e-nodo
   api -X DELETE "$SERVER_URL/api/instances/$ID/snapshots/dos-discos" >/dev/null
-  api -X DELETE "$SERVER_URL/api/instances/$ID/disks/1" >/dev/null
-  nidal vm start e2e-nodo
-  wait_ssh 120 || fail "SSH no volvió sin el disco de datos"
+  # También se quita con ella encendida: el invitado lo suelta y el fichero se borra.
+  ssh_vm sudo umount /datos
+  code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"
+  [ "$code" = 204 ] || fail "quitar el disco en caliente dio HTTP $code"
+  [ -z "$(ssh_vm 'lsblk -dnbo SIZE | grep -w 2147483648')" ] || fail "el invitado sigue viendo el disco quitado"
+  [ ! -e "$WORK/instances/$ID/disk1.qcow2" ] || fail "quedó el fichero del disco quitado"
+  # El hueco se vuelve a usar sin reiniciar.
+  jpost "/api/instances/$ID/disks" '{"size_gb": 3}' | jq -e '.slot == 1' >/dev/null || fail "no se reutilizó el hueco"
+  wait_disk 3221225472 || fail "el invitado no vio el disco del hueco reutilizado"
+  code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"
+  [ "$code" = 204 ] || fail "quitar el segundo disco en caliente dio HTTP $code"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
 else
   log "5a. la VM no pudo instalar qemu-guest-agent: se omite"

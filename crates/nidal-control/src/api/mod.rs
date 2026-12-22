@@ -1853,17 +1853,13 @@ mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
-    /// Discos de datos: solo con la VM apagada, hasta 3, y el agente los recibe en la especificación.
+    /// Discos de datos: hasta 3, y el agente los recibe en la especificación.
     #[tokio::test]
-    async fn data_disks_added_and_removed_while_stopped() {
+    async fn data_disks_added_and_removed() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
         let disk = json!({"size_gb": 20});
-        let (st, _) = app
-            .call("POST", "/api/instances/web/disks", Some(disk.clone()))
-            .await;
-        assert_eq!(st, StatusCode::CONFLICT, "la VM está encendida");
         post(&app, "stop", None).await;
         let (st, _) = app
             .call(
@@ -1924,6 +1920,51 @@ mod tests {
             (StatusCode::CREATED, Some(2)),
             "reutiliza el hueco"
         );
+    }
+
+    /// Con la VM encendida, solo los discos virtio que tienen su propio puerto PCIe.
+    #[tokio::test]
+    async fn data_disks_hot_plug_rules() {
+        let app = TestApp::new().await;
+        let disks = "/api/instances/web/disks";
+        let disk = Some(json!({"size_gb": 1}));
+        let (_, vm) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+        for _ in 0..2 {
+            let (st, v) = app.call("POST", disks, disk.clone()).await;
+            assert_eq!(st, StatusCode::CREATED, "{v}");
+        }
+        // El 2, como los de antes de la v0.20.
+        sqlx::query("UPDATE volumes SET fixed_pci = 1 WHERE slot = 2")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!((spec.data_disks, spec.port_disks), (vec![1, 2], vec![1]));
+        let (st, v) = app.call("DELETE", &format!("{disks}/2"), None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        let (st, _) = app.call("DELETE", &format!("{disks}/1"), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        app.node.set_state(id, ObservedState::Paused);
+        let (st, _) = app.call("POST", disks, disk.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "en pausa");
+        app.node.set_state(id, ObservedState::Running);
+        sqlx::query("UPDATE instances SET disk_bus = 'sata'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let (st, v) = app.call("POST", disks, disk.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains("SATA"), "{v}");
+        app.node.set_state(id, ObservedState::Stopped);
+        let (st, _) = app.call("POST", disks, disk).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (st, _) = app.call("DELETE", &format!("{disks}/2"), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
     /// Un disco de datos crece con la VM encendida o apagada; ni se reduce ni pasa de la cuota.

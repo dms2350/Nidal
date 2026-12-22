@@ -311,6 +311,10 @@ pub struct InstanceSpec {
     /// Huecos (1 a 3) de los discos de datos: `disk<N>.qcow2` en el directorio de la VM.
     #[serde(default)]
     pub data_disks: Vec<u8>,
+    /// Los de `data_disks` que van en un puerto PCIe propio (con virtio, se quitan en caliente); los
+    /// demás son anteriores a la v0.20 y siguen en el bus raíz.
+    #[serde(default)]
+    pub port_disks: Vec<u8>,
     /// Almacén NFS con los ficheros de la VM; `None`, el disco local del nodo.
     #[serde(default)]
     pub store: Option<String>,
