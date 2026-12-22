@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.14.0"
+    "version": "0.15.0"
   },
   "paths": {
     "/api/about": {
@@ -578,6 +578,270 @@
           },
           "403": {
             "description": "Falta Sys.Modify"
+          }
+        }
+      }
+    },
+    "/api/groups": {
+      "get": {
+        "operationId": "list_groups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "409": {
+            "description": "Ya existe"
+          }
+        }
+      }
+    },
+    "/api/groups/{id}": {
+      "delete": {
+        "operationId": "delete_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del grupo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrado; sus miembros pierden los roles que les daba"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/groups/{id}/grants": {
+      "post": {
+        "operationId": "add_group_grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del grupo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddGrant"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No existe el rol o es Administrator"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No existe el grupo o la VM"
+          },
+          "409": {
+            "description": "Ya lo tiene"
+          }
+        }
+      }
+    },
+    "/api/groups/{id}/grants/{grant}": {
+      "delete": {
+        "operationId": "delete_group_grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del grupo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "grant",
+            "in": "path",
+            "description": "ID del permiso",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/groups/{id}/members/{user}": {
+      "put": {
+        "operationId": "add_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del grupo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "ID del usuario",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Pertenece al grupo"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No existe el grupo o el usuario"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del grupo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "ID del usuario",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ya no pertenece al grupo"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No pertenecía al grupo"
           }
         }
       }
@@ -2466,7 +2730,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Es un rol predefinido o algún usuario lo tiene"
+            "description": "Es un rol predefinido, o algún usuario o grupo lo tiene"
           }
         }
       }
@@ -3276,6 +3540,17 @@
           }
         }
       },
+      "CreateGroup": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "CreateInstanceRequest": {
         "type": "object",
         "description": "Cuerpo de `POST /api/instances`.",
@@ -3672,6 +3947,37 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "GroupView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "members",
+          "grants"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantView"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IDs de los usuarios que pertenecen al grupo."
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

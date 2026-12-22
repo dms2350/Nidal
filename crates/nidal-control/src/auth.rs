@@ -156,11 +156,15 @@ impl AuthUser {
     }
 }
 
-/// Privilegios asignados al usuario. Un rol que ya no existe no da ninguno.
+/// Privilegios asignados al usuario, a él o a sus grupos. Un rol que ya no existe no da ninguno.
 pub async fn load_grants(pool: &SqlitePool, user_id: &str) -> Result<Vec<Grant>, ApiError> {
     let rows: Vec<(Option<String>, String, Option<String>)> = sqlx::query_as(
-        "SELECT a.vm_id, a.role, r.privileges FROM acl a LEFT JOIN roles r ON r.name = a.role
-         WHERE a.user_id = ?",
+        "SELECT a.vm_id, a.role, r.privileges FROM (
+             SELECT vm_id, role FROM acl WHERE user_id = ?1
+             UNION ALL
+             SELECT g.vm_id, g.role FROM group_acl g JOIN group_members m ON m.group_id = g.group_id
+             WHERE m.user_id = ?1
+         ) a LEFT JOIN roles r ON r.name = a.role",
     )
     .bind(user_id)
     .fetch_all(pool)

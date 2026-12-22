@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
-	import { api, errorText, type Instance, type Priv, type RoleView, type UserView } from '#lib/api/client.ts';
+	import { api, errorText, type GrantView, type GroupView, type Instance, type Priv, type RoleView, type UserView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
 
 
 	let users = $state<UserView[]>([]);
+	let groups = $state<GroupView[]>([]);
 	let roles = $state<RoleView[]>([]);
 	let vms = $state<Instance[]>([]);
 	let error = $state<string | null>(null);
@@ -15,7 +16,10 @@
 
 	let newName = $state('');
 	let newPassword = $state('');
-	/** Formulario de permiso abierto por usuario: rol y VM ('' = todo el nodo). */
+	let newGroup = $state('');
+	/** Usuario elegido para añadir a cada grupo. */
+	let newMember = $state<Record<number, string>>({});
+	/** Formulario de permiso por usuario o grupo (su ruta en la API): rol y VM ('' = todo el nodo). */
 	let grantRole = $state<Record<string, string>>({});
 	let grantVm = $state<Record<string, string>>({});
 
@@ -35,8 +39,9 @@
 
 	async function load() {
 		try {
-			[users, roles, vms] = await Promise.all([
+			[users, groups, roles, vms] = await Promise.all([
 				api<UserView[]>('GET', '/api/users'),
+				api<GroupView[]>('GET', '/api/groups'),
 				api<RoleView[]>('GET', '/api/roles'),
 				api<Instance[]>('GET', '/api/instances')
 			]);
@@ -101,19 +106,77 @@
 		act(() => api('PUT', `/api/users/${u.id}/password`, { password }));
 	}
 
-	function addGrant(e: SubmitEvent, u: UserView) {
+	function addGrant(e: SubmitEvent, base: string) {
 		e.preventDefault();
-		const role = grantRole[u.id] ?? 'VMUser';
-		const vm = grantVm[u.id] || null;
-		act(() => api('POST', `/api/users/${u.id}/grants`, { role, vm }));
+		const role = grantRole[base] ?? 'VMUser';
+		const vm = grantVm[base] || null;
+		act(() => api('POST', `${base}/grants`, { role, vm }));
 	}
 
-	function removeGrant(u: UserView, id: number) {
-		act(() => api('DELETE', `/api/users/${u.id}/grants/${id}`));
+	function createGroup(e: SubmitEvent) {
+		e.preventDefault();
+		act(async () => {
+			await api('POST', '/api/groups', { name: newGroup.trim() });
+			newGroup = '';
+		});
+	}
+
+	function removeGroup(g: GroupView) {
+		if (!confirm(t('users.confirmDeleteGroup', { name: g.name }))) return;
+		act(() => api('DELETE', `/api/groups/${g.id}`));
+	}
+
+	function addMember(e: SubmitEvent, g: GroupView) {
+		e.preventDefault();
+		act(async () => {
+			await api('PUT', `/api/groups/${g.id}/members/${newMember[g.id]}`);
+			newMember[g.id] = '';
+		});
 	}
 </script>
 
 <svelte:head><title>{t('nav.users')} · Nidal</title></svelte:head>
+
+<!-- Roles de un usuario o de un grupo; `userId` solo con un usuario. -->
+{#snippet grantsOf(base: string, name: string, grants: GrantView[], empty: string, userId?: string)}
+	<div class="table-wrap mt-2">
+		<table>
+			<thead><tr><th>{t('users.role')}</th><th>{t('users.where')}</th><th>{t('users.allows')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+			<tbody>
+				{#each grants as g (g.id)}
+					<tr>
+						<td>{g.role}</td>
+						<td>{g.vm_id ? `VM ${g.vm_name ?? g.vm_id}` : t('users.wholeNode')}</td>
+						<td class="text-sm">{allows(g.role)}</td>
+						<td class="text-right">
+							{#if !(userId === session.me?.id && g.role === 'Administrator' && !g.vm_id)}
+								<button type="button" class="btn btn-sm" disabled={busy} onclick={() => act(() => api('DELETE', `${base}/grants/${g.id}`))} aria-label={t('users.removeRole', { role: g.role, name })}>{t('users.remove')}</button>
+							{/if}
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="4">{empty}</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+	<form class="mt-3 flex flex-wrap items-end gap-3" onsubmit={(e) => addGrant(e, base)}>
+		<div>
+			<label for="role-{base}" class="block text-sm">{t('users.role')}</label>
+			<select id="role-{base}" class="input" value={grantRole[base] ?? 'VMUser'} onchange={(e) => (grantRole[base] = e.currentTarget.value)}>
+				{#each roles.filter((r) => userId || r.role !== 'Administrator') as r (r.role)}<option value={r.role}>{r.role}</option>{/each}
+			</select>
+		</div>
+		<div>
+			<label for="vm-{base}" class="block text-sm">{t('users.where')}</label>
+			<select id="vm-{base}" class="input" value={grantVm[base] ?? ''} onchange={(e) => (grantVm[base] = e.currentTarget.value)}>
+				<option value="">{t('users.wholeNode')}</option>
+				{#each vms as v (v.id)}<option value={v.id}>VM {v.name}</option>{/each}
+			</select>
+		</div>
+		<button class="btn" disabled={busy}>{t('users.addRole')}</button>
+	</form>
+{/snippet}
 
 <h1 class="mb-4">{t('nav.users')}</h1>
 <p class="mb-3 max-w-3xl text-sm text-slate-600">
@@ -133,43 +196,10 @@
 				{/if}
 			</span>
 		</div>
-		<div class="table-wrap mt-2">
-			<table>
-				<thead><tr><th>{t('users.role')}</th><th>{t('users.where')}</th><th>{t('users.allows')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
-				<tbody>
-					{#each u.grants as g (g.id)}
-						<tr>
-							<td>{g.role}</td>
-							<td>{g.vm_id ? `VM ${g.vm_name ?? g.vm_id}` : t('users.wholeNode')}</td>
-							<td class="text-sm">{allows(g.role)}</td>
-							<td class="text-right">
-								{#if !(u.id === session.me?.id && g.role === 'Administrator' && !g.vm_id)}
-									<button type="button" class="btn btn-sm" disabled={busy} onclick={() => removeGrant(u, g.id)} aria-label={t('users.removeRole', { role: g.role, name: u.username })}>{t('users.remove')}</button>
-								{/if}
-							</td>
-						</tr>
-					{:else}
-						<tr><td colspan="4">{t('users.noRoles')}</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		<form class="mt-3 flex flex-wrap items-end gap-3" onsubmit={(e) => addGrant(e, u)}>
-			<div>
-				<label for="role-{u.id}" class="block text-sm">{t('users.role')}</label>
-				<select id="role-{u.id}" class="input" value={grantRole[u.id] ?? 'VMUser'} onchange={(e) => (grantRole[u.id] = e.currentTarget.value)}>
-					{#each roles as r (r.role)}<option value={r.role}>{r.role}</option>{/each}
-				</select>
-			</div>
-			<div>
-				<label for="vm-{u.id}" class="block text-sm">{t('users.where')}</label>
-				<select id="vm-{u.id}" class="input" value={grantVm[u.id] ?? ''} onchange={(e) => (grantVm[u.id] = e.currentTarget.value)}>
-					<option value="">{t('users.wholeNode')}</option>
-					{#each vms as v (v.id)}<option value={v.id}>VM {v.name}</option>{/each}
-				</select>
-			</div>
-			<button class="btn" disabled={busy}>{t('users.addRole')}</button>
-		</form>
+		{#if groups.some((g) => g.members.includes(u.id))}
+			<p class="mt-2 text-sm">{t('users.inGroups', { groups: groups.filter((g) => g.members.includes(u.id)).map((g) => g.name).join(', ') })}</p>
+		{/if}
+		{@render grantsOf(`/api/users/${u.id}`, u.username, u.grants, groups.some((g) => g.members.includes(u.id)) ? t('users.noOwnRoles') : t('users.noRoles'), u.id)}
 	</section>
 {/each}
 
@@ -185,6 +215,49 @@
 	</div>
 	<button class="btn btn-primary" disabled={busy}>{t('common.create')}</button>
 	<p id="new-help" class="w-full text-sm text-slate-600">{t('users.nameHelp')}</p>
+</form>
+
+<h2 class="mt-8">{t('users.groups')}</h2>
+<p class="mt-1 max-w-3xl text-sm text-slate-600">{t('users.groupsIntro')}</p>
+{#each groups as g (g.id)}
+	<section class="card mt-3" aria-labelledby="g-{g.id}">
+		<div class="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+			<h3 id="g-{g.id}" class="font-semibold">{g.name}</h3>
+			<button type="button" class="btn btn-sm btn-danger ml-auto" disabled={busy} onclick={() => removeGroup(g)} aria-label={t('users.deleteGroupBtn', { name: g.name })}>{t('common.delete')}</button>
+		</div>
+		<ul class="mt-2 flex flex-wrap gap-3 text-sm">
+			{#each users.filter((u) => g.members.includes(u.id)) as u (u.id)}
+				<li class="flex items-center gap-2">
+					{u.username}
+					<button type="button" class="btn btn-sm" disabled={busy} onclick={() => act(() => api('DELETE', `/api/groups/${g.id}/members/${u.id}`))} aria-label={t('users.removeMember', { name: u.username, group: g.name })}>{t('users.remove')}</button>
+				</li>
+			{:else}
+				<li>{t('users.noMembers')}</li>
+			{/each}
+		</ul>
+		{#if users.some((u) => !g.members.includes(u.id))}
+			<form class="mt-3 flex flex-wrap items-end gap-3" onsubmit={(e) => addMember(e, g)}>
+				<div>
+					<label for="member-{g.id}" class="block text-sm">{t('users.user')}</label>
+					<select id="member-{g.id}" class="input" required value={newMember[g.id] ?? ''} onchange={(e) => (newMember[g.id] = e.currentTarget.value)}>
+						<option value="" disabled>{t('users.chooseUser')}</option>
+						{#each users.filter((u) => !g.members.includes(u.id)) as u (u.id)}<option value={u.id}>{u.username}</option>{/each}
+					</select>
+				</div>
+				<button class="btn" disabled={busy}>{t('users.addMember')}</button>
+			</form>
+		{/if}
+		{@render grantsOf(`/api/groups/${g.id}`, g.name, g.grants, t('users.groupNoRoles'))}
+	</section>
+{/each}
+
+<form class="card mt-3 flex max-w-2xl flex-wrap items-end gap-3" onsubmit={createGroup} aria-labelledby="new-group-h">
+	<h3 id="new-group-h" class="w-full font-semibold">{t('users.newGroup')}</h3>
+	<div>
+		<label for="new-group" class="block text-sm">{t('col.name')}</label>
+		<input id="new-group" class="input" required maxlength="32" pattern="[A-Za-z0-9._\-]+" autocomplete="off" bind:value={newGroup} />
+	</div>
+	<button class="btn btn-primary" disabled={busy}>{t('common.create')}</button>
 </form>
 
 <section class="card mt-6" aria-labelledby="roles-h">

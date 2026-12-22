@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.14.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.15.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -35,7 +35,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | Storage | qcow2 files, on the local disk or NFS | LVM-thin, then more backends |
 | Networking | NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules | VLANs, outbound rules |
 | Backups | Live and scheduled backups with retention, restore, backup to image, off-host NFS stores | S3 targets, incremental backups |
-| Users | Users with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
+| Users | Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
 | Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS | Fencing by hardware watchdog, other shared storage (Ceph, iSCSI) |
 
 **Built with:** Rust (`tokio`, `axum`, `sqlx`, `rustls` with post-quantum key exchange), SQLite, QEMU/KVM driven over QMP as systemd units, Linux bridges with `nftables` and `dnsmasq`, `cloud-init`, and a SvelteKit + Tailwind web UI (xterm.js, noVNC) embedded in the binary.
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.14.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.15.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -205,6 +205,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.12.2**: clone to another node. A stopped VM with its disks on an NFS store can be cloned straight onto another node: "Clone" in the Options tab lets you pick the target node (or `node` in `POST /api/instances/{id}/clone`). One template on the NAS is now enough to spread VMs over all the nodes without creating them on its own node and migrating them afterwards. The chosen node needs the VM base image and its CDs. With the disks in the node local folder, the clone still starts out on the same node.
 - **v0.13.0**: linked clones. When cloning a template, "Linked clone" (or `"linked": true` in `POST /api/instances/{id}/clone`) creates the new VM almost instantly: its disks start out empty and read from the template ones, so it only takes up what it writes. It works in the node local folder and on an NFS store, where the clone can start out on another node. While it has linked clones, a template cannot be deleted, unmarked, resized or restored, and its disks cannot be moved. Moving a clone to another store, or migrating it with local disks, turns it into an independent VM.
 - **v0.14.0**: custom roles. In Users, "New role" combines the privileges you pick (for example, only viewing and opening the console, or only snapshots and backups), and the role is assigned like the built-in ones, node-wide or for one VM (or `POST /api/roles` with `{"role": ..., "privileges": [...]}`). Editing it takes effect right away for whoever already has it. An assigned role cannot be deleted until it is removed from its users. Managing users (`User.Modify`) stays exclusive to Administrator, because whoever can do it can take any role.
+- **v0.15.0**: user groups. In Users, "New group" brings several people together and gives them the same roles at once, node-wide or for one VM (or `POST /api/groups`, with `PUT /api/groups/{id}/members/{user}` and `POST /api/groups/{id}/grants`). Each member adds the group roles to their own, and loses them as soon as they leave it or the group is deleted. Administrator cannot be given to a group: it is assigned to each person, so that at least one administrator always remains.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -33,6 +33,7 @@ export type Priv = S['Priv'];
 export type UserView = S['UserView'];
 export type GrantView = S['GrantView'];
 export type RoleView = S['RoleView'];
+export type GroupView = S['GroupView'];
 export type NodeEntry = S['NodeEntry'];
 export type JoinToken = S['JoinToken'];
 export type Notes = S['Notes'];

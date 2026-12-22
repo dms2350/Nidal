@@ -54,15 +54,26 @@ pub struct RoleView {
     pub privileges: Vec<Priv>,
 }
 
-fn validation(field: &'static str, message: &str) -> ApiError {
+pub(super) fn validation(field: &'static str, message: &str) -> ApiError {
     ApiError::Validation(vec![FieldError {
         field,
         message: message.into(),
     }])
 }
 
-/// Nombre de usuario o de rol.
-fn check_name(field: &'static str, name: &str) -> Result<(), ApiError> {
+/// 409 con `msg` si lo que se guardaba ya existía.
+pub(super) fn unique_or<T>(
+    r: Result<T, sqlx::Error>,
+    msg: impl FnOnce() -> String,
+) -> Result<T, ApiError> {
+    match r {
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(ApiError::Conflict(msg())),
+        r => Ok(r?),
+    }
+}
+
+/// Nombre de usuario, de rol o de grupo.
+pub(super) fn check_name(field: &'static str, name: &str) -> Result<(), ApiError> {
     let valid = (1..=32).contains(&name.len())
         && name
             .bytes()
@@ -90,7 +101,7 @@ async fn hash(p: String) -> Result<String, ApiError> {
         .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-async fn user_exists(s: &AppState, id: &str) -> Result<(), ApiError> {
+pub(super) async fn user_exists(s: &AppState, id: &str) -> Result<(), ApiError> {
     sqlx::query_scalar!(r#"SELECT 1 AS "x!: i64" FROM users WHERE id = ?"#, id)
         .fetch_optional(&s.pool)
         .await?
@@ -183,12 +194,7 @@ async fn create_role(
         .bind(privs_json(&privileges)?)
         .execute(&s.pool)
         .await;
-    match r {
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::Conflict(format!("ya existe el rol {role}")));
-        }
-        r => r?,
-    };
+    unique_or(r, || format!("ya existe el rol {role}"))?;
     Ok((
         StatusCode::CREATED,
         Json(RoleView {
@@ -237,7 +243,7 @@ async fn update_role(
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta User.Modify"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "Es un rol predefinido o algún usuario lo tiene"),
+    (status = 409, description = "Es un rol predefinido, o algún usuario o grupo lo tiene"),
 ))]
 async fn delete_role(
     State(s): State<AppState>,
@@ -250,14 +256,15 @@ async fn delete_role(
         .await?
         .ok_or_else(|| ApiError::NotFound("rol no encontrado".into()))?;
     let done = sqlx::query(
-        "DELETE FROM roles WHERE name = ?1 AND NOT EXISTS (SELECT 1 FROM acl WHERE role = ?1)",
+        "DELETE FROM roles WHERE name = ?1 AND NOT EXISTS (SELECT 1 FROM acl WHERE role = ?1)
+         AND NOT EXISTS (SELECT 1 FROM group_acl WHERE role = ?1)",
     )
     .bind(&name)
     .execute(&s.pool)
     .await?;
     if done.rows_affected() == 0 {
         return Err(ApiError::Conflict(format!(
-            "algún usuario tiene el rol {name}; quítaselo primero"
+            "algún usuario o grupo tiene el rol {name}; quítaselo primero"
         )));
     }
     Ok(StatusCode::NO_CONTENT)
@@ -429,12 +436,40 @@ async fn set_password(
 }
 
 #[derive(Deserialize, ToSchema)]
-struct AddGrant {
+pub(super) struct AddGrant {
     /// Rol predefinido o propio.
     role: String,
     /// UUID o nombre de la VM; sin ella, para todo el nodo.
     #[serde(default)]
     vm: Option<String>,
+}
+
+/// Rol y VM pedidos, comprobados; el `id` se pone al guardarlo.
+pub(super) async fn resolve_grant(s: &AppState, req: &AddGrant) -> Result<GrantView, ApiError> {
+    let vm_id = match &req.vm {
+        Some(key) => Some(resolve(s, key).await?.to_string()),
+        None => None,
+    };
+    let vm_name = match &vm_id {
+        Some(v) => {
+            sqlx::query_scalar!("SELECT name FROM instances WHERE id = ?", v)
+                .fetch_optional(&s.pool)
+                .await?
+        }
+        None => None,
+    };
+    let role = match Role::by_name(&req.role) {
+        Some(r) => to_db(&r),
+        None => custom_role(s, &req.role)
+            .await?
+            .ok_or_else(|| validation("role", "no existe ese rol"))?,
+    };
+    Ok(GrantView {
+        id: 0,
+        role,
+        vm_id,
+        vm_name,
+    })
 }
 
 #[utoipa::path(post, path = "/api/users/{id}/grants", params(("id" = String, Path, description = "ID del usuario")),
@@ -454,49 +489,19 @@ async fn add_grant(
 ) -> Result<(StatusCode, Json<GrantView>), ApiError> {
     u.require(Priv::UserModify, None)?;
     user_exists(&s, &id).await?;
-    let vm = match &req.vm {
-        Some(key) => Some(resolve(&s, key).await?.to_string()),
-        None => None,
-    };
-    let vm_name = match &vm {
-        Some(v) => {
-            sqlx::query_scalar!("SELECT name FROM instances WHERE id = ?", v)
-                .fetch_optional(&s.pool)
-                .await?
-        }
-        None => None,
-    };
-    let role = match Role::by_name(&req.role) {
-        Some(r) => to_db(&r),
-        None => custom_role(&s, &req.role)
-            .await?
-            .ok_or_else(|| validation("role", "no existe ese rol"))?,
-    };
+    let mut g = resolve_grant(&s, &req).await?;
     let project = DEFAULT_PROJECT_ID.to_string();
     let r = sqlx::query!(
         "INSERT INTO acl (project_id, user_id, vm_id, role) VALUES (?, ?, ?, ?)",
         project,
         id,
-        vm,
-        role
+        g.vm_id,
+        g.role
     )
     .execute(&s.pool)
     .await;
-    let r = match r {
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::Conflict("ya tiene ese rol ahí".into()));
-        }
-        r => r?,
-    };
-    Ok((
-        StatusCode::CREATED,
-        Json(GrantView {
-            id: r.last_insert_rowid(),
-            role,
-            vm_id: vm,
-            vm_name,
-        }),
-    ))
+    g.id = unique_or(r, || "ya tiene ese rol ahí".into())?.last_insert_rowid();
+    Ok((StatusCode::CREATED, Json(g)))
 }
 
 #[utoipa::path(delete, path = "/api/users/{id}/grants/{grant}", params(
