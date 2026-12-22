@@ -220,6 +220,12 @@ pub struct AddNicRequest {
     pub model: NicModel,
 }
 
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ChangeNicRequest {
+    /// Red nueva: `default` (NAT) o `lan`.
+    pub network: String,
+}
+
 /// Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct RuntimeInfo {

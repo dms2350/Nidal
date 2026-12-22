@@ -1910,6 +1910,72 @@ mod tests {
         assert_eq!(extra().await, 0);
     }
 
+    /// Cambiar de red: IP nueva reservada, la misma MAC, y todo como estaba si el nodo falla.
+    #[tokio::test]
+    async fn nics_change_network() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.node.lan_bridge.store(true, Ordering::SeqCst);
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let nics = "/api/instances/web/nics";
+        app.call("POST", nics, Some(json!({"network": "default"})))
+            .await;
+        let (_, before) = app.call("GET", "/api/instances/web", None).await;
+        let id: Uuid = before["id"].as_str().unwrap().parse().unwrap();
+        let to = async |slot: u8, net: &str| {
+            let body = Some(json!({ "network": net }));
+            app.call("PATCH", &format!("{nics}/{slot}"), body).await
+        };
+        let reserved = || app.node.dhcp.lock().unwrap().len();
+
+        let (st, vm) = to(0, "lan").await;
+        assert_eq!(st, StatusCode::OK, "{vm}");
+        assert_eq!(
+            (&vm["network"], &vm["mac"]),
+            (&json!("lan"), &before["mac"])
+        );
+        assert!(vm["ip"].is_null() && vm["gateway"].is_null(), "{vm}");
+        assert_eq!(reserved(), 1);
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!((spec.nic.bridge.as_str(), spec.nic.ip_cidr), ("br0", None));
+        let (_, vm) = to(1, "lan").await;
+        assert_eq!(vm["extra_nics"][0]["network"], "lan");
+        assert_eq!(reserved(), 0);
+        let calls = app.node.calls.lock().unwrap().clone();
+        for want in ["move_nic 0 a br0", "move_nic 1 a br0"] {
+            assert!(calls.contains(&want.to_owned()), "{calls:?}");
+        }
+
+        // El nodo falla: sigue en la red de antes, sin IP reservada.
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        let (st, v) = to(0, "default").await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!((&vm["network"], reserved()), (&json!("lan"), 0));
+        // La misma red no toca el nodo.
+        let (st, _) = to(0, "lan").await;
+        assert_eq!(st, StatusCode::OK);
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+
+        app.node.set_state(id, ObservedState::Stopped);
+        let (st, vm) = to(0, "default").await;
+        assert_eq!(st, StatusCode::OK, "{vm}");
+        assert_eq!((vm["ip"].is_string(), reserved()), (true, 1));
+        let (st, _) = to(2, "lan").await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _) = to(0, "nope").await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        app.node.set_state(id, ObservedState::Paused);
+        let (st, _) = to(0, "lan").await;
+        assert_eq!(st, StatusCode::CONFLICT, "en pausa");
+    }
+
     /// Discos de datos: hasta 3, y el agente los recibe en la especificación.
     #[tokio::test]
     async fn data_disks_added_and_removed() {

@@ -666,6 +666,30 @@ impl NodeApi for Agent {
         Ok(())
     }
 
+    async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let bridge = match slot {
+            0 => &spec.nic.bridge,
+            _ => spec
+                .extra_nics
+                .iter()
+                .find(|n| n.slot == slot)
+                .map(|n| &n.bridge)
+                .with_context(|| format!("la VM no tiene la tarjeta {slot}"))?,
+        };
+        if !net::bridge_exists(bridge).await {
+            bail!("este nodo no tiene el puente de red {bridge}");
+        }
+        if slot == 0 && spec.uses_cloud_init() {
+            let seed = storage::instance_dir(&self.data_dir, spec.id).join("seed.iso");
+            cloudinit::build_seed(spec, &seed).await?;
+        }
+        if systemd::is_active(spec.id).await? {
+            let tap = nic_tap_name(spec.id, slot);
+            hotplug::move_nic(&mut self.qmp(spec.id).await?, slot, &tap, bridge).await?;
+        }
+        Ok(())
+    }
+
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
         // El agente corre como root: el nombre acaba en la línea de comandos de qemu-img.
         if !is_snapshot_name(name) {
@@ -934,6 +958,22 @@ mod tests {
             let _ = Command::new("systemctl")
                 .args(["stop", &format!("nidal-vm-{}.service", self.0)])
                 .output();
+        }
+    }
+
+    /// Bridge de prueba, borrado al terminar.
+    struct TestBridge(&'static str);
+    impl TestBridge {
+        fn new(name: &'static str) -> Self {
+            sh(&format!(
+                "ip link add {name} type bridge && ip link set {name} up"
+            ));
+            Self(name)
+        }
+    }
+    impl Drop for TestBridge {
+        fn drop(&mut self) {
+            sh(&format!("ip link del {}", self.0));
         }
     }
 
@@ -1394,6 +1434,19 @@ mod tests {
         assert!(sh(&format!("ip link show {tap}")).contains("master nidalbr0"));
         assert!(agent.plug_nic(id, &nic).await.is_err(), "hueco ocupado");
         assert!(sh(&format!("ip link show {tap}")).contains("master nidalbr0"));
+        // Cambia de bridge en caliente; a uno que no existe, se queda donde estaba.
+        let _br = TestBridge::new("nidaltest1");
+        let mut moved = spec.clone();
+        moved.extra_nics = vec![nidal_common::ExtraNic {
+            bridge: "nidaltest1".into(),
+            ..nic.clone()
+        }];
+        agent.move_nic(&moved, 1).await.unwrap();
+        assert!(sh(&format!("ip link show {tap}")).contains("master nidaltest1"));
+        moved.nic.bridge = "noexiste0".into();
+        assert!(agent.move_nic(&moved, 0).await.is_err());
+        let main = sh(&format!("ip link show {}", nic_tap_name(id, 0)));
+        assert!(main.contains("master nidalbr0"), "{main}");
         // Si no se puede conectar, no queda su tap.
         let bad = nidal_common::ExtraNic {
             slot: 2,

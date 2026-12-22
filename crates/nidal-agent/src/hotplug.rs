@@ -5,6 +5,7 @@
 //! su puerto PCIe).
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::ExtraNic;
@@ -18,6 +19,8 @@ pub const MEM_SLOTS: u32 = 8;
 pub use nidal_common::MEM_STEP_MB;
 /// Sin remapeo de interrupciones, más de 255 vCPU no arrancan; 64 basta para un nodo pequeño.
 const MAX_VCPUS: u32 = 64;
+
+const LINK_DOWN: Duration = Duration::from_secs(2);
 
 const RESTART_HINT: &str =
     "si la VM arrancó con una versión de Nidal anterior a la 0.2.5, apágala y enciéndela una vez";
@@ -185,6 +188,23 @@ pub async fn plug_nic<S: AsyncRead + AsyncWrite + Unpin>(
         drop_netdev(qmp, slot).await;
     }
     r
+}
+
+/// Pasa la tarjeta `slot` a otro bridge, con el cable desconectado un momento para que el invitado
+/// vuelva a pedir su IP. Si falla, sigue en el bridge de antes.
+pub async fn move_nic<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    slot: u8,
+    tap: &str,
+    bridge: &str,
+) -> anyhow::Result<()> {
+    let link = |up: bool| Some(json!({ "name": format!("net{slot}"), "up": up }));
+    qmp.execute("set_link", link(false)).await?;
+    let moved = crate::net::attach_tap(tap, bridge).await;
+    // Si el cable vuelve antes de que el invitado mire, no nota el cambio.
+    tokio::time::sleep(LINK_DOWN).await;
+    qmp.execute("set_link", link(true)).await?;
+    Ok(moved?)
 }
 
 /// Cierra el tap de una tarjeta que ya no está; si no existe, nada que hacer.

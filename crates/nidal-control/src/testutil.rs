@@ -408,6 +408,23 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let bridge = match slot {
+            0 => &spec.nic.bridge,
+            _ => {
+                &spec
+                    .extra_nics
+                    .iter()
+                    .find(|n| n.slot == slot)
+                    .unwrap()
+                    .bridge
+            }
+        };
+        self.record(&format!("move_nic {slot} a {bridge}"));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
     async fn resize_live(&self, _id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
         self.record("resize_live");
         *guard(&self.live_resize) = Some(change.clone());

@@ -280,6 +280,10 @@ impl NodeApi for RemoteNode {
     async fn unplug_nic(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.call(Call::UnplugNic { id, slot }).await
     }
+    async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let spec = spec.clone();
+        self.call(Call::MoveNic { spec, slot }).await
+    }
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
         let change = change.clone();
         self.call(Call::ResizeLive { id, change }).await

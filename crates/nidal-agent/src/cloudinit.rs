@@ -45,6 +45,8 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
         }],
         "ssh_pwauth": false,
         "package_update": false,
+        // La red del disco cloud-init se aplica en cada arranque, no solo en el primero: puede cambiar.
+        "updates": { "network": { "when": ["boot-new-instance", "boot"] } },
         "bootcmd": [["cloud-init-per", "instance", "nidal-machine-id", "sh", "-c", NEW_MACHINE_ID]],
     });
     let nic = match (&spec.nic.ip_cidr, &spec.nic.gateway) {
@@ -72,7 +74,8 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
     })
 }
 
-/// Escribe los tres archivos en `<out>.d` y genera la ISO con etiqueta `cidata` en `out`.
+/// Escribe los tres archivos en `<out>.d` y genera la ISO con etiqueta `cidata` en `out`. Si ya existe
+/// se reescribe el mismo fichero: QEMU lo tiene abierto y el invitado lee el nuevo al reiniciar.
 pub async fn build_seed(spec: &InstanceSpec, out: &Path) -> Result<(), CloudInitError> {
     let r = render(spec)?;
     let mut stage = out.as_os_str().to_owned();
@@ -86,10 +89,11 @@ pub async fn build_seed(spec: &InstanceSpec, out: &Path) -> Result<(), CloudInit
     ] {
         tokio::fs::write(stage.join(name), body).await?;
     }
-    let _ = tokio::fs::remove_file(out).await;
+    let iso = stage.with_extension("new");
+    let _ = tokio::fs::remove_file(&iso).await;
     let result = Command::new("xorriso")
         .args(["-as", "mkisofs", "-o"])
-        .arg(out)
+        .arg(&iso)
         .args(["-V", "cidata", "-J", "-r"])
         .arg(&stage)
         .output()
@@ -103,6 +107,8 @@ pub async fn build_seed(spec: &InstanceSpec, out: &Path) -> Result<(), CloudInit
             stderr,
         });
     }
+    tokio::fs::copy(&iso, out).await?;
+    tokio::fs::remove_file(&iso).await?;
     Ok(())
 }
 
@@ -152,6 +158,7 @@ mod tests {
         let user: Value = serde_json::from_str(body).unwrap();
         assert_eq!(user["users"][0]["name"], "nidal");
         assert_eq!(user["ssh_pwauth"], false);
+        assert_eq!(user["updates"]["network"]["when"][1], "boot");
         let net: Value = serde_json::from_str(&r.network_config).unwrap();
         let nic = &net["ethernets"]["nic0"];
         assert_eq!(nic["addresses"][0], "10.77.0.2/24");
@@ -197,6 +204,14 @@ mod tests {
             .await
             .unwrap();
         assert!(!tmp.path().join("seed.iso.d").exists());
+        // QEMU sigue leyendo el mismo fichero cuando se rehace.
+        let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
+        let before = inode(&iso);
+        build_seed(&spec("ssh-ed25519 BBBB t@h"), &iso)
+            .await
+            .unwrap();
+        assert_eq!(inode(&iso), before);
+        assert!(!tmp.path().join("seed.iso.new").exists());
 
         let ls = std::process::Command::new("xorriso")
             .arg("-indev")

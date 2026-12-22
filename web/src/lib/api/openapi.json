@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.21.0"
+    "version": "0.22.0"
   },
   "paths": {
     "/api/about": {
@@ -1865,6 +1865,62 @@
             "description": "VM en pausa, o encendida y la tarjeta no se puede quitar en caliente o el invitado no la suelta"
           }
         }
+      },
+      "patch": {
+        "operationId": "change_nic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "description": "0 a 7 (la 0 es la principal)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeNicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "En la red nueva, con otra IP y la misma MAC; una VM encendida nota el cable desconectado un momento",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM, la tarjeta o la red"
+          },
+          "409": {
+            "description": "Sin IPs libres en la red, VM en pausa o el nodo no tiene esa red"
+          }
+        }
       }
     },
     "/api/instances/{id}/pause": {
@@ -3542,6 +3598,18 @@
               "null"
             ],
             "description": "Nombre de la ISO, o `null` para expulsar el disco."
+          }
+        }
+      },
+      "ChangeNicRequest": {
+        "type": "object",
+        "required": [
+          "network"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "description": "Red nueva: `default` (NAT) o `lan`."
           }
         }
       },

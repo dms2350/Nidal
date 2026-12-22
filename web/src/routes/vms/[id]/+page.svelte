@@ -193,6 +193,14 @@
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/nics/${slot}`));
 	}
 
+	function changeNic(slot: number, now: string, select: HTMLSelectElement) {
+		const network = select.value;
+		// El desplegable vuelve a la red actual hasta que el cambio esté hecho.
+		select.value = now;
+		if (!confirm(t('vmd.confirmChangeNic', { slot, vm: vm!.name, net: network }))) return;
+		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/nics/${slot}`, { network }));
+	}
+
 	async function backupNow() {
 		error = null;
 		snapBusy = true;
@@ -499,13 +507,19 @@
 
 	<section class="card mt-4" aria-labelledby="nic-h">
 		<h2 id="nic-h">{t('vmd.nics')}</h2>
+		{#snippet nicNetwork(slot: number, now: string)}
+			<select class="input" aria-label={t('vmd.nicNetwork', { slot })} value={now} disabled={nicsLocked || snapBusy} onchange={(e) => changeNic(slot, now, e.currentTarget)}>
+				<option value={now}>{now}</option>
+				{#each networks.filter((n) => n.name !== now) as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
+			</select>
+		{/snippet}
 		<table class="mt-2 w-full text-sm">
 			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('new.network')}</th><th>{t('vmd.model')}</th><th>MAC</th><th>IP</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
-				<tr><td>0</td><td>{vm.network}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">{t('vmd.primary')}</td></tr>
+				<tr><td>0</td><td>{@render nicNetwork(0, vm.network)}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">{t('vmd.primary')}</td></tr>
 				{#each vm.extra_nics as n (n.slot)}
 					<tr>
-						<td>{n.slot}</td><td>{n.network}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? t('vmd.byDhcp')}</td>
+						<td>{n.slot}</td><td>{@render nicNetwork(n.slot, n.network)}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? t('vmd.byDhcp')}</td>
 						<td><button type="button" class="btn" disabled={nicsLocked || snapBusy} onclick={() => removeNic(n.slot)}>{t('users.remove')}</button></td>
 					</tr>
 				{/each}

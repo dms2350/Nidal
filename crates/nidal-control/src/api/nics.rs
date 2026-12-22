@@ -6,7 +6,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    AddNicRequest, DEFAULT_PROJECT_ID, ExtraNic, ExtraNicView, MAX_EXTRA_NICS, ObservedState,
+    AddNicRequest, ChangeNicRequest, DEFAULT_PROJECT_ID, ExtraNic, ExtraNicView, Instance,
+    MAX_EXTRA_NICS, ObservedState,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -15,7 +16,9 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::api::disks::node_error;
 use crate::api::history;
-use crate::api::instances::{from_db, pick_ip, random_mac, resolve_as, to_db};
+use crate::api::instances::{
+    fetch_instance, from_db, load_spec, pick_ip, random_mac, resolve_as, to_db,
+};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -24,7 +27,7 @@ use crate::reconcile;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(add_nic))
-        .routes(routes!(remove_nic))
+        .routes(routes!(remove_nic, change_nic))
 }
 
 /// Tarjetas extra de cada VM (o solo de `only`), con el bridge de su red, por id de VM.
@@ -174,17 +177,39 @@ async fn delete_row(s: &AppState, id: Uuid, slot: u8) -> Result<bool, ApiError> 
     Ok(done.rows_affected() > 0)
 }
 
-async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView, ApiError> {
-    let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
-    let mut tx = s.pool.begin().await?;
+/// Id de la red y, si es NAT, una IP libre suya.
+async fn net_and_ip(
+    tx: &mut sqlx::SqliteConnection,
+    name: &str,
+) -> Result<(String, Option<String>), ApiError> {
+    let project = DEFAULT_PROJECT_ID.to_string();
     let net = sqlx::query!(
         r#"SELECT id AS "id!", cidr AS "cidr!", gateway AS "gateway!", kind AS "kind!" FROM networks WHERE project_id = ? AND name = ?"#,
         project,
-        req.network
+        name
     )
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| ApiError::NotFound(format!("la red {} no existe", req.network)))?;
+    .ok_or_else(|| ApiError::NotFound(format!("la red {name} no existe")))?;
+    if net.kind != "nat" {
+        return Ok((net.id, None));
+    }
+    let taken: Vec<String> =
+        sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
+    let ip = pick_ip(&net.cidr, &net.gateway, &taken)
+        .ok_or_else(|| ApiError::Conflict(format!("no quedan IPs libres en la red {name}")))?;
+    Ok((net.id, Some(ip.to_string())))
+}
+
+async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView, ApiError> {
+    let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
+    let mut tx = s.pool.begin().await?;
+    let (net_id, ip) = net_and_ip(&mut tx, &req.network).await?;
     let used: Vec<u8> = sqlx::query_scalar!(
         r#"SELECT slot AS "slot!: u8" FROM nics WHERE instance_id = ?"#,
         sid
@@ -198,21 +223,6 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
                 "como mucho {MAX_EXTRA_NICS} tarjetas además de la principal"
             ))
         })?;
-    let ip = if net.kind == "nat" {
-        let taken: Vec<String> =
-            sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
-                .fetch_all(&mut *tx)
-                .await?
-                .into_iter()
-                .flatten()
-                .collect();
-        let ip = pick_ip(&net.cidr, &net.gateway, &taken).ok_or_else(|| {
-            ApiError::Conflict(format!("no quedan IPs libres en la red {}", req.network))
-        })?;
-        Some(ip.to_string())
-    } else {
-        None
-    };
     let mut mac = random_mac()?;
     while sqlx::query_scalar!("SELECT 1 AS \"x!: i64\" FROM nics WHERE mac = ?", mac)
         .fetch_optional(&mut *tx)
@@ -224,7 +234,7 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
     let (nic_id, model) = (Uuid::new_v4().to_string(), to_db(&req.model));
     sqlx::query!(
         "INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        nic_id, project, sid, net.id, mac, ip, slot, model
+        nic_id, project, sid, net_id, mac, ip, slot, model
     )
     .execute(&mut *tx)
     .await?;
@@ -236,6 +246,81 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
         ip,
         model: req.model,
     })
+}
+
+#[utoipa::path(patch, path = "/api/instances/{id}/nics/{slot}", params(
+    ("id" = String, Path, description = "UUID o nombre"),
+    ("slot" = u8, Path, description = "0 a 7 (la 0 es la principal)"),
+), request_body = ChangeNicRequest, responses(
+    (status = 200, body = Instance, description = "En la red nueva, con otra IP y la misma MAC; una VM encendida nota el cable desconectado un momento"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la VM, la tarjeta o la red"),
+    (status = 409, description = "Sin IPs libres en la red, VM en pausa o el nodo no tiene esa red"),
+))]
+async fn change_nic(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path((key, slot)): Path<(String, u8)>,
+    Json(req): Json<ChangeNicRequest>,
+) -> Result<Json<Instance>, ApiError> {
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let _guard = s.locks.lock(id).await;
+    ensure_changeable(&s, id, None).await?;
+    let r = change(&s, id, slot, &req.network).await;
+    history::record(&s, id, Some(&u), "nic_change", &r).await;
+    r?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+async fn change(s: &AppState, id: Uuid, slot: u8, network: &str) -> Result<(), ApiError> {
+    type Row = (String, Option<String>, Option<i64>, Option<String>);
+    let sid = id.to_string();
+    let mut tx = s.pool.begin().await?;
+    let old: Row = sqlx::query_as(
+        "SELECT network_id, ip, prefix, gateway FROM nics WHERE instance_id = ? AND slot = ?",
+    )
+    .bind(&sid)
+    .bind(slot)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene la tarjeta {slot}")))?;
+    let (net_id, ip) = net_and_ip(&mut tx, network).await?;
+    if net_id == old.0 {
+        return Ok(());
+    }
+    let set = "UPDATE nics SET network_id = ?, ip = ?, prefix = ?, gateway = ? WHERE instance_id = ? AND slot = ?";
+    sqlx::query(set)
+        .bind(net_id)
+        .bind(ip)
+        .bind(None::<i64>)
+        .bind(None::<String>)
+        .bind(&sid)
+        .bind(slot)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    // La reserva de DHCP, antes de que el invitado pida su IP.
+    sync_dhcp(s).await;
+    let node = s.node_of(id).await?;
+    let r = node.move_nic(&load_spec(s, id).await?, slot).await;
+    if let Err(e) = r {
+        sqlx::query(set)
+            .bind(old.0)
+            .bind(old.1)
+            .bind(old.2)
+            .bind(old.3)
+            .bind(&sid)
+            .bind(slot)
+            .execute(&s.pool)
+            .await?;
+        sync_dhcp(s).await;
+        // Pudo quedar a medias (disco cloud-init nuevo, o el nodo no contestó a tiempo).
+        if let Err(e) = node.move_nic(&load_spec(s, id).await?, slot).await {
+            tracing::warn!(%id, slot, "la tarjeta no volvió a su red: {e:#}");
+        }
+        return Err(node_error(true)(e));
+    }
+    Ok(())
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}/nics/{slot}", params(

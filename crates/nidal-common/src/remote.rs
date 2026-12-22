@@ -126,6 +126,10 @@ pub enum Call {
         id: Uuid,
         slot: u8,
     },
+    MoveNic {
+        spec: InstanceSpec,
+        slot: u8,
+    },
     ResizeLive {
         id: Uuid,
         change: LiveResize,

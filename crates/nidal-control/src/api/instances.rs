@@ -351,7 +351,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         .collect()
 }
 
-async fn fetch_instance(s: &AppState, id: Uuid) -> Result<Instance, ApiError> {
+pub(crate) async fn fetch_instance(s: &AppState, id: Uuid) -> Result<Instance, ApiError> {
     fetch_instances(s, Some(id.to_string()))
         .await?
         .pop()

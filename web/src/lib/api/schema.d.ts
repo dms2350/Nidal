@@ -658,7 +658,7 @@ export interface paths {
         delete: operations["remove_nic"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["change_nic"];
         trace?: never;
     };
     "/api/instances/{id}/pause": {
@@ -1314,6 +1314,10 @@ export interface components {
         CdromRequest: {
             /** @description Nombre de la ISO, o `null` para expulsar el disco. */
             iso?: string | null;
+        };
+        ChangeNicRequest: {
+            /** @description Red nueva: `default` (NAT) o `lan`. */
+            network: string;
         };
         CloneRequest: {
             /**
@@ -4092,6 +4096,56 @@ export interface operations {
                 content?: never;
             };
             /** @description VM en pausa, o encendida y la tarjeta no se puede quitar en caliente o el invitado no la suelta */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_nic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description 0 a 7 (la 0 es la principal) */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeNicRequest"];
+            };
+        };
+        responses: {
+            /** @description En la red nueva, con otra IP y la misma MAC; una VM encendida nota el cable desconectado un momento */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instance"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM, la tarjeta o la red */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin IPs libres en la red, VM en pausa o el nodo no tiene esa red */
             409: {
                 headers: {
                     [name: string]: unknown;

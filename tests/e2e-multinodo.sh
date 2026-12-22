@@ -51,6 +51,7 @@ cleanup_all() {
     mkdir -p "${E2E_LOG_DIR:-/tmp}" && cp "$WORK2/agent.log" "${E2E_LOG_DIR:-/tmp}/agent.log" || true
   fi
   # Desmontar antes de borrar: rm -rf no debe entrar en el recurso NFS.
+  ip link del "$NIDAL_LAN_BRIDGE" 2>/dev/null || true
   umount -l "$WORK"/backup-stores/* "$WORK2"/backup-stores/* 2>/dev/null || true
   if [ -n "$NFS_DIR" ]; then exportfs -u "127.0.0.1:$NFS_DIR" 2>/dev/null || true; rm -rf "$NFS_DIR"; fi
   rm -rf "$WORK2" "$RUN_DIR2"
@@ -90,6 +91,12 @@ run_task() {
   done
   fail "la tarea de $1 sigue en curso tras $3 s"
 }
+
+# La red `lan` de la prueba: un puente sin DHCP al que solo llega el host.
+export NIDAL_LAN_BRIDGE=nidale2e0
+ip link add "$NIDAL_LAN_BRIDGE" type bridge
+ip addr add 10.99.7.1/24 dev "$NIDAL_LAN_BRIDGE"
+ip link set "$NIDAL_LAN_BRIDGE" up
 
 log "1. control y login"
 start_server
@@ -141,6 +148,25 @@ for _ in $(seq 20); do IF="$(nic_name "$MAC")"; [ -n "$IF" ] && break; sleep 0.5
 # Con su IP pasa tráfico: el tap está en el bridge.
 ssh_vm "sudo ip addr add $(echo "$nic" | jq -r .ip)/32 dev $IF && sudo ip link set $IF up && sudo ip route add 10.77.0.1 dev $IF && for i in 1 2 3 4 5; do ping -c1 -W1 -I $IF 10.77.0.1 >/dev/null && exit 0; done; exit 1" \
   || fail "la tarjeta nueva no llega al bridge"
+
+log "4b. cambiar de red la tarjeta principal con la VM encendida"
+IP_NODO="$IP"; IP=10.99.7.2
+vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
+  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-red", node: "local", ssh_keys: [$k],
+    network: "lan", ip: "10.99.7.2/24", gateway: "10.99.7.1"}')")"
+RED="$(echo "$vm" | jq -r .id)"
+[ "$RED" != null ] || fail "no se creó la VM en lan: $vm"
+wait_ssh 120 || fail "SSH no respondió en la red lan"
+ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo systemd-run --on-active=8 systemctl reboot' >/dev/null 2>&1 || true
+vm="$(api -X PATCH -H 'Content-Type: application/json' -d '{"network": "default"}' "$SERVER_URL/api/instances/$RED/nics/0")"
+[ "$(echo "$vm" | jq -r .network)" = default ] || fail "la tarjeta no cambió de red: $vm"
+[ -e "/sys/class/net/nidalbr0/brif/nv$(echo "$RED" | tr -d - | cut -c1-12)" ] || fail "el tap no pasó a nidalbr0"
+# Al reiniciar desde dentro, cloud-init lee del mismo disco la IP nueva.
+IP="$(echo "$vm" | jq -r .ip)"
+wait_ssh 120 || fail "SSH no respondió en la red nueva ($IP)"
+ssh_vm '! ip -4 addr show eth0 | grep 10.99.7.' || fail "la VM conserva la IP de la red anterior"
+nidal vm delete e2e-red
+IP="$IP_NODO"
 
 log "5. migración en frío al control"
 nidal vm stop e2e-nodo
