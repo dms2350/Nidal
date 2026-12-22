@@ -232,10 +232,11 @@ pub async fn offline(
     compress(dir, &disk, file, progress).await
 }
 
-/// Copia de una VM encendida, sin pararla. `qmp` es su socket QMP.
+/// Copia de una VM encendida, sin pararla. `qmp` es su socket QMP y `qga` el de su Guest Agent.
 pub async fn live(
     dir: &Path,
     mut qmp: Qmp<UnixStream>,
+    qga: &Path,
     file: &str,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
@@ -268,6 +269,7 @@ pub async fn live(
         .map_err(qerr)?;
     let copied = copy_live(
         &mut qmp,
+        qga,
         &[("disk0".into(), "nidal-backup".into())],
         "full",
         &phase(&progress, 0, 50),
@@ -281,11 +283,12 @@ pub async fn live(
 
 /// Copia los discos `files` (`diskN.qcow2`) de una VM encendida a la carpeta `to` de la VM `id`,
 /// todos en el mismo instante. Cada copia sigue apoyada en la misma base que su origen: solo se
-/// copia lo que la VM escribió. `qmp` es el socket QMP de la VM origen.
+/// copia lo que la VM escribió. `qmp` y `qga` son los sockets QMP y del Guest Agent de la VM origen.
 pub async fn clone_disks(
     to: &Path,
     id: Uuid,
     mut qmp: Qmp<UnixStream>,
+    qga: &Path,
     files: &[String],
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
@@ -332,7 +335,7 @@ pub async fn clone_disks(
                 .map_err(qerr)?;
             copies.push((device.to_owned(), target));
         }
-        copy_live(&mut qmp, &copies, "top", &progress).await
+        copy_live(&mut qmp, qga, &copies, "top", &progress).await
     }
     .await;
     for (_, target) in &copies {
@@ -346,9 +349,11 @@ pub async fn clone_disks(
 }
 
 /// Copia a la vez cada (disco, nodo de destino) con `blockdev-backup`, en una transacción para que
-/// todas sean del mismo instante, y espera a que acaben, informando del avance.
+/// todas sean del mismo instante (con el invitado congelado, si tiene Guest Agent), y espera a que
+/// acaben, informando del avance.
 async fn copy_live(
     qmp: &mut Qmp<UnixStream>,
+    qga: &Path,
     copies: &[(String, String)],
     sync: &str,
     progress: &mpsc::Sender<Progress>,
@@ -366,9 +371,15 @@ async fn copy_live(
             }})
         })
         .collect();
-    qmp.execute("transaction", Some(json!({ "actions": actions })))
-        .await
-        .map_err(qerr)?;
+    let start = qmp.execute("transaction", Some(json!({ "actions": actions })));
+    let (started, frozen) = crate::qga::with_frozen_fs(qga, start).await;
+    started.map_err(qerr)?;
+    let how = if frozen {
+        "sistemas de ficheros del invitado congelados al fijar el instante de la copia"
+    } else {
+        "sin Guest Agent que congele el invitado: los discos quedan como tras un corte de luz"
+    };
+    let _ = progress.send(Progress::Log(how.into())).await;
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         let jobs = qmp.execute("query-jobs", None).await.map_err(qerr)?;

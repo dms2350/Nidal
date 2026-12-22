@@ -478,17 +478,18 @@ async fn flatten_linked(src: &Path, dst: &Path) -> Result<(), StorageError> {
 /// Copia los ficheros de la VM `src` a la carpeta, ya creada, de la VM `id`. Un disco apoyado en
 /// una imagen base sigue apoyado en ella: solo se copia lo que la VM escribió. Con `linked`, los
 /// discos nacen vacíos y apoyados en los de `src` (docs/fase13-plan.md, D2). Con `src` encendida,
-/// `qmp` es su socket QMP y es QEMU quien copia los discos (docs/fase16-plan.md).
+/// `live` son sus sockets QMP y del Guest Agent, y es QEMU quien copia los discos
+/// (docs/fase16-plan.md).
 pub async fn clone_vm_files(
     data_dir: &Path,
     src: Uuid,
     id: Uuid,
     linked: bool,
-    qmp: Option<Qmp<UnixStream>>,
+    live: Option<(Qmp<UnixStream>, &Path)>,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let (from, to) = (instance_dir(data_dir, src), instance_dir(data_dir, id));
-    let mut live = vec![];
+    let mut live_disks = vec![];
     let mut dir = tokio::fs::read_dir(&from).await?;
     while let Some(entry) = dir.next_entry().await? {
         let name = entry.file_name();
@@ -498,8 +499,8 @@ pub async fn clone_vm_files(
         let _ = progress
             .send(Progress::Log(format!("copiando {file}")))
             .await;
-        if qmp.is_some() && file.ends_with(".qcow2") {
-            live.push(file.to_owned());
+        if live.is_some() && file.ends_with(".qcow2") {
+            live_disks.push(file.to_owned());
             continue;
         }
         let path = entry.path();
@@ -544,8 +545,8 @@ pub async fn clone_vm_files(
         }
         tokio::fs::rename(&tmp, to.join(file)).await?;
     }
-    if let Some(qmp) = qmp {
-        crate::backup::clone_disks(&to, id, qmp, &live, progress).await?;
+    if let Some((qmp, qga)) = live {
+        crate::backup::clone_disks(&to, id, qmp, qga, &live_disks, progress).await?;
     }
     Ok(())
 }

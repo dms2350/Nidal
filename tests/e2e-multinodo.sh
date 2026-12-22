@@ -133,6 +133,35 @@ run_task "/api/instances/$ID/migrate" '{"node": "local"}' 300
 nidal vm start e2e-nodo
 wait_ssh 120 || fail "SSH no volvió tras migrar"
 
+log "5a. copia de la VM encendida con el invitado congelado (Guest Agent)"
+if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yqq qemu-guest-agent' >/dev/null 2>&1; then
+  ssh_vm 'sudo systemctl start qemu-guest-agent'
+  for _ in $(seq 20); do
+    api "$SERVER_URL/api/instances/$ID/runtime" | jq -e .guest_agent >/dev/null && break
+    sleep 1
+  done
+  # Una escritura sin sync justo antes: congelar es lo que la lleva al disco.
+  ssh_vm 'echo congelada | sudo tee /var/marca-congelada >/dev/null'
+  run_task "/api/instances/$ID/backup" '{"store": "local"}' 300
+  BID="$(api "$SERVER_URL/api/backups" | jq -r '.[] | select(.store == "local") | .id')"
+  TAREA="$(api "$SERVER_URL/api/tasks" | jq -r '[.[] | select(.kind == "backup")][0].id')"
+  api "$SERVER_URL/api/tasks/$TAREA" | jq -r .log | grep "invitado congelados" >/dev/null \
+    || fail "la copia no congeló el invitado"
+  # Descongelada: el invitado vuelve a escribir en su disco.
+  timeout 20 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes \
+    -i "$WORK/key" "nidal@$IP" 'sudo touch /var/descongelada && sync' || fail "el invitado sigue congelado tras la copia"
+  [ ! -e "$RUN_DIR/$ID/frozen" ] || fail "quedó la marca de invitado congelado"
+  nidal vm stop e2e-nodo
+  run_task "/api/backups/$BID/restore" '{}' 300
+  nidal vm start e2e-nodo
+  wait_ssh 120 || fail "SSH no volvió tras restaurar la copia"
+  [ "$(ssh_vm cat /var/marca-congelada)" = congelada ] || fail "la copia no lleva lo que el invitado tenía sin escribir"
+  ssh_vm 'test ! -e /var/descongelada' || fail "no se restauró la copia"
+  api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
+else
+  log "5a. la VM no pudo instalar qemu-guest-agent: se omite"
+fi
+
 if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   log "5b. almacén NFS compartido: copia en caliente y a imagen en el otro nodo"
   NFS_DIR="$(mktemp -d /srv/nidal-e2e-nfs.XXXXXX)"

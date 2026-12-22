@@ -1,18 +1,27 @@
-//! Cliente mínimo del QEMU Guest Agent: las IPs que el invitado ve en sus interfaces.
+//! Cliente mínimo del QEMU Guest Agent: las IPs que el invitado ve en sus interfaces y congelar
+//! sus sistemas de ficheros mientras se fija el instante de una copia (docs/fase17-plan.md).
 //!
 //! Protocolo: JSON por líneas, sin saludo. `guest-sync` primero, para descartar respuestas viejas
 //! que hayan quedado en el canal. Sin agente en el invitado el socket conecta pero nadie contesta:
 //! por eso todo va con un plazo corto.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 const DEADLINE: Duration = Duration::from_secs(2);
+/// Congelar espera a que el invitado vacíe a disco lo pendiente.
+const FREEZE_DEADLINE: Duration = Duration::from_secs(30);
+const THAW_DEADLINE: Duration = Duration::from_secs(10);
+const THAW_ATTEMPTS: u32 = 60;
+/// Fichero junto al socket mientras el invitado puede estar congelado.
+const FROZEN_MARK: &str = "frozen";
 
 /// IPs del invitado, o `None` si el agente no responde a tiempo.
 pub async fn guest_ips(sock: &Path) -> Option<Vec<String>> {
@@ -20,26 +29,133 @@ pub async fn guest_ips(sock: &Path) -> Option<Vec<String>> {
 }
 
 async fn query(sock: &Path) -> Option<Vec<String>> {
-    let stream = UnixStream::connect(sock).await.ok()?;
-    let (r, mut w) = stream.into_split();
-    let mut lines = BufReader::new(r).lines();
-    // Distinto en cada consulta: una respuesta de una consulta anterior no puede confundirse.
-    let id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(1, |d| d.subsec_nanos());
-    let sync = json!({ "execute": "guest-sync", "arguments": { "id": id } });
-    w.write_all(format!("{sync}\n").as_bytes()).await.ok()?;
-    loop {
-        let v: Value = serde_json::from_str(&lines.next_line().await.ok()??).unwrap_or_default();
-        if v["return"] == json!(id) {
-            break;
+    let mut ch = Channel::open(sock).await?;
+    let v = ch.command("guest-network-get-interfaces").await?;
+    Some(parse_interfaces(&v["return"]))
+}
+
+/// Conexión con el agente, ya sincronizada.
+struct Channel {
+    lines: Lines<BufReader<OwnedReadHalf>>,
+    w: OwnedWriteHalf,
+}
+
+impl Channel {
+    async fn open(sock: &Path) -> Option<Self> {
+        let (r, mut w) = UnixStream::connect(sock).await.ok()?.into_split();
+        let mut lines = BufReader::new(r).lines();
+        // Distinto en cada consulta: una respuesta de una consulta anterior no puede confundirse.
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.subsec_nanos());
+        let sync = json!({ "execute": "guest-sync", "arguments": { "id": id } });
+        w.write_all(format!("{sync}\n").as_bytes()).await.ok()?;
+        loop {
+            let v: Value =
+                serde_json::from_str(&lines.next_line().await.ok()??).unwrap_or_default();
+            if v["return"] == json!(id) {
+                return Some(Channel { lines, w });
+            }
         }
     }
-    w.write_all(b"{\"execute\":\"guest-network-get-interfaces\"}\n")
-        .await
-        .ok()?;
-    let v: Value = serde_json::from_str(&lines.next_line().await.ok()??).ok()?;
-    Some(parse_interfaces(&v["return"]))
+
+    /// Respuesta completa (`return` o `error`), o `None` si se cortó la conexión.
+    async fn command(&mut self, cmd: &str) -> Option<Value> {
+        let line = format!("{}\n", json!({ "execute": cmd }));
+        self.w.write_all(line.as_bytes()).await.ok()?;
+        serde_json::from_str(&self.lines.next_line().await.ok()??).ok()
+    }
+}
+
+/// Ejecuta `op` con los sistemas de ficheros del invitado congelados y dice si lo estaban. Sin
+/// agente, o si congelar falla, `op` se ejecuta igual. `op` debe ser breve: el invitado no puede
+/// escribir mientras tanto.
+pub async fn with_frozen_fs<T>(sock: &Path, op: impl Future<Output = T>) -> (T, bool) {
+    let frozen = freeze(sock).await;
+    let out = op.await;
+    let was_frozen = frozen.is_some();
+    if let Some(f) = frozen {
+        f.thaw().await;
+    }
+    (out, was_frozen)
+}
+
+/// Invitado (quizá) congelado: al soltarlo se descongela, también si se cancela la operación.
+struct Frozen(Option<PathBuf>);
+
+impl Frozen {
+    /// Descongela y espera a que el invitado lo confirme; si tarda, se sigue en segundo plano.
+    async fn thaw(mut self) {
+        if let Some(sock) = self.0.take() {
+            let _ = timeout(FREEZE_DEADLINE, spawn_thaw(sock)).await;
+        }
+    }
+}
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // Sin runtime el proceso se está cerrando: lo hará `thaw_leftovers` al volver.
+        if let (Some(sock), Ok(_)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            spawn_thaw(sock);
+        }
+    }
+}
+
+async fn freeze(sock: &Path) -> Option<Frozen> {
+    let mut ch = timeout(DEADLINE, Channel::open(sock)).await.ok()??;
+    // `create_new`: si otra operación aún está descongelando, esta no congela.
+    std::fs::File::create_new(sock.with_file_name(FROZEN_MARK)).ok()?;
+    let frozen = Frozen(Some(sock.to_owned()));
+    let reply = timeout(FREEZE_DEADLINE, ch.command("guest-fsfreeze-freeze")).await;
+    // El socket atiende a un cliente cada vez: se suelta para que entre quien descongela.
+    drop(ch);
+    if let Ok(Some(v)) = &reply
+        && v["return"].as_u64().is_some_and(|n| n > 0)
+    {
+        return Some(frozen);
+    }
+    tracing::warn!("el invitado de {} no se congeló: {reply:?}", sock.display());
+    // Puede haber quedado a medias, o congelarse más tarde si solo tardaba.
+    frozen.thaw().await;
+    None
+}
+
+fn spawn_thaw(sock: PathBuf) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mark = sock.with_file_name(FROZEN_MARK);
+        for attempt in 0..THAW_ATTEMPTS {
+            // Nadie escucha: la VM se apagó.
+            let off = UnixStream::connect(&sock).await.is_err();
+            if off || matches!(timeout(THAW_DEADLINE, try_thaw(&sock)).await, Ok(Some(()))) {
+                let _ = tokio::fs::remove_file(&mark).await;
+                return;
+            }
+            if attempt == 0 {
+                tracing::warn!("el invitado de {} no se descongela", sock.display());
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        tracing::error!(
+            "el invitado de {} puede seguir congelado; reinicia la VM si no responde",
+            sock.display()
+        );
+    })
+}
+
+async fn try_thaw(sock: &Path) -> Option<()> {
+    let mut ch = Channel::open(sock).await?;
+    ch.command("guest-fsfreeze-thaw").await?;
+    let status = ch.command("guest-fsfreeze-status").await?;
+    (status["return"] != "frozen").then_some(())
+}
+
+/// Descongela en segundo plano las VMs que un reinicio del agente dejó a medias.
+pub fn thaw_leftovers(run_dir: &Path) {
+    for vm in std::fs::read_dir(run_dir).into_iter().flatten().flatten() {
+        if vm.path().join(FROZEN_MARK).exists() {
+            spawn_thaw(vm.path().join("qga.sock"));
+        }
+    }
 }
 
 /// Direcciones de `guest-network-get-interfaces`, sin loopback.
@@ -61,6 +177,8 @@ fn parse_interfaces(ifaces: &Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     #[test]
@@ -111,5 +229,98 @@ mod tests {
         assert_eq!(guest_ips(&sock).await, None);
         assert!(t0.elapsed() < Duration::from_secs(3));
         assert_eq!(guest_ips(&tmp.path().join("no-existe")).await, None);
+    }
+
+    /// Agente simulado que solo entiende de congelar. Apunta en `log` lo que le piden; con
+    /// `refuse`, congelar da error.
+    fn freezing_agent(sock: &Path, refuse: bool) -> Arc<Mutex<Vec<String>>> {
+        let listener = tokio::net::UnixListener::bind(sock).unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        tokio::spawn(async move {
+            let mut frozen = false;
+            loop {
+                let (s, _) = listener.accept().await.unwrap();
+                let (r, mut w) = s.into_split();
+                let mut lines = BufReader::new(r).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let q: Value = serde_json::from_str(&line).unwrap();
+                    let cmd = q["execute"].as_str().unwrap();
+                    let reply = match cmd {
+                        "guest-sync" => json!({ "return": q["arguments"]["id"] }),
+                        "guest-fsfreeze-freeze" if refuse => json!({ "error": {"desc": "no"} }),
+                        "guest-fsfreeze-freeze" => {
+                            frozen = true;
+                            json!({ "return": 2 })
+                        }
+                        "guest-fsfreeze-thaw" => {
+                            frozen = false;
+                            json!({ "return": 2 })
+                        }
+                        _ => json!({ "return": if frozen { "frozen" } else { "thawed" } }),
+                    };
+                    if let Some(c) = cmd.strip_prefix("guest-fsfreeze-") {
+                        seen.lock().unwrap().push(c.to_owned());
+                    }
+                    let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                }
+            }
+        });
+        log
+    }
+
+    #[tokio::test]
+    async fn freezes_only_while_the_operation_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join("qga.sock");
+        let mark = tmp.path().join(FROZEN_MARK);
+        let log = freezing_agent(&sock, false);
+        let op = async {
+            assert!(mark.exists());
+            log.lock().unwrap().push("op".into());
+            7
+        };
+        assert_eq!(with_frozen_fs(&sock, op).await, (7, true));
+        assert_eq!(*log.lock().unwrap(), ["freeze", "op", "thaw", "status"]);
+        assert!(!mark.exists());
+    }
+
+    #[tokio::test]
+    async fn runs_unfrozen_without_agent_or_if_it_refuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join("qga.sock");
+        assert_eq!(with_frozen_fs(&sock, async { 7 }).await, (7, false));
+        let log = freezing_agent(&sock, true);
+        assert_eq!(with_frozen_fs(&sock, async { 7 }).await, (7, false));
+        assert_eq!(*log.lock().unwrap(), ["freeze", "thaw", "status"]);
+        assert!(!tmp.path().join(FROZEN_MARK).exists());
+    }
+
+    /// Cancelar la petición a medias, o reiniciar el agente, no deja el invitado congelado.
+    #[tokio::test]
+    async fn thaws_after_a_cancellation_or_a_restart() {
+        let run = tempfile::tempdir().unwrap();
+        let vm = run.path().join("vm");
+        std::fs::create_dir(&vm).unwrap();
+        let (sock, mark) = (vm.join("qga.sock"), vm.join(FROZEN_MARK));
+        let log = freezing_agent(&sock, false);
+        let thawed = async || {
+            for _ in 0..100 {
+                if !mark.exists() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("sigue congelado: {:?}", log.lock().unwrap());
+        };
+        let forever = with_frozen_fs(&sock, std::future::pending::<()>());
+        assert!(timeout(Duration::from_millis(500), forever).await.is_err());
+        thawed().await;
+        assert_eq!(*log.lock().unwrap(), ["freeze", "thaw", "status"]);
+
+        std::fs::write(&mark, "").unwrap();
+        thaw_leftovers(run.path());
+        thawed().await;
+        assert_eq!(log.lock().unwrap().len(), 5);
     }
 }

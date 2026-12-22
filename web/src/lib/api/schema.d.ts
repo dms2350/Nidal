@@ -482,8 +482,9 @@ export interface paths {
         /**
          * Clonado de una VM (plantilla o no) en su mismo almacén: copia CPU, RAM, firmware, buses,
          *     discos, tarjetas (con MAC nuevas e IP nueva en la red interna) y cortafuegos; las instantáneas
-         *     no (docs/fase12-plan.md). Con la VM encendida, los discos son los de un mismo instante, como tras
-         *     un corte de luz, y la VM no se para (docs/fase16-plan.md).
+         *     no (docs/fase12-plan.md). Con la VM encendida, los discos son los de un mismo instante y la
+         *     VM no se para: se congela un momento si tiene Guest Agent y, si no, quedan como tras un corte de
+         *     luz (docs/fase17-plan.md).
          */
         post: operations["clone_instance"];
         delete?: never;
@@ -1627,7 +1628,7 @@ export interface components {
             created_at: number;
             description: string;
             name: string;
-            /** @description Se hizo con la VM encendida: el disco queda como tras un corte de luz. */
+            /** @description Se hizo con la VM encendida: sin Guest Agent, el disco queda como tras un corte de luz. */
             vm_running: boolean;
         };
         /**

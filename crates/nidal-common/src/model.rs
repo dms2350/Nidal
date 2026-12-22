@@ -502,7 +502,7 @@ pub struct InstanceSnapshot {
     pub name: String,
     pub description: String,
     pub created_at: i64,
-    /// Se hizo con la VM encendida: el disco queda como tras un corte de luz.
+    /// Se hizo con la VM encendida: sin Guest Agent, el disco queda como tras un corte de luz.
     pub vm_running: bool,
 }
 

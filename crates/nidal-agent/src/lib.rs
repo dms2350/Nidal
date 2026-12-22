@@ -68,6 +68,10 @@ impl Agent {
         self.run_dir.join(id.to_string())
     }
 
+    fn qga_sock(&self, id: Uuid) -> PathBuf {
+        self.vm_run_dir(id).join("qga.sock")
+    }
+
     async fn qmp(&self, id: Uuid) -> anyhow::Result<Qmp<UnixStream>> {
         Ok(Qmp::connect_unix(&self.vm_run_dir(id).join("qmp.sock")).await?)
     }
@@ -76,8 +80,10 @@ impl Agent {
         Ok(self.qmp(id).await?.execute(cmd, None).await?)
     }
 
-    /// Borra los parciales de subidas y descargas que cortó un reinicio. Se llama antes de `reconcile`.
+    /// Borra los parciales de subidas y descargas que cortó un reinicio y descongela las VMs
+    /// que dejó a medias. Se llama antes de `reconcile`.
     pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
+        qga::thaw_leftovers(&self.run_dir);
         Ok(storage::cleanup_partials(&self.data_dir).await?)
     }
 
@@ -242,7 +248,7 @@ impl NodeApi for Agent {
         let Some(started_at) = systemd::started_at(id).await else {
             return Ok(RuntimeInfo::default());
         };
-        let guest_ips = qga::guest_ips(&self.vm_run_dir(id).join("qga.sock")).await;
+        let guest_ips = qga::guest_ips(&self.qga_sock(id)).await;
         Ok(RuntimeInfo {
             started_at: Some(started_at),
             guest_agent: guest_ips.is_some(),
@@ -580,15 +586,19 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             return Ok(storage::snapshot(&self.data_dir, id, op, name).await?);
         }
-        // shortcut: sin congelar los sistemas de ficheros con el Guest Agent (guest-fsfreeze), la
-        // instantánea en caliente queda como tras un corte de luz; añadirlo cuando haya copias de seguridad.
         let cmd = match op {
             SnapshotOp::Create => "blockdev-snapshot-internal-sync",
             SnapshotOp::Delete => "blockdev-snapshot-delete-internal-sync",
             SnapshotOp::Revert => bail!("apaga la VM antes de volver a una instantánea"),
         };
         let args = serde_json::json!({ "device": "disk0", "name": name });
-        self.qmp(id).await?.execute(cmd, Some(args)).await?;
+        let mut qmp = self.qmp(id).await?;
+        let run = qmp.execute(cmd, Some(args));
+        if matches!(op, SnapshotOp::Create) {
+            qga::with_frozen_fs(&self.qga_sock(id), run).await.0?;
+        } else {
+            run.await?;
+        }
         Ok(())
     }
 
@@ -650,15 +660,16 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("la VM nueva debe estar apagada");
         }
-        let qmp = if systemd::is_active(src).await? {
+        let qga = self.qga_sock(src);
+        let live = if systemd::is_active(src).await? {
             if linked {
                 bail!("un clon enlazado exige la VM origen apagada");
             }
-            Some(self.qmp(src).await?)
+            Some((self.qmp(src).await?, qga.as_path()))
         } else {
             None
         };
-        storage::clone_vm_files(&self.data_dir, src, id, linked, qmp, progress).await?;
+        storage::clone_vm_files(&self.data_dir, src, id, linked, live, progress).await?;
         Ok(())
     }
 
@@ -735,7 +746,14 @@ impl NodeApi for Agent {
     ) -> anyhow::Result<u64> {
         let dir = backup::store_dir(&self.data_dir, store).await?;
         let r = if systemd::is_active(id).await? {
-            backup::live(&dir, self.qmp(id).await?, file, progress).await
+            backup::live(
+                &dir,
+                self.qmp(id).await?,
+                &self.qga_sock(id),
+                file,
+                progress,
+            )
+            .await
         } else {
             backup::offline(&self.data_dir, &dir, id, file, progress).await
         };

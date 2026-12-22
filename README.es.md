@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.16.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.17.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -29,10 +29,10 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
-| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM, modelo de CPU elegible, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | Congelar los sistemas de ficheros del invitado en copias, instantáneas y clones en caliente |
+| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM, modelo de CPU elegible, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | Instantáneas de todos los discos de la VM |
 | Almacenamiento | Archivos qcow2, en el disco local o en NFS | LVM-thin y después más tipos |
 | Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
-| Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host | Destinos S3, copias incrementales |
+| Copias de seguridad | Copias en caliente (con el invitado congelado si tiene Guest Agent) y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host | Copias de todos los discos de la VM, destinos S3, copias incrementales |
 | Usuarios | Usuarios y grupos con roles predefinidos o propios y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos | Varios proyectos e inicio de sesión externo (LDAP) |
 | Escala | Varios nodos desde un control, migración en frío y en vivo y alta disponibilidad de VMs con discos en NFS | Cerco por watchdog de hardware, más almacenamiento compartido (Ceph, iSCSI) |
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.16.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.17.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -195,6 +195,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.14.0**: roles propios. En Usuarios, «Nuevo rol» combina los privilegios que elijas (por ejemplo, solo ver y abrir la consola, o solo instantáneas y copias) y el rol se asigna como los predefinidos, para todo el nodo o para una VM (o `POST /api/roles` con `{"role": ..., "privileges": [...]}`). Al editarlo, el cambio vale enseguida para quien ya lo tenga. Un rol asignado no se puede borrar hasta quitárselo a sus usuarios. Gestionar usuarios (`User.Modify`) sigue siendo exclusivo de Administrator, porque quien puede hacerlo puede darse cualquier rol.
 - **v0.15.0**: grupos de usuarios. En Usuarios, «Nuevo grupo» reúne a varias personas y les da los mismos roles de una vez, para todo el nodo o para una VM (o `POST /api/groups`, con `PUT /api/groups/{id}/members/{user}` y `POST /api/groups/{id}/grants`). Cada miembro suma los roles del grupo a los suyos, y los pierde en cuanto sale de él o se borra el grupo. Administrator no se puede dar a un grupo: se asigna a cada persona, para que siempre quede al menos un administrador.
 - **v0.16.0**: clonar una VM encendida. «Clonar», en la pestaña Opciones, ya no pide apagar la VM (ni `POST /api/instances/{id}/clone`): sigue en marcha mientras QEMU copia todos sus discos tal como estaban en un mismo instante. La copia ocupa solo lo que la VM escribió sobre su imagen base, nace apagada con MAC nuevas y, con los discos en un almacén NFS, puede ir a otro nodo. Sus discos quedan como tras un corte de luz, igual que las copias en caliente: con una base de datos con mucho uso, para ese servicio mientras se clona o apaga antes la VM. Si la VM se apaga a medias, el clon se descarta y la origen no se toca. Con varios nodos, actualiza también el nodo donde está la VM.
+- **v0.17.0**: copias coherentes de VMs encendidas. Si el invitado tiene instalado `qemu-guest-agent`, Nidal congela sus sistemas de ficheros justo mientras fija el instante de una copia de seguridad, una instantánea o un clon, y los descongela enseguida: lo que el sistema tenía pendiente de escribir también queda guardado. No hay nada que activar; sin el agente todo sigue como antes, como tras un corte de luz, y el registro de la tarea de copia o clonado dice cuál de los dos casos fue. Una base de datos puede guardar cosas en su propia memoria: para incluirlas, usa los scripts `fsfreeze-hook` del agente dentro del invitado. Con varios nodos, actualiza también el nodo donde está la VM.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: LVM-thin, varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
