@@ -94,7 +94,7 @@
 			<table>
 				<thead><tr><th scope="col"></th><th scope="col">Nidal today</th><th scope="col">Nidal next</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots of all the disks, several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK)</td><td>Live migration of VMs with a TPM</td></tr>
+					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots of all the disks, several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK)</td><td>UEFI variables and TPM in snapshots</td></tr>
 					<tr><th scope="row">Storage</th><td>qcow2 files, on the local disk or NFS</td><td>LVM-thin, then more backends</td></tr>
 					<tr><th scope="row">Networking</th><td>Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules</td><td>—</td></tr>
 					<tr><th scope="row">Backups</th><td>Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, restore over the VM or as a new one, backup to image, NFS stores off the host</td><td>S3 targets, incremental backups</td></tr>

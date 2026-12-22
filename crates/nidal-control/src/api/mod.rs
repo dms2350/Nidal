@@ -1300,6 +1300,7 @@ mod tests {
 
         let mut body = create_body(Some("db"));
         body["store"] = json!("nas");
+        body["tpm"] = json!(true);
         let (_, v) = app.call("POST", "/api/instances", Some(body)).await;
         let id: uuid::Uuid = v["id"].as_str().unwrap().parse().unwrap();
         let url = "/api/instances/db/migrate";
@@ -1308,17 +1309,6 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT, "parada");
 
         app.node.set_state(id, ObservedState::Running);
-        let tpm = async |on: bool| {
-            sqlx::query("UPDATE instances SET tpm = ?")
-                .bind(on)
-                .execute(&app.state.pool)
-                .await
-                .unwrap();
-        };
-        tpm(true).await;
-        let (st, _) = app.call("POST", url, Some(live.clone())).await;
-        assert_eq!(st, StatusCode::CONFLICT, "con TPM");
-        tpm(false).await;
         app.node.fail_migration.store(true, Ordering::SeqCst);
         let (_, v) = app.call("POST", url, Some(live.clone())).await;
         assert_eq!(finish(&app, &v).await["status"], "failed");

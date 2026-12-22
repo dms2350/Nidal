@@ -276,7 +276,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::DeleteInstance(id) => v(node.delete_instance(id).await?)?,
         Call::ReleaseInstance(id) => v(node.release_instance(id).await?)?,
         Call::AdoptInstance(s) => v(node.adopt_instance(&s).await?)?,
-        Call::StartIncoming(s) => v(node.start_incoming(&s).await?)?,
+        Call::StartIncoming(s) | Call::StartIncomingTpm(s) => v(node.start_incoming(&s).await?)?,
         Call::MigrateTo { id, host, port } => v(node.migrate_to(id, host, port).await?)?,
         Call::MigrationStatus(id) => v(node.migration_status(id).await?)?,
         Call::Observe(id) => v(node.observe(id).await?)?,

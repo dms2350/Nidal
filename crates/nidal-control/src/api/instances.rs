@@ -1696,7 +1696,7 @@ struct MigrateRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM no está parada (en vivo: encendida, con discos compartidos y sin TPM), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"),
+    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"),
 ))]
 /// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
 /// origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
@@ -1760,11 +1760,6 @@ async fn migrate_instance(
         None
     };
     let spec = load_spec(&s, id).await?;
-    if req.online && spec.tpm {
-        return Err(ApiError::Conflict(
-            "una VM con TPM no se migra en vivo: apágala antes".into(),
-        ));
-    }
     ensure_images(dest.as_ref(), &req.node, &spec).await?;
     let disks = crate::api::disks::data_disks(&s, Some(&sid))
         .await?

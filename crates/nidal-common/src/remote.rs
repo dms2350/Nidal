@@ -87,6 +87,9 @@ pub enum Call {
     ReleaseInstance(Uuid),
     AdoptInstance(InstanceSpec),
     StartIncoming(InstanceSpec),
+    /// Como `StartIncoming`, de una VM con TPM: un nodo anterior a la v0.31 la rechaza en vez de abrir
+    /// el estado que aún usa el origen.
+    StartIncomingTpm(InstanceSpec),
     MigrateTo {
         id: Uuid,
         host: std::net::IpAddr,

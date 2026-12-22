@@ -204,7 +204,12 @@ impl NodeApi for RemoteNode {
         self.call(Call::AdoptInstance(spec.clone())).await
     }
     async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16> {
-        self.call(Call::StartIncoming(spec.clone())).await
+        let call = if spec.tpm {
+            Call::StartIncomingTpm
+        } else {
+            Call::StartIncoming
+        };
+        self.call(call(spec.clone())).await
     }
     async fn migrate_to(&self, id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()> {
         self.call(Call::MigrateTo { id, host, port }).await

@@ -4098,7 +4098,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada (en vivo: encendida, con discos compartidos y sin TPM), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes */
+            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes */
             409: {
                 headers: {
                     [name: string]: unknown;

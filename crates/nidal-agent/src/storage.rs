@@ -674,7 +674,7 @@ pub async fn clone_vm_files(
     Ok(())
 }
 
-fn ignore_missing(r: std::io::Result<()>) -> Result<(), StorageError> {
+pub(crate) fn ignore_missing(r: std::io::Result<()>) -> Result<(), StorageError> {
     match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),

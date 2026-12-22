@@ -31,8 +31,8 @@ use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, MAX_EXTRA_NICS,
     MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, SECURE_VARS,
-    ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall, is_iso_name, is_snapshot_name, is_vm_file,
-    nic_tap_name,
+    ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, is_iso_name, is_snapshot_name,
+    is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -44,6 +44,10 @@ use uuid::Uuid;
 
 /// Fichero en el directorio de ejecución de una VM arrancada con alta disponibilidad.
 const HA_MARK: &str = "ha";
+
+/// Estado del TPM en el destino de una migración en vivo hasta que se reanuda, junto a `TPM_STATE`.
+/// En el directorio de ejecución, con el mismo nombre, una marca de que esta VM es ese destino.
+const TPM_INCOMING: &str = "tpm.state.incoming";
 
 /// Cuánto se espera a que el invitado suelte un disco o una tarjeta de red que se quita en caliente.
 const UNPLUG_WAIT: Duration = Duration::from_secs(20);
@@ -151,6 +155,34 @@ impl Agent {
         Ok(false)
     }
 
+    /// Destino de una migración con TPM (docs/fase31-plan.md, D3): cuando QEMU ha cargado el estado,
+    /// el del TPM releva al del origen. En cualquier otra VM no hace nada.
+    async fn take_tpm(&self, id: Uuid) -> anyhow::Result<()> {
+        let mark = self.vm_run_dir(id).join(TPM_INCOMING);
+        if !tokio::fs::try_exists(&mark).await? {
+            return Ok(());
+        }
+        let loaded = async {
+            loop {
+                let st = self.migration_status(id).await?;
+                match st.status.as_str() {
+                    "completed" => return anyhow::Ok(()),
+                    "failed" => bail!(
+                        "QEMU no pudo cargar la VM: {}",
+                        st.error.unwrap_or_default()
+                    ),
+                    _ => tokio::time::sleep(Duration::from_millis(100)).await,
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), loaded)
+            .await
+            .context("QEMU no terminó de cargar la VM en 20 s")??;
+        let dir = storage::instance_dir(&self.data_dir, id);
+        tokio::fs::rename(dir.join(TPM_INCOMING), dir.join(TPM_STATE)).await?;
+        Ok(tokio::fs::remove_file(mark).await?)
+    }
+
     async fn do_start(&self, spec: &InstanceSpec, incoming: bool) -> anyhow::Result<()> {
         let id = spec.id;
         let (idir, rdir) = (
@@ -232,7 +264,15 @@ impl Agent {
         })?;
         if spec.tpm {
             systemd::stop_tpm(id).await?;
-            systemd::start_tpm(id, &idir, &rdir).await?;
+            // De una migración que no llegó a reanudarse aquí.
+            storage::ignore_missing(tokio::fs::remove_file(idir.join(TPM_INCOMING)).await)?;
+            let state = if incoming {
+                tokio::fs::write(rdir.join(TPM_INCOMING), b"").await?;
+                TPM_INCOMING
+            } else {
+                TPM_STATE
+            };
+            systemd::start_tpm(id, &idir, state, &rdir).await?;
             if wait_for_socket(&rdir.join(systemd::TPM_SOCK))
                 .await
                 .is_err()
@@ -450,6 +490,10 @@ impl NodeApi for Agent {
                 systemd::stop_unit(id).await?;
             }
         }
+        if self.vm_run_dir(id).join(TPM_INCOMING).exists() {
+            let state = storage::instance_dir(&self.data_dir, id).join(TPM_INCOMING);
+            storage::ignore_missing(tokio::fs::remove_file(state).await)?;
+        }
         self.remove_run_dir(id).await;
         Ok(())
     }
@@ -460,6 +504,7 @@ impl NodeApi for Agent {
     }
 
     async fn resume(&self, id: Uuid) -> anyhow::Result<()> {
+        self.take_tpm(id).await?;
         self.qmp_cmd(id, "cont").await.context("resume")?;
         Ok(())
     }
@@ -1056,6 +1101,25 @@ mod tests {
         panic!("la VM no abrió el puerto 22 en 60 s");
     }
 
+    /// Migra la VM a un destino que solo guarda lo que recibe; el origen queda en pausa.
+    async fn send_to_memory(agent: &Agent, id: Uuid) -> Vec<u8> {
+        let dest = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = dest.local_addr().unwrap();
+        agent.migrate_to(id, addr.ip(), addr.port()).await.unwrap();
+        let (mut from, _) = dest.accept().await.unwrap();
+        let mut sent = vec![];
+        tokio::io::AsyncReadExt::read_to_end(&mut from, &mut sent)
+            .await
+            .unwrap();
+        for _ in 0..50 {
+            if agent.migration_status(id).await.unwrap().status == "completed" {
+                return sent;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("la migración no acabó");
+    }
+
     /// Necesita root, KVM, systemd y la imagen en `NIDAL_TEST_IMAGE`.
     #[tokio::test]
     #[ignore = "requiere root, KVM y NIDAL_TEST_IMAGE"]
@@ -1080,6 +1144,8 @@ mod tests {
 
         let id = Uuid::new_v4();
         let _guard = StopOnDrop(id);
+        let key = tmp.path().join("key").display().to_string();
+        sh(&format!("ssh-keygen -q -t ed25519 -N '' -f {key}"));
         let spec = InstanceSpec {
             id,
             name: "agent-test".into(),
@@ -1108,7 +1174,7 @@ mod tests {
                 bridge: "nidalbr0".into(),
             },
             user: "nidal".into(),
-            ssh_keys: vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFrZXRlc3Q test@nidal".into()],
+            ssh_keys: vec![std::fs::read_to_string(format!("{key}.pub")).unwrap()],
         };
 
         // (a)
@@ -1160,6 +1226,50 @@ mod tests {
 
         // (c) el invitado debe haber arrancado para atender ACPI
         wait_ssh_port("10.77.0.50").await;
+
+        // Migración en vivo con TPM (docs/fase31-plan.md, D5)
+        let guest = |cmd: &str| {
+            sh(&format!(
+                "ssh -i {key} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                 -o ConnectTimeout=5 -o ConnectionAttempts=5 -o LogLevel=ERROR nidal@10.77.0.50 '{cmd}'"
+            ))
+        };
+        let tpm_and_boot =
+            "cat /proc/sys/kernel/random/boot_id /sys/class/tpm/tpm0/pcr-sha256/[0-7]";
+        let before = guest(tpm_and_boot);
+        assert_eq!(before.lines().count(), 9, "{before}");
+        // El arranque se midió: los PCR de un TPM nuevo están a cero.
+        let pcr0 = before.lines().nth(1).unwrap();
+        assert!(pcr0.chars().any(|c| c != '0'), "{before}");
+        // Si el destino falla, la VM sigue en el origen.
+        send_to_memory(&agent, id).await;
+        agent.resume(id).await.unwrap();
+        assert_eq!(guest(tpm_and_boot), before);
+
+        let sent = send_to_memory(&agent, id).await;
+        agent.destroy(id).await.unwrap();
+        let state = storage::instance_dir(&data, id).join(TPM_STATE);
+        let incoming = state.with_file_name(TPM_INCOMING);
+        // Un destino que no llega a recibirla no toca el TPM del origen ni deja restos.
+        std::fs::write(&state, "del origen").unwrap();
+        agent.start_incoming(&spec).await.unwrap();
+        agent.destroy(id).await.unwrap();
+        assert!(!incoming.exists());
+        assert_eq!(std::fs::read(&state).unwrap(), b"del origen");
+
+        let port = agent.start_incoming(&spec).await.unwrap();
+        let mut to = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut to, &sent)
+            .await
+            .unwrap();
+        drop(to);
+        agent.resume(id).await.unwrap();
+        assert!(!incoming.exists());
+        assert!(std::fs::metadata(&state).unwrap().len() > 1000);
+        assert_eq!(guest(tpm_and_boot), before);
+
         agent.shutdown(id, Duration::from_secs(60)).await.unwrap();
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);
         assert_ne!(sh(&format!("systemctl is-active nidal-vm-{id}")), "active");
@@ -1172,8 +1282,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert_ne!(sh(&tpm), "active");
-        let state = storage::instance_dir(&data, id).join(nidal_common::TPM_STATE);
-        assert!(std::fs::metadata(state).unwrap().len() > 0);
+        assert!(std::fs::metadata(&state).unwrap().len() > 1000);
 
         // (d)
         agent.start(&spec).await.unwrap();

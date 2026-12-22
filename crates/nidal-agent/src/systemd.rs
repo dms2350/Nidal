@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::{TPM_STATE, unit_name};
+use nidal_common::unit_name;
 use tokio::process::Command;
 use uuid::Uuid;
 
@@ -60,9 +60,9 @@ pub fn tpm_unit(id: Uuid) -> String {
     format!("nidal-tpm-{id}")
 }
 
-/// Lanza el TPM virtual de la VM, con su estado en `vm_dir` y su socket en `run_dir`. Termina solo
+/// Lanza el TPM virtual de la VM, con su estado en `vm_dir/state` y su socket en `run_dir`. Termina solo
 /// cuando QEMU se desconecta.
-pub async fn start_tpm(id: Uuid, vm_dir: &Path, run_dir: &Path) -> anyhow::Result<()> {
+pub async fn start_tpm(id: Uuid, vm_dir: &Path, state: &str, run_dir: &Path) -> anyhow::Result<()> {
     // Sin enlaces: con discos compartidos, `vm_dir` apunta al almacén.
     let (vm_dir, run_dir) = (vm_dir.canonicalize()?, run_dir.canonicalize()?);
     let (vm_dir, run_dir) = (vm_dir.display(), run_dir.display());
@@ -82,7 +82,7 @@ pub async fn start_tpm(id: Uuid, vm_dir: &Path, run_dir: &Path) -> anyhow::Resul
         "--tpm2".into(),
         "--terminate".into(),
         "--tpmstate".into(),
-        format!("backend-uri=file://{vm_dir}/{TPM_STATE},mode=0600"),
+        format!("backend-uri=file://{vm_dir}/{state},mode=0600"),
         "--ctrl".into(),
         format!("type=unixio,path={run_dir}/{TPM_SOCK},mode=0600"),
     ];

@@ -712,7 +712,7 @@
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
 		<section class="card mt-4" aria-label={t('tab.migrate')}>
 			<h2>{t('vmd.migrateTitle')}</h2>
-			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && vm.store !== 'local' && !vm.tpm)}
+			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && vm.store !== 'local')}
 				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
 					<div>
 						<label for="migrate-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
