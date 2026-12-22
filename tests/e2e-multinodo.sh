@@ -348,6 +348,20 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
     || fail "la copia incremental ocupa demasiado: $(api "$SERVER_URL/api/backups")"
   code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/backups/$BASE" || true)"
   [ "$code" = 409 ] || fail "se borró una copia de la que parte otra: HTTP $code"
+  # Comprobarla mira también su base: con un byte cambiado en ella, las dos quedan como dañadas.
+  estado_copias() { api "$SERVER_URL/api/backups" | jq -c 'map(if .verify_error then "mal" elif .verified_at then "bien" else "?" end)'; }
+  run_task "/api/backups/$BID/verify" '{}' 300
+  [ "$(estado_copias)" = '["bien","bien"]' ] || fail "las copias no pasaron la comprobación: $(api "$SERVER_URL/api/backups")"
+  (cd "$WORK/backups" && for s in *.sha256; do sha256sum -c --quiet "$s" || exit 1; done) || fail "sha256sum no da por buenas las copias"
+  F="$(ls -S "$WORK"/backups/*.qcow2 | head -1)"
+  POS=$(($(stat -c %s "$F") / 2))
+  BYTE="$(od -An -tu1 -j"$POS" -N1 "$F" | tr -d ' ')"
+  poner_byte() { printf "\\x$(printf %02x "$1")" | dd of="$F" bs=1 seek="$POS" conv=notrunc status=none; }
+  poner_byte $((BYTE ^ 1))
+  if (run_task "/api/backups/$BID/verify" '{}' 300) >/dev/null 2>&1; then fail "una copia dañada pasó la comprobación"; fi
+  [ "$(estado_copias)" = '["mal","mal"]' ] || fail "la copia dañada no quedó apuntada: $(api "$SERVER_URL/api/backups")"
+  poner_byte "$BYTE"
+  run_task "/api/backups/$BID/verify" '{}' 300
   nidal vm delete e2e-nodo
   run_task "/api/backups/$BID/instance" '{"name": "e2e-nodo"}' 300
   vm="$(api "$SERVER_URL/api/instances/e2e-nodo")"

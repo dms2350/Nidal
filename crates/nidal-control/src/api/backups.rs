@@ -10,8 +10,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
     BackupChain, BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView,
-    FieldError, NodeApi, ObservedState, Progress, backup_disk_file, is_hostname, is_image_name,
-    is_iso_name,
+    FieldError, ImageError, NodeApi, ObservedState, Progress, backup_disk_file, is_hostname,
+    is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -39,6 +39,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_backups))
         .routes(routes!(backup_now))
         .routes(routes!(delete_backup))
+        .routes(routes!(verify_backup))
         .routes(routes!(restore_backup))
         .routes(routes!(backup_to_vm))
         .routes(routes!(backup_to_image))
@@ -105,16 +106,27 @@ fn parse_disks(json: &str) -> Result<Vec<DataDiskView>, ApiError> {
     serde_json::from_str(json).map_err(|e| ApiError::Internal(format!("discos de la copia: {e}")))
 }
 
+/// Lo de `backups` que no lee la consulta con macro de `fetch_backups`.
+#[derive(Default, sqlx::FromRow)]
+struct BackupExtra {
+    id: String,
+    data_disks: String,
+    base_id: Option<String>,
+    verified_at: Option<i64>,
+    verify_error: Option<String>,
+}
+
 async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
-    let mut extra: HashMap<String, (String, Option<String>)> =
-        sqlx::query_as("SELECT id, data_disks, base_id FROM backups WHERE project_id = ?")
-            .bind(&project)
-            .fetch_all(&s.pool)
-            .await?
-            .into_iter()
-            .map(|(id, disks, base)| (id, (disks, base)))
-            .collect();
+    let mut extra: HashMap<String, BackupExtra> = sqlx::query_as(
+        "SELECT id, data_disks, base_id, verified_at, verify_error FROM backups WHERE project_id = ?",
+    )
+    .bind(&project)
+    .fetch_all(&s.pool)
+    .await?
+    .into_iter()
+    .map(|e: BackupExtra| (e.id.clone(), e))
+    .collect();
     let rows = sqlx::query!(
         r#"SELECT b.id AS "id!", b.instance_id AS "instance_id?", b.instance_name AS "instance_name!",
                   b.created_at AS "created_at!", b.size_bytes AS "size_bytes!", j.name AS "job?",
@@ -132,10 +144,15 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
     rows.into_iter()
         .map(|r| {
             let id = |s: &str| Uuid::parse_str(s).map_err(|e| ApiError::Internal(e.to_string()));
-            let (disks, base) = extra.remove(&r.id).unwrap_or_else(|| ("[]".into(), None));
+            let e = extra.remove(&r.id).unwrap_or_else(|| BackupExtra {
+                data_disks: "[]".into(),
+                ..Default::default()
+            });
             Ok(BackupView {
-                data_disks: parse_disks(&disks)?,
-                base: base.as_deref().map(id).transpose()?,
+                data_disks: parse_disks(&e.data_disks)?,
+                base: e.base_id.as_deref().map(id).transpose()?,
+                verified_at: e.verified_at,
+                verify_error: e.verify_error,
                 id: id(&r.id)?,
                 instance_id: r.instance_id.as_deref().map(id).transpose()?,
                 instance_name: r.instance_name,
@@ -236,21 +253,21 @@ fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
 const MAX_CHAIN: i64 = 30;
 
 /// Última copia de la VM hecha por la tarea (id y fichero), si la siguiente puede partir de ella:
-/// su cadena no llega a `keep_last` copias ni a `MAX_CHAIN`.
+/// no está dañada y su cadena no llega a `keep_last` copias ni a `MAX_CHAIN`.
 async fn chain_base(
     s: &AppState,
     vm: &str,
     job: &BackupJob,
 ) -> Result<Option<(String, String)>, sqlx::Error> {
-    let last: Option<(String, String)> = sqlx::query_as(
-        "SELECT id, file FROM backups WHERE instance_id = ? AND job_id = ?
+    let last: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT id, file, verify_error IS NOT NULL FROM backups WHERE instance_id = ? AND job_id = ?
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
     )
     .bind(vm)
     .bind(job.id.to_string())
     .fetch_optional(&s.pool)
     .await?;
-    let Some((id, file)) = last else {
+    let Some((id, file, false)) = last else {
         return Ok(None);
     };
     let len: i64 = sqlx::query_scalar(
@@ -565,6 +582,96 @@ async fn delete_backup(
     }
     remove_backup(&s, id, &b).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Comprueba la copia y todas de las que parte, de la más antigua a la más nueva, y apunta el
+/// resultado de cada una. Una dañada también estropea las que parten de ella.
+async fn verify_chain(
+    s: &AppState,
+    id: Uuid,
+    progress: mpsc::Sender<Progress>,
+) -> anyhow::Result<()> {
+    let chain: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE chain (id, base_id, n) AS (
+             SELECT id, base_id, 0 FROM backups WHERE id = ?
+             UNION ALL SELECT b.id, b.base_id, n + 1 FROM backups b JOIN chain c ON b.id = c.base_id)
+         SELECT id FROM chain ORDER BY n DESC",
+    )
+    .bind(id.to_string())
+    .fetch_all(&s.pool)
+    .await?;
+    let api = |e: ApiError| anyhow::anyhow!("{e:?}");
+    for (i, id) in chain.iter().enumerate() {
+        let b = fetch_backup(s, Uuid::parse_str(id)?).await.map_err(api)?;
+        if chain.len() > 1 {
+            let log = format!("copia {} de {}: {}", i + 1, chain.len(), b.file);
+            let _ = progress.send(Progress::Log(log)).await;
+        }
+        let slots: Vec<u8> = parse_disks(&b.data_disks)
+            .map_err(api)?
+            .iter()
+            .map(|d| d.slot)
+            .collect();
+        let r = node_by_id(s, b.home())
+            .map_err(api)?
+            .verify_backup(&b.store, &b.file, &slots, progress.clone())
+            .await;
+        let Err(e) = r else {
+            sqlx::query("UPDATE backups SET verified_at = ?, verify_error = NULL WHERE id = ?")
+                .bind(now())
+                .bind(id)
+                .execute(&s.pool)
+                .await?;
+            continue;
+        };
+        // Con otro error no se ha podido comprobar: se queda el resultado anterior.
+        if let Some(ImageError::BadDisk(why)) = e.downcast_ref() {
+            sqlx::query(
+                "WITH RECURSIVE broken (id) AS (
+                     SELECT ? UNION ALL SELECT b.id FROM backups b JOIN broken ON b.base_id = broken.id)
+                 UPDATE backups SET verified_at = ?, verify_error = ? WHERE id IN broken",
+            )
+            .bind(id)
+            .bind(now())
+            .bind(why)
+            .execute(&s.pool)
+            .await?;
+            return Err(e.context("la copia está dañada"));
+        }
+        return Err(e.context("no se pudo comprobar la copia"));
+    }
+    Ok(())
+}
+
+#[utoipa::path(post, path = "/api/backups/{id}/verify", params(("id" = Uuid, Path, description = "Copia")), responses(
+    (status = 202, body = TaskRef, description = "Tarea `backup_verify`: lee la copia y las que hagan falta para restaurarla y falla si alguna está dañada; el resultado queda en `verified_at` y `verify_error`"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la copia"),
+))]
+async fn verify_backup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let b = fetch_backup(&s, id).await?;
+    let vm = b.instance_id.as_deref();
+    let on_vm = |p: Priv| vm.is_some_and(|vm| u.can(p, Some(vm)));
+    if !u.can(Priv::DatastoreAudit, None) && !on_vm(Priv::VmAudit) {
+        return Err(ApiError::NotFound(format!("no existe la copia {id}")));
+    }
+    if !on_vm(Priv::VmBackup) {
+        u.require(Priv::DatastoreAllocate, None)?;
+    }
+    let state = s.clone();
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "backup_verify",
+        Some(vm.unwrap_or(&b.instance_name)),
+        move |progress| Box::pin(async move { verify_chain(&state, id, progress).await }),
+    )
+    .await?;
+    Ok(accepted(task))
 }
 
 #[utoipa::path(post, path = "/api/backups/{id}/restore", params(("id" = Uuid, Path, description = "Copia")), responses(

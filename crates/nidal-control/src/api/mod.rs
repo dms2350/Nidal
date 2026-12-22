@@ -1863,6 +1863,84 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT, "la usa una tarea programada");
     }
 
+    /// Comprobar una copia mira toda su cadena; una dañada estropea las que parten de ella, y la
+    /// siguiente de la tarea es completa. Si no se puede comprobar, no cambia nada.
+    #[tokio::test]
+    async fn verifying_a_backup_checks_its_chain() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        app.node.backup_base.store(true, Ordering::SeqCst);
+        let job =
+            json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 9, "incremental": true});
+        let (_, j) = app.call("POST", "/api/backup-jobs", Some(job)).await;
+        let run = format!("/api/backup-jobs/{}/run", j["id"].as_str().unwrap());
+        for _ in 0..3 {
+            let (_, v) = app.call("POST", &run, None).await;
+            assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        }
+        type Row = (String, String, Option<String>, Option<i64>, Option<String>);
+        let rows = async || -> Vec<Row> {
+            sqlx::query_as(
+                "SELECT id, file, base_id, verified_at, verify_error FROM backups ORDER BY rowid",
+            )
+            .fetch_all(&app.pool)
+            .await
+            .unwrap()
+        };
+        let verify = async |id: &str| {
+            let (st, v) = app
+                .call("POST", &format!("/api/backups/{id}/verify"), None)
+                .await;
+            assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+            finish(&app, &v).await["status"].clone()
+        };
+        // La del medio: se comprueban ella y su base, en orden, y no la que viene después.
+        let b = rows().await;
+        assert_eq!(verify(&b[1].0).await, "succeeded");
+        let calls = app.node.calls();
+        let calls: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("verify_backup"))
+            .collect();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].contains(&b[0].1) && calls[1].contains(&b[1].1));
+        let seen: Vec<_> = rows().await.iter().map(|b| b.3.is_some()).collect();
+        assert_eq!(seen, [true, true, false]);
+
+        // Sin respuesta del nodo no se sabe: ninguna queda como dañada.
+        app.node.down.store(true, Ordering::SeqCst);
+        assert_eq!(verify(&b[2].0).await, "failed");
+        app.node.down.store(false, Ordering::SeqCst);
+        assert!(rows().await.iter().all(|b| b.4.is_none()));
+
+        *app.node.bad_backup.lock().unwrap() = Some(b[1].1.clone());
+        assert_eq!(verify(&b[1].0).await, "failed");
+        let bad: Vec<_> = rows().await.iter().map(|b| b.4.is_some()).collect();
+        assert_eq!(bad, [false, true, true], "también la que parte de ella");
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let shown = list.as_array().unwrap().iter();
+        assert_eq!(shown.filter(|b| b["verify_error"].is_string()).count(), 2);
+
+        let (_, v) = app.call("POST", &run, None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert_eq!(rows().await[3].2, None, "no parte de una dañada");
+
+        // Si el fichero vuelve a estar bien, comprobarla otra vez lo dice.
+        *app.node.bad_backup.lock().unwrap() = None;
+        assert_eq!(verify(&b[2].0).await, "succeeded");
+        assert!(rows().await.iter().all(|b| b.4.is_none()));
+        let (st, _) = app
+            .call(
+                "POST",
+                &format!("/api/backups/{}/verify", Uuid::nil()),
+                None,
+            )
+            .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
     /// Una copia del almacén `local` se queda en el nodo que la hizo, aunque la VM se mueva.
     #[tokio::test]
     async fn local_backups_stay_on_the_node_that_made_them() {

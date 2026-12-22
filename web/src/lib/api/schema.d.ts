@@ -245,6 +245,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backups/{id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["verify_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/firewall": {
         parameters: {
             query?: never;
@@ -1361,6 +1377,13 @@ export interface components {
             store: string;
             /** Format: int32 */
             vcpus: number;
+            /**
+             * Format: int64
+             * @description Cuándo se comprobó por última vez.
+             */
+            verified_at?: number | null;
+            /** @description Por qué está dañada (ella o una de las que parte), según esa comprobación. */
+            verify_error?: string | null;
         };
         CdromRequest: {
             /** @description Nombre de la ISO, o `null` para expulsar el disco. */
@@ -2767,6 +2790,43 @@ export interface operations {
             };
             /** @description La VM ya no existe, no está apagada, está en otro nodo que la copia local o se pasaría la cuota de disco */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    verify_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Copia */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `backup_verify`: lee la copia y las que hagan falta para restaurarla y falla si alguna está dañada; el resultado queda en `verified_at` y `verify_error` */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la copia */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

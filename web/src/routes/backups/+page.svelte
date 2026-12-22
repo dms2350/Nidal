@@ -187,7 +187,7 @@
 <section class="card table-wrap mt-3" aria-labelledby="bk-h">
 	<h2 id="bk-h" class="mb-2">{t('nav.backups')}</h2>
 	<table>
-		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th>{t('bk.verified')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each backups as b (b.id)}
 				<tr>
@@ -197,15 +197,17 @@
 					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
+					<td class="text-sm">{#if b.verify_error}<span class="text-red-400">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}✓ {formatTime(b.verified_at)}{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
 					<td class="whitespace-nowrap">
 						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
 						{#if can('VM.Allocate')}<button type="button" class="btn" disabled={busy} onclick={() => openNew(b)}>{t('bk.toVm')}</button>{/if}
 						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
+						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backups/${b.id}/verify`)}>{t('bk.verify')}</button>
 						<button type="button" class="btn btn-danger" onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: b.instance_name, time: formatTime(b.created_at) })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="7" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="8" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

@@ -1041,6 +1041,19 @@ impl NodeApi for Agent {
             .map_err(image_err)
     }
 
+    async fn verify_backup(
+        &self,
+        store: &str,
+        file: &str,
+        data_disks: &[u8],
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let dir = backup::store_dir(&self.data_dir, store).await?;
+        backup::verify(&dir, file, data_disks, progress)
+            .await
+            .map_err(image_err)
+    }
+
     async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()> {
         let dir = backup::store_dir(&self.data_dir, store).await?;
         Ok(backup::delete(&dir, file).await?)
@@ -1491,7 +1504,14 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         left.sort();
-        assert_eq!(left, ["en-marcha.disk1.qcow2", "en-marcha.qcow2"]);
+        assert_eq!(
+            left,
+            [
+                "en-marcha.disk1.qcow2",
+                "en-marcha.qcow2",
+                "en-marcha.sha256"
+            ]
+        );
         // La copia del disco de datos es entera: lo escrito y lo que lee de su base.
         assert_eq!(
             sh(&format!(
@@ -1594,9 +1614,14 @@ mod tests {
         ));
         assert!(!info.contains("backing file"), "{info}");
         for file in ["i1.qcow2", "i2.qcow2", "i3.qcow2", "i4.qcow2"] {
+            let (tx, mut rx) = mpsc::channel(64);
+            tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            agent.verify_backup("local", file, &[1], tx).await.unwrap();
+        }
+        for file in ["i1.qcow2", "i2.qcow2", "i3.qcow2", "i4.qcow2"] {
             agent.delete_backup("local", file).await.unwrap();
         }
-        assert_eq!(std::fs::read_dir(data.join("backups")).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(data.join("backups")).unwrap().count(), 3);
 
         // Clonado en caliente: los dos discos en una transacción, cada uno con su base.
         let copy = Uuid::new_v4();

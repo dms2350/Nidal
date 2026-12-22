@@ -51,6 +51,8 @@ pub struct FakeNode {
     pub fail_migration: AtomicBool,
     /// QEMU sabe qué cambió desde la copia anterior.
     pub backup_base: AtomicBool,
+    /// `verify_backup` da por dañada la copia de este fichero.
+    pub bad_backup: Mutex<Option<String>>,
     /// `plug_nic` y `unplug_nic` fallan.
     pub fail_plug: AtomicBool,
     /// Nodo caído: `list_live` falla (el latido lo da por caído).
@@ -604,6 +606,23 @@ impl NodeApi for FakeNode {
         self.record(&format!("backup_to_image {}", in_store(store, file)));
         self.long_job(&progress).await?;
         self.add_image(name, ImageFormat::Qcow2, 1024);
+        Ok(())
+    }
+
+    async fn verify_backup(
+        &self,
+        store: &str,
+        file: &str,
+        _data_disks: &[u8],
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("verify_backup {}", in_store(store, file)));
+        if self.down.load(Ordering::SeqCst) {
+            anyhow::bail!("el nodo no responde");
+        }
+        if self.bad_backup.lock().unwrap().as_deref() == Some(file) {
+            return Err(ImageError::BadDisk(format!("{file}: roto")).into());
+        }
         Ok(())
     }
 

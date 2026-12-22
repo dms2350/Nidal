@@ -140,6 +140,11 @@ async fn run_task(
         Task::BackupToImage { store, file, name } => {
             node.backup_to_image(&store, &file, &name, p).await?
         }
+        Task::VerifyBackup {
+            store,
+            file,
+            data_disks,
+        } => node.verify_backup(&store, &file, &data_disks, p).await?,
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,
         Task::MoveDisks { id, store } => node.move_disks(id, store.as_deref(), p).await?,
         Task::CloneVmFiles { src, id, linked } => node.clone_vm_files(src, id, linked, p).await?,

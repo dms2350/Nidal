@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.33.0"
+    "version": "0.34.0"
   },
   "paths": {
     "/api/about": {
@@ -576,6 +576,41 @@
           },
           "409": {
             "description": "La VM ya no existe, no está apagada, está en otro nodo que la copia local o se pasaría la cuota de disco"
+          }
+        }
+      }
+    },
+    "/api/backups/{id}/verify": {
+      "post": {
+        "operationId": "verify_backup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Copia",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `backup_verify`: lee la copia y las que hagan falta para restaurarla y falla si alguna está dañada; el resultado queda en `verified_at` y `verify_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la copia"
           }
         }
       }
@@ -3748,6 +3783,21 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "verified_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cuándo se comprobó por última vez."
+          },
+          "verify_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por qué está dañada (ella o una de las que parte), según esa comprobación."
           }
         }
       },

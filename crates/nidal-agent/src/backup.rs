@@ -15,11 +15,14 @@ use nidal_common::{
     backup_state_file, is_export, is_hostname, is_image_name, is_server,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::download::hex;
 use crate::qmp::Qmp;
 use crate::storage::{
     StorageError, convert, copy_state, drop_all_snapshot_state, drop_snapshots, instance_dir,
@@ -203,6 +206,29 @@ async fn publish(tmp: &Temp, dst: &Path) -> Result<u64, StorageError> {
     Ok(tokio::fs::metadata(dst).await?.len())
 }
 
+/// Extensión del fichero con la suma SHA-256 de los demás de la copia, en el formato de `sha256sum`.
+const SUMS: &str = "sha256";
+
+async fn sha256(path: &Path, progress: &mpsc::Sender<Progress>) -> std::io::Result<String> {
+    let mut f = tokio::fs::File::open(path).await?;
+    let total = f.metadata().await?.len().max(1);
+    let (mut hasher, mut buf) = (Sha256::new(), vec![0; 1 << 20]);
+    let (mut done, mut last) = (0, 0);
+    loop {
+        let n = f.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(hex(&hasher.finalize()));
+        }
+        hasher.update(&buf[..n]);
+        done += n as u64;
+        let pct = (done * 100 / total).min(100) as u8;
+        if pct != last {
+            last = pct;
+            let _ = progress.send(Progress::Percent(pct)).await;
+        }
+    }
+}
+
 /// Avance del elemento `i` de `n`.
 fn part(out: &mpsc::Sender<Progress>, i: usize, n: usize) -> mpsc::Sender<Progress> {
     phase(out, (i * 100 / n) as u8, ((i + 1) * 100 / n) as u8)
@@ -228,7 +254,7 @@ async fn save_state(vm: &Path, dir: &Path, file: &str) -> Result<State, StorageE
 
 /// Copia comprimida de `disks` (hueco, fichero y copia de `dir` en la que se apoya, si es
 /// incremental: discos de la VM o temporales de la copia en caliente). La publica junto con
-/// `ready`, todos los ficheros o ninguno, y devuelve lo que ocupan.
+/// `ready` y las sumas de todos (`SUMS`), todos los ficheros o ninguno, y devuelve lo que ocupan.
 async fn compress(
     dir: &Path,
     disks: &[(u8, &Path, Option<&str>)],
@@ -236,6 +262,11 @@ async fn compress(
     file: &str,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
+    let mut sums = String::new();
+    for (tmp, dst) in &ready {
+        let name = dst.file_name().unwrap_or_default().to_string_lossy();
+        sums += &format!("{}  {name}\n", sha256(&tmp.0, &progress).await?);
+    }
     for (i, (slot, src, base)) in disks.iter().enumerate() {
         let name = backup_disk_file(file, *slot);
         let tmp = Temp::new(dir, &name);
@@ -244,9 +275,16 @@ async fn compress(
             args.extend(["-F", "qcow2", "-B", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
         }
         args.extend([src.as_os_str(), tmp.0.as_os_str()]);
-        convert(&args, part(&progress, i, disks.len())).await?;
+        let progress = part(&progress, i, disks.len());
+        convert(&args, phase(&progress, 0, 90)).await?;
+        let sum = sha256(&tmp.0, &phase(&progress, 90, 100)).await?;
+        sums += &format!("{sum}  {name}\n");
         ready.push((tmp, dir.join(name)));
     }
+    let name = backup_state_file(file, SUMS);
+    let tmp = Temp::new(dir, &name);
+    tokio::fs::write(&tmp.0, sums).await?;
+    ready.push((tmp, dir.join(name)));
     let mut size = 0;
     for (i, (tmp, dst)) in ready.iter().enumerate() {
         match publish(tmp, dst).await {
@@ -715,12 +753,69 @@ pub async fn to_image(
     publish(&tmp, &dst).await.map(drop)
 }
 
+/// Comprueba que los ficheros de la copia están y no han cambiado: la estructura de cada qcow2 y, si
+/// la copia lleva sumas (desde la v0.34), la de cada fichero. Dañada, `ImageError::BadDisk`.
+pub async fn verify(
+    dir: &Path,
+    file: &str,
+    data_disks: &[u8],
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    check_file(file)?;
+    let bad = |e: String| StorageError::from(ImageError::BadDisk(e));
+    let disks: Vec<_> = [&[0], data_disks]
+        .concat()
+        .into_iter()
+        .map(|slot| backup_disk_file(file, slot))
+        .collect();
+    for name in &disks {
+        let path = dir.join(name);
+        let args = ["check", "-q", "-f", "qcow2"].map(<_ as AsRef<std::ffi::OsStr>>::as_ref);
+        match qemu_img(&[&args[..], &[path.as_os_str()]].concat()).await {
+            // 3: sobran bloques sin usar, que no es un daño.
+            Err(StorageError::QemuImg { status, .. }) if status.code() == Some(3) => {}
+            Err(StorageError::QemuImg { status, stderr }) if status.code().is_some() => {
+                let why = stderr.lines().next().unwrap_or("estructura dañada");
+                return Err(bad(format!("{name}: {why}")));
+            }
+            r => drop(r?),
+        }
+    }
+    let sums = match tokio::fs::read_to_string(dir.join(backup_state_file(file, SUMS))).await {
+        Ok(sums) => sums,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let log = "la copia no lleva sumas (es anterior a la v0.34): solo se ha comprobado la estructura de sus discos";
+            let _ = progress.send(Progress::Log(log.into())).await;
+            return Ok(());
+        }
+        Err(e) => return Err(bad(format!("no se leen las sumas de la copia: {e}"))),
+    };
+    let sums: Vec<_> = sums.lines().filter_map(|l| l.split_once("  ")).collect();
+    let state = VM_STATE_FILES.map(|state| backup_state_file(file, state));
+    let listed = |name: &String| sums.iter().any(|(_, n)| n == name);
+    // Los nombres vienen de un fichero del almacén: solo valen los de esta copia.
+    let ours = |name: &str| disks.iter().chain(&state).any(|n| n == name);
+    if !disks.iter().all(listed) || !sums.iter().all(|(_, n)| ours(n)) {
+        return Err(bad("el fichero de sumas de la copia está dañado".into()));
+    }
+    for (i, (sum, name)) in sums.iter().enumerate() {
+        let got = sha256(&dir.join(name), &part(&progress, i, sums.len()))
+            .await
+            .map_err(|e| bad(format!("{name}: no se puede leer: {e}")))?;
+        if got != *sum {
+            return Err(bad(format!("{name}: no es como cuando se hizo la copia")));
+        }
+    }
+    Ok(())
+}
+
 /// Borra los ficheros de una copia; si no existen no es un error.
 pub async fn delete(dir: &Path, file: &str) -> Result<(), StorageError> {
     check_file(file)?;
     let disks = (0..=MAX_DATA_DISKS).map(|slot| backup_disk_file(file, slot));
     let state = VM_STATE_FILES.map(|state| backup_state_file(file, state));
-    for name in disks.chain(state) {
+    let sums = backup_state_file(file, SUMS);
+    for name in disks.chain(state).chain([sums]) {
         match tokio::fs::remove_file(dir.join(name)).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -851,6 +946,41 @@ mod tests {
             .await
             .unwrap();
         let mode = std::fs::metadata(store.join("vm-2.tpm.state")).unwrap();
+        // Comprobar: entera pasa; con un byte cambiado, sin un fichero o con otro nombre en las
+        // sumas, no. Sin sumas (copias antiguas) solo cuenta la estructura.
+        let check = || verify(store, "vm-2.qcow2", &[2], tx.clone());
+        let damaged = async |what: &str| {
+            let r = check().await;
+            assert!(
+                matches!(r, Err(StorageError::Image(ImageError::BadDisk(_)))),
+                "{what}: {r:?}"
+            );
+        };
+        check().await.unwrap();
+        for name in ["vm-2.disk2.qcow2", "vm-2.tpm.state"] {
+            let good = std::fs::read(store.join(name)).unwrap();
+            let mut wrong = good.clone();
+            *wrong.last_mut().unwrap() ^= 1;
+            std::fs::write(store.join(name), wrong).unwrap();
+            damaged(name).await;
+            std::fs::remove_file(store.join(name)).unwrap();
+            damaged(name).await;
+            std::fs::write(store.join(name), good).unwrap();
+        }
+        let sums = std::fs::read_to_string(store.join("vm-2.sha256")).unwrap();
+        assert_eq!(sums.lines().count(), 4, "{sums}");
+        let other = sums.replace("vm-2.tpm.state", "../vm-2.tpm.state");
+        std::fs::write(store.join("vm-2.sha256"), other).unwrap();
+        damaged("nombre de fuera").await;
+        std::fs::remove_file(store.join("vm-2.sha256")).unwrap();
+        check().await.unwrap();
+        let disk2 = std::fs::read(store.join("vm-2.disk2.qcow2")).unwrap();
+        std::fs::write(store.join("vm-2.disk2.qcow2"), &disk2[..1 << 16]).unwrap();
+        damaged("solo la cabecera, sin sumas").await;
+        std::fs::write(store.join("vm-2.disk2.qcow2"), disk2).unwrap();
+        std::fs::write(store.join("vm-2.sha256"), sums).unwrap();
+        check().await.unwrap();
+
         assert_eq!(
             std::os::unix::fs::PermissionsExt::mode(&mode.permissions()) & 0o777,
             0o600

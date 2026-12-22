@@ -592,6 +592,10 @@ pub struct BackupView {
     pub store: String,
     /// Copia de la que parte, si es incremental: hace falta para restaurarla.
     pub base: Option<Uuid>,
+    /// Cuándo se comprobó por última vez.
+    pub verified_at: Option<i64>,
+    /// Por qué está dañada (ella o una de las que parte), según esa comprobación.
+    pub verify_error: Option<String>,
 }
 
 /// Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de

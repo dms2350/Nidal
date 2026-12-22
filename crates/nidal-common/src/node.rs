@@ -189,6 +189,15 @@ pub trait NodeApi: Send + Sync {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
+    /// Comprueba que los discos de una copia (el del sistema y `data_disks`), sus variables UEFI y su
+    /// TPM están y no han cambiado. Dañada, `ImageError::BadDisk`; con otro error, no se sabe.
+    async fn verify_backup(
+        &self,
+        store: &str,
+        file: &str,
+        data_disks: &[u8],
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
     /// Borra los ficheros de una copia; si no existen no es un error.
     async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()>;
     /// Monta por NFS el almacén de copias `name` (`servidor:export`) si no lo está ya.

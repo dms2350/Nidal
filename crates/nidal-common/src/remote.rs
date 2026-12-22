@@ -197,6 +197,12 @@ pub enum Task {
         file: String,
         name: String,
     },
+    /// Nueva en la v0.34: un nodo anterior la rechaza.
+    VerifyBackup {
+        store: String,
+        file: String,
+        data_disks: Vec<u8>,
+    },
     CloneDisk {
         id: Uuid,
         image: String,

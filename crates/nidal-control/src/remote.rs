@@ -397,6 +397,21 @@ impl NodeApi for RemoteNode {
         self.task(t, progress).await?;
         Ok(())
     }
+    async fn verify_backup(
+        &self,
+        store: &str,
+        file: &str,
+        data_disks: &[u8],
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let t = Task::VerifyBackup {
+            store: store.to_owned(),
+            file: file.to_owned(),
+            data_disks: data_disks.to_vec(),
+        };
+        self.task(t, progress).await?;
+        Ok(())
+    }
     async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()> {
         self.call(Call::DeleteBackup {
             store: store.to_owned(),
