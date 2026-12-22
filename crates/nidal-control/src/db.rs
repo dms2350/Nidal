@@ -177,6 +177,29 @@ mod tests {
         migrate(&pool).await.unwrap();
     }
 
+    /// La migración 29 rehace `acl`: los permisos que había se conservan.
+    #[tokio::test]
+    async fn custom_roles_migration_keeps_the_grants() {
+        let pool = memory_pool().await;
+        let mut old = sqlx::migrate!("../../migrations");
+        old.migrations.to_mut().retain(|m| m.version < 29);
+        old.run(&pool).await.unwrap();
+        for q in [
+            "INSERT INTO users (id, username, password_hash, created_at) VALUES ('u', 'admin', '', 0)",
+            "INSERT INTO acl (id, project_id, user_id, role)
+             VALUES (7, '00000000-0000-0000-0000-000000000001', 'u', 'Administrator')",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        migrate(&pool).await.unwrap();
+        let rows: Vec<(i64, String, Option<String>, String)> =
+            sqlx::query_as("SELECT id, user_id, vm_id, role FROM acl")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, [(7, "u".into(), None, "Administrator".into())]);
+    }
+
     #[tokio::test]
     async fn default_project_and_network_exist() {
         let pool = memory_pool().await;

@@ -1,4 +1,4 @@
-//! Usuarios y sus permisos (roles para todo el nodo o para una VM). Gestionarlos pide `User.Modify`,
+//! Usuarios, roles propios y permisos (roles para todo el nodo o para una VM). Gestionarlos pide `User.Modify`,
 //! que solo da el rol Administrator asignado para todo el nodo.
 
 use axum::Json;
@@ -11,11 +11,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use super::instances::{from_db, resolve, to_db};
+use super::instances::{resolve, to_db};
 use crate::AppState;
 use crate::auth::{AuthUser, hash_password, now};
 use crate::error::ApiError;
-use crate::perm::{Priv, Role};
+use crate::perm::{Priv, Role, parse_privs};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -24,14 +24,15 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_password))
         .routes(routes!(add_grant))
         .routes(routes!(delete_grant))
-        .routes(routes!(list_roles))
+        .routes(routes!(list_roles, create_role))
+        .routes(routes!(update_role, delete_role))
 }
 
 /// Rol asignado a un usuario.
 #[derive(Serialize, ToSchema)]
 pub struct GrantView {
     pub id: i64,
-    pub role: Role,
+    pub role: String,
     /// VM a la que se limita; sin ella vale para todo el nodo.
     pub vm_id: Option<String>,
     pub vm_name: Option<String>,
@@ -47,7 +48,9 @@ pub struct UserView {
 
 #[derive(Serialize, ToSchema)]
 pub struct RoleView {
-    pub role: Role,
+    pub role: String,
+    /// Predefinido: no se cambia ni se borra.
+    pub builtin: bool,
     pub privileges: Vec<Priv>,
 }
 
@@ -56,6 +59,21 @@ fn validation(field: &'static str, message: &str) -> ApiError {
         field,
         message: message.into(),
     }])
+}
+
+/// Nombre de usuario o de rol.
+fn check_name(field: &'static str, name: &str) -> Result<(), ApiError> {
+    let valid = (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    if !valid {
+        return Err(validation(
+            field,
+            "de 1 a 32 caracteres: letras, números, punto, guion y guion bajo",
+        ));
+    }
+    Ok(())
 }
 
 fn check_password(p: &str) -> Result<(), ApiError> {
@@ -84,16 +102,173 @@ async fn user_exists(s: &AppState, id: &str) -> Result<(), ApiError> {
     (status = 200, body = Vec<RoleView>),
     (status = 401, description = "Sin credenciales"),
 ))]
-async fn list_roles(_u: AuthUser) -> Json<Vec<RoleView>> {
-    Json(
-        Role::ALL
-            .iter()
-            .map(|r| RoleView {
-                role: *r,
-                privileges: r.privs().to_vec(),
-            })
-            .collect(),
+async fn list_roles(
+    State(s): State<AppState>,
+    _u: AuthUser,
+) -> Result<Json<Vec<RoleView>>, ApiError> {
+    let custom: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, privileges FROM roles ORDER BY name")
+            .fetch_all(&s.pool)
+            .await?;
+    let builtin = Role::ALL.iter().map(|r| RoleView {
+        role: to_db(r),
+        builtin: true,
+        privileges: r.privs().to_vec(),
+    });
+    let custom = custom.into_iter().map(|(role, p)| RoleView {
+        role,
+        builtin: false,
+        privileges: parse_privs(&p),
+    });
+    Ok(Json(builtin.chain(custom).collect()))
+}
+
+/// Privilegios de un rol propio, ordenados y sin repetir. `User.Modify` no se admite: quien
+/// gestiona usuarios puede asignarse Administrator, y así siempre queda un administrador.
+fn check_privs(mut p: Vec<Priv>) -> Result<Vec<Priv>, ApiError> {
+    p.sort();
+    p.dedup();
+    if p.is_empty() {
+        return Err(validation("privileges", "elige al menos un privilegio"));
+    }
+    if p.contains(&Priv::UserModify) {
+        return Err(validation(
+            "privileges",
+            "User.Modify solo lo da el rol Administrator",
+        ));
+    }
+    Ok(p)
+}
+
+fn privs_json(p: &[Priv]) -> Result<String, ApiError> {
+    serde_json::to_string(p).map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+fn not_builtin(name: &str) -> Result<(), ApiError> {
+    if Role::ALL
+        .iter()
+        .any(|r| to_db(r).eq_ignore_ascii_case(name))
+    {
+        return Err(ApiError::Conflict(format!("{name} es un rol predefinido")));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CreateRole {
+    role: String,
+    privileges: Vec<Priv>,
+}
+
+#[utoipa::path(post, path = "/api/roles", request_body = CreateRole, responses(
+    (status = 201, body = RoleView),
+    (status = 400, description = "Nombre o privilegios no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta User.Modify"),
+    (status = 409, description = "Ya existe"),
+))]
+async fn create_role(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(req): Json<CreateRole>,
+) -> Result<(StatusCode, Json<RoleView>), ApiError> {
+    u.require(Priv::UserModify, None)?;
+    let role = req.role.trim().to_owned();
+    check_name("role", &role)?;
+    not_builtin(&role)?;
+    let privileges = check_privs(req.privileges)?;
+    let r = sqlx::query("INSERT INTO roles (name, project_id, privileges) VALUES (?, ?, ?)")
+        .bind(&role)
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .bind(privs_json(&privileges)?)
+        .execute(&s.pool)
+        .await;
+    match r {
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            return Err(ApiError::Conflict(format!("ya existe el rol {role}")));
+        }
+        r => r?,
+    };
+    Ok((
+        StatusCode::CREATED,
+        Json(RoleView {
+            role,
+            builtin: false,
+            privileges,
+        }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct UpdateRole {
+    privileges: Vec<Priv>,
+}
+
+#[utoipa::path(put, path = "/api/roles/{role}", params(("role" = String, Path, description = "Nombre del rol")),
+    request_body = UpdateRole, responses(
+    (status = 204, description = "Cambiado; vale desde la siguiente petición de quien lo tenga"),
+    (status = 400, description = "Privilegios no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta User.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Es un rol predefinido"),
+))]
+async fn update_role(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(role): Path<String>,
+    Json(req): Json<UpdateRole>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::UserModify, None)?;
+    not_builtin(&role)?;
+    let done = sqlx::query("UPDATE roles SET privileges = ? WHERE name = ?")
+        .bind(privs_json(&check_privs(req.privileges)?)?)
+        .bind(&role)
+        .execute(&s.pool)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound("rol no encontrado".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(delete, path = "/api/roles/{role}", params(("role" = String, Path, description = "Nombre del rol")), responses(
+    (status = 204, description = "Borrado"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta User.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Es un rol predefinido o algún usuario lo tiene"),
+))]
+async fn delete_role(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(role): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::UserModify, None)?;
+    not_builtin(&role)?;
+    let name = custom_role(&s, &role)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("rol no encontrado".into()))?;
+    let done = sqlx::query(
+        "DELETE FROM roles WHERE name = ?1 AND NOT EXISTS (SELECT 1 FROM acl WHERE role = ?1)",
     )
+    .bind(&name)
+    .execute(&s.pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::Conflict(format!(
+            "algún usuario tiene el rol {name}; quítaselo primero"
+        )));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Nombre exacto de un rol propio, si existe.
+async fn custom_role(s: &AppState, name: &str) -> Result<Option<String>, ApiError> {
+    Ok(sqlx::query_scalar("SELECT name FROM roles WHERE name = ?")
+        .bind(name)
+        .fetch_optional(&s.pool)
+        .await?)
 }
 
 #[utoipa::path(get, path = "/api/users", responses(
@@ -121,7 +296,7 @@ async fn list_users(
         for g in grants.iter().filter(|g| g.user_id == r.id) {
             mine.push(GrantView {
                 id: g.id,
-                role: from_db(&g.role)?,
+                role: g.role.clone(),
                 vm_id: g.vm_id.clone(),
                 vm_name: g.vm_name.clone(),
             });
@@ -156,16 +331,7 @@ async fn create_user(
 ) -> Result<(StatusCode, Json<UserView>), ApiError> {
     u.require(Priv::UserModify, None)?;
     let name = req.username.trim().to_owned();
-    let valid = (1..=32).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-    if !valid {
-        return Err(validation(
-            "username",
-            "de 1 a 32 caracteres: letras, números, punto, guion y guion bajo",
-        ));
-    }
+    check_name("username", &name)?;
     check_password(&req.password)?;
     let taken = sqlx::query_scalar!(
         r#"SELECT 1 AS "x!: i64" FROM users WHERE username = ?"#,
@@ -264,7 +430,8 @@ async fn set_password(
 
 #[derive(Deserialize, ToSchema)]
 struct AddGrant {
-    role: Role,
+    /// Rol predefinido o propio.
+    role: String,
     /// UUID o nombre de la VM; sin ella, para todo el nodo.
     #[serde(default)]
     vm: Option<String>,
@@ -273,6 +440,7 @@ struct AddGrant {
 #[utoipa::path(post, path = "/api/users/{id}/grants", params(("id" = String, Path, description = "ID del usuario")),
     request_body = AddGrant, responses(
     (status = 201, body = GrantView),
+    (status = 400, description = "No existe el rol"),
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta User.Modify"),
     (status = 404, description = "No existe el usuario o la VM"),
@@ -298,7 +466,13 @@ async fn add_grant(
         }
         None => None,
     };
-    let (project, role) = (DEFAULT_PROJECT_ID.to_string(), to_db(&req.role));
+    let role = match Role::by_name(&req.role) {
+        Some(r) => to_db(&r),
+        None => custom_role(&s, &req.role)
+            .await?
+            .ok_or_else(|| validation("role", "no existe ese rol"))?,
+    };
+    let project = DEFAULT_PROJECT_ID.to_string();
     let r = sqlx::query!(
         "INSERT INTO acl (project_id, user_id, vm_id, role) VALUES (?, ?, ?, ?)",
         project,
@@ -318,7 +492,7 @@ async fn add_grant(
         StatusCode::CREATED,
         Json(GrantView {
             id: r.last_insert_rowid(),
-            role: req.role,
+            role,
             vm_id: vm,
             vm_name,
         }),
@@ -569,6 +743,116 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
         let (st, _) = app.call_as(&t, "GET", "/api/auth/me", None).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    /// Un rol propio da justo sus privilegios, se cambia al vuelo y no se borra mientras se use.
+    #[tokio::test]
+    async fn custom_roles() {
+        let app = TestApp::new().await;
+        for n in ["web", "db"] {
+            app.call("POST", "/api/instances", Some(vm(n))).await;
+        }
+        let (uid, t) = app.user_with_token("ana").await;
+        let role = |name: &str, p: Value| Some(json!({"role": name, "privileges": p}));
+        for (body, want) in [
+            (role("a b", json!(["VM.Audit"])), StatusCode::BAD_REQUEST),
+            (role("Vacio", json!([])), StatusCode::BAD_REQUEST),
+            (
+                role("Jefe", json!(["VM.Audit", "User.Modify"])),
+                StatusCode::BAD_REQUEST,
+            ),
+            (role("vmuser", json!(["VM.Audit"])), StatusCode::CONFLICT),
+            (
+                role("Soporte", json!(["VM.Console", "VM.Audit", "VM.Audit"])),
+                StatusCode::CREATED,
+            ),
+            (role("soporte", json!(["VM.Audit"])), StatusCode::CONFLICT),
+        ] {
+            let (st, v) = app.call("POST", "/api/roles", body.clone()).await;
+            assert_eq!(st, want, "{body:?} {v}");
+        }
+        let (_, roles) = app.call("GET", "/api/roles", None).await;
+        assert_eq!(
+            roles[5],
+            json!({"role": "Soporte", "builtin": false, "privileges": ["VM.Audit", "VM.Console"]})
+        );
+
+        let (st, _) = app
+            .call(
+                "POST",
+                &format!("/api/users/{uid}/grants"),
+                Some(json!({"role": "Nada"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let g = grant(&app, &uid, "soporte", Some("web")).await;
+        assert_eq!(g["role"], "Soporte");
+        let (_, list) = app.call_as(&t, "GET", "/api/instances", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        let patch = Some(json!({"notes": "x"}));
+        let (st, _) = app
+            .call_as(&t, "PATCH", "/api/instances/web", patch.clone())
+            .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // Sin User.Modify no se tocan los roles.
+        let more = Some(json!({"privileges": ["VM.Audit", "VM.Config"]}));
+        for (m, uri, body) in [
+            ("POST", "/api/roles", role("Otro", json!(["VM.Audit"]))),
+            ("PUT", "/api/roles/Soporte", more.clone()),
+            ("DELETE", "/api/roles/Soporte", None),
+        ] {
+            let (st, _) = app.call_as(&t, m, uri, body).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{m} {uri}");
+        }
+
+        let (st, _) = app.call("PUT", "/api/roles/Soporte", more.clone()).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = app.call_as(&t, "PATCH", "/api/instances/web", patch).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _) = app
+            .call(
+                "PUT",
+                "/api/roles/Soporte",
+                Some(json!({"privileges": ["User.Modify"]})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        for (m, uri, want) in [
+            ("PUT", "/api/roles/Auditor", StatusCode::CONFLICT),
+            ("PUT", "/api/roles/Nada", StatusCode::NOT_FOUND),
+            ("DELETE", "/api/roles/Auditor", StatusCode::CONFLICT),
+            ("DELETE", "/api/roles/Nada", StatusCode::NOT_FOUND),
+            ("DELETE", "/api/roles/Soporte", StatusCode::CONFLICT),
+        ] {
+            let body = (m == "PUT").then(|| more.clone().unwrap());
+            let (st, _) = app.call(m, uri, body).await;
+            assert_eq!(st, want, "{m} {uri}");
+        }
+
+        app.call(
+            "DELETE",
+            &format!("/api/users/{uid}/grants/{}", g["id"]),
+            None,
+        )
+        .await;
+        let (st, _) = app.call("DELETE", "/api/roles/Soporte", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+
+    /// Un permiso con un rol que no existe no da nada ni impide entrar.
+    #[tokio::test]
+    async fn unknown_role_gives_nothing() {
+        let app = TestApp::new().await;
+        let (uid, t) = app.user_with_token("ana").await;
+        grant(&app, &uid, "Auditor", None).await;
+        sqlx::query("UPDATE acl SET role = 'Fantasma' WHERE user_id = ?")
+            .bind(&uid)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, me) = app.call_as(&t, "GET", "/api/auth/me", None).await;
+        assert_eq!((st, &me["privileges"]), (StatusCode::OK, &json!([])));
     }
 
     /// Al borrar la VM se borran los permisos sobre ella.

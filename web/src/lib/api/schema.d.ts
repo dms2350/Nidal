@@ -928,8 +928,24 @@ export interface paths {
         };
         get: operations["list_roles"];
         put?: never;
-        post?: never;
+        post: operations["create_role"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/roles/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_role"];
+        post?: never;
+        delete: operations["delete_role"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1131,7 +1147,8 @@ export interface components {
             size_gb: number;
         };
         AddGrant: {
-            role: components["schemas"]["Role"];
+            /** @description Rol predefinido o propio. */
+            role: string;
             /** @description UUID o nombre de la VM; sin ella, para todo el nodo. */
             vm?: string | null;
         };
@@ -1287,6 +1304,10 @@ export interface components {
             /** Format: int32 */
             vcpus: number;
         };
+        CreateRole: {
+            privileges: components["schemas"]["Priv"][];
+            role: string;
+        };
         CreateSnapshotRequest: {
             description?: string;
             name: string;
@@ -1366,7 +1387,7 @@ export interface components {
         GrantView: {
             /** Format: int64 */
             id: number;
-            role: components["schemas"]["Role"];
+            role: string;
             /** @description VM a la que se limita; sin ella vale para todo el nodo. */
             vm_id?: string | null;
             vm_name?: string | null;
@@ -1675,14 +1696,11 @@ export interface components {
             quota: components["schemas"]["Quota"];
             used: components["schemas"]["Usage"];
         };
-        /**
-         * @description Rol predefinido.
-         * @enum {string}
-         */
-        Role: "Administrator" | "VMAdmin" | "VMUser" | "Auditor" | "DatastoreAdmin";
         RoleView: {
+            /** @description Predefinido: no se cambia ni se borra. */
+            builtin: boolean;
             privileges: components["schemas"]["Priv"][];
-            role: components["schemas"]["Role"];
+            role: string;
         };
         /** @description Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`). */
         RuntimeInfo: {
@@ -1804,6 +1822,9 @@ export interface components {
             template?: boolean | null;
             /** Format: int32 */
             vcpus?: number | null;
+        };
+        UpdateRole: {
+            privileges: components["schemas"]["Priv"][];
         };
         UpgradeStarted: {
             /** @description Versión que se está instalando. */
@@ -4540,6 +4561,166 @@ export interface operations {
             };
         };
     };
+    create_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRole"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleView"];
+                };
+            };
+            /** @description Nombre o privilegios no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre del rol */
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRole"];
+            };
+        };
+        responses: {
+            /** @description Cambiado; vale desde la siguiente petición de quien lo tenga */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Privilegios no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Es un rol predefinido */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre del rol */
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Es un rol predefinido o algún usuario lo tiene */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_tasks: {
         parameters: {
             query?: never;
@@ -4905,6 +5086,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GrantView"];
                 };
+            };
+            /** @description No existe el rol */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Sin credenciales */
             401: {

@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.13.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.14.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -33,7 +33,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 | Almacenamiento | Archivos qcow2, en el disco local o en NFS | LVM-thin y después más tipos |
 | Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
 | Copias de seguridad | Copias en caliente y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host | Destinos S3, copias incrementales |
-| Usuarios | Usuarios con roles y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos | Varios proyectos e inicio de sesión externo (LDAP) |
+| Usuarios | Usuarios con roles predefinidos o propios y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos | Varios proyectos e inicio de sesión externo (LDAP) |
 | Escala | Varios nodos desde un control, migración en frío y en vivo y alta disponibilidad de VMs con discos en NFS | Cerco por watchdog de hardware, más almacenamiento compartido (Ceph, iSCSI) |
 
 **Con qué está hecho:** Rust (`tokio`, `axum`, `sqlx`, `rustls` con intercambio de claves poscuántico), SQLite, QEMU/KVM controlado por QMP como unidades de systemd, bridges de Linux con `nftables` y `dnsmasq`, `cloud-init`, y una interfaz web en SvelteKit + Tailwind (xterm.js, noVNC) dentro del binario.
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.13.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.14.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -192,6 +192,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.12.1**: clones más ligeros y con identidad propia. Un clon sigue apoyado en la misma imagen base que su origen en vez de llevar una copia entera de ella, así que ocupa solo lo que escribió la VM origen (unos 26 MB en lugar de 970 MB con un Debian 13 recién creado) y está listo en menos de un segundo en vez de en 12. Corregido: un clon, o una VM creada desde una imagen guardada de otra VM, conservaba el `machine-id` de la original; dos de esas VMs en la red `lan` podían pedir la misma IP por DHCP. Ahora las VMs nuevas con cloud-init lo renuevan en su primer arranque si el disco viene de otra VM, y se identifican ante el DHCP por su MAC. Los clones hechos con la v0.12.0 siguen con el `machine-id` repetido: vuelve a clonarlos, o ejecuta dentro `sudo rm /etc/machine-id && sudo systemd-machine-id-setup` y reinicia.
 - **v0.12.2**: clonar en otro nodo. Una VM apagada con los discos en un almacén NFS se puede clonar directamente en otro nodo: «Clonar», en la pestaña Opciones, deja elegir el nodo de destino (o `node` en `POST /api/instances/{id}/clone`). Así, una sola plantilla en el NAS sirve para repartir VMs por todos los nodos sin crearlas primero en el suyo y migrarlas después. El nodo elegido debe tener la imagen base de la VM y sus CD. Con los discos en la carpeta local del nodo, el clon sigue naciendo en el mismo nodo.
 - **v0.13.0**: clones enlazados. Al clonar una plantilla, «Clon enlazado» (o `"linked": true` en `POST /api/instances/{id}/clone`) crea la VM nueva casi al instante: sus discos nacen vacíos y leen de los de la plantilla, así que solo ocupa lo que escriba. Funciona en la carpeta local del nodo y en un almacén NFS, donde el clon puede nacer en otro nodo. Mientras tenga clones enlazados, una plantilla no se puede borrar, desmarcar, agrandar ni restaurar, ni mover sus discos. Mover un clon a otro almacén, o migrarlo con discos locales, lo convierte en una VM independiente.
+- **v0.14.0**: roles propios. En Usuarios, «Nuevo rol» combina los privilegios que elijas (por ejemplo, solo ver y abrir la consola, o solo instantáneas y copias) y el rol se asigna como los predefinidos, para todo el nodo o para una VM (o `POST /api/roles` con `{"role": ..., "privileges": [...]}`). Al editarlo, el cambio vale enseguida para quien ya lo tenga. Un rol asignado no se puede borrar hasta quitárselo a sus usuarios. Gestionar usuarios (`User.Modify`) sigue siendo exclusivo de Administrator, porque quien puede hacerlo puede darse cualquier rol.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: LVM-thin, varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

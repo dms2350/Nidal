@@ -1,5 +1,5 @@
-//! Privilegios y roles. Los roles son fijos; a cada usuario se le asignan para
-//! todo el nodo o para una VM concreta, y sus privilegios son la unión de lo asignado.
+//! Privilegios y roles, predefinidos (aquí) o propios (tabla `roles`). A cada usuario se le asignan
+//! para todo el nodo o para una VM concreta, y sus privilegios son la unión de lo asignado.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -74,7 +74,7 @@ impl Priv {
 }
 
 /// Rol predefinido.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
     /// Todo.
     Administrator,
@@ -99,6 +99,10 @@ impl Role {
         Role::DatastoreAdmin,
     ];
 
+    pub fn by_name(name: &str) -> Option<Role> {
+        serde_json::from_value(name.into()).ok()
+    }
+
     pub fn privs(self) -> &'static [Priv] {
         match self {
             Role::Administrator => &Priv::ALL,
@@ -119,11 +123,20 @@ impl Role {
     }
 }
 
-/// Un rol asignado: para todo el nodo (`vm` = `None`) o para una VM.
+/// Privilegios guardados de un rol propio (lista JSON). Los que esta versión no conoce se ignoran.
+pub fn parse_privs(json: &str) -> Vec<Priv> {
+    serde_json::from_str::<Vec<serde_json::Value>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect()
+}
+
+/// Los privilegios de un rol asignado: para todo el nodo (`vm` = `None`) o para una VM.
 #[derive(Debug, Clone)]
 pub struct Grant {
     pub vm: Option<String>,
-    pub role: Role,
+    pub privs: Vec<Priv>,
 }
 
 /// ¿Dan estas asignaciones el privilegio, para todo el nodo (`vm` = `None`) o para esa VM?
@@ -135,7 +148,7 @@ pub fn allows(grants: &[Grant], p: Priv, vm: Option<&str>) -> bool {
             (Some(gv), Some(v)) => p.per_vm() && gv == v,
             (Some(_), None) => false,
         };
-        applies && g.role.privs().contains(&p)
+        applies && g.privs.contains(&p)
     })
 }
 
@@ -146,7 +159,7 @@ mod tests {
     fn g(vm: Option<&str>, role: Role) -> Grant {
         Grant {
             vm: vm.map(str::to_owned),
-            role,
+            privs: role.privs().to_vec(),
         }
     }
 
@@ -183,17 +196,5 @@ mod tests {
         assert!(allows(&vm_admin_of_a, VmAllocate, Some("a")));
         assert!(!allows(&vm_admin_of_a, UserModify, Some("a")));
         assert!(!allows(&vm_admin_of_a, DatastoreAllocate, None));
-    }
-
-    #[test]
-    fn every_role_is_in_the_db_check() {
-        let sql = include_str!("../../../migrations/0012_acl.sql");
-        for r in Role::ALL {
-            let name = serde_json::to_value(r).unwrap();
-            assert!(
-                sql.contains(&format!("'{}'", name.as_str().unwrap())),
-                "{r:?}"
-            );
-        }
     }
 }

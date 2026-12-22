@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiError;
-use crate::perm::{self, Grant, Priv};
+use crate::perm::{self, Grant, Priv, Role};
 
 pub const SESSION_COOKIE: &str = "nidal_session";
 const SESSION_SECS: i64 = 43_200;
@@ -156,19 +156,25 @@ impl AuthUser {
     }
 }
 
-/// Roles asignados al usuario.
+/// Privilegios asignados al usuario. Un rol que ya no existe no da ninguno.
 pub async fn load_grants(pool: &SqlitePool, user_id: &str) -> Result<Vec<Grant>, ApiError> {
-    sqlx::query!("SELECT vm_id, role FROM acl WHERE user_id = ?", user_id)
-        .fetch_all(pool)
-        .await?
+    let rows: Vec<(Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT a.vm_id, a.role, r.privileges FROM acl a LEFT JOIN roles r ON r.name = a.role
+         WHERE a.user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
         .into_iter()
-        .map(|r| {
-            Ok(Grant {
-                vm: r.vm_id,
-                role: crate::api::instances::from_db(&r.role)?,
-            })
+        .map(|(vm, role, custom)| Grant {
+            vm,
+            privs: match Role::by_name(&role) {
+                Some(r) => r.privs().to_vec(),
+                None => perm::parse_privs(custom.as_deref().unwrap_or("[]")),
+            },
         })
-        .collect()
+        .collect())
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -335,7 +341,7 @@ async fn me(State(s): State<AppState>, u: AuthUser) -> Result<Json<Me>, ApiError
     for g in &u.grants {
         if let Some(vm) = &g.vm {
             let set = vm_privileges.entry(vm.clone()).or_default();
-            for p in g.role.privs() {
+            for p in &g.privs {
                 if p.per_vm() && !privileges.contains(p) && !set.contains(p) {
                     set.push(*p);
                 }

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { t } from '#lib/i18n/index.svelte.ts';
+	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
-	import { api, errorText, type Instance, type Role, type RoleView, type UserView } from '#lib/api/client.ts';
+	import { api, errorText, type Instance, type Priv, type RoleView, type UserView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -16,8 +16,22 @@
 	let newName = $state('');
 	let newPassword = $state('');
 	/** Formulario de permiso abierto por usuario: rol y VM ('' = todo el nodo). */
-	let grantRole = $state<Record<string, Role>>({});
+	let grantRole = $state<Record<string, string>>({});
 	let grantVm = $state<Record<string, string>>({});
+
+	/** Formulario de rol propio: `editing` es el rol que se cambia, o `null` si es nuevo. */
+	let editing = $state<string | null>(null);
+	let roleName = $state('');
+	let rolePrivs = $state<Priv[]>([]);
+	const allPrivs = $derived(
+		(roles.find((r) => r.role === 'Administrator')?.privileges ?? []).filter((p) => p !== 'User.Modify')
+	);
+
+	/** Qué permite un rol: su descripción si es predefinido o sus privilegios si es propio. */
+	function allows(role: string): string {
+		const r = roles.find((x) => x.role === role);
+		return !r || r.builtin ? t(`role.${role}` as Key) : r.privileges.join(', ');
+	}
 
 	async function load() {
 		try {
@@ -50,6 +64,29 @@
 		act(async () => {
 			await api('POST', '/api/users', { username: newName.trim(), password: newPassword });
 			newName = newPassword = '';
+		});
+	}
+
+	function editRole(r: RoleView | null) {
+		editing = r?.role ?? null;
+		roleName = r?.role ?? '';
+		rolePrivs = r ? [...r.privileges] : [];
+	}
+
+	function saveRole(e: SubmitEvent) {
+		e.preventDefault();
+		act(async () => {
+			if (editing) await api('PUT', `/api/roles/${editing}`, { privileges: rolePrivs });
+			else await api('POST', '/api/roles', { role: roleName.trim(), privileges: rolePrivs });
+			editRole(null);
+		});
+	}
+
+	function removeRole(r: RoleView) {
+		if (!confirm(t('users.confirmDeleteRole', { role: r.role }))) return;
+		act(async () => {
+			await api('DELETE', `/api/roles/${r.role}`);
+			if (editing === r.role) editRole(null);
 		});
 	}
 
@@ -104,7 +141,7 @@
 						<tr>
 							<td>{g.role}</td>
 							<td>{g.vm_id ? `VM ${g.vm_name ?? g.vm_id}` : t('users.wholeNode')}</td>
-							<td class="text-sm">{t(`role.${g.role}`)}</td>
+							<td class="text-sm">{allows(g.role)}</td>
 							<td class="text-right">
 								{#if !(u.id === session.me?.id && g.role === 'Administrator' && !g.vm_id)}
 									<button type="button" class="btn btn-sm" disabled={busy} onclick={() => removeGrant(u, g.id)} aria-label={t('users.removeRole', { role: g.role, name: u.username })}>{t('users.remove')}</button>
@@ -120,7 +157,7 @@
 		<form class="mt-3 flex flex-wrap items-end gap-3" onsubmit={(e) => addGrant(e, u)}>
 			<div>
 				<label for="role-{u.id}" class="block text-sm">{t('users.role')}</label>
-				<select id="role-{u.id}" class="input" value={grantRole[u.id] ?? 'VMUser'} onchange={(e) => (grantRole[u.id] = e.currentTarget.value as Role)}>
+				<select id="role-{u.id}" class="input" value={grantRole[u.id] ?? 'VMUser'} onchange={(e) => (grantRole[u.id] = e.currentTarget.value)}>
 					{#each roles as r (r.role)}<option value={r.role}>{r.role}</option>{/each}
 				</select>
 			</div>
@@ -154,13 +191,41 @@
 	<h2 id="roles-h">{t('users.roles')}</h2>
 	<div class="table-wrap mt-2">
 		<table>
-			<thead><tr><th>{t('users.role')}</th><th>{t('users.privileges')}</th></tr></thead>
+			<thead><tr><th>{t('users.role')}</th><th>{t('users.privileges')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
 				{#each roles as r (r.role)}
-					<tr><td>{r.role}</td><td class="text-sm">{r.role === 'Administrator' ? t('users.all') : r.privileges.join(', ')}</td></tr>
+					<tr><td>{r.role}</td><td class="text-sm">{r.role === 'Administrator' ? t('users.all') : r.privileges.join(', ')}</td>
+						<td class="text-right">
+							{#if !r.builtin}
+								<span class="flex justify-end gap-2">
+									<a class="btn btn-sm" href="#role-h" onclick={() => editRole(r)} aria-label={t('users.editRoleBtn', { role: r.role })}>{t('common.edit')}</a>
+									<button type="button" class="btn btn-sm btn-danger" disabled={busy} onclick={() => removeRole(r)} aria-label={t('users.deleteRoleBtn', { role: r.role })}>{t('common.delete')}</button>
+								</span>
+							{/if}
+						</td>
+					</tr>
 				{/each}
 			</tbody>
 		</table>
 	</div>
 	<p class="mt-2 text-sm text-slate-600">{t('users.globalOnly')}</p>
 </section>
+
+<form class="card mt-6 max-w-3xl" onsubmit={saveRole} aria-labelledby="role-h">
+	<h2 id="role-h">{editing ? t('users.editRole', { role: editing }) : t('users.newRole')}</h2>
+	{#if !editing}
+		<label for="role-name" class="mt-2 block text-sm">{t('col.name')}</label>
+		<input id="role-name" class="input" required maxlength="32" pattern="[A-Za-z0-9._\-]+" autocomplete="off" bind:value={roleName} aria-describedby="role-help" />
+	{/if}
+	<fieldset class="mt-3">
+		<legend class="text-sm">{t('users.privileges')}</legend>
+		{#each allPrivs as p (p)}
+			<label class="mt-1 flex items-baseline gap-2 text-sm"><input type="checkbox" bind:group={rolePrivs} value={p} /> <span><strong>{p}</strong>: {t(`priv.${p}` as Key)}</span></label>
+		{/each}
+	</fieldset>
+	<p id="role-help" class="mt-2 text-sm text-slate-600">{t('users.roleHelp')}</p>
+	<div class="mt-3 flex gap-2">
+		<button class="btn btn-primary" disabled={busy || rolePrivs.length === 0}>{editing ? t('common.save') : t('common.create')}</button>
+		{#if editing}<button type="button" class="btn" disabled={busy} onclick={() => editRole(null)}>{t('common.cancel')}</button>{/if}
+	</div>
+</form>

@@ -105,10 +105,7 @@ async fn list_images(
 ) -> Result<Json<Vec<ImageView>>, ApiError> {
     // Quien configura alguna VM necesita ver las ISOs para su CD-ROM, aunque no tenga
     // Datastore.Audit para todo el nodo.
-    let configures_a_vm = u
-        .grants
-        .iter()
-        .any(|g| g.role.privs().contains(&Priv::VmConfig));
+    let configures_a_vm = u.grants.iter().any(|g| g.privs.contains(&Priv::VmConfig));
     if !configures_a_vm {
         u.require(Priv::DatastoreAudit, None)?;
     }

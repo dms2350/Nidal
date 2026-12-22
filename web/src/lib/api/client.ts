@@ -30,7 +30,6 @@ export type ObservedState = S['ObservedState'];
 export type ConsoleKind = S['ConsoleKind'];
 export type NicModel = S['NicModel'];
 export type Priv = S['Priv'];
-export type Role = S['Role'];
 export type UserView = S['UserView'];
 export type GrantView = S['GrantView'];
 export type RoleView = S['RoleView'];
