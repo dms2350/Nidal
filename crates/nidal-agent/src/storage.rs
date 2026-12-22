@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use nidal_common::{
-    ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SnapshotOp, is_image_name,
-    is_iso_name,
+    ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SnapshotOp, TPM_STATE,
+    is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -256,6 +256,11 @@ pub async fn open_vm_file(
 ) -> Result<(u64, tokio::fs::File), StorageError> {
     let dir = instance_dir(data_dir, id);
     let path = dir.join(file);
+    if file == TPM_STATE {
+        // Si la VM aún no ha arrancado no existe: viaja vacío y swtpm lo inicializa.
+        let mut new = tokio::fs::OpenOptions::new();
+        new.append(true).create(true).open(&path).await?;
+    }
     let flat = file == "disk0.qcow2" || file.ends_with(".qcow2") && is_linked(&path).await?;
     let f = if flat {
         let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
@@ -1272,6 +1277,14 @@ mod tests {
         assert_eq!(names, ["disk0.qcow2"]);
         // el temporal del origen tampoco queda
         assert!(std::fs::read_dir(&dir).unwrap().count() == 2);
+
+        // Con TPM y sin arrancar aún, su estado viaja vacío.
+        let (size, f) = open_vm_file(src.path(), id, TPM_STATE).await.unwrap();
+        write_vm_file(dst.path(), id, TPM_STATE, Box::new(f), size)
+            .await
+            .unwrap();
+        assert_eq!(size, 0);
+        assert!(instance_dir(dst.path(), id).join(TPM_STATE).exists());
     }
 
     #[tokio::test]

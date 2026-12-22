@@ -43,6 +43,8 @@ pub struct QemuConfig {
     pub qga_sock: PathBuf,
     /// VNC sin contraseña, solo por socket Unix: la autenticación la hace el proxy del control.
     pub vnc_sock: PathBuf,
+    /// Socket de control de `swtpm`, si la VM lleva TPM.
+    pub tpm_sock: Option<PathBuf>,
     /// Destino de una migración en vivo: QEMU espera el estado (`-incoming defer`) hasta `migrate-incoming`.
     pub incoming: bool,
 }
@@ -314,6 +316,16 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             ),
         ]);
     }
+    if let Some(sock) = &cfg.tpm_sock {
+        a.extend([
+            "-chardev".into(),
+            format!("socket,id=tpm0,path={}", path("tpm_sock", sock)?),
+            "-tpmdev".into(),
+            "emulator,id=tpm0,chardev=tpm0".into(),
+            "-device".into(),
+            "tpm-crb,tpmdev=tpm0".into(),
+        ]);
+    }
     Ok(a)
 }
 
@@ -343,6 +355,7 @@ mod tests {
             serial_sock: "/run/nidal/X/serial.sock".into(),
             qga_sock: "/run/nidal/X/qga.sock".into(),
             vnc_sock: "/run/nidal/X/vnc.sock".into(),
+            tpm_sock: None,
             incoming: false,
         }
     }
@@ -464,6 +477,17 @@ mod tests {
             vars: "/var/lib/nidal/instances/X/OVMF_VARS.fd".into(),
         };
         insta::assert_snapshot!(qemu_args(&cfg(fw)).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn tpm_only_if_asked() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        let has = |c: &QemuConfig| qemu_args(c).unwrap().join(" ").contains("tpm");
+        assert!(!has(&c));
+        c.tpm_sock = Some("/run/nidal/X/tpm.sock".into());
+        assert!(has(&c));
+        c.tpm_sock = Some("/run/a,b.sock".into());
+        assert!(qemu_args(&c).is_err());
     }
 
     #[test]

@@ -456,6 +456,7 @@ mod tests {
             node: None,
             store: None,
             cpu: None,
+            tpm: false,
         }
     }
 

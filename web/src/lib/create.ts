@@ -24,6 +24,8 @@ export interface CreateForm {
 	store: string;
 	/** Modelo de CPU (`host` = la del nodo). */
 	cpu: string;
+	/** TPM 2.0 virtual. */
+	tpm: boolean;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -46,6 +48,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		node: f.node || null,
 		store: f.store || null,
 		cpu: f.cpu,
+		tpm: f.tpm,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {

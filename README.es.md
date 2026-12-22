@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.23.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.24.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -29,7 +29,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
-| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de todos los discos, varios discos y tarjetas de red por VM (se añaden, quitan y cambian de red en caliente), IP fija que se puede cambiar, modelo de CPU elegible, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | TPM virtual, para Windows 11 |
+| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de todos los discos, varios discos y tarjetas de red por VM (se añaden, quitan y cambian de red en caliente), IP fija que se puede cambiar, modelo de CPU elegible, TPM virtual, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | Secure Boot en las VMs, para Windows 11 |
 | Almacenamiento | Archivos qcow2, en el disco local o en NFS | LVM-thin y después más tipos |
 | Red | NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos | VLANs, reglas de salida |
 | Copias de seguridad | Copias en caliente (todos los discos en el mismo instante, con el invitado congelado si tiene Guest Agent) y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host | Destinos S3, copias incrementales |
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.23.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.24.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -131,7 +131,7 @@ Crea la VM desde la ISO de Windows y adjunta `virtio-win*.iso` como segundo CD (
 ## Compilar desde el código
 
 ```bash
-sudo apt install -y qemu-system-x86 qemu-utils ovmf xorriso nftables build-essential git curl netcat-openbsd jq
+sudo apt install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables build-essential git curl netcat-openbsd jq
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh        # Rust estable (edición 2024)
 git clone https://github.com/dms2350/Nidal.git && cd Nidal
 bash scripts/build-deb.sh                  # compila la UI y el .deb (target/debian/)
@@ -202,6 +202,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.21.0**: añadir y quitar tarjetas de red con la VM encendida. En la pestaña Hardware (o con `POST` y `DELETE` en `/api/instances/{id}/nics`), una tarjeta nueva de cualquier modelo aparece en el sistema invitado sin reiniciar, con su IP ya reservada en el DHCP si es de la red NAT; si el invitado no la configura solo, actívala allí. Al quitar una, Nidal pide al invitado que la suelte; si no responde en 20 segundos, la tarjeta se queda. Conserva su nombre en el invitado al reiniciar. La tarjeta principal no se quita, y una VM que ya estaba encendida al actualizar necesita un apagado y encendido una vez. Las tarjetas añadidas con versiones anteriores siguen donde estaban, para no cambiarles el nombre, y se quitan con la VM apagada. Con varios nodos, actualízalos todos: uno con una versión anterior rechaza los cambios en caliente, y una VM encendida con esta versión no se puede migrar en vivo a él, ni una encendida con la anterior a uno ya actualizado.
 - **v0.22.0**: cambiar la red de una tarjeta, también la principal, con la VM encendida o apagada. En la pestaña Hardware, elige la red en la propia tarjeta (o `PATCH /api/instances/{id}/nics/{slot}` con `{"network": "lan"}`). La tarjeta conserva su MAC y su nombre en el invitado y cambia de IP: en la red NAT Nidal le reserva una nueva y en `lan` la da el router (una IP fija elegida al crear la VM se pierde). El invitado ve el cable desconectado un par de segundos; si usa DHCP, toma la IP nueva solo. Las imágenes cloud llevan la IP de la tarjeta principal en su disco cloud-init, que Nidal actualiza: reinicia la VM para aplicarla (dos veces si se creó con una versión anterior). En los demás casos con IP fija, cámbiala dentro de la VM. En las VMs cloud nuevas, cloud-init vuelve a escribir su configuración de red en cada arranque: si la cambias a mano, usa otro fichero, no `50-cloud-init.yaml`. Con varios nodos, actualízalos todos: uno con una versión anterior rechaza el cambio de red.
 - **v0.23.0**: poner, cambiar o quitar la IP fija de una VM en `lan` después de crearla, encendida o apagada. En la pestaña Hardware, escribe la IP y la puerta de enlace, o déjalas vacías para volver a DHCP (o `PATCH /api/instances/{id}/nics/0` con `{"network": "lan", "ip": "192.168.1.50/24", "gateway": "192.168.1.1"}`). Una imagen cloud la aplica al reiniciar la VM (al segundo reinicio si se creó antes de la v0.22). En una VM instalada desde ISO, Nidal solo la apunta: cámbiala también dentro. Un disco importado sin claves SSH no tiene quien la aplique, y se rechaza. Es solo para la tarjeta principal. En la API, repetir `{"network": "lan"}` sin `ip` quita la IP fija; antes no hacía nada.
+- **v0.24.0**: TPM 2.0 virtual por VM. Márcalo al crear la VM o, con ella apagada, en la pestaña Opciones (o `"tpm": true` en `POST /api/instances` y `PATCH /api/instances/{id}`). Lo piden sistemas como Windows 11, que además comprueba Secure Boot, que Nidal aún no ofrece; también sirve para cifrar el disco. Las claves viven en la carpeta de la VM: la acompañan al clonarla, al migrarla apagada, al mover sus discos y con la alta disponibilidad. No entran en las instantáneas ni en las copias de seguridad: restaurar una copia en la misma VM conserva sus claves, pero una VM nueva creada desde una copia no las tiene, así que guarda aparte la clave de recuperación del cifrado. Quitar el TPM no borra las claves, salvo que migres la VM con disco local mientras está quitado. Una VM con TPM no se migra en vivo. El paquete depende ahora de `swtpm`. Con varios nodos, actualízalos todos: uno con una versión anterior arranca la VM sin TPM.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: LVM-thin, varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

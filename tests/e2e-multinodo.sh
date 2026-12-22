@@ -76,6 +76,11 @@ wait_disk() { # wait_disk <bytes>: el invitado ve un disco de ese tamaño
 nic_name() { # nic_name <mac>: cómo se llama en el invitado la tarjeta con esa MAC (vacío si no está)
   ssh_vm "grep -lix $1 /sys/class/net/*/address" | cut -d/ -f5
 }
+# Veces que se ha encendido el TPM de la VM (resetCount de TPM2_ReadClock): uno nuevo empieza de cero.
+tpm_resets() {
+  # La orden, en base64, de una sola escritura: el TPM rechaza una orden partida.
+  ssh_vm 'sudo bash -c "exec 3<>/dev/tpm0; echo gAEAAAAKAAABgQ== | base64 -d >&3; dd bs=64 count=1 <&3 2>/dev/null | od -An -tu1 -j29 -N1"' | tr -d " "
+}
 # run_task <ruta> <cuerpo> <máx s>: lanza la tarea y falla si no termina bien
 run_task() {
   local id t
@@ -130,7 +135,7 @@ api "$SERVER_URL/api/images" | jq -e --arg n "$NODE" 'any(.[]; .name == "debian-
 
 log "4. VM en el nodo remoto"
 vm="$(jpost /api/instances "$(jq -nc --arg n "$NODE" --arg k "$(cat "$WORK/key.pub")" \
-  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nodo", node: $n, ssh_keys: [$k]}')")"
+  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nodo", node: $n, tpm: true, ssh_keys: [$k]}')")"
 ID="$(echo "$vm" | jq -r .id)"
 [ "$ID" != null ] || fail "no se creó la VM: $vm"
 [ "$(echo "$vm" | jq -r .node)" = "$NODE" ] || fail "la VM no está en $NODE: $vm"
@@ -138,6 +143,8 @@ ID="$(echo "$vm" | jq -r .id)"
 [ ! -e "$WORK/instances/$ID" ] || fail "la VM quedó también en el control"
 IP="$(echo "$vm" | jq -r .ip)"
 wait_ssh 120 || fail "SSH no respondió en la VM del nodo remoto ($IP)"
+TPM_RESETS="$(tpm_resets)"
+[ "${TPM_RESETS:-0}" -ge 1 ] || fail "la VM no tiene un TPM 2.0 que responda: $TPM_RESETS"
 
 log "4a. tarjeta de red en caliente en el nodo remoto"
 nic="$(jpost "/api/instances/$ID/nics" '{"network": "default"}')"
@@ -184,6 +191,8 @@ run_task "/api/instances/$ID/migrate" '{"node": "local"}' 300
 [ ! -e "$WORK2/instances/$ID" ] || fail "quedaron los ficheros en el nodo de origen"
 nidal vm start e2e-nodo
 wait_ssh 120 || fail "SSH no volvió tras migrar"
+RESETS="$(tpm_resets)"
+[ "${RESETS:-0}" -gt "$TPM_RESETS" ] || fail "el TPM perdió su estado al migrar: $TPM_RESETS -> $RESETS"
 # La tarjeta añadida en caliente conserva su nombre al reiniciar, y se quita con la VM encendida.
 [ "$(nic_name "$MAC")" = "$IF" ] || fail "la tarjeta $IF cambió de nombre: $(nic_name "$MAC")"
 code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/nics/1")"
@@ -351,6 +360,7 @@ fi
 log "6. limpieza"
 nidal vm delete e2e-nodo
 [ "$(systemctl is-active "nidal-vm-$ID" || true)" != active ] || fail "la unidad sigue activa tras delete"
+[ "$(systemctl is-active "nidal-tpm-$ID" || true)" != active ] || fail "el TPM sigue activo tras delete"
 [ ! -e "$WORK/instances/$ID" ] || fail "quedó el directorio de la instancia"
 
 log "OK"

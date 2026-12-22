@@ -256,18 +256,16 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    let mut stores: std::collections::HashMap<
-        String,
-        (String, bool, String, bool, Option<String>),
-    > = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>)>(
-        "SELECT id, store, ha, cpu, template, linked_to FROM instances WHERE (? IS NULL OR id = ?)",
+    type Later = (String, bool, String, bool, Option<String>, bool);
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base)| (id, (store, ha, cpu, template, base)))
+    .map(|(id, store, ha, cpu, template, base, tpm)| (id, (store, ha, cpu, template, base, tpm)))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -300,9 +298,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&r.observed)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
-            let (store, ha, cpu, template, base) = stores
+            let (store, ha, cpu, template, base, tpm) = stores
                 .remove(&r.id)
-                .unwrap_or_else(|| ("local".into(), false, "host".into(), false, None));
+                .unwrap_or_else(|| ("local".into(), false, "host".into(), false, None, false));
             Ok(Instance {
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
@@ -313,6 +311,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 store,
                 ha,
                 cpu,
+                tpm,
                 template,
                 linked_to: base
                     .map(|b| Uuid::parse_str(&b))
@@ -388,8 +387,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             r.gateway,
         ),
     };
-    let (store, ha, cpu): (String, bool, String) =
-        sqlx::query_as("SELECT store, ha, cpu FROM instances WHERE id = ?")
+    let (store, ha, cpu, tpm): (String, bool, String, bool) =
+        sqlx::query_as("SELECT store, ha, cpu, tpm FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -397,6 +396,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         id,
         ha,
         cpu: (cpu != "host").then_some(cpu),
+        tpm,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -551,6 +551,9 @@ async fn update_instance(
     if let Some(cpu) = &req.cpu {
         set_cpu(&s, id, cpu).await?;
     }
+    if let Some(tpm) = req.tpm {
+        set_tpm(&s, id, tpm).await?;
+    }
     if let Some(template) = req.template {
         set_template(&s, id, template).await?;
     }
@@ -612,6 +615,30 @@ async fn set_cpu(s: &AppState, id: Uuid, cpu: &str) -> Result<(), ApiError> {
     }
     sqlx::query("UPDATE instances SET cpu = ? WHERE id = ?")
         .bind(cpu)
+        .bind(&sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+/// El TPM, solo con la VM apagada: es parte de su hardware. Quitarlo deja su estado en el nodo.
+async fn set_tpm(s: &AppState, id: Uuid, tpm: bool) -> Result<(), ApiError> {
+    let sid = id.to_string();
+    let (current, observed): (bool, String) =
+        sqlx::query_as("SELECT tpm, observed_state FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
+    if tpm == current {
+        return Ok(());
+    }
+    if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM para poner o quitar el TPM".into(),
+        ));
+    }
+    sqlx::query("UPDATE instances SET tpm = ? WHERE id = ?")
+        .bind(tpm)
         .bind(&sid)
         .execute(&s.pool)
         .await?;
@@ -967,10 +994,11 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ? WHERE id = ?")
             .bind(&node_id)
             .bind(&store)
             .bind(req.cpu.as_deref().unwrap_or("host"))
+            .bind(req.tpm)
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
@@ -1485,10 +1513,10 @@ async fn clone_instance(
         sqlx::query(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, linked_to)
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu,
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm,
                 CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
@@ -1659,7 +1687,7 @@ struct MigrateRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"),
+    (status = 409, description = "La VM no está parada (en vivo: encendida, con discos compartidos y sin TPM), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"),
 ))]
 /// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
 /// origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
@@ -1723,6 +1751,11 @@ async fn migrate_instance(
         None
     };
     let spec = load_spec(&s, id).await?;
+    if req.online && spec.tpm {
+        return Err(ApiError::Conflict(
+            "una VM con TPM no se migra en vivo: apágala antes".into(),
+        ));
+    }
     ensure_images(dest.as_ref(), &req.node, &spec).await?;
     let disks = crate::api::disks::data_disks(&s, Some(&sid))
         .await?
@@ -1927,7 +1960,7 @@ async fn node_url_ip(s: &AppState, node: &str) -> Result<Option<std::net::IpAddr
     ))
 }
 
-/// Crea la VM en `dest` y le copia de `src` los discos y, con UEFI, sus variables.
+/// Crea la VM en `dest` y le copia de `src` los discos y, si los tiene, sus variables UEFI y su TPM.
 async fn copy_vm(
     src: &dyn nidal_common::NodeApi,
     dest: &dyn nidal_common::NodeApi,
@@ -1947,6 +1980,9 @@ async fn copy_vm(
     }
     if spec.firmware == Firmware::Uefi {
         files.push("OVMF_VARS.fd".into());
+    }
+    if spec.tpm {
+        files.push(nidal_common::TPM_STATE.into());
     }
     for (i, file) in files.iter().enumerate() {
         let _ = progress

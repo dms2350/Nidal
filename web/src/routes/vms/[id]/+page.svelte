@@ -53,7 +53,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; template: boolean } | null>(null);
+	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
@@ -77,7 +77,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			error = null;
 			metrics.loadVm(vm.id);
-			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, template: vm.template };
+			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -126,6 +126,7 @@
 				protection: s.protection,
 				ha: s.ha,
 				cpu: s.cpu,
+				tpm: s.tpm,
 				template: s.template
 			});
 			settings = { ...s, tags: vm.tags.join(', ') };
@@ -315,7 +316,7 @@
 			<dt class="text-slate-600">RAM</dt>
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
 			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
-			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()} · CPU {vm.cpu}</dd>
+			<dt class="text-slate-600">Firmware</dt><dd> · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>
 			<dt class="text-slate-600">{t('vmd.uptime')}</dt>
@@ -368,6 +369,10 @@
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
 				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
+				<label class="flex items-center gap-2 text-sm">
+					<input type="checkbox" bind:checked={settings.tpm} disabled={vm.observed_state !== 'stopped'} aria-describedby="tpm-help" /> {t('new.tpm')}
+				</label>
+				<p id="tpm-help" class="-mt-2 text-xs text-slate-600">{t('new.tpmHelp')}</p>
 				<div>
 					<label for="cpu" class="mb-1 block text-sm font-medium">{t('new.cpu')}</label>
 					<select id="cpu" class="input" bind:value={settings.cpu} disabled={vm.observed_state !== 'stopped'} aria-describedby="cpu-help">
@@ -700,7 +705,7 @@
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
 		<section class="card mt-4" aria-label={t('tab.migrate')}>
 			<h2>{t('vmd.migrateTitle')}</h2>
-			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && vm.store !== 'local')}
+			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && vm.store !== 'local' && !vm.tpm)}
 				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
 					<div>
 						<label for="migrate-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>

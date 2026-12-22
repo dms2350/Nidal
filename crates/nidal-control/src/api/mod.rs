@@ -1201,6 +1201,17 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT, "parada");
 
         app.node.set_state(id, ObservedState::Running);
+        let tpm = async |on: bool| {
+            sqlx::query("UPDATE instances SET tpm = ?")
+                .bind(on)
+                .execute(&app.state.pool)
+                .await
+                .unwrap();
+        };
+        tpm(true).await;
+        let (st, _) = app.call("POST", url, Some(live.clone())).await;
+        assert_eq!(st, StatusCode::CONFLICT, "con TPM");
+        tpm(false).await;
         app.node.fail_migration.store(true, Ordering::SeqCst);
         let (_, v) = app.call("POST", url, Some(live.clone())).await;
         assert_eq!(finish(&app, &v).await["status"], "failed");
@@ -1357,6 +1368,28 @@ mod tests {
         post(&app, "stop", Some(json!({"force": true}))).await;
         let (st, v) = app.call("PATCH", "/api/instances/web", host).await;
         assert_eq!((st, &v["cpu"]), (StatusCode::OK, &json!("host")));
+    }
+
+    /// El TPM se elige al crear, llega al agente, pasa al clon y solo cambia con la VM apagada.
+    #[tokio::test]
+    async fn tpm_per_vm() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["tpm"] = json!(true);
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!((st, &v["tpm"]), (StatusCode::CREATED, &json!(true)));
+        let calls = app.node.calls();
+        assert!(calls.contains(&"start con tpm".to_owned()), "{calls:?}");
+        let off = Some(json!({"tpm": false}));
+        let (st, _) = app.call("PATCH", "/api/instances/web", off.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "solo con la VM apagada");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (_, v) = post(&app, "clone", Some(json!({"name": "c"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, v) = app.call("GET", "/api/instances/c", None).await;
+        assert_eq!(v["tpm"], true);
+        let (st, v) = app.call("PATCH", "/api/instances/web", off).await;
+        assert_eq!((st, &v["tpm"]), (StatusCode::OK, &json!(false)));
     }
 
     /// Una plantilla se marca con la VM apagada, no arranca ni sola ni a mano y vuelve a ser VM.

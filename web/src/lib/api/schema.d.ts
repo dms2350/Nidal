@@ -1394,6 +1394,8 @@ export interface components {
              *     del nodo. Con discos compartidos la VM se puede migrar sin copiarlos.
              */
             store?: string | null;
+            /** @description TPM 2.0 virtual; por defecto no. */
+            tpm?: boolean;
             /** @description Usuario de la VM; por defecto `nidal`. */
             user?: string | null;
             /** Format: int32 */
@@ -1623,6 +1625,8 @@ export interface components {
             tags: string[];
             /** @description Plantilla: no se enciende; sirve de origen para clonar. */
             template: boolean;
+            /** @description TPM 2.0 virtual. */
+            tpm: boolean;
             /** Format: int32 */
             vcpus: number;
         };
@@ -1935,6 +1939,8 @@ export interface components {
             tags?: string[] | null;
             /** @description Plantilla: no se enciende y sirve para clonar; solo con la VM apagada. */
             template?: boolean | null;
+            /** @description TPM 2.0 virtual; solo con la VM apagada. Quitarlo no borra sus claves. */
+            tpm?: boolean | null;
             /** Format: int32 */
             vcpus?: number | null;
         };
@@ -3959,7 +3965,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes */
+            /** @description La VM no está parada (en vivo: encendida, con discos compartidos y sin TPM), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes */
             409: {
                 headers: {
                     [name: string]: unknown;

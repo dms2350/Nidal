@@ -89,6 +89,9 @@ pub struct CreateInstanceRequest {
     /// `host`. Uno genérico permite migrar en vivo entre nodos con CPUs distintas.
     #[serde(default)]
     pub cpu: Option<String>,
+    /// TPM 2.0 virtual; por defecto no.
+    #[serde(default)]
+    pub tpm: bool,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -113,6 +116,8 @@ pub struct UpdateInstanceRequest {
     pub ha: Option<bool>,
     /// Modelo de CPU; solo con la VM apagada.
     pub cpu: Option<String>,
+    /// TPM 2.0 virtual; solo con la VM apagada. Quitarlo no borra sus claves.
+    pub tpm: Option<bool>,
     /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
     pub template: Option<bool>,
 }
@@ -172,6 +177,8 @@ pub struct Instance {
     pub ha: bool,
     /// Modelo de CPU (`host` = la del nodo).
     pub cpu: String,
+    /// TPM 2.0 virtual.
+    pub tpm: bool,
     /// Plantilla: no se enciende; sirve de origen para clonar.
     pub template: bool,
     /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
@@ -334,6 +341,9 @@ pub struct InstanceSpec {
     /// Modelo de CPU de QEMU; `None`, `host`.
     #[serde(default)]
     pub cpu: Option<String>,
+    /// TPM 2.0 virtual, con su estado en `TPM_STATE`.
+    #[serde(default)]
+    pub tpm: bool,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

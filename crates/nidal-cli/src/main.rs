@@ -397,6 +397,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         node: args.node,
         store: None,
         cpu: None,
+        tpm: false,
     })
 }
 

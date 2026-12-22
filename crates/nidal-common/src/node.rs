@@ -193,7 +193,7 @@ pub trait NodeApi: Send + Sync {
         store: Option<&str>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
-    /// Copia los discos y las variables UEFI de la VM `src` a la VM `id`, ya creada en este nodo. El
+    /// Copia los discos, las variables UEFI y el TPM de la VM `src` a la VM `id`, ya creada en este nodo. El
     /// disco del sistema sigue apoyado en su imagen base; las instantáneas no se copian. Con `src`
     /// encendida, todos los discos son del mismo instante, sin pararla. Con `linked`, que exige
     /// `src` apagada, no copia los discos: los de `id` quedan apoyados en los de `src`.
@@ -228,9 +228,13 @@ pub trait NodeApi: Send + Sync {
     ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)>;
 }
 
-/// Ficheros de una VM que se copian al migrarla: sus discos y las variables UEFI.
+/// Estado del TPM virtual, en la carpeta de la VM.
+pub const TPM_STATE: &str = "tpm.state";
+
+/// Ficheros de una VM que se copian al migrarla: sus discos, las variables UEFI y el TPM.
 pub fn is_vm_file(name: &str) -> bool {
     name == "OVMF_VARS.fd"
+        || name == TPM_STATE
         || (0..=crate::MAX_DATA_DISKS).any(|slot| name == format!("disk{slot}.qcow2"))
 }
 
@@ -253,8 +257,8 @@ mod tests {
     }
 
     #[test]
-    fn vm_files_are_disks_and_uefi_vars_only() {
-        for ok in ["disk0.qcow2", "disk3.qcow2", "OVMF_VARS.fd"] {
+    fn vm_files_are_disks_uefi_vars_and_tpm_only() {
+        for ok in ["disk0.qcow2", "disk3.qcow2", "OVMF_VARS.fd", "tpm.state"] {
             assert!(super::is_vm_file(ok), "{ok}");
         }
         for bad in [

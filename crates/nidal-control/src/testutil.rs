@@ -185,6 +185,9 @@ impl NodeApi for FakeNode {
         if let Some(cpu) = &spec.cpu {
             self.record(&format!("start con cpu {cpu}"));
         }
+        if spec.tpm {
+            self.record("start con tpm");
+        }
         if self.fail_start.load(Ordering::SeqCst) {
             anyhow::bail!("fallo programado");
         }

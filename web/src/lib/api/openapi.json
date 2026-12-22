@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.23.0"
+    "version": "0.24.0"
   },
   "paths": {
     "/api/about": {
@@ -1726,7 +1726,7 @@
             "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"
+            "description": "La VM no está parada (en vivo: encendida, con discos compartidos y sin TPM), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"
           }
         }
       }
@@ -3830,6 +3830,10 @@
             ],
             "description": "Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local\ndel nodo. Con discos compartidos la VM se puede migrar sin copiarlos."
           },
+          "tpm": {
+            "type": "boolean",
+            "description": "TPM 2.0 virtual; por defecto no."
+          },
           "user": {
             "type": [
               "string",
@@ -4360,6 +4364,7 @@
           "store",
           "ha",
           "cpu",
+          "tpm",
           "template"
         ],
         "properties": {
@@ -4529,6 +4534,10 @@
           "template": {
             "type": "boolean",
             "description": "Plantilla: no se enciende; sirve de origen para clonar."
+          },
+          "tpm": {
+            "type": "boolean",
+            "description": "TPM 2.0 virtual."
           },
           "vcpus": {
             "type": "integer",
@@ -5405,6 +5414,13 @@
               "null"
             ],
             "description": "Plantilla: no se enciende y sirve para clonar; solo con la VM apagada."
+          },
+          "tpm": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "TPM 2.0 virtual; solo con la VM apagada. Quitarlo no borra sus claves."
           },
           "vcpus": {
             "type": [

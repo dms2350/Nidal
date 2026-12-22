@@ -217,8 +217,20 @@ impl Agent {
             serial_sock: rdir.join("serial.sock"),
             qga_sock: rdir.join("qga.sock"),
             vnc_sock: rdir.join("vnc.sock"),
+            tpm_sock: spec.tpm.then(|| rdir.join(systemd::TPM_SOCK)),
             incoming,
         })?;
+        if spec.tpm {
+            systemd::stop_tpm(id).await?;
+            systemd::start_tpm(id, &idir, &rdir).await?;
+            if wait_for_socket(&rdir.join(systemd::TPM_SOCK))
+                .await
+                .is_err()
+            {
+                let log = systemd::last_log(&systemd::tpm_unit(id)).await;
+                bail!("el TPM virtual no arrancó: {log}");
+            }
+        }
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
         let ready = async {
             wait_for_socket(&rdir.join("qmp.sock")).await?;
@@ -232,7 +244,10 @@ impl Agent {
         if let Err(e) = ready {
             // Si QEMU ya terminó, su mensaje explica el fallo mejor que el síntoma.
             if !systemd::is_active(id).await.unwrap_or(true) {
-                bail!("QEMU terminó al arrancar: {}", systemd::last_log(id).await);
+                bail!(
+                    "QEMU terminó al arrancar: {}",
+                    systemd::last_log(&spec.unit_name()).await
+                );
             }
             return Err(e);
         }
@@ -1052,6 +1067,7 @@ mod tests {
             store: None,
             ha: false,
             cpu: None,
+            tpm: true,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -1076,6 +1092,7 @@ mod tests {
         }
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
         assert_eq!(sh(&format!("systemctl is-active nidal-vm-{id}")), "active");
+        assert_eq!(sh(&format!("systemctl is-active nidal-tpm-{id}")), "active");
 
         // T29: contadores del cgroup y de QMP
         let first = agent.sample(id).await.unwrap();
@@ -1115,6 +1132,17 @@ mod tests {
         agent.shutdown(id, Duration::from_secs(60)).await.unwrap();
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);
         assert_ne!(sh(&format!("systemctl is-active nidal-vm-{id}")), "active");
+        // El TPM acaba con su VM y deja el estado en su carpeta.
+        let tpm = format!("systemctl is-active nidal-tpm-{id}");
+        for _ in 0..20 {
+            if sh(&tpm) != "active" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_ne!(sh(&tpm), "active");
+        let state = storage::instance_dir(&data, id).join(nidal_common::TPM_STATE);
+        assert!(std::fs::metadata(state).unwrap().len() > 0);
 
         // (d)
         agent.start(&spec).await.unwrap();
@@ -1182,6 +1210,7 @@ mod tests {
             store: None,
             ha: false,
             cpu: None,
+            tpm: false,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

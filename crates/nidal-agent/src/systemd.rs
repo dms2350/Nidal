@@ -1,13 +1,17 @@
 //! QEMU como servicio transitorio de systemd: sobrevive a la caída del agente y vive en su cgroup.
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::unit_name;
+use nidal_common::{TPM_STATE, unit_name};
 use tokio::process::Command;
 use uuid::Uuid;
 
 pub const QEMU_BIN: &str = "/usr/bin/qemu-system-x86_64";
+const SWTPM_BIN: &str = "/usr/bin/swtpm";
+/// Socket de control de swtpm, en el directorio de ejecución de la VM.
+pub const TPM_SOCK: &str = "tpm.sock";
 
 async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
     let out = Command::new(program)
@@ -25,21 +29,65 @@ async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Lanza `qemu-system-x86_64 <args>` como `nidal-vm-<id>.service`.
-pub async fn start_unit(id: Uuid, description: &str, qemu_args: &[String]) -> anyhow::Result<()> {
-    let unit = unit_name(id);
+/// Lanza `program args` como servicio transitorio `unit`, con esas propiedades de systemd.
+async fn launch(
+    unit: &str,
+    description: &str,
+    properties: &[String],
+    program: &str,
+    program_args: &[String],
+) -> anyhow::Result<()> {
     let mut args = vec![
         format!("--unit={unit}"),
         "--collect".into(),
         "--quiet".into(),
         format!("--description={description}"),
-        "--".into(),
-        QEMU_BIN.into(),
     ];
-    args.extend(qemu_args.iter().cloned());
+    args.extend(properties.iter().map(|p| format!("--property={p}")));
+    args.extend(["--".into(), program.into()]);
+    args.extend(program_args.iter().cloned());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     run("systemd-run", &args).await?;
     Ok(())
+}
+
+/// Lanza `qemu-system-x86_64 <args>` como `nidal-vm-<id>.service`.
+pub async fn start_unit(id: Uuid, description: &str, qemu_args: &[String]) -> anyhow::Result<()> {
+    launch(&unit_name(id), description, &[], QEMU_BIN, qemu_args).await
+}
+
+pub fn tpm_unit(id: Uuid) -> String {
+    format!("nidal-tpm-{id}")
+}
+
+/// Lanza el TPM virtual de la VM, con su estado en `vm_dir` y su socket en `run_dir`. Termina solo
+/// cuando QEMU se desconecta.
+pub async fn start_tpm(id: Uuid, vm_dir: &Path, run_dir: &Path) -> anyhow::Result<()> {
+    // Sin enlaces: con discos compartidos, `vm_dir` apunta al almacén.
+    let (vm_dir, run_dir) = (vm_dir.canonicalize()?, run_dir.canonicalize()?);
+    let (vm_dir, run_dir) = (vm_dir.display(), run_dir.display());
+    // El perfil AppArmor de swtpm en Ubuntu solo admite las rutas de libvirt; a cambio, systemd lo
+    // deja sin privilegios, sin red y sin escribir fuera de su VM.
+    let properties = [
+        "AppArmorProfile=-unconfined".into(),
+        "CapabilityBoundingSet=".into(),
+        "NoNewPrivileges=yes".into(),
+        "PrivateNetwork=yes".into(),
+        "ProtectSystem=strict".into(),
+        "ProtectHome=read-only".into(),
+        format!("ReadWritePaths=\"{vm_dir}\" \"{run_dir}\""),
+    ];
+    let args = [
+        "socket".into(),
+        "--tpm2".into(),
+        "--terminate".into(),
+        "--tpmstate".into(),
+        format!("backend-uri=file://{vm_dir}/{TPM_STATE},mode=0600"),
+        "--ctrl".into(),
+        format!("type=unixio,path={run_dir}/{TPM_SOCK},mode=0600"),
+    ];
+    let description = format!("Nidal TPM {id}");
+    launch(&tpm_unit(id), &description, &properties, SWTPM_BIN, &args).await
 }
 
 /// Cuándo arrancó la unidad de la VM (segundos Unix); `None` si no está activa.
@@ -72,10 +120,9 @@ pub async fn is_active(id: Uuid) -> anyhow::Result<bool> {
     Ok(out.trim() == "active")
 }
 
-/// Para la unidad; si no existe (ya terminó) no es un error.
 /// Últimas líneas del journal de la unidad (p. ej. por qué QEMU terminó al arrancar).
-pub async fn last_log(id: Uuid) -> String {
-    let svc = format!("{}.service", unit_name(id));
+pub async fn last_log(unit: &str) -> String {
+    let svc = format!("{unit}.service");
     Command::new("journalctl")
         .args(["-u", &svc, "-n", "3", "-o", "cat", "--no-pager"])
         .output()
@@ -88,10 +135,21 @@ pub async fn last_log(id: Uuid) -> String {
         .unwrap_or_default()
 }
 
+/// Para la VM y su TPM; si no existen (ya terminaron) no es un error.
 pub async fn stop_unit(id: Uuid) -> anyhow::Result<()> {
-    let svc = format!("{}.service", unit_name(id));
+    stop(&[unit_name(id), tpm_unit(id)]).await
+}
+
+/// Para el TPM que pudo quedar de un arranque anterior.
+pub async fn stop_tpm(id: Uuid) -> anyhow::Result<()> {
+    stop(&[tpm_unit(id)]).await
+}
+
+async fn stop(units: &[String]) -> anyhow::Result<()> {
+    let units = units.iter().map(|u| format!("{u}.service"));
     let _ = Command::new("systemctl")
-        .args(["stop", &svc])
+        .arg("stop")
+        .args(units)
         .output()
         .await?;
     Ok(())
