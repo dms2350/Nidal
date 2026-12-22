@@ -1483,21 +1483,26 @@ export interface components {
             slot: number;
         };
         /**
-         * @description Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan
-         *     las reglas (en orden, gana la primera que coincide) y nada más.
+         * @description Cortafuegos de una VM. Las reglas se miran en orden y gana la primera que coincide. Activo, de
+         *     entrada pasa lo que responde a conexiones de la VM, lo que permitan las reglas y nada más; de
+         *     salida pasa todo menos lo que bloqueen las reglas.
          */
         Firewall: {
             enabled: boolean;
             rules: components["schemas"]["FirewallRule"][];
         };
-        /** @description Regla de entrada: tráfico que llega a la VM. */
+        /** @description Regla del cortafuegos. */
         FirewallRule: {
             action: components["schemas"]["FwAction"];
             comment?: string;
+            /** @description Red de destino IPv4; solo en reglas de salida. Vacío = cualquiera. */
+            dest?: string | null;
+            /** @description Entrada (`in`, por defecto) o salida (`out`). */
+            direction?: components["schemas"]["FwDirection"];
             /** @description Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos. */
             port?: string | null;
             proto: components["schemas"]["FwProto"];
-            /** @description Red de origen IPv4 (`192.168.1.0/24` o una IP). Vacío = cualquiera. */
+            /** @description Red de origen IPv4 (`192.168.1.0/24` o una IP); solo en reglas de entrada. Vacío = cualquiera. */
             source?: string | null;
         };
         /** @enum {string} */
@@ -1507,6 +1512,11 @@ export interface components {
          * @enum {string}
          */
         FwAction: "accept" | "drop";
+        /**
+         * @description Sentido del tráfico, visto desde la VM.
+         * @enum {string}
+         */
+        FwDirection: "in" | "out";
         /** @enum {string} */
         FwProto: "any" | "tcp" | "udp" | "icmp";
         /** @description Rol asignado a un usuario. */

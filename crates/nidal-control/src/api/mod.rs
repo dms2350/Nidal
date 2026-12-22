@@ -1874,6 +1874,19 @@ mod tests {
         assert_eq!(*app.node.firewall.lock().unwrap(), [(id, 2)]);
         let (_, ev) = app.call("GET", "/api/instances/web/events", None).await;
         assert_eq!(ev[0]["action"], "firewall");
+        // Una de salida se guarda con su destino; con `source` no vale.
+        let rule = |field: &str| {
+            json!({"enabled": true, "rules": [
+                {"direction": "out", "action": "drop", "proto": "tcp", "port": "25", field: " 10.0.0.0/8 "}
+            ]})
+        };
+        let url = "/api/instances/web/firewall";
+        let (st, _) = app.call("PUT", url, Some(rule("source"))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, o) = app.call("PUT", url, Some(rule("dest"))).await;
+        assert_eq!(st, StatusCode::OK, "{o}");
+        assert_eq!(o["rules"][0]["dest"], "10.0.0.0/8");
+        assert_eq!(v["rules"][0]["direction"], "in", "por defecto, entrada");
         // Desactivado: el host deja de filtrar la VM pero las reglas se guardan.
         let off = json!({"enabled": false, "rules": v["rules"]});
         app.call("PUT", "/api/instances/web/firewall", Some(off))

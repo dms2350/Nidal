@@ -1,4 +1,4 @@
-//! Cortafuegos de entrada por VM y del centro de datos: se guarda en la DB y el agente lo aplica
+//! Cortafuegos por VM y del centro de datos: se guarda en la DB y el agente lo aplica
 //! en nft. Las reglas del centro de datos van delante de las de cada VM con el cortafuegos activo.
 
 use axum::Json;
@@ -68,16 +68,12 @@ pub async fn sync(s: &AppState) -> Result<(), ApiError> {
 /// Recorta los campos de texto (vacío = sin valor) y valida.
 fn clean(fw: &mut Firewall) -> Result<(), ApiError> {
     for r in &mut fw.rules {
-        r.port = r
-            .port
-            .take()
-            .map(|p| p.trim().to_owned())
-            .filter(|p| !p.is_empty());
-        r.source = r
-            .source
-            .take()
-            .map(|p| p.trim().to_owned())
-            .filter(|p| !p.is_empty());
+        for field in [&mut r.port, &mut r.source, &mut r.dest] {
+            *field = field
+                .take()
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty());
+        }
         r.comment = r.comment.trim().to_owned();
     }
     let errs = firewall_errors(fw);

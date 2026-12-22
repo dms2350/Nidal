@@ -384,10 +384,18 @@ pub fn firewall_errors(fw: &crate::Firewall) -> Vec<FieldError> {
                 bad(format!("regla {n}: puerto 1-65535 o rango como 8000-8100"));
             }
         }
-        if let Some(s) = r.source.as_deref().filter(|s| !s.is_empty())
-            && parse_cidr4(s).is_none()
+        // Una dirección en el campo del otro sentido se leería al revés: mejor rechazarla.
+        let (name, addr, other, hint) = match r.direction {
+            crate::FwDirection::In => ("origen", &r.source, &r.dest, "de entrada no lleva destino"),
+            crate::FwDirection::Out => ("destino", &r.dest, &r.source, "de salida no lleva origen"),
+        };
+        if let Some(a) = addr.as_deref().filter(|a| !a.is_empty())
+            && parse_cidr4(a).is_none()
         {
-            bad(format!("regla {n}: origen IPv4 como 192.168.1.0/24"));
+            bad(format!("regla {n}: {name} IPv4 como 192.168.1.0/24"));
+        }
+        if other.as_deref().is_some_and(|a| !a.is_empty()) {
+            bad(format!("regla {n}: una regla {hint}"));
         }
         if r.comment.chars().count() > 100 {
             bad(format!("regla {n}: comentario de hasta 100 caracteres"));
@@ -678,7 +686,7 @@ mod tests {
 
     #[test]
     fn firewall_rules() {
-        use crate::{Firewall, FirewallRule, FwAction, FwProto};
+        use crate::{Firewall, FirewallRule, FwAction, FwDirection, FwProto};
         assert_eq!(parse_ports("22"), Some((22, 22)));
         assert_eq!(parse_ports("8000-8100"), Some((8000, 8100)));
         for bad in ["0", "9-8", "65536", "a", "1-", "-1", "1-2-3"] {
@@ -696,10 +704,12 @@ mod tests {
             assert_eq!(parse_cidr4(bad), None, "{bad}");
         }
         let rule = |proto, port: &str, source: &str| FirewallRule {
+            direction: FwDirection::In,
             action: FwAction::Accept,
             proto,
             port: Some(port.into()),
             source: Some(source.into()),
+            dest: None,
             comment: String::new(),
         };
         let ok = Firewall {
@@ -717,6 +727,22 @@ mod tests {
         let errs = firewall_errors(&bad);
         assert_eq!(errs.len(), 3, "{errs:?}");
         assert!(errs[0].message.starts_with("regla 1"));
+        // La dirección va en el campo de su sentido.
+        let out = |source: Option<&str>, dest: Option<&str>| Firewall {
+            enabled: true,
+            rules: vec![FirewallRule {
+                direction: FwDirection::Out,
+                source: source.map(Into::into),
+                dest: dest.map(Into::into),
+                ..rule(FwProto::Tcp, "25", "")
+            }],
+        };
+        assert!(firewall_errors(&out(None, Some("10.0.0.0/8"))).is_empty());
+        assert_eq!(firewall_errors(&out(None, Some("x"))).len(), 1);
+        assert_eq!(firewall_errors(&out(Some("10.0.0.0/8"), None)).len(), 1);
+        let mut inbound = out(None, Some("10.0.0.0/8"));
+        inbound.rules[0].direction = FwDirection::In;
+        assert_eq!(firewall_errors(&inbound).len(), 1);
     }
 
     #[test]

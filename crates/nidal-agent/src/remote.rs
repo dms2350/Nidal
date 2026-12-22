@@ -257,7 +257,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
     Ok(match c {
         Call::EnsureNetwork(n) => v(node.ensure_network(&n).await?)?,
         Call::SetDhcpHosts(h) => v(node.set_dhcp_hosts(&h).await?)?,
-        Call::ApplyFirewall(f) => v(node.apply_firewall(&f).await?)?,
+        Call::ApplyFirewall(f) | Call::ApplyFirewallOut(f) => v(node.apply_firewall(&f).await?)?,
         Call::BridgeExists(name) => v(node.bridge_exists(&name).await?)?,
         Call::ObservedIps => v(node.observed_ips().await?)?,
         Call::RuntimeInfo(id) => v(node.runtime_info(id).await?)?,

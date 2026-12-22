@@ -75,6 +75,17 @@ ping -c1 -W2 "$IP" >/dev/null || fail "el ping permitido no pasa"
 fw '{"enabled": true, "rules": [{"action": "accept", "proto": "tcp", "port": "22"}]}'
 wait_ssh "$(now)" 10 >/dev/null || fail "SSH no entra con el 22 permitido"
 ssh_vm getent hosts deb.debian.org >/dev/null || fail "con cortafuegos la VM no sale a Internet"
+# Reglas de salida: un puerto bloqueado, y después solo lo permitido (la sesión SSH sigue entrando).
+SSH_IN='{"action": "accept", "proto": "tcp", "port": "22"}'
+vm_out() { ssh_vm "timeout 5 bash -c '</dev/tcp/deb.debian.org/$1'" 2>/dev/null; }
+vm_out 80 && vm_out 443 || fail "la VM no llega a deb.debian.org por el 80 y el 443"
+fw "{\"enabled\": true, \"rules\": [$SSH_IN, {\"direction\": \"out\", \"action\": \"drop\", \"proto\": \"tcp\", \"port\": \"80\"}]}"
+! vm_out 80 || fail "la VM sale por el 80 bloqueado"
+vm_out 443 || fail "bloquear el 80 de salida corta también el 443"
+fw "{\"enabled\": true, \"rules\": [$SSH_IN, {\"direction\": \"out\", \"action\": \"accept\", \"proto\": \"udp\", \"port\": \"53\"}, {\"direction\": \"out\", \"action\": \"accept\", \"proto\": \"tcp\", \"port\": \"80\"}, {\"direction\": \"out\", \"action\": \"drop\", \"proto\": \"any\"}]}"
+ssh_vm true || fail "SSH no entra con la salida cerrada"
+vm_out 80 || fail "la VM no sale por el 80 permitido"
+! vm_out 443 || fail "la VM sale por el 443 con la salida cerrada"
 fw '{"enabled": false, "rules": []}'
 
 log "7. el servidor cae y la VM sigue"

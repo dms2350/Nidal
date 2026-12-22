@@ -644,23 +644,41 @@ pub enum FwProto {
     Icmp,
 }
 
-/// Regla de entrada: tráfico que llega a la VM.
+/// Sentido del tráfico, visto desde la VM.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FwDirection {
+    /// Lo que llega a la VM.
+    #[default]
+    In,
+    /// Lo que la VM abre hacia fuera.
+    Out,
+}
+
+/// Regla del cortafuegos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct FirewallRule {
+    /// Entrada (`in`, por defecto) o salida (`out`).
+    #[serde(default)]
+    pub direction: FwDirection,
     pub action: FwAction,
     pub proto: FwProto,
     /// Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos.
     #[serde(default)]
     pub port: Option<String>,
-    /// Red de origen IPv4 (`192.168.1.0/24` o una IP). Vacío = cualquiera.
+    /// Red de origen IPv4 (`192.168.1.0/24` o una IP); solo en reglas de entrada. Vacío = cualquiera.
     #[serde(default)]
     pub source: Option<String>,
+    /// Red de destino IPv4; solo en reglas de salida. Vacío = cualquiera.
+    #[serde(default)]
+    pub dest: Option<String>,
     #[serde(default)]
     pub comment: String,
 }
 
-/// Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan
-/// las reglas (en orden, gana la primera que coincide) y nada más.
+/// Cortafuegos de una VM. Las reglas se miran en orden y gana la primera que coincide. Activo, de
+/// entrada pasa lo que responde a conexiones de la VM, lo que permitan las reglas y nada más; de
+/// salida pasa todo menos lo que bloqueen las reglas.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Firewall {
     pub enabled: bool,

@@ -64,6 +64,9 @@ pub enum Call {
     EnsureNetwork(NetworkSpec),
     SetDhcpHosts(Vec<DhcpHost>),
     ApplyFirewall(Vec<VmFirewall>),
+    /// Como `ApplyFirewall`, con reglas de salida: un nodo anterior a la v0.28 la rechaza en vez
+    /// de tomarlas por reglas de entrada.
+    ApplyFirewallOut(Vec<VmFirewall>),
     BridgeExists(String),
     ObservedIps,
     RuntimeInfo(Uuid),

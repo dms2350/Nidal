@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.27.0"
+    "version": "0.28.0"
   },
   "paths": {
     "/api/about": {
@@ -4083,7 +4083,7 @@
       },
       "Firewall": {
         "type": "object",
-        "description": "Cortafuegos de una VM. Activo: pasa lo que responde a conexiones de la VM, lo que permitan\nlas reglas (en orden, gana la primera que coincide) y nada más.",
+        "description": "Cortafuegos de una VM. Las reglas se miran en orden y gana la primera que coincide. Activo, de\nentrada pasa lo que responde a conexiones de la VM, lo que permitan las reglas y nada más; de\nsalida pasa todo menos lo que bloqueen las reglas.",
         "required": [
           "enabled",
           "rules"
@@ -4102,7 +4102,7 @@
       },
       "FirewallRule": {
         "type": "object",
-        "description": "Regla de entrada: tráfico que llega a la VM.",
+        "description": "Regla del cortafuegos.",
         "required": [
           "action",
           "proto"
@@ -4113,6 +4113,17 @@
           },
           "comment": {
             "type": "string"
+          },
+          "dest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Red de destino IPv4; solo en reglas de salida. Vacío = cualquiera."
+          },
+          "direction": {
+            "$ref": "#/components/schemas/FwDirection",
+            "description": "Entrada (`in`, por defecto) o salida (`out`)."
           },
           "port": {
             "type": [
@@ -4129,7 +4140,7 @@
               "string",
               "null"
             ],
-            "description": "Red de origen IPv4 (`192.168.1.0/24` o una IP). Vacío = cualquiera."
+            "description": "Red de origen IPv4 (`192.168.1.0/24` o una IP); solo en reglas de entrada. Vacío = cualquiera."
           }
         }
       },
@@ -4146,6 +4157,14 @@
         "enum": [
           "accept",
           "drop"
+        ]
+      },
+      "FwDirection": {
+        "type": "string",
+        "description": "Sentido del tráfico, visto desde la VM.",
+        "enum": [
+          "in",
+          "out"
         ]
       },
       "FwProto": {

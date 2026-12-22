@@ -10,10 +10,10 @@ use anyhow::Context;
 use futures_util::TryStreamExt;
 use nidal_common::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery, ConsoleStream,
-    DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostInfo, IMAGE_PATH, IMPORT_PATH, ISO_PATH,
-    ImageInfo, ImageQuery, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState, Progress,
-    RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH,
-    VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostInfo, IMAGE_PATH, IMPORT_PATH,
+    ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize, NetworkSpec, NodeApi, ObservedState,
+    Progress, RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH, Task, TaskLine, UploadQuery,
+    VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -143,7 +143,16 @@ impl NodeApi for RemoteNode {
         self.call(Call::SetDhcpHosts(hosts.to_vec())).await
     }
     async fn apply_firewall(&self, vms: &[VmFirewall]) -> anyhow::Result<()> {
-        self.call(Call::ApplyFirewall(vms.to_vec())).await
+        let out = vms
+            .iter()
+            .flat_map(|v| &v.rules)
+            .any(|r| r.direction == FwDirection::Out);
+        let call = if out {
+            Call::ApplyFirewallOut
+        } else {
+            Call::ApplyFirewall
+        };
+        self.call(call(vms.to_vec())).await
     }
     async fn bridge_exists(&self, name: &str) -> anyhow::Result<bool> {
         self.call(Call::BridgeExists(name.to_owned())).await
