@@ -20,6 +20,7 @@ pub mod remote;
 pub mod storage;
 pub mod systemd;
 pub mod upgrade;
+pub mod watchdog;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -106,10 +107,15 @@ impl Agent {
             .collect()
     }
 
+    /// VMs HA encendidas en este nodo.
+    async fn live_ha(&self) -> anyhow::Result<Vec<Uuid>> {
+        Ok(self.ha_marked(systemd::list_active().await?))
+    }
+
     /// Autocerco (v0.9): destruye las VMs HA vivas para que otro nodo pueda encenderlas sin que
     /// dos QEMU escriban el mismo disco. Devuelve las que destruyó.
     pub async fn fence_ha(&self) -> anyhow::Result<Vec<Uuid>> {
-        let ids = self.ha_marked(systemd::list_active().await?);
+        let ids = self.live_ha().await?;
         for &id in &ids {
             self.destroy(id).await?;
         }

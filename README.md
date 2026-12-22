@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.35.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.36.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -36,7 +36,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | Networking | Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules | — |
 | Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, off-host NFS stores | S3 targets |
 | Users | Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
-| Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS | Fencing by hardware watchdog, other shared storage (Ceph, iSCSI) |
+| Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS, with watchdog fencing | Other shared storage (Ceph, iSCSI) |
 
 **Built with:** Rust (`tokio`, `axum`, `sqlx`, `rustls` with post-quantum key exchange), SQLite, QEMU/KVM driven over QMP as systemd units, Linux bridges with `nftables` and `dnsmasq`, `cloud-init`, and a SvelteKit + Tailwind web UI (xterm.js, noVNC) embedded in the binary.
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.35.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.36.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -226,6 +226,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.33.0**: incremental backups. A scheduled job can store only what changed on the disks since its previous backup: tick "Incremental" in Backups, or set `"incremental": true` in `/api/backup-jobs`. QEMU keeps track of the blocks that change while the VM runs, so the backup reads and stores much less. Restoring, creating a new VM and converting to an image work the same from any of them. The backup is a full one the first time, after the VM was shut down or live-migrated, if the VM is off, and whenever there are as many in a row as the job keeps (30 at most). A backup needs the earlier ones it builds on, so Nidal does not let you delete those first, and the job can end up keeping almost twice as many as you ask for. The jobs you already had and manual backups are still full. On several nodes, update all of them before enabling it: on an earlier node those backups fail.
 - **v0.34.0**: verifying backups. In Backups, "Verify" (or `POST /api/backups/{id}/verify`) reads a whole backup and tells you whether it can be restored or is damaged; the result and the date stay in the list. For an incremental backup it also checks the earlier ones it builds on, and if one is damaged, all the ones that need it are marked. The scheduled job does not build on a damaged backup: the next one is full. Each new backup stores the SHA-256 checksum of its files in `<backup>.sha256`, which you can also check yourself with `sha256sum -c`. Earlier backups do not have it: only the structure of their disks is checked, which does not catch every kind of damage. Verifying does not touch the backup or stop the VM. On several nodes, update all of them: an earlier one cannot verify and does not store the checksums.
 - **v0.35.0**: scheduled backup verification. A scheduled job can verify its own backups when it finishes: tick "Verify the backups when done" in Backups, or set `"verify": true` in `/api/backup-jobs`. It reads the new backups and, roughly every week, the ones it had already verified, because a disk can damage them later. If any is damaged or cannot be read, the job fails, and with `NIDAL_NOTIFY_WEBHOOK` set you get the alert; that day's backup is made anyway. It is off by default because it reads whole backups, which takes time and network on an NFS store. Backups made by hand are still verified by hand.
+- **v0.36.0**: watchdog fencing. With high availability, a node that loses contact with the control plane powers off its own HA VMs before another node starts them; until now that relied on its `nidal-server` still being alive and on QEMU exiting when asked, and with a hung NFS it may not exit. With `NIDAL_WATCHDOG=/dev/watchdog` in `/etc/default/nidal` on each secondary node, if it cannot do it the host reboots before the VM starts elsewhere. A hardware watchdog works, and so does the kernel one (`softdog`), which does not cover a completely hung kernel. It only counts while HA VMs are running, and upgrading Nidal or shutting the host down does not trigger it. It is off by default because rebooting the host also powers off its other VMs; with it on, `systemctl stop nidal-server` on a node with running HA VMs reboots it after 40 seconds. If it cannot be used, the log says so and fencing works as before.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

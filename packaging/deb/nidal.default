@@ -28,3 +28,8 @@
 # un POST JSON a esta URL con event, task_id, kind, target_id, error y un campo "text" legible
 # (sirve tal cual para webhooks de chat que lean "text", como Slack o Mattermost).
 #NIDAL_NOTIFY_WEBHOOK=https://ejemplo.local/hooks/nidal
+
+# Solo en un nodo secundario con VMs en alta disponibilidad: watchdog que reinicia el host (y con
+# él todas sus VMs) si el agente muere o no consigue apagarlas a tiempo. Sin un watchdog de hardware
+# sirve el del kernel: echo softdog | sudo tee /etc/modules-load.d/watchdog.conf
+#NIDAL_WATCHDOG=/dev/watchdog

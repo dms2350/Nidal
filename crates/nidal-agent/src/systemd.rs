@@ -90,6 +90,10 @@ pub async fn start_tpm(id: Uuid, vm_dir: &Path, state: &str, run_dir: &Path) -> 
     launch(&tpm_unit(id), &description, &properties, SWTPM_BIN, &args).await
 }
 
+fn alive(state: &str) -> bool {
+    matches!(state, "active" | "deactivating")
+}
+
 /// Cuándo arrancó la unidad de la VM (segundos Unix); `None` si no está activa.
 pub async fn started_at(id: Uuid) -> Option<i64> {
     let svc = format!("{}.service", unit_name(id));
@@ -114,10 +118,11 @@ fn parse_unix_timestamp(s: &str) -> Option<i64> {
     s.trim().strip_prefix('@')?.parse().ok().filter(|t| *t > 0)
 }
 
+/// ¿Sigue viva la VM? Mientras systemd la está parando, sí: QEMU aún puede escribir en sus discos.
 pub async fn is_active(id: Uuid) -> anyhow::Result<bool> {
     let svc = format!("{}.service", unit_name(id));
     let out = run("systemctl", &["show", &svc, "-p", "ActiveState", "--value"]).await?;
-    Ok(out.trim() == "active")
+    Ok(alive(out.trim()))
 }
 
 /// Últimas líneas del journal de la unidad (p. ej. por qué QEMU terminó al arrancar).
@@ -169,6 +174,13 @@ pub async fn wait_inactive(id: Uuid, timeout: Duration) -> anyhow::Result<bool> 
     }
 }
 
+/// ¿Se está apagando el host? Ante la duda, no.
+pub async fn host_stopping() -> bool {
+    // Sale con error en todo lo que no sea «running»: solo importa el texto.
+    let out = Command::new("systemctl").arg("is-system-running").output();
+    matches!(out.await, Ok(o) if o.stdout.trim_ascii() == b"stopping")
+}
+
 pub async fn list_active() -> anyhow::Result<Vec<Uuid>> {
     let out = run(
         "systemctl",
@@ -185,16 +197,14 @@ pub async fn list_active() -> anyhow::Result<Vec<Uuid>> {
     Ok(parse_live(&out))
 }
 
-/// Líneas `UNIT LOAD ACTIVE SUB DESCRIPTION`; se quedan las unidades `active` con UUID válido.
+/// Líneas `UNIT LOAD ACTIVE SUB DESCRIPTION`; se quedan las unidades vivas (`alive`) con UUID válido.
 fn parse_live(out: &str) -> Vec<Uuid> {
     out.lines()
         .filter_map(|l| {
             let mut f = l.split_whitespace();
             let (unit, _load, active) = (f.next()?, f.next()?, f.next()?);
             let id = unit.strip_prefix("nidal-vm-")?.strip_suffix(".service")?;
-            (active == "active")
-                .then(|| Uuid::parse_str(id).ok())
-                .flatten()
+            alive(active).then(|| Uuid::parse_str(id).ok()).flatten()
         })
         .collect()
 }
@@ -207,11 +217,15 @@ mod tests {
     fn parses_list_units() {
         let out = "nidal-vm-11111111-2222-3333-4444-555555555555.service loaded active running Nidal VM a\n\
                    nidal-vm-66666666-2222-3333-4444-555555555555.service loaded failed failed Nidal VM b\n\
+                   nidal-vm-77777777-2222-3333-4444-555555555555.service loaded deactivating stop-sigterm Nidal VM c\n\
                    nidal-vm-nope.service loaded active running x\n";
         let ids = parse_live(out);
         assert_eq!(
             ids,
-            vec![Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap()]
+            [
+                Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap(),
+                Uuid::parse_str("77777777-2222-3333-4444-555555555555").unwrap(),
+            ]
         );
     }
 

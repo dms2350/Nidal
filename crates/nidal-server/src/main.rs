@@ -72,6 +72,10 @@ struct Config {
     /// CA que firma los certificados de cliente aceptados en `--agent-only` (la del control).
     #[arg(long, env = "NIDAL_CLIENT_CA")]
     client_ca: Option<PathBuf>,
+    /// Watchdog que reinicia este nodo secundario si no puede apagar a tiempo sus VMs HA
+    /// (p. ej. `/dev/watchdog`).
+    #[arg(long, env = "NIDAL_WATCHDOG")]
+    watchdog: Option<PathBuf>,
 }
 
 /// Crea `data_dir` y la base de datos, y el admin si no hay usuarios.
@@ -186,7 +190,7 @@ async fn run_agent_only(cfg: &Config) -> anyhow::Result<()> {
     serve(
         cfg.listen,
         tls,
-        nidal_agent::remote::router_with_fence(node),
+        nidal_agent::remote::router_with_fence(node, cfg.watchdog.clone()),
     )
     .await
 }

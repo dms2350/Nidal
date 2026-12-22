@@ -99,7 +99,7 @@
 					<tr><th scope="row">Networking</th><td>Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules</td><td>—</td></tr>
 					<tr><th scope="row">Backups</th><td>Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, NFS stores off the host</td><td>S3 targets</td></tr>
 					<tr><th scope="row">Users</th><td>Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas</td><td>Several projects and external sign-in (LDAP)</td></tr>
-					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS</td><td>Fencing by hardware watchdog, other shared storage (Ceph, iSCSI)</td></tr>
+					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS, with watchdog fencing</td><td>Other shared storage (Ceph, iSCSI)</td></tr>
 				</tbody>
 			</table>
 		</section>

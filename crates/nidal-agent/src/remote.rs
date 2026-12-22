@@ -1,5 +1,6 @@
 //! Rutas HTTP del `NodeApi` para `nidal-server --agent-only` (el mTLS lo pone el servidor).
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,10 @@ use nidal_common::{
     VM_FILE_PATH, VM_FILE_SIZE, VmFileQuery,
 };
 use serde_json::{Value, to_value as v};
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
+
+use crate::watchdog::Watchdog;
 
 pub fn router(node: Arc<dyn NodeApi>) -> Router {
     Router::new()
@@ -37,10 +41,12 @@ pub fn router(node: Arc<dyn NodeApi>) -> Router {
 /// HA. El control las enciende en otro nodo pasado el doble.
 pub const FENCE_AFTER: Duration = Duration::from_secs(60);
 
-/// `router` más el autocerco, para `--agent-only`.
-pub fn router_with_fence(agent: Arc<crate::Agent>) -> Router {
+/// `router` más el autocerco, para `--agent-only`. `watchdog`: dispositivo que reinicia el host si
+/// el autocerco no funciona.
+pub fn router_with_fence(agent: Arc<crate::Agent>, watchdog: Option<PathBuf>) -> Router {
     let last = Arc::new(Mutex::new(Instant::now()));
-    tokio::spawn(fence_loop(agent.clone(), last.clone()));
+    let dog = watchdog.map(Watchdog::new);
+    tokio::spawn(fence_loop(agent.clone(), last.clone(), dog));
     track_contact(router(agent), last)
 }
 
@@ -52,14 +58,37 @@ fn track_contact(r: Router, last: Arc<Mutex<Instant>>) -> Router {
     }))
 }
 
-async fn fence_loop(agent: Arc<crate::Agent>, last: Arc<Mutex<Instant>>) {
+async fn fence_loop(
+    agent: Arc<crate::Agent>,
+    last: Arc<Mutex<Instant>>,
+    mut dog: Option<Watchdog>,
+) {
+    let mut term = signal(SignalKind::terminate()).expect("manejador de SIGTERM");
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     loop {
-        tick.tick().await;
-        let silent = last.lock().unwrap().elapsed();
-        if silent < FENCE_AFTER {
-            continue;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = term.recv() => {
+                let Some(dog) = dog.as_mut().filter(|d| d.armed()) else { continue };
+                if crate::systemd::host_stopping().await {
+                    // systemd apaga las VMs con sus plazos: no hay que cortarle.
+                    dog.disarm();
+                    return;
+                }
+                tracing::warn!(
+                    "hay VMs HA encendidas: si nidal-server no vuelve en 40 s, el watchdog reinicia el host"
+                );
+                continue;
+            }
         }
+        let silent = last.lock().unwrap().elapsed();
+        fence_step(&agent, silent, dog.as_mut()).await;
+    }
+}
+
+async fn fence_step(agent: &crate::Agent, silent: Duration, dog: Option<&mut Watchdog>) {
+    if silent >= FENCE_AFTER {
+        // Si QEMU no termina, esto se atasca, nadie renueva el watchdog y el host se reinicia.
         match agent.fence_ha().await {
             Ok(ids) => {
                 for id in ids {
@@ -68,6 +97,16 @@ async fn fence_loop(agent: Arc<crate::Agent>, last: Arc<Mutex<Instant>>) {
             }
             Err(e) => tracing::error!("autocerco: {e:#}"),
         }
+    } else if let Some(dog) = &dog {
+        dog.pet();
+    }
+    let Some(dog) = dog else { return };
+    // Sin respuesta de systemd, el watchdog se queda como estaba.
+    match tokio::time::timeout(Duration::from_secs(10), agent.live_ha()).await {
+        Ok(Ok(ids)) if ids.is_empty() => dog.disarm(),
+        Ok(Ok(_)) => dog.arm(),
+        Ok(Err(e)) => tracing::error!("watchdog: {e:#}"),
+        Err(_) => tracing::error!("watchdog: systemd no responde"),
     }
 }
 
@@ -419,6 +458,73 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         serde_json::from_value::<uuid::Uuid>(body).unwrap();
+    }
+
+    /// Necesita root, systemd y el módulo softdog, que aquí avisa en el registro en vez de reiniciar.
+    /// Sin el módulo (o si ya está en uso) no comprueba nada.
+    #[tokio::test]
+    #[ignore = "requiere root y softdog"]
+    async fn watchdog_covers_live_ha_vms() {
+        let sh = |cmd: &str| {
+            let o = std::process::Command::new("sh")
+                .args(["-c", cmd])
+                .output()
+                .unwrap();
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        };
+        if sh("[ ! -e /dev/watchdog ] && modprobe softdog soft_noboot=1 && udevadm settle")
+            .is_none()
+        {
+            eprintln!("sin softdog: prueba omitida");
+            return;
+        }
+        let state = || sh("cat /sys/class/watchdog/watchdog0/state").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let agent = Agent::new(dir.path().join("data"), dir.path().join("run"));
+        let id = uuid::Uuid::new_v4();
+        let vm = dir.path().join("run").join(id.to_string());
+        let start = || {
+            std::fs::create_dir_all(&vm).unwrap();
+            std::fs::write(vm.join(crate::HA_MARK), b"").unwrap();
+            sh(&format!(
+                "systemd-run --collect --unit=nidal-vm-{id} sleep 600"
+            ))
+            .unwrap();
+        };
+        let mut dog = Watchdog::new("/dev/watchdog".into());
+
+        fence_step(&agent, Duration::ZERO, Some(&mut dog)).await;
+        assert_eq!(state(), "inactive", "sin VMs HA no cuenta");
+        start();
+        fence_step(&agent, Duration::ZERO, Some(&mut dog)).await;
+        assert_eq!(state(), "active");
+        assert_eq!(
+            sh("cat /sys/class/watchdog/watchdog0/timeout").unwrap(),
+            "40"
+        );
+        fence_step(&agent, FENCE_AFTER, Some(&mut dog)).await;
+        assert!(!crate::systemd::is_active(id).await.unwrap(), "cercada");
+        assert_eq!(state(), "inactive", "cerco hecho: no hay que reiniciar");
+
+        // El agente muere con la VM encendida: la cuenta sigue y vence.
+        start();
+        fence_step(&agent, Duration::ZERO, Some(&mut dog)).await;
+        drop(dog);
+        assert_eq!(state(), "active");
+        tokio::time::sleep(Duration::from_secs(43)).await;
+        let log = sh("dmesg | grep softdog | tail -n 1").unwrap();
+        assert!(log.contains("Triggered"), "{log}");
+
+        // Vuelve, y al apagarse la VM lo para.
+        let mut dog = Watchdog::new("/dev/watchdog".into());
+        fence_step(&agent, Duration::ZERO, Some(&mut dog)).await;
+        assert!(dog.armed());
+        crate::systemd::stop_unit(id).await.unwrap();
+        fence_step(&agent, Duration::ZERO, Some(&mut dog)).await;
+        assert_eq!(state(), "inactive");
+        sh("modprobe -r softdog").unwrap();
     }
 
     /// La consola necesita un servidor de verdad: `oneshot` no hace el cambio de protocolo.
