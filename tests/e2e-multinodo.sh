@@ -337,7 +337,7 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L nueva "/dev/$D" && sudo mkdir -p /nueva && sudo mount LABEL=nueva /nueva && sync' \
     || fail "la VM no preparó el disco de datos"
   TPM_RESETS="$(tpm_resets)"
-  JOB="$(jpost /api/backup-jobs "$(jq -nc --arg id "$ID" '{name: "inc", days: [0], time: "00:00", keep_last: 7, enabled: false, incremental: true, instances: [$id]}')" | jq -r .id)"
+  JOB="$(jpost /api/backup-jobs "$(jq -nc --arg id "$ID" '{name: "inc", days: [0], time: "00:00", keep_last: 7, enabled: false, incremental: true, verify: true, instances: [$id]}')" | jq -r .id)"
   run_task "/api/backup-jobs/$JOB/run" '{}' 300
   BASE="$(api "$SERVER_URL/api/backups" | jq -r '.[0].id')"
   ssh_vm 'echo vuelve | sudo tee /nueva/marca >/dev/null && sync' || fail "la VM no escribió en el disco de datos"
@@ -348,10 +348,9 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
     || fail "la copia incremental ocupa demasiado: $(api "$SERVER_URL/api/backups")"
   code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/backups/$BASE" || true)"
   [ "$code" = 409 ] || fail "se borró una copia de la que parte otra: HTTP $code"
-  # Comprobarla mira también su base: con un byte cambiado en ella, las dos quedan como dañadas.
   estado_copias() { api "$SERVER_URL/api/backups" | jq -c 'map(if .verify_error then "mal" elif .verified_at then "bien" else "?" end)'; }
-  run_task "/api/backups/$BID/verify" '{}' 300
-  [ "$(estado_copias)" = '["bien","bien"]' ] || fail "las copias no pasaron la comprobación: $(api "$SERVER_URL/api/backups")"
+  [ "$(estado_copias)" = '["bien","bien"]' ] || fail "la tarea no comprobó sus copias: $(api "$SERVER_URL/api/backups")"
+  # Comprobarla mira también su base: con un byte cambiado en ella, las dos quedan como dañadas.
   (cd "$WORK/backups" && for s in *.sha256; do sha256sum -c --quiet "$s" || exit 1; done) || fail "sha256sum no da por buenas las copias"
   F="$(ls -S "$WORK"/backups/*.qcow2 | head -1)"
   POS=$(($(stat -c %s "$F") / 2))

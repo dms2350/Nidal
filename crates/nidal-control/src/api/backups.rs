@@ -1,7 +1,7 @@
 //! Copias de seguridad: a mano o con tareas programadas (días de la semana y hora local del
 //! servidor), restaurar sobre la VM (apagada) o convertir una copia en imagen.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -600,47 +600,110 @@ async fn verify_chain(
     .bind(id.to_string())
     .fetch_all(&s.pool)
     .await?;
-    let api = |e: ApiError| anyhow::anyhow!("{e:?}");
     for (i, id) in chain.iter().enumerate() {
-        let b = fetch_backup(s, Uuid::parse_str(id)?).await.map_err(api)?;
+        let b = fetch_backup(s, Uuid::parse_str(id)?)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         if chain.len() > 1 {
             let log = format!("copia {} de {}: {}", i + 1, chain.len(), b.file);
             let _ = progress.send(Progress::Log(log)).await;
         }
-        let slots: Vec<u8> = parse_disks(&b.data_disks)
-            .map_err(api)?
-            .iter()
-            .map(|d| d.slot)
-            .collect();
-        let r = node_by_id(s, b.home())
-            .map_err(api)?
-            .verify_backup(&b.store, &b.file, &slots, progress.clone())
-            .await;
-        let Err(e) = r else {
-            sqlx::query("UPDATE backups SET verified_at = ?, verify_error = NULL WHERE id = ?")
-                .bind(now())
-                .bind(id)
-                .execute(&s.pool)
-                .await?;
-            continue;
-        };
-        // Con otro error no se ha podido comprobar: se queda el resultado anterior.
-        if let Some(ImageError::BadDisk(why)) = e.downcast_ref() {
-            sqlx::query(
-                "WITH RECURSIVE broken (id) AS (
-                     SELECT ? UNION ALL SELECT b.id FROM backups b JOIN broken ON b.base_id = broken.id)
-                 UPDATE backups SET verified_at = ?, verify_error = ? WHERE id IN broken",
-            )
-            .bind(id)
-            .bind(now())
-            .bind(why)
-            .execute(&s.pool)
-            .await?;
-            return Err(e.context("la copia está dañada"));
-        }
-        return Err(e.context("no se pudo comprobar la copia"));
+        verify_one(s, id, &b, progress.clone()).await?;
     }
     Ok(())
+}
+
+/// Comprueba solo los ficheros de esta copia y apunta el resultado; si está dañada, también en las
+/// que parten de ella.
+async fn verify_one(
+    s: &AppState,
+    id: &str,
+    b: &BackupRow,
+    progress: mpsc::Sender<Progress>,
+) -> anyhow::Result<()> {
+    let api = |e: ApiError| anyhow::anyhow!("{e:?}");
+    let slots: Vec<u8> = parse_disks(&b.data_disks)
+        .map_err(api)?
+        .iter()
+        .map(|d| d.slot)
+        .collect();
+    let r = node_by_id(s, b.home())
+        .map_err(api)?
+        .verify_backup(&b.store, &b.file, &slots, progress)
+        .await;
+    let Err(e) = r else {
+        sqlx::query("UPDATE backups SET verified_at = ?, verify_error = NULL WHERE id = ?")
+            .bind(now())
+            .bind(id)
+            .execute(&s.pool)
+            .await?;
+        return Ok(());
+    };
+    // Con otro error no se ha podido comprobar: se queda el resultado anterior.
+    if let Some(ImageError::BadDisk(why)) = e.downcast_ref() {
+        sqlx::query(
+            "WITH RECURSIVE broken (id) AS (
+                 SELECT ? UNION ALL SELECT b.id FROM backups b JOIN broken ON b.base_id = broken.id)
+             UPDATE backups SET verified_at = ?, verify_error = ? WHERE id IN broken",
+        )
+        .bind(id)
+        .bind(now())
+        .bind(why)
+        .execute(&s.pool)
+        .await?;
+        return Err(e.context("la copia está dañada"));
+    }
+    Err(e.context("no se pudo comprobar la copia"))
+}
+
+/// Segundos tras los que una tarea vuelve a comprobar una copia. Menos de una semana, para que una
+/// tarea semanal que hoy empieza algo antes no lo deje para la siguiente.
+const VERIFY_EVERY: i64 = 6 * 24 * 3600;
+
+/// Comprueba las copias de la tarea que no lo están o lo están hace `VERIFY_EVERY`, de la más
+/// antigua a la más nueva. Devuelve cuántas fallaron.
+async fn verify_due(
+    s: &AppState,
+    job: Uuid,
+    progress: &mpsc::Sender<Progress>,
+) -> Result<usize, ApiError> {
+    let due: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM backups WHERE job_id = ? AND (verified_at IS NULL OR verified_at <= ?)
+         ORDER BY created_at, rowid",
+    )
+    .bind(job.to_string())
+    .bind(now() - VERIFY_EVERY)
+    .fetch_all(&s.pool)
+    .await?;
+    let mut failed = 0;
+    for (i, id) in due.iter().enumerate() {
+        // Puede haberse borrado mientras tanto, o estar ya marcada porque parte de una dañada.
+        let skip: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM backups b LEFT JOIN backups base ON base.id = b.base_id
+                                WHERE b.id = ? AND base.verify_error IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(&s.pool)
+        .await?;
+        if !skip {
+            let uuid = Uuid::parse_str(id).map_err(|e| ApiError::Internal(e.to_string()))?;
+            let b = fetch_backup(s, uuid).await?;
+            // El avance de cada copia no se mezcla con el del conjunto.
+            let (tx, mut rx) = mpsc::channel(16);
+            tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            let line = match verify_one(s, id, &b, tx).await {
+                Ok(()) => format!("{}: comprobada", b.file),
+                Err(e) => {
+                    failed += 1;
+                    format!("{}: {e:#}", b.file)
+                }
+            };
+            let _ = progress.send(Progress::Log(line)).await;
+        }
+        let pct = (50 + (i + 1) * 50 / due.len()) as u8;
+        let _ = progress.send(Progress::Percent(pct)).await;
+    }
+    Ok(failed)
 }
 
 #[utoipa::path(post, path = "/api/backups/{id}/verify", params(("id" = Uuid, Path, description = "Copia")), responses(
@@ -1102,12 +1165,11 @@ async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiErr
 
 async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
-    let incremental: HashSet<String> =
-        sqlx::query_scalar("SELECT id FROM backup_jobs WHERE incremental = 1")
+    // Lo que no lee la consulta con macro.
+    let options: Vec<(String, bool, bool)> =
+        sqlx::query_as("SELECT id, incremental, verify FROM backup_jobs")
             .fetch_all(&s.pool)
-            .await?
-            .into_iter()
-            .collect();
+            .await?;
     let rows = sqlx::query!(
         r#"SELECT id AS "id!", name AS "name!", days AS "days!", time AS "time!", instances AS "instances!",
                   keep_last AS "keep_last!: u32", enabled AS "enabled!: bool", last_run_at AS "last_run_at?",
@@ -1121,8 +1183,10 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
     .await?;
     rows.into_iter()
         .map(|r| {
+            let options = options.iter().find(|o| o.0 == r.id);
             Ok(BackupJob {
-                incremental: incremental.contains(&r.id),
+                incremental: options.is_some_and(|o| o.1),
+                verify: options.is_some_and(|o| o.2),
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 days: mask_days(r.days),
@@ -1187,8 +1251,8 @@ async fn create_job(
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     // last_run_at = ahora: la primera copia es en la próxima hora programada, no al crearla.
     sqlx::query(
-        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store, incremental)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store, incremental, verify)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(sid)
     .bind(project)
@@ -1202,6 +1266,7 @@ async fn create_job(
     .bind(t)
     .bind(&req.store)
     .bind(req.incremental)
+    .bind(req.verify)
     .execute(&s.pool)
     .await
     .map_err(name_conflict)?;
@@ -1234,7 +1299,7 @@ async fn update_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     sqlx::query(
-        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ? WHERE id = ?",
+        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ?, verify = ? WHERE id = ?",
     )
     .bind(name)
     .bind(days)
@@ -1244,6 +1309,7 @@ async fn update_job(
     .bind(req.enabled)
     .bind(&req.store)
     .bind(req.incremental)
+    .bind(req.verify)
     .bind(sid)
     .execute(&s.pool)
     .await
@@ -1271,7 +1337,7 @@ async fn delete_job(
 }
 
 #[utoipa::path(post, path = "/api/backup-jobs/{id}/run", params(("id" = Uuid, Path, description = "Tarea programada")), responses(
-    (status = 202, body = TaskRef, description = "Tarea `backup_job` con una copia por VM"),
+    (status = 202, body = TaskRef, description = "Tarea `backup_job` con una copia por VM y, si la tarea lo pide, la comprobación de sus copias"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
 ))]
@@ -1286,7 +1352,8 @@ async fn run_job_now(
 }
 
 /// Lanza la tarea `backup_job`: copia, una tras otra, de cada VM de la tarea programada, y borra
-/// las que sobran. Un fallo en una VM no detiene las demás.
+/// las que sobran. Un fallo en una VM no detiene las demás. Al final, si la tarea lo pide, comprueba
+/// sus copias.
 pub async fn run_job(
     s: &AppState,
     job: BackupJob,
@@ -1340,11 +1407,25 @@ pub async fn run_job(
                     }
                 };
                 let _ = progress.send(Progress::Log(line)).await;
-                let pct = ((i + 1) * 100 / vms.len().max(1)) as u8;
+                let share = if job.verify { 50 } else { 100 };
+                let pct = ((i + 1) * share / vms.len().max(1)) as u8;
                 let _ = progress.send(Progress::Percent(pct)).await;
             }
-            if failed > 0 {
-                anyhow::bail!("fallaron {failed} de {} copias", vms.len());
+            let bad = if job.verify {
+                verify_due(&state, job.id, &progress)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("no se pudieron comprobar las copias: {e:?}"))?
+            } else {
+                0
+            };
+            match (failed, bad) {
+                (0, 0) => {}
+                (0, _) => anyhow::bail!("{bad} copias no pasaron la comprobación"),
+                (_, 0) => anyhow::bail!("fallaron {failed} de {} copias", vms.len()),
+                _ => anyhow::bail!(
+                    "fallaron {failed} de {} copias y {bad} no pasaron la comprobación",
+                    vms.len()
+                ),
             }
             Ok(())
         })

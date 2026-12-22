@@ -1941,6 +1941,66 @@ mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
+    /// Una tarea con `verify` comprueba al acabar sus copias nuevas y las comprobadas hace casi una
+    /// semana, cada una una vez; si hay una dañada, falla, y no lee las que parten de ella.
+    #[tokio::test]
+    async fn jobs_verify_their_due_backups() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        app.node.backup_base.store(true, Ordering::SeqCst);
+        let body = |verify: bool| {
+            Some(
+                json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 9, "incremental": true, "verify": verify}),
+            )
+        };
+        let (_, j) = app.call("POST", "/api/backup-jobs", body(false)).await;
+        assert_eq!(j["verify"], false);
+        let path = format!("/api/backup-jobs/{}", j["id"].as_str().unwrap());
+        // Cuántas copias se leyeron en cada ejecución.
+        let run = async || {
+            let read = || {
+                let calls = app.node.calls();
+                calls
+                    .iter()
+                    .filter(|c| c.starts_with("verify_backup"))
+                    .count()
+            };
+            let before = read();
+            let (_, v) = app.call("POST", &format!("{path}/run"), None).await;
+            let status = finish(&app, &v).await["status"].clone();
+            (status, read() - before)
+        };
+        assert_eq!(run().await, (json!("succeeded"), 0));
+        let (_, j) = app.call("PUT", &path, body(true)).await;
+        assert_eq!(j["verify"], true);
+        assert_eq!(
+            run().await,
+            (json!("succeeded"), 2),
+            "las dos sin comprobar"
+        );
+        assert_eq!(run().await, (json!("succeeded"), 1), "solo la nueva");
+
+        // Pasada una semana se repiten; la primera está dañada y de ella parten las demás.
+        sqlx::query("UPDATE backups SET verified_at = verified_at - 7 * 86400")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let first: String = sqlx::query_scalar("SELECT file FROM backups ORDER BY rowid LIMIT 1")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        *app.node.bad_backup.lock().unwrap() = Some(first);
+        assert_eq!(run().await, (json!("failed"), 1));
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), 4, "la copia de hoy se hizo");
+        assert!(list.iter().all(|b| b["verify_error"].is_string()));
+        // La siguiente es completa, y es la única que toca comprobar.
+        assert_eq!(run().await, (json!("succeeded"), 1));
+    }
+
     /// Una copia del almacén `local` se queda en el nodo que la hizo, aunque la VM se mueva.
     #[tokio::test]
     async fn local_backups_stay_on_the_node_that_made_them() {

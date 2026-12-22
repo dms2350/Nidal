@@ -617,6 +617,8 @@ pub struct BackupJob {
     pub store: String,
     /// Guarda solo lo que cambió desde la copia anterior, si la VM no se ha apagado entre las dos.
     pub incremental: bool,
+    /// Al acabar, comprueba sus copias nuevas y las que llevan casi una semana sin comprobar.
+    pub verify: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -634,6 +636,8 @@ pub struct BackupJobRequest {
     pub store: String,
     #[serde(default)]
     pub incremental: bool,
+    #[serde(default)]
+    pub verify: bool,
 }
 
 fn yes() -> bool {

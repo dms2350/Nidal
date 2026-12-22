@@ -1310,6 +1310,8 @@ export interface components {
             store: string;
             /** @description `HH:MM`, hora local del servidor. */
             time: string;
+            /** @description Al acabar, comprueba sus copias nuevas y las que llevan casi una semana sin comprobar. */
+            verify: boolean;
         };
         BackupJobRequest: {
             days: number[];
@@ -1322,6 +1324,7 @@ export interface components {
             /** @description Almacén de destino; sin él, `local`. */
             store?: string;
             time: string;
+            verify?: boolean;
         };
         BackupNowRequest: {
             /** @description Almacén de destino; sin él, `local`. */
@@ -2405,7 +2408,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Tarea `backup_job` con una copia por VM */
+            /** @description Tarea `backup_job` con una copia por VM y, si la tarea lo pide, la comprobación de sus copias */
             202: {
                 headers: {
                     [name: string]: unknown;

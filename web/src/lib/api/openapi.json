@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.34.0"
+    "version": "0.35.0"
   },
   "paths": {
     "/api/about": {
@@ -256,7 +256,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Tarea `backup_job` con una copia por VM",
+            "description": "Tarea `backup_job` con una copia por VM y, si la tarea lo pide, la comprobación de sus copias",
             "content": {
               "application/json": {
                 "schema": {
@@ -3537,7 +3537,8 @@
           "keep_last",
           "enabled",
           "store",
-          "incremental"
+          "incremental",
+          "verify"
         ],
         "properties": {
           "days": {
@@ -3590,6 +3591,10 @@
           "time": {
             "type": "string",
             "description": "`HH:MM`, hora local del servidor."
+          },
+          "verify": {
+            "type": "boolean",
+            "description": "Al acabar, comprueba sus copias nuevas y las que llevan casi una semana sin comprobar."
           }
         }
       },
@@ -3637,6 +3642,9 @@
           },
           "time": {
             "type": "string"
+          },
+          "verify": {
+            "type": "boolean"
           }
         }
       },

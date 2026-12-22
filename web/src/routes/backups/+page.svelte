@@ -37,6 +37,7 @@
 	let keep = $state(7);
 	let enabled = $state(true);
 	let incremental = $state(false);
+	let verify = $state(false);
 	let jstore = $state('local');
 	let fieldErr = $state<Record<string, string>>({});
 
@@ -118,6 +119,7 @@
 		keep = j?.keep_last ?? 7;
 		enabled = j?.enabled ?? true;
 		incremental = j?.incremental ?? false;
+		verify = j?.verify ?? false;
 		jstore = j?.store ?? 'local';
 		fieldErr = {};
 	}
@@ -150,7 +152,7 @@
 		e.preventDefault();
 		error = null;
 		fieldErr = {};
-		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, enabled, store: jstore, incremental };
+		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, enabled, store: jstore, incremental, verify };
 		try {
 			if (editId) await api('PUT', `/api/backup-jobs/${editId}`, body);
 			else await api('POST', '/api/backup-jobs', body);
@@ -253,7 +255,7 @@
 					<td>{j.name}{#if !j.enabled} <span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'} <span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
 					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
 					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
-					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental} <span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}</td>
+					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental} <span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify} <span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
 					<td class="whitespace-nowrap">
 						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backup-jobs/${j.id}/run`)}>{t('bk.runNow')}</button>
@@ -315,6 +317,7 @@
 			</div>
 		{/if}
 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={incremental} /> <span>{t('bk.incremental')} <span class="text-sm text-slate-600">({t('bk.incrementalHelp')})</span></span></label>
+		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={verify} /> <span>{t('bk.verifyJob')} <span class="text-sm text-slate-600">({t('bk.verifyJobHelp')})</span></span></label>
 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={enabled} /> {t('bk.enabled')}</label>
 		<div class="flex gap-2">
 			<button class="btn btn-primary">{editId ? t('common.save') : t('common.create')}</button>
