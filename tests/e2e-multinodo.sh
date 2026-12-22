@@ -54,6 +54,11 @@ cleanup_all() {
   ip link del nidale2ea 2>/dev/null || true
   ip link del "$NIDAL_LAN_BRIDGE" 2>/dev/null || true
   ip link del nidalv77 2>/dev/null || true
+  if [ -n "${BR:-}" ]; then
+    systemctl stop "nidal-dhcp-$BR" 2>/dev/null || true
+    ip link del "$BR" 2>/dev/null || true
+    nft delete table ip "nidal_$BR" 2>/dev/null || true
+  fi
   umount -l "$WORK"/backup-stores/* "$WORK2"/backup-stores/* 2>/dev/null || true
   if [ -n "$NFS_DIR" ]; then exportfs -u "127.0.0.1:$NFS_DIR" 2>/dev/null || true; rm -rf "$NFS_DIR"; fi
   rm -rf "$WORK2" "$RUN_DIR2"
@@ -187,6 +192,17 @@ vm="$(change_nic '{"network": "lan", "ip": "10.99.7.3/24", "gateway": "10.99.7.1
 IP=10.99.7.3
 wait_ssh 120 || fail "SSH no respondió en la IP fija nueva"
 ssh_vm '! ip -4 addr show eth0 | grep -F 10.99.7.2/' || fail "la VM conserva la IP fija anterior"
+# A otra red interna, con su propio puente y su DHCP.
+code="$(api -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"name": "pruebas", "cidr": "10.99.9.0/24"}' "$SERVER_URL/api/networks")"
+[ "$code" = 201 ] || fail "crear la red interna dio HTTP $code"
+BR="$(api "$SERVER_URL/api/networks" | jq -r '.[] | select(.name == "pruebas") | .bridge')"
+systemctl is-active --quiet "nidal-dhcp-$BR" || fail "la red interna nueva no tiene DHCP"
+vm="$(change_nic '{"network": "pruebas"}')"
+[ "$(echo "$vm" | jq -r .ip)" = 10.99.9.2 ] || fail "la tarjeta no pasó a la red interna nueva: $vm"
+[ -e "/sys/class/net/$BR/brif/nv$(echo "$RED" | tr -d - | cut -c1-12)" ] || fail "el tap no pasó a $BR"
+IP=10.99.9.2
+wait_ssh 120 || fail "SSH no respondió en la red interna nueva"
+ssh_vm 'sudo cloud-init status --wait >/dev/null; ping -c1 -W2 10.99.9.1 >/dev/null' || fail "la VM no llega a su puerta de enlace"
 # A una VLAN del mismo cable: solo llega a ella quien etiqueta sus tramas.
 code="$(api -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"name": "vlan77", "vlan": 77}' "$SERVER_URL/api/networks")"
 [ "$code" = 201 ] || fail "crear la red VLAN dio HTTP $code"
@@ -207,6 +223,10 @@ ssh_vm '! ip -4 addr show eth0 | grep 10.99.' || fail "la VM conserva la IP de l
 nidal vm delete e2e-red
 code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/networks/vlan77")"
 [ "$code" = 204 ] || fail "borrar la red VLAN dio HTTP $code"
+code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/networks/pruebas")"
+[ "$code" = 204 ] || fail "borrar la red interna dio HTTP $code"
+[ ! -e "/sys/class/net/$BR" ] || fail "quedó el puente $BR"
+! systemctl is-active --quiet "nidal-dhcp-$BR" || fail "quedó el DHCP de la red borrada"
 IP="$IP_NODO"
 
 log "5. migración en frío al control"

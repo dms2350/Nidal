@@ -416,6 +416,14 @@ pub struct NetworkSpec {
     pub dns: Vec<String>,
 }
 
+/// Principio del nombre del bridge de las redes internas que se crean aparte de `default`.
+pub const NAT_BRIDGE_PREFIX: &str = "nidaln";
+
+/// Bridge de la red interna `id`: no se reutiliza al borrarla y crear otra.
+pub fn nat_bridge(id: Uuid) -> String {
+    format!("{NAT_BRIDGE_PREFIX}{:08x}", id.as_fields().0)
+}
+
 /// Reserva de DHCP: la IP que la IPAM dio a una MAC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DhcpHost {

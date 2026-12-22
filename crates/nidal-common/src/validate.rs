@@ -361,6 +361,14 @@ pub fn parse_cidr4(s: &str) -> Option<(Ipv4Addr, u8)> {
     (len <= 32).then_some((ip.parse().ok()?, len))
 }
 
+/// ¿Comparten alguna dirección estas dos subredes?
+pub fn cidrs_overlap((a, a_len): (Ipv4Addr, u8), (b, b_len): (Ipv4Addr, u8)) -> bool {
+    let mask = u32::MAX
+        .checked_shl(32 - u32::from(a_len.min(b_len)))
+        .unwrap_or(0);
+    u32::from(a) & mask == u32::from(b) & mask
+}
+
 pub const MAX_FW_RULES: usize = 100;
 
 /// Errores de un cortafuegos (campo `rules`, con el número de regla en el mensaje).

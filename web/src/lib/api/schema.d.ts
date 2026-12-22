@@ -1447,13 +1447,18 @@ export interface components {
             vcpus: number;
         };
         CreateNetworkRequest: {
+            /**
+             * @description Red interna con NAT y DHCP: subred privada de /16 a /29, p. ej. `10.78.0.0/24`. La puerta de
+             *     enlace es su primera IP. Se pone esto o `vlan`.
+             */
+            cidr?: string | null;
             /** @description Minúsculas, cifras y guiones; `default` y `lan` están reservados. */
             name: string;
             /**
              * Format: int32
-             * @description Etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.
+             * @description Red VLAN: etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.
              */
-            vlan: number;
+            vlan?: number | null;
         };
         CreateRole: {
             privileges: components["schemas"]["Priv"][];
@@ -4890,14 +4895,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Creada; cada nodo prepara la VLAN al arrancar en ella una VM */
+            /** @description Creada; una VLAN la prepara cada nodo al arrancar en ella una VM */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Nombre o etiqueta no válidos */
+            /** @description Nombre, etiqueta o subred no válidos */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4918,7 +4923,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Ya hay una red con ese nombre o esa VLAN, o el nodo no tiene la red `lan` */
+            /** @description Ya hay una red con ese nombre o esa VLAN, la subred se cruza con otra o con una del host, o el nodo no tiene la red `lan` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4932,7 +4937,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Red VLAN */
+                /** @description Red interna o VLAN */
                 name: string;
             };
             cookie?: never;

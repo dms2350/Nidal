@@ -62,6 +62,7 @@ pub struct ConsoleQuery {
 #[serde(tag = "method", content = "args", rename_all = "snake_case")]
 pub enum Call {
     EnsureNetwork(NetworkSpec),
+    SyncNetworks(Vec<NetworkSpec>),
     SetDhcpHosts(Vec<DhcpHost>),
     ApplyFirewall(Vec<VmFirewall>),
     /// Como `ApplyFirewall`, con reglas de salida: un nodo anterior a la v0.28 la rechaza en vez

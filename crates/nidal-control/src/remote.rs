@@ -139,6 +139,9 @@ impl NodeApi for RemoteNode {
     async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()> {
         self.call(Call::EnsureNetwork(net.clone())).await
     }
+    async fn sync_networks(&self, nets: &[NetworkSpec]) -> anyhow::Result<()> {
+        self.call(Call::SyncNetworks(nets.to_vec())).await
+    }
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
         self.call(Call::SetDhcpHosts(hosts.to_vec())).await
     }

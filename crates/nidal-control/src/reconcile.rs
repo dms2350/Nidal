@@ -38,6 +38,9 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
             error!(node = %node_id, "red por defecto: {e:#}");
         }
     }
+    if let Err(e) = sync_networks(s).await {
+        error!("redes internas: {e:#}");
+    }
     if let Err(e) = sync_dhcp(s).await {
         error!("reservas de DHCP: {e:?}");
     }
@@ -186,6 +189,29 @@ async fn ensure_lan_network(s: &AppState) -> Result<(), ApiError> {
         .execute(&s.pool)
         .await?;
     Ok(())
+}
+
+/// Deja en cada nodo las redes internas creadas además de `default`. Solo se devuelve el error del nodo
+/// local; los demás nodos lo reintentan en la siguiente vuelta.
+pub(crate) async fn sync_networks(s: &AppState) -> anyhow::Result<()> {
+    // Una lista leída antes de crear una red la quitaría de los nodos si llegara después.
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = LOCK.lock().await;
+    let mut nets = db::extra_nat_networks(&s.pool).await?;
+    for n in &mut nets {
+        n.dns = s.vm_dns.clone();
+    }
+    let mut result = Ok(());
+    for (node_id, node) in s.all_nodes() {
+        match node.sync_networks(&nets).await {
+            Err(e) if node_id == "local" => result = Err(e),
+            // Un nodo anterior a la v0.30 rechaza la orden: sin redes que crear, da igual.
+            Err(e) if nets.is_empty() => tracing::debug!(node = %node_id, "redes internas: {e:#}"),
+            Err(e) => error!(node = %node_id, "redes internas: {e:#}"),
+            Ok(()) => {}
+        }
+    }
+    result
 }
 
 /// Envía a cada nodo las reservas de DHCP de la red interna de sus VMs: una por NIC con IP.

@@ -126,13 +126,32 @@ pub async fn default_network(pool: &SqlitePool) -> Result<NetworkSpec, sqlx::Err
     )
     .fetch_one(pool)
     .await?;
-    let prefix = row.cidr.split_once('/').map_or("24", |(_, p)| p);
-    Ok(NetworkSpec {
-        gateway_cidr: format!("{}/{prefix}", row.gateway),
-        bridge: row.bridge,
-        cidr: row.cidr,
+    Ok(nat_spec(row.bridge, row.cidr, &row.gateway))
+}
+
+fn nat_spec(bridge: String, cidr: String, gateway: &str) -> NetworkSpec {
+    let prefix = cidr.split_once('/').map_or("24", |(_, p)| p);
+    NetworkSpec {
+        gateway_cidr: format!("{gateway}/{prefix}"),
+        bridge,
+        cidr,
         dns: vec![],
-    })
+    }
+}
+
+/// Las demás redes internas.
+pub async fn extra_nat_networks(pool: &SqlitePool) -> Result<Vec<NetworkSpec>, sqlx::Error> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT bridge, cidr, gateway FROM networks
+         WHERE kind = 'nat' AND name <> 'default' AND project_id = ? ORDER BY name",
+    )
+    .bind(DEFAULT_PROJECT)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(bridge, cidr, gateway)| nat_spec(bridge, cidr, &gateway))
+        .collect())
 }
 
 // Debe coincidir con nidal_common::DEFAULT_PROJECT_ID (lo comprueba un test).

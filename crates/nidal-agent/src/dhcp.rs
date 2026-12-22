@@ -1,4 +1,6 @@
-//! DHCP de la red interna: `dnsmasq` como servicio transitorio `nidal-dhcp`, atado al bridge.
+//! DHCP de las redes internas: un `dnsmasq` por red como servicio transitorio (`nidal-dhcp` la de
+//! `default`, `nidal-dhcp-<bridge>` las demás), atado a su bridge. Comparten el fichero de reservas:
+//! cada uno solo usa las IPs de su subred.
 //!
 //! Solo reparte las IPs que ya asignó la IPAM del control (una por MAC, modo `static`): así una
 //! VM instalada desde ISO recibe por DHCP la misma IP que Nidal le reservó. Sin DNS (`--port=0`).
@@ -8,11 +10,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use nidal_common::{DhcpHost, NetworkSpec};
+use nidal_common::{DhcpHost, NAT_BRIDGE_PREFIX, NetworkSpec};
 use tokio::process::Command;
 
-pub const UNIT: &str = "nidal-dhcp";
+const UNIT: &str = "nidal-dhcp";
 const DNSMASQ: &str = "/usr/sbin/dnsmasq";
+
+fn unit(bridge: &str) -> String {
+    if bridge.starts_with(NAT_BRIDGE_PREFIX) {
+        format!("{UNIT}-{bridge}")
+    } else {
+        UNIT.to_owned()
+    }
+}
 
 pub fn hosts_path(data_dir: &Path) -> PathBuf {
     data_dir.join("dhcp").join("hosts")
@@ -90,9 +100,9 @@ pub fn hosts_file(hosts: &[DhcpHost]) -> String {
         .collect()
 }
 
-async fn is_active() -> bool {
+async fn is_active(unit: &str) -> bool {
     Command::new("systemctl")
-        .args(["is-active", "--quiet", &format!("{UNIT}.service")])
+        .args(["is-active", "--quiet", &format!("{unit}.service")])
         .status()
         .await
         .is_ok_and(|s| s.success())
@@ -100,7 +110,7 @@ async fn is_active() -> bool {
 
 /// Arranca dnsmasq si no está corriendo. Si `dnsmasq` no está instalado, avisa y no hace nada:
 /// las VMs con cloud-init no lo necesitan.
-// shortcut: si cambian el CIDR o los DNS con dnsmasq ya en marcha no se reinicia; basta con un solo CIDR fijo, reiniciar la unidad si se vuelven editables.
+// shortcut: si cambian el CIDR o los DNS con dnsmasq ya en marcha no se reinicia; basta con que el CIDR de una red sea fijo, reiniciar la unidad si se vuelven editables.
 pub async fn ensure(data_dir: &Path, net: &NetworkSpec) -> anyhow::Result<()> {
     if !Path::new(DNSMASQ).exists() {
         tracing::warn!("dnsmasq no está instalado: sin DHCP en la red interna");
@@ -113,11 +123,12 @@ pub async fn ensure(data_dir: &Path, net: &NetworkSpec) -> anyhow::Result<()> {
     if !tokio::fs::try_exists(&hosts).await.unwrap_or(false) {
         tokio::fs::write(&hosts, "").await?;
     }
-    if is_active().await {
+    let unit = unit(&net.bridge);
+    if is_active(&unit).await {
         return Ok(());
     }
     let mut args = vec![
-        format!("--unit={UNIT}"),
+        format!("--unit={unit}"),
         "--collect".into(),
         "--quiet".into(),
         "--description=Nidal DHCP (red interna)".into(),
@@ -129,6 +140,25 @@ pub async fn ensure(data_dir: &Path, net: &NetworkSpec) -> anyhow::Result<()> {
     if !out.status.success() {
         bail!(
             "no se pudo arrancar dnsmasq: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Para el DHCP de una red interna que se borró.
+pub async fn stop(bridge: &str) -> anyhow::Result<()> {
+    let unit = unit(bridge);
+    if !is_active(&unit).await {
+        return Ok(());
+    }
+    let out = Command::new("systemctl")
+        .args(["stop", &format!("{unit}.service")])
+        .output()
+        .await?;
+    if !out.status.success() {
+        bail!(
+            "no se pudo parar {unit}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
@@ -151,9 +181,11 @@ pub async fn set_hosts(data_dir: &Path, hosts: &[DhcpHost]) -> anyhow::Result<()
     // dnsmasq relee el fichero tras el SIGHUP ya como `nobody`: tiene que poder leerlo.
     tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).await?;
     tokio::fs::rename(&tmp, &path).await?;
-    if is_active().await {
+    // Por separado: si una no está en marcha, su error no impide avisar a las demás.
+    for unit in [format!("{UNIT}.service"), format!("{UNIT}-*.service")] {
         let _ = Command::new("systemctl")
-            .args(["kill", "-s", "HUP", &format!("{UNIT}.service")])
+            .args(["kill", "-s", "HUP", &unit])
+            .stderr(std::process::Stdio::null())
             .status()
             .await;
     }

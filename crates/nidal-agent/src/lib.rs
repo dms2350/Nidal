@@ -302,6 +302,25 @@ impl NodeApi for Agent {
         dhcp::ensure(&self.data_dir, net).await
     }
 
+    async fn sync_networks(&self, nets: &[NetworkSpec]) -> anyhow::Result<()> {
+        for bridge in net::unused_nat_bridges(nets).await? {
+            dhcp::stop(&bridge).await?;
+            net::remove_nat_bridge(&bridge).await?;
+        }
+        // Una red que falla no deja sin preparar a las demás.
+        let mut result = Ok(());
+        for n in nets {
+            let r = async {
+                net::ensure_nat_bridge(n).await?;
+                dhcp::ensure(&self.data_dir, n).await
+            };
+            if let Err(e) = r.await {
+                result = Err(e.context(format!("red {}", n.cidr)));
+            }
+        }
+        result
+    }
+
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
         dhcp::set_hosts(&self.data_dir, hosts).await
     }

@@ -1,11 +1,15 @@
 //! Datos de solo lectura del nodo, las redes y los volúmenes (dashboard y páginas de discos y redes).
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use nidal_common::{DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, is_hostname};
+use nidal_common::{
+    DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, cidrs_overlap, is_hostname, nat_bridge,
+    parse_cidr4,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -16,6 +20,7 @@ use crate::AppState;
 use crate::auth::{AuthUser, now, random_hex, sha256_hex};
 use crate::error::ApiError;
 use crate::perm::Priv;
+use crate::reconcile;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -361,16 +366,28 @@ async fn list_networks(
 pub struct CreateNetworkRequest {
     /// Minúsculas, cifras y guiones; `default` y `lan` están reservados.
     pub name: String,
-    /// Etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.
-    pub vlan: u16,
+    /// Red VLAN: etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.
+    #[serde(default)]
+    pub vlan: Option<u16>,
+    /// Red interna con NAT y DHCP: subred privada de /16 a /29, p. ej. `10.78.0.0/24`. La puerta de
+    /// enlace es su primera IP. Se pone esto o `vlan`.
+    #[serde(default)]
+    pub cidr: Option<String>,
+}
+
+/// Una subred privada de /16 a /29, escrita con su dirección de red.
+fn parse_subnet(cidr: &str) -> Option<(Ipv4Addr, u8)> {
+    parse_cidr4(cidr).filter(|(ip, len)| {
+        (16..=29).contains(len) && ip.is_private() && u32::from(*ip) & (u32::MAX >> len) == 0
+    })
 }
 
 #[utoipa::path(post, path = "/api/networks", request_body = CreateNetworkRequest, responses(
-    (status = 201, description = "Creada; cada nodo prepara la VLAN al arrancar en ella una VM"),
-    (status = 400, description = "Nombre o etiqueta no válidos"),
+    (status = 201, description = "Creada; una VLAN la prepara cada nodo al arrancar en ella una VM"),
+    (status = 400, description = "Nombre, etiqueta o subred no válidos"),
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta Sys.Modify"),
-    (status = 409, description = "Ya hay una red con ese nombre o esa VLAN, o el nodo no tiene la red `lan`"),
+    (status = 409, description = "Ya hay una red con ese nombre o esa VLAN, la subred se cruza con otra o con una del host, o el nodo no tiene la red `lan`"),
 ))]
 async fn create_network(
     State(s): State<AppState>,
@@ -385,7 +402,19 @@ async fn create_network(
             message: "minúsculas, cifras y guiones, empezando por letra; `default` y `lan` están reservados".into(),
         });
     }
-    if !(1..=4094).contains(&req.vlan) {
+    let subnet = req.cidr.as_deref().and_then(parse_subnet);
+    if req.cidr.is_some() == req.vlan.is_some() {
+        errs.push(FieldError {
+            field: "cidr",
+            message: "indica la subred (red interna) o la etiqueta de VLAN, una de las dos".into(),
+        });
+    } else if req.cidr.is_some() && subnet.is_none() {
+        errs.push(FieldError {
+            field: "cidr",
+            message: "una subred privada de /16 a /29, p. ej. 10.78.0.0/24".into(),
+        });
+    }
+    if req.vlan.is_some_and(|v| !(1..=4094).contains(&v)) {
         errs.push(FieldError {
             field: "vlan",
             message: "de 1 a 4094".into(),
@@ -394,34 +423,71 @@ async fn create_network(
     if !errs.is_empty() {
         return Err(ApiError::Validation(errs));
     }
-    if !s.node.bridge_exists(&s.lan_bridge).await? {
-        return Err(ApiError::Conflict(format!(
-            "las VLANs van sobre la red lan, y el nodo no tiene el puente {}",
-            s.lan_bridge
-        )));
-    }
+    let id = uuid::Uuid::new_v4();
+    let (kind, bridge, gateway) = match (subnet, req.vlan) {
+        (Some(subnet), _) => {
+            let others: Vec<(String, String)> =
+                sqlx::query_as("SELECT name, cidr FROM networks WHERE kind = 'nat'")
+                    .fetch_all(&s.pool)
+                    .await?;
+            if let Some((name, cidr)) = others
+                .iter()
+                .find(|(_, c)| parse_cidr4(c).is_some_and(|c| cidrs_overlap(subnet, c)))
+            {
+                return Err(ApiError::Conflict(format!(
+                    "la subred se cruza con la de la red {name} ({cidr})"
+                )));
+            }
+            let gateway = Ipv4Addr::from(u32::from(subnet.0) + 1).to_string();
+            ("nat", nat_bridge(id), gateway)
+        }
+        (None, vlan) => {
+            if !s.node.bridge_exists(&s.lan_bridge).await? {
+                return Err(ApiError::Conflict(format!(
+                    "las VLANs van sobre la red lan, y el nodo no tiene el puente {}",
+                    s.lan_bridge
+                )));
+            }
+            let bridge = format!("{}.{}", s.lan_bridge, vlan.unwrap_or_default());
+            ("bridge", bridge, String::new())
+        }
+    };
     sqlx::query(
         "INSERT INTO networks (id, project_id, name, bridge, cidr, gateway, kind, vlan)
-         VALUES (?, ?, ?, ?, '', '', 'bridge', ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(id.to_string())
     .bind(DEFAULT_PROJECT_ID.to_string())
     .bind(&req.name)
-    .bind(format!("{}.{}", s.lan_bridge, req.vlan))
+    .bind(bridge)
+    .bind(subnet.map_or(String::new(), |(ip, len)| format!("{ip}/{len}")))
+    .bind(gateway)
+    .bind(kind)
     .bind(req.vlan)
     .execute(&s.pool)
     .await
     .map_err(|e| match &e {
         sqlx::Error::Database(d) if d.is_unique_violation() => ApiError::Conflict(format!(
-            "ya hay una red llamada {} o con la VLAN {}",
-            req.name, req.vlan
+            "ya hay una red llamada {} o con esa VLAN",
+            req.name
         )),
         _ => e.into(),
     })?;
+    if kind == "nat"
+        && let Err(e) = reconcile::sync_networks(&s).await
+    {
+        sqlx::query("DELETE FROM networks WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&s.pool)
+            .await?;
+        return Err(ApiError::Conflict(format!(
+            "el nodo no pudo preparar la red: {e:#}"
+        )));
+    }
     Ok(StatusCode::CREATED)
 }
 
-#[utoipa::path(delete, path = "/api/networks/{name}", params(("name" = String, Path, description = "Red VLAN")), responses(
+#[utoipa::path(delete, path = "/api/networks/{name}", params(("name" = String, Path, description = "Red interna o VLAN")), responses(
     (status = 204, description = "Borrada"),
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta Sys.Modify"),
@@ -451,6 +517,10 @@ async fn delete_network(
         })?;
     if gone.rows_affected() == 0 {
         return Err(ApiError::NotFound(format!("la red {name} no existe")));
+    }
+    // La red ya no existe: si un nodo no la quita ahora, lo hará en la siguiente vuelta.
+    if let Err(e) = reconcile::sync_networks(&s).await {
+        tracing::error!("redes internas: {e:#}");
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -681,5 +751,68 @@ mod tests {
         app.call("DELETE", "/api/instances/web", None).await;
         assert_eq!(del("dmz").await, StatusCode::NO_CONTENT);
         assert_eq!(del("dmz").await, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn extra_internal_networks() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        let make = async |name: &str, cidr: &str| {
+            let body = json!({"name": name, "cidr": cidr});
+            app.call("POST", "/api/networks", Some(body)).await.0
+        };
+        for cidr in [
+            "10.78.0.0",
+            "10.78.0.5/24",
+            "10.0.0.0/8",
+            "10.78.0.0/30",
+            "8.8.8.0/24",
+            "x",
+        ] {
+            assert_eq!(make("dev", cidr).await, StatusCode::BAD_REQUEST, "{cidr}");
+        }
+        for body in [
+            json!({"name": "dev"}),
+            json!({"name": "dev", "cidr": "10.78.0.0/24", "vlan": 5}),
+        ] {
+            let (st, _) = app.call("POST", "/api/networks", Some(body)).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(
+            make("dev", "10.77.0.0/16").await,
+            StatusCode::CONFLICT,
+            "contiene la de default"
+        );
+        // Si el nodo no la puede crear, no queda registrada.
+        app.node.fail_networks.store(true, Ordering::SeqCst);
+        assert_eq!(make("dev", "10.78.0.0/24").await, StatusCode::CONFLICT);
+        app.node.fail_networks.store(false, Ordering::SeqCst);
+        assert_eq!(make("dev", "10.78.0.0/24").await, StatusCode::CREATED);
+        assert_eq!(make("dev", "10.79.0.0/24").await, StatusCode::CONFLICT);
+        assert_eq!(make("otra", "10.78.0.128/25").await, StatusCode::CONFLICT);
+        let sent = app.node.networks.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].gateway_cidr, "10.78.0.1/24");
+        assert!(sent[0].bridge.starts_with("nidaln"), "{sent:?}");
+        assert!(!sent[0].dns.is_empty());
+
+        // Una VM en ella recibe la primera IP libre, su bridge y su reserva de DHCP.
+        let body = json!({"name": "web", "image": "debian-13", "vcpus": 1, "memory_mb": 512, "ssh_keys": [TEST_KEY],
+            "network": "dev"});
+        let (st, vm) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED, "{vm}");
+        assert_eq!(vm["ip"], "10.78.0.2");
+        let id = vm["id"].as_str().unwrap().parse().unwrap();
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!(spec.nic.bridge, sent[0].bridge);
+        assert_eq!(app.node.dhcp.lock().unwrap()[0].ip, "10.78.0.2");
+
+        let del = async || app.call("DELETE", "/api/networks/dev", None).await.0;
+        assert_eq!(del().await, StatusCode::CONFLICT);
+        app.call("DELETE", "/api/instances/web", None).await;
+        assert_eq!(del().await, StatusCode::NO_CONTENT);
+        assert!(app.node.networks.lock().unwrap().is_empty());
     }
 }

@@ -40,6 +40,8 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> ConsoleStream for T {}
 #[async_trait::async_trait]
 pub trait NodeApi: Send + Sync {
     async fn ensure_network(&self, net: &NetworkSpec) -> anyhow::Result<()>;
+    /// Redes internas además de `default` (todas): crea las que faltan y quita las que sobran.
+    async fn sync_networks(&self, nets: &[NetworkSpec]) -> anyhow::Result<()>;
     /// Reservas del DHCP de la red interna (todas: reemplaza las anteriores).
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()>;
     /// Deja el cortafuegos de entrada de estas VMs (las demás, sin filtrar).

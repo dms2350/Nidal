@@ -8,7 +8,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
-use nidal_common::NetworkSpec;
+use nidal_common::{NAT_BRIDGE_PREFIX, NetworkSpec, cidrs_overlap};
+use rtnetlink::packet_route::address::AddressAttribute;
 use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVlan};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -38,6 +39,8 @@ pub enum NetError {
     },
     #[error("no se pudo crear la VLAN {1} sobre {0}: ¿la usa ya otra interfaz del host?")]
     VlanBusy(String, u16),
+    #[error("la subred {0} se cruza con {1}, que ya usa el host")]
+    Overlap(String, String),
     #[error("la interfaz {0} no apareció a tiempo")]
     LinkTimeout(String),
 }
@@ -66,12 +69,38 @@ fn valid_ifname(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Script de nft: reemplaza de forma atómica e idempotente la tabla `ip nidal`.
-fn nat_script(cidr: &str) -> String {
+/// ¿Es el bridge de una red interna creada aparte de `default` (`nidal_common::nat_bridge`)?
+fn is_nat_bridge(name: &str) -> bool {
+    name.strip_prefix(NAT_BRIDGE_PREFIX)
+        .is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Tabla `ip` de nft de la red de ese bridge.
+fn nat_table(bridge: &str) -> String {
+    if is_nat_bridge(bridge) {
+        format!("nidal_{bridge}")
+    } else {
+        "nidal".to_owned()
+    }
+}
+
+/// Script de nft: reemplaza de forma atómica e idempotente la tabla de la red. Las redes creadas
+/// aparte de `default` quedan aisladas de las demás del host; basta con que lo haga una de las dos.
+fn nat_script(bridge: &str, cidr: &str) -> String {
+    let table = nat_table(bridge);
+    let isolate = if is_nat_bridge(bridge) {
+        format!(
+            "  chain forward {{\n    type filter hook forward priority filter;\n    \
+             iifname \"{bridge}\" oifname != \"{bridge}\" oifname \"nidal*\" drop\n    \
+             oifname \"{bridge}\" iifname != \"{bridge}\" iifname \"nidal*\" drop\n  }}\n"
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "table ip nidal {{}}\n\
-         delete table ip nidal\n\
-         table ip nidal {{\n  chain postrouting {{\n    type nat hook postrouting priority srcnat;\n    ip saddr {cidr} ip daddr != {cidr} masquerade\n  }}\n}}\n"
+        "table ip {table} {{}}\n\
+         delete table ip {table}\n\
+         table ip {table} {{\n  chain postrouting {{\n    type nat hook postrouting priority srcnat;\n    ip saddr {cidr} ip daddr != {cidr} masquerade\n  }}\n{isolate}}}\n"
     )
 }
 
@@ -135,9 +164,66 @@ pub async fn ensure_bridge(net: &NetworkSpec) -> Result<(), NetError> {
         .await?;
 
     tokio::fs::write("/proc/sys/net/ipv4/ip_forward", "1").await?;
-    apply_nat(&cidr).await?;
+    nft_apply(&nat_script(&net.bridge, &cidr)).await?;
     ensure_host_dhcp_accept(&net.bridge).await?;
     ensure_forward_accept(&net.bridge).await
+}
+
+/// `ensure_bridge` de una red interna creada aparte de `default`. Al crear el bridge comprueba que su
+/// subred no sea ya de otra interfaz: el host perdería su propia red.
+// shortcut: solo mira las direcciones del host, no sus rutas a otras redes; mirar la tabla de rutas
+// si alguien tapa así una red a la que llega por un router.
+pub async fn ensure_nat_bridge(net: &NetworkSpec) -> Result<(), NetError> {
+    if !is_nat_bridge(&net.bridge) {
+        return Err(NetError::Invalid(net.bridge.clone()));
+    }
+    let subnet = parse_cidr(&net.cidr)?;
+    let handle = connect()?;
+    if link_index(&handle, &net.bridge).await?.is_none() {
+        let mut addrs = handle.address().get().execute();
+        while let Some(m) = addrs.try_next().await? {
+            for a in &m.attributes {
+                if let AddressAttribute::Address(IpAddr::V4(ip)) = a
+                    && cidrs_overlap(subnet, (*ip, m.header.prefix_len))
+                {
+                    let used = format!("{ip}/{}", m.header.prefix_len);
+                    return Err(NetError::Overlap(net.cidr.clone(), used));
+                }
+            }
+        }
+    }
+    ensure_bridge(net).await
+}
+
+/// Bridges de redes internas que ya no están en `nets` y no tienen ninguna VM enganchada.
+pub async fn unused_nat_bridges(nets: &[NetworkSpec]) -> Result<Vec<String>, NetError> {
+    let mut out = vec![];
+    let mut dir = tokio::fs::read_dir("/sys/class/net").await?;
+    while let Some(e) = dir.next_entry().await? {
+        let Ok(name) = e.file_name().into_string() else {
+            continue;
+        };
+        if !is_nat_bridge(&name) || nets.iter().any(|n| n.bridge == name) {
+            continue;
+        }
+        let mut ports = tokio::fs::read_dir(e.path().join("brif")).await?;
+        if ports.next_entry().await?.is_none() {
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
+/// Quita el bridge de una red interna borrada y su tabla de nft.
+// shortcut: sus reglas en el cortafuegos del host (DHCP y FORWARD) quedan hasta que se reinicia; no
+// casan con nada, porque el nombre del bridge no se reutiliza.
+pub async fn remove_nat_bridge(bridge: &str) -> Result<(), NetError> {
+    let table = nat_table(bridge);
+    let handle = connect()?;
+    if let Some(idx) = link_index(&handle, bridge).await? {
+        handle.link().del(idx).execute().await?;
+    }
+    nft_apply(&format!("table ip {table} {{}}\ndelete table ip {table}\n")).await
 }
 
 /// Reglas de `FORWARD` que dejan pasar el tráfico del bridge (argumentos separados, sin shell).
@@ -240,10 +326,6 @@ pub async fn ensure_host_dhcp_accept(bridge: &str) -> Result<(), NetError> {
     }
     info!(bridge, "regla de DHCP añadida al cortafuegos del host");
     Ok(())
-}
-
-async fn apply_nat(cidr: &str) -> Result<(), NetError> {
-    nft_apply(&nat_script(cidr)).await
 }
 
 /// Aplica un guion de nft en una sola transacción.
@@ -389,9 +471,24 @@ mod tests {
         }
         assert!(!valid_ifname("br0; ls") && !valid_ifname("") && !valid_ifname(&"a".repeat(16)));
         assert!(
-            nat_script("10.77.0.0/24")
+            nat_script("nidalbr0", "10.77.0.0/24")
                 .contains("ip saddr 10.77.0.0/24 ip daddr != 10.77.0.0/24 masquerade")
         );
+    }
+
+    #[test]
+    fn extra_nat_networks_are_isolated_in_their_own_table() {
+        let bridge = nidal_common::nat_bridge(uuid::Uuid::from_u128(0xabc << 96));
+        assert_eq!(bridge, "nidaln00000abc");
+        assert!(is_nat_bridge(&bridge) && valid_ifname(&bridge));
+        assert!(!is_nat_bridge("nidalbr0") && !is_nat_bridge("nidaln00000abz"));
+        let s = nat_script(&bridge, "10.78.0.0/24");
+        assert!(s.contains("delete table ip nidal_nidaln00000abc\n"), "{s}");
+        assert!(
+            s.contains("oifname != \"nidaln00000abc\" oifname \"nidal*\" drop"),
+            "{s}"
+        );
+        assert!(!nat_script("nidalbr0", "10.77.0.0/24").contains("forward"));
     }
 
     #[test]
@@ -527,6 +624,79 @@ mod tests {
             }
             sh("ip netns del nidalvta; ip netns del nidalvtb");
         }
+    }
+
+    struct DelNatTest;
+    impl Drop for DelNatTest {
+        fn drop(&mut self) {
+            sh("ip netns del nidalna; ip netns del nidalnb");
+            for b in ["nidaln0000000a", "nidaln0000000b"] {
+                sh(&format!(
+                    "systemctl stop nidal-dhcp-{b}; ip link del {b}; nft delete table ip nidal_{b}"
+                ));
+            }
+        }
+    }
+
+    /// Dos redes internas con una "VM" cada una: cada una llega a su puerta de enlace y no a la otra
+    /// VM. Con VMs no se quitan aunque sobren; sin ellas, sí, con su DHCP y su tabla.
+    #[tokio::test]
+    #[ignore = "requiere root"]
+    async fn extra_nat_networks_are_isolated_and_removed() {
+        use nidal_common::NodeApi;
+        drop(DelNatTest);
+        let _clean = DelNatTest;
+        let dir = tempfile::tempdir().unwrap();
+        let agent = crate::Agent::new(dir.path().to_owned(), dir.path().join("run"));
+        let net = |x: &str, n: u8| NetworkSpec {
+            bridge: format!("nidaln0000000{x}"),
+            gateway_cidr: format!("10.99.{n}.1/24"),
+            cidr: format!("10.99.{n}.0/24"),
+            dns: vec![],
+        };
+        let nets = [net("a", 20), net("b", 21)];
+        for _ in 0..2 {
+            agent.sync_networks(&nets).await.unwrap();
+        }
+        for (x, n) in [("a", 20), ("b", 21)] {
+            sh(&format!(
+                "ip netns add nidaln{x}; ip link add nvnat{x} type veth peer name eth0 netns nidaln{x}; \
+                 ip -n nidaln{x} addr add 10.99.{n}.2/24 dev eth0; ip -n nidaln{x} link set eth0 up; \
+                 ip -n nidaln{x} route add default via 10.99.{n}.1"
+            ));
+            attach_tap(&format!("nvnat{x}"), &format!("nidaln0000000{x}"))
+                .await
+                .unwrap();
+        }
+        let ping = |x: &str, ip: &str| {
+            sh(&format!("ip netns exec nidaln{x} ping -c3 -i0.3 -W1 {ip}"))
+                .contains(" 0% packet loss")
+        };
+        assert!(ping("a", "10.99.20.1") && ping("b", "10.99.21.1"));
+        assert!(!ping("a", "10.99.21.2") && !ping("b", "10.99.20.2"));
+        // Lo que las separa es la cadena `forward`: sin ella el host encamina de una a otra.
+        sh(
+            "nft flush chain ip nidal_nidaln0000000a forward; nft flush chain ip nidal_nidaln0000000b forward",
+        );
+        assert!(ping("a", "10.99.21.2"), "{}", sh("nft list ruleset"));
+
+        let mut other = net("c", 20);
+        other.cidr = "10.99.20.128/25".into();
+        let e = agent
+            .sync_networks(&[nets[0].clone(), nets[1].clone(), other])
+            .await;
+        assert!(format!("{:#}", e.unwrap_err()).contains("se cruza"));
+
+        agent.sync_networks(&[]).await.unwrap();
+        assert!(ping("a", "10.99.20.1"), "con VMs no se quita");
+        sh("ip link del nvnata; ip link del nvnatb");
+        agent.sync_networks(&[]).await.unwrap();
+        assert_eq!(sh("ls /sys/class/net | grep nidaln0000000"), "");
+        assert_eq!(sh("nft list tables | grep nidaln0000000"), "");
+        assert_eq!(
+            sh("systemctl is-active nidal-dhcp-nidaln0000000a").trim(),
+            "inactive"
+        );
     }
 
     /// Una "VM" de mentira en la VLAN 77 llega al equipo que está en ella al otro lado del cable, y

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.29.0"
+    "version": "0.30.0"
   },
   "paths": {
     "/api/about": {
@@ -2519,10 +2519,10 @@
         },
         "responses": {
           "201": {
-            "description": "Creada; cada nodo prepara la VLAN al arrancar en ella una VM"
+            "description": "Creada; una VLAN la prepara cada nodo al arrancar en ella una VM"
           },
           "400": {
-            "description": "Nombre o etiqueta no válidos"
+            "description": "Nombre, etiqueta o subred no válidos"
           },
           "401": {
             "description": "Sin credenciales"
@@ -2531,7 +2531,7 @@
             "description": "Falta Sys.Modify"
           },
           "409": {
-            "description": "Ya hay una red con ese nombre o esa VLAN, o el nodo no tiene la red `lan`"
+            "description": "Ya hay una red con ese nombre o esa VLAN, la subred se cruza con otra o con una del host, o el nodo no tiene la red `lan`"
           }
         }
       }
@@ -2543,7 +2543,7 @@
           {
             "name": "name",
             "in": "path",
-            "description": "Red VLAN",
+            "description": "Red interna o VLAN",
             "required": true,
             "schema": {
               "type": "string"
@@ -3995,18 +3995,27 @@
       "CreateNetworkRequest": {
         "type": "object",
         "required": [
-          "name",
-          "vlan"
+          "name"
         ],
         "properties": {
+          "cidr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Red interna con NAT y DHCP: subred privada de /16 a /29, p. ej. `10.78.0.0/24`. La puerta de\nenlace es su primera IP. Se pone esto o `vlan`."
+          },
           "name": {
             "type": "string",
             "description": "Minúsculas, cifras y guiones; `default` y `lan` están reservados."
           },
           "vlan": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "Etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.",
+            "description": "Red VLAN: etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.",
             "minimum": 0
           }
         }

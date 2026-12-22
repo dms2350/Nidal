@@ -33,6 +33,9 @@ pub struct FakeNode {
     pub vms: Mutex<HashMap<Uuid, ObservedState>>,
     pub images: Mutex<Vec<ImageInfo>>,
     pub calls: Mutex<Vec<String>>,
+    /// Últimas redes internas recibidas.
+    pub networks: Mutex<Vec<NetworkSpec>>,
+    pub fail_networks: AtomicBool,
     /// Últimas reservas de DHCP recibidas.
     pub dhcp: Mutex<Vec<DhcpHost>>,
     /// Último cortafuegos aplicado: (VM, número de reglas).
@@ -115,6 +118,14 @@ impl FakeNode {
 impl NodeApi for FakeNode {
     async fn ensure_network(&self, _net: &NetworkSpec) -> anyhow::Result<()> {
         self.record("ensure_network");
+        Ok(())
+    }
+
+    async fn sync_networks(&self, nets: &[NetworkSpec]) -> anyhow::Result<()> {
+        if self.fail_networks.load(Ordering::SeqCst) {
+            anyhow::bail!("fallo programado");
+        }
+        *guard(&self.networks) = nets.to_vec();
         Ok(())
     }
 

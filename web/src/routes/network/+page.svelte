@@ -10,6 +10,8 @@
 	let error = $state<string | null>(null);
 
 	let name = $state('');
+	let kind = $state<'nat' | 'vlan'>('nat');
+	let cidr = $state('');
 	let vlan = $state<number | null>(null);
 	let fieldErr = $state<Record<string, string>>({});
 
@@ -28,8 +30,9 @@
 		error = null;
 		fieldErr = {};
 		try {
-			await api('POST', '/api/networks', { name, vlan });
+			await api('POST', '/api/networks', kind === 'nat' ? { name, cidr } : { name, vlan });
 			name = '';
+			cidr = '';
 			vlan = null;
 			await load();
 		} catch (e) {
@@ -84,6 +87,9 @@
 					</tbody>
 				</table>
 			</div>
+			{#if n.name !== 'default' && can('Sys.Modify')}
+				<button type="button" class="btn btn-danger mt-2" aria-label={t('net.deleteLabel', { name: n.name })} onclick={() => remove(n)}>{t('common.delete')}</button>
+			{/if}
 		{/if}
 	</section>
 {:else}
@@ -94,22 +100,37 @@
 		{t('net.lanHint1')} <code>br0</code> {t('net.lanHint2')} <code>nidal-server</code>{t('net.lanHint3')} <code>lan</code>.
 	</p>
 {/if}
-{#if networks.some((n) => n.name === 'lan') && can('Sys.Modify')}
-	<form class="card mt-3 grid gap-3 sm:grid-cols-3 sm:items-end" onsubmit={add}>
-		<div class="sm:col-span-3">
-			<h2>{t('net.addVlan')}</h2>
-			<p class="text-sm text-slate-600">{t('net.vlanHelp')}</p>
+{#if loaded && can('Sys.Modify')}
+	<form class="card mt-3 grid gap-3 sm:grid-cols-4 sm:items-end" onsubmit={add}>
+		<div class="sm:col-span-4">
+			<h2>{t('net.add')}</h2>
+			<p class="text-sm text-slate-600">{kind === 'nat' ? t('net.natHelp') : t('net.vlanHelp')}</p>
+		</div>
+		<div>
+			<label for="nkind" class="mb-1 block text-sm font-medium">{t('net.kind')}</label>
+			<select id="nkind" class="input" bind:value={kind}>
+				<option value="nat">{t('net.natKind')}</option>
+				<option value="vlan" disabled={!networks.some((n) => n.name === 'lan')}>VLAN</option>
+			</select>
 		</div>
 		<div>
 			<label for="nname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
 			<input id="nname" class="input" bind:value={name} required aria-invalid={!!fieldErr.name} aria-describedby="nname-err" />
 			<p id="nname-err" class="text-sm text-red-800">{fieldErr.name}</p>
 		</div>
-		<div>
-			<label for="nvlan" class="mb-1 block text-sm font-medium">{t('net.vlanTag')}</label>
-			<input id="nvlan" type="number" min="1" max="4094" class="input" bind:value={vlan} required aria-invalid={!!fieldErr.vlan} aria-describedby="nvlan-err" />
-			<p id="nvlan-err" class="text-sm text-red-800">{fieldErr.vlan}</p>
-		</div>
+		{#if kind === 'nat'}
+			<div>
+				<label for="ncidr" class="mb-1 block text-sm font-medium">{t('net.subnet')}</label>
+				<input id="ncidr" class="input" placeholder="10.78.0.0/24" bind:value={cidr} required aria-invalid={!!fieldErr.cidr} aria-describedby="ncidr-err" />
+				<p id="ncidr-err" class="text-sm text-red-800">{fieldErr.cidr}</p>
+			</div>
+		{:else}
+			<div>
+				<label for="nvlan" class="mb-1 block text-sm font-medium">{t('net.vlanTag')}</label>
+				<input id="nvlan" type="number" min="1" max="4094" class="input" bind:value={vlan} required aria-invalid={!!fieldErr.vlan} aria-describedby="nvlan-err" />
+				<p id="nvlan-err" class="text-sm text-red-800">{fieldErr.vlan}</p>
+			</div>
+		{/if}
 		<div><button class="btn btn-primary">{t('common.create')}</button></div>
 	</form>
 {/if}
