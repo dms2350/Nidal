@@ -1,5 +1,5 @@
-//! Discos de datos (huecos 1 a 3): vacíos e independientes, como los "independent disks" de
-//! VMware: no entran en instantáneas ni copias, que trabajan con el disco del sistema.
+//! Discos de datos (huecos 1 a 3): nacen vacíos y entran en instantáneas y copias, como el del
+//! sistema.
 
 use std::collections::HashMap;
 
@@ -140,7 +140,7 @@ async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiEr
     (status = 204, description = "Borrado con sus datos"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "VM encendida"),
+    (status = 409, description = "VM encendida o con instantáneas"),
 ))]
 async fn remove_disk(
     State(s): State<AppState>,
@@ -157,6 +157,11 @@ async fn remove_disk(
     crate::api::instances::ensure_unprotected(&s, id).await?;
     crate::api::instances::ensure_no_clones(&s, id).await?;
     ensure_stopped(&s, id).await?;
+    if super::snapshots::count(&s, id).await? > 0 {
+        return Err(ApiError::Conflict(
+            "borra las instantáneas de la VM antes de quitarle un disco: quedarían sin él".into(),
+        ));
+    }
     let r = remove(&s, id, slot).await;
     history::record(&s, id, Some(&u), "disk_remove", &r).await;
     r?;

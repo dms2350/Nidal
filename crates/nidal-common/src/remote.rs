@@ -117,7 +117,9 @@ pub enum Call {
         id: Uuid,
         change: LiveResize,
     },
-    Snapshot {
+    // Los nombres `*Disks` son nuevos en la v0.18: un nodo anterior, que solo guardaba el disco del
+    // sistema, rechaza la orden en vez de hacerla a medias.
+    SnapshotDisks {
         id: Uuid,
         op: SnapshotOp,
         name: String,
@@ -143,15 +145,16 @@ pub enum Task {
         token: Uuid,
         name: String,
     },
-    Backup {
+    BackupDisks {
         id: Uuid,
         store: String,
         file: String,
     },
-    RestoreBackup {
+    RestoreDisks {
         id: Uuid,
         store: String,
         file: String,
+        data_disks: Vec<u8>,
     },
     BackupToImage {
         store: String,

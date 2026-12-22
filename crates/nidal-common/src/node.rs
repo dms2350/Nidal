@@ -112,7 +112,8 @@ pub trait NodeApi: Send + Sync {
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
     /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
-    /// Instantánea del disco: crear y borrar valen en caliente; volver, solo con la VM apagada.
+    /// Instantánea de todos los discos: crear y borrar valen en caliente; volver, solo con la VM
+    /// apagada. Volver y borrar actúan sobre los discos que la tienen.
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()>;
     /// Recibe el fichero de un disco a importar (VMDK, OVA, VHDX...); devuelve su identificador.
     async fn stage_import(
@@ -127,8 +128,9 @@ pub trait NodeApi: Send + Sync {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
-    /// Copia del disco de la VM (encendida o apagada) en `<file>` del almacén `store` (`local`
-    /// es `backups/`; los demás, montados por NFS); devuelve su tamaño.
+    /// Copia de todos los discos de la VM (encendida o apagada) en el almacén `store` (`local` es
+    /// `backups/`; los demás, montados por NFS): el del sistema en `<file>` y los de datos al lado
+    /// (`backup_disk_file`); devuelve lo que ocupan.
     async fn backup(
         &self,
         id: Uuid,
@@ -136,15 +138,17 @@ pub trait NodeApi: Send + Sync {
         file: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
-    /// Vuelve el disco de una VM apagada al de la copia.
+    /// Vuelve a los de la copia el disco del sistema y los de datos `data_disks` de una VM apagada;
+    /// sus demás discos se quedan como están, sin instantáneas.
     async fn restore_backup(
         &self,
         id: Uuid,
         store: &str,
         file: &str,
+        data_disks: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
-    /// Convierte una copia en la imagen qcow2 `name`.
+    /// Convierte un fichero de una copia en la imagen qcow2 `name`.
     async fn backup_to_image(
         &self,
         store: &str,
@@ -152,7 +156,7 @@ pub trait NodeApi: Send + Sync {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
-    /// Borra el fichero de una copia; si no existe no es un error.
+    /// Borra los ficheros de una copia; si no existen no es un error.
     async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()>;
     /// Monta por NFS el almacén de copias `name` (`servidor:export`) si no lo está ya.
     async fn mount_backup_store(
@@ -219,8 +223,24 @@ pub fn is_vm_file(name: &str) -> bool {
         || (0..=crate::MAX_DATA_DISKS).any(|slot| name == format!("disk{slot}.qcow2"))
 }
 
+/// Fichero de la copia `file` con el disco `slot`: el del sistema (0) es `file`; los de datos van
+/// al lado, `<copia>.diskN.qcow2`.
+pub fn backup_disk_file(file: &str, slot: u8) -> String {
+    if slot == 0 {
+        return file.to_owned();
+    }
+    let stem = file.strip_suffix(".qcow2").unwrap_or(file);
+    format!("{stem}.disk{slot}.qcow2")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_disk_of_a_backup_has_its_file() {
+        assert_eq!(super::backup_disk_file("vm-1.qcow2", 0), "vm-1.qcow2");
+        assert_eq!(super::backup_disk_file("vm-1.qcow2", 2), "vm-1.disk2.qcow2");
+    }
+
     #[test]
     fn vm_files_are_disks_and_uefi_vars_only() {
         for ok in ["disk0.qcow2", "disk3.qcow2", "OVMF_VARS.fd"] {

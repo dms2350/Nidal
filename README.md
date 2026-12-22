@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.17.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.18.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -31,10 +31,10 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | Snapshots of all the disks of a VM |
+| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots of all the disks, several disks and NICs per VM, a choice of CPU model, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | Growing data disks |
 | Storage | qcow2 files, on the local disk or NFS | LVM-thin, then more backends |
 | Networking | NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules | VLANs, outbound rules |
-| Backups | Live (with the guest frozen if it has the Guest Agent) and scheduled backups with retention, restore, backup to image, off-host NFS stores | Backups of all the disks of a VM, S3 targets, incremental backups |
+| Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent) and scheduled backups with retention, restore, backup to image, off-host NFS stores | S3 targets, incremental backups |
 | Users | Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
 | Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS | Fencing by hardware watchdog, other shared storage (Ceph, iSCSI) |
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.17.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.18.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -208,6 +208,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.15.0**: user groups. In Users, "New group" brings several people together and gives them the same roles at once, node-wide or for one VM (or `POST /api/groups`, with `PUT /api/groups/{id}/members/{user}` and `POST /api/groups/{id}/grants`). Each member adds the group roles to their own, and loses them as soon as they leave it or the group is deleted. Administrator cannot be given to a group: it is assigned to each person, so that at least one administrator always remains.
 - **v0.16.0**: clone a running VM. "Clone", in the Options tab, no longer asks you to shut the VM down (nor does `POST /api/instances/{id}/clone`): it keeps running while QEMU copies all its disks as they were at the same instant. The copy takes up only what the VM wrote on top of its base image, starts out stopped with new MACs and, with the disks on an NFS store, can go to another node. Its disks are as after a power cut, just like hot backups: for a busy database, stop that service while cloning or shut the VM down first. If the VM shuts down halfway, the clone is discarded and the source is left untouched. On several nodes, update the node where the VM runs too.
 - **v0.17.0**: consistent copies of running VMs. If the guest has `qemu-guest-agent` installed, Nidal freezes its file systems just while it fixes the instant of a backup, a snapshot or a clone, and thaws them right away: whatever the system had not written yet is saved too. There is nothing to enable; without the agent everything works as before, as after a power cut, and the log of the backup or clone task says which of the two it was. A database may keep data in its own memory: to include it, use the agent `fsfreeze-hook` scripts inside the guest. On several nodes, update the node where the VM runs too.
+- **v0.18.0**: backups and snapshots of the whole VM. Until now they only saved the system disk; from this version they include the data disks too, all at the same instant if the VM is running. There is nothing to enable. Each disk of a backup is a file (`<backup>.qcow2` and `<backup>.diskN.qcow2`). Restoring brings back every disk in the backup, even one removed later, and leaves alone those that are not in it: earlier backups and snapshots still work for the system disk and leave the data disks as they are. "To image" asks which disk to use (or `"disk": N` in `POST /api/backups/{id}/image`), so the data of a deleted VM can be rescued. A data disk can no longer be removed while the VM has snapshots: delete them first. Backups will take up more space for VMs with data disks: check the free space and how many you keep. Fixed: backing up a VM whose name is longer than 35 characters failed. On several nodes, update all of them: one with an earlier version refuses backups, restores and snapshots until it is updated.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

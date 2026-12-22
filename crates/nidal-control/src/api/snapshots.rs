@@ -1,5 +1,5 @@
-//! Instantáneas del disco de cada VM: crear y borrar con la VM encendida o apagada; volver a una,
-//! solo apagada. El qcow2 guarda los datos; la base de datos, lo que se lista.
+//! Instantáneas de todos los discos de cada VM: crear y borrar con la VM encendida o apagada;
+//! volver a una, solo apagada. Los qcow2 guardan los datos; la base de datos, lo que se lista.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -154,7 +154,7 @@ async fn create_snapshot(
 #[utoipa::path(post, path = "/api/instances/{id}/snapshots/{name}/revert",
     params(("id" = String, Path, description = "UUID o nombre"), ("name" = String, Path, description = "Instantánea")),
     responses(
-    (status = 204, description = "El disco vuelve al estado de la instantánea; lo posterior se pierde"),
+    (status = 204, description = "Los discos vuelven al estado de la instantánea; lo posterior se pierde. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM o la instantánea"),
     (status = 409, description = "La VM no está apagada"),
@@ -189,7 +189,7 @@ async fn revert_snapshot(
 #[utoipa::path(delete, path = "/api/instances/{id}/snapshots/{name}",
     params(("id" = String, Path, description = "UUID o nombre"), ("name" = String, Path, description = "Instantánea")),
     responses(
-    (status = 204, description = "Borrada (el estado actual del disco no cambia)"),
+    (status = 204, description = "Borrada (el estado actual de los discos no cambia)"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM o la instantánea"),
 ))]

@@ -1074,6 +1074,92 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// Copias con discos de datos: restaurar devuelve el que se quitó, con su tamaño y contando
+    /// para la cuota; una copia antigua no los toca.
+    #[tokio::test]
+    async fn backups_carry_the_data_disks() {
+        let app = TestApp::new().await;
+        // El fichero de cada disco no puede pasar de 64 caracteres.
+        let name = "a".repeat(63);
+        let vm = format!("/api/instances/{name}");
+        app.call("POST", "/api/instances", Some(create_body(Some(&name))))
+            .await;
+        app.call("POST", &format!("{vm}/stop"), Some(json!({"force": true})))
+            .await;
+        let add = |gb: u32| Some(json!({ "size_gb": gb }));
+        let disks = format!("{vm}/disks");
+        app.call("POST", &disks, add(5)).await;
+        app.call("POST", &disks, add(7)).await;
+        let (_, v) = app.call("POST", &format!("{vm}/backup"), None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let saved = json!([{"slot": 1, "size_gb": 5}, {"slot": 2, "size_gb": 7}]);
+        assert_eq!(list[0]["data_disks"], saved);
+        let file: String = sqlx::query_scalar("SELECT file FROM backups")
+            .fetch_one(&app.state.pool)
+            .await
+            .unwrap();
+        assert!(nidal_common::is_image_name(
+            &nidal_common::backup_disk_file(&file, 3)
+        ));
+
+        // Con instantáneas no se quita un disco.
+        let snaps = format!("{vm}/snapshots");
+        app.call("POST", &snaps, Some(json!({"name": "s"}))).await;
+        let (st, _) = app.call("DELETE", &format!("{disks}/1"), None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        app.call("DELETE", &format!("{snaps}/s"), None).await;
+        for slot in [1, 2] {
+            let (st, _) = app.call("DELETE", &format!("{disks}/{slot}"), None).await;
+            assert_eq!(st, StatusCode::NO_CONTENT);
+        }
+        app.call("POST", &disks, add(3)).await;
+
+        // Crecen 2 + 7 GiB: no caben en la cuota si solo quedan 8.
+        let (_, q) = app.call("GET", "/api/quota", None).await;
+        let used = q["used"]["disk_gb"].as_u64().unwrap();
+        let quota = |gb: u64| Some(json!({ "disk_gb": gb }));
+        let bid = list[0]["id"].as_str().unwrap();
+        let restore = format!("/api/backups/{bid}/restore");
+        app.call("PUT", "/api/quota", quota(used + 8)).await;
+        let (st, _) = app.call("POST", &restore, None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        app.call("PUT", "/api/quota", quota(used + 9)).await;
+        let (_, v) = app.call("POST", &restore, None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(
+            app.node
+                .calls()
+                .contains(&"restore discos [1, 2]".to_owned())
+        );
+        let (_, now) = app.call("GET", &vm, None).await;
+        assert_eq!(now["data_disks"], saved);
+
+        // A imagen, el disco que se pida.
+        let img = format!("/api/backups/{bid}/image");
+        let body = |disk: u8| Some(json!({"name": "datos", "disk": disk}));
+        let (st, _) = app.call("POST", &img, body(3)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (_, v) = app.call("POST", &img, body(2)).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let calls = app.node.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("backup_to_image") && c.contains(".disk2.qcow2"))
+        );
+
+        sqlx::query("UPDATE backups SET data_disks = '[]'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let (_, v) = app.call("POST", &restore, None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(app.node.calls().contains(&"restore discos []".to_owned()));
+        let (_, now) = app.call("GET", &vm, None).await;
+        assert_eq!(now["data_disks"], saved);
+    }
+
     /// Migración en vivo (docs/fase8-plan.md, S5): exige VM encendida y compartida; si el envío
     /// falla, la VM sigue en el origen y el destino la suelta sin borrar discos.
     #[tokio::test]

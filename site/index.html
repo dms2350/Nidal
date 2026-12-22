@@ -94,10 +94,10 @@
 			<table>
 				<thead><tr><th scope="col"></th><th scope="col">Nidal today</th><th scope="col">Nidal next</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots, several disks and NICs per VM, a choice of CPU model, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK)</td><td>Snapshots of all the disks of a VM</td></tr>
+					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots of all the disks, several disks and NICs per VM, a choice of CPU model, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK)</td><td>Growing data disks</td></tr>
 					<tr><th scope="row">Storage</th><td>qcow2 files, on the local disk or NFS</td><td>LVM-thin, then more backends</td></tr>
 					<tr><th scope="row">Networking</th><td>NAT with DHCP, bridge to the LAN, an inbound firewall per VM and datacenter-wide rules</td><td>VLANs, outbound rules</td></tr>
-					<tr><th scope="row">Backups</th><td>Live (with the guest frozen if it has the Guest Agent) and scheduled backups with retention, restore, backup to image, NFS stores off the host</td><td>Backups of all the disks of a VM, S3 targets, incremental backups</td></tr>
+					<tr><th scope="row">Backups</th><td>Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent) and scheduled backups with retention, restore, backup to image, NFS stores off the host</td><td>S3 targets, incremental backups</td></tr>
 					<tr><th scope="row">Users</th><td>Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas</td><td>Several projects and external sign-in (LDAP)</td></tr>
 					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS</td><td>Fencing by hardware watchdog, other shared storage (Ceph, iSCSI)</td></tr>
 				</tbody>

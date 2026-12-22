@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use nidal_common::{
-    ImageError, ImageFormat, ImageInfo, Progress, SnapshotOp, is_image_name, is_iso_name,
+    ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SnapshotOp, is_image_name,
+    is_iso_name,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -47,6 +48,13 @@ struct ImgInfo {
     virtual_size: u64,
     #[serde(rename = "backing-filename")]
     backing: Option<PathBuf>,
+    #[serde(default)]
+    snapshots: Vec<SnapshotInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SnapshotInfo {
+    name: String,
 }
 
 pub(crate) async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, StorageError> {
@@ -329,19 +337,20 @@ pub async fn clone_disk(
     }
 }
 
-/// Instantánea interna de `disk0.qcow2` con la VM apagada (`qemu-img snapshot -c/-a/-d`).
-pub async fn snapshot(
-    data_dir: &Path,
-    id: Uuid,
-    op: SnapshotOp,
-    name: &str,
-) -> Result<(), StorageError> {
-    let flag = match op {
-        SnapshotOp::Create => "-c",
-        SnapshotOp::Revert => "-a",
-        SnapshotOp::Delete => "-d",
-    };
-    let disk = instance_dir(data_dir, id).join("disk0.qcow2");
+/// Discos de la VM: el del sistema (0) y los de datos que tenga.
+pub fn vm_disks(data_dir: &Path, id: Uuid) -> Vec<u8> {
+    let dir = instance_dir(data_dir, id);
+    (0..=MAX_DATA_DISKS)
+        .filter(|slot| *slot == 0 || dir.join(format!("disk{slot}.qcow2")).exists())
+        .collect()
+}
+
+async fn snapshot_names(disk: &Path) -> Result<Vec<String>, StorageError> {
+    let info = img_info(disk).await?;
+    Ok(info.snapshots.into_iter().map(|s| s.name).collect())
+}
+
+async fn img_snapshot(disk: &Path, flag: &str, name: &str) -> Result<(), StorageError> {
     qemu_img(&[
         "snapshot".as_ref(),
         flag.as_ref(),
@@ -349,6 +358,69 @@ pub async fn snapshot(
         disk.as_os_str(),
     ])
     .await?;
+    Ok(())
+}
+
+/// Borra todas las instantáneas de un disco de una VM apagada.
+pub(crate) async fn drop_snapshots(disk: &Path) -> Result<(), StorageError> {
+    for name in snapshot_names(disk).await? {
+        img_snapshot(disk, "-d", &name).await?;
+    }
+    Ok(())
+}
+
+/// Instantánea interna de todos los discos con la VM apagada (`qemu-img snapshot -c/-a/-d`). Volver
+/// y borrar actúan sobre los que la tienen; volver exige que la tenga el del sistema.
+pub async fn snapshot(
+    data_dir: &Path,
+    id: Uuid,
+    op: SnapshotOp,
+    name: &str,
+) -> Result<(), StorageError> {
+    let dir = instance_dir(data_dir, id);
+    let mut with = vec![];
+    let mut without = vec![];
+    for slot in vm_disks(data_dir, id) {
+        let disk = dir.join(format!("disk{slot}.qcow2"));
+        if snapshot_names(&disk).await?.iter().any(|n| n == name) {
+            with.push((slot, disk));
+        } else {
+            without.push((slot, disk));
+        }
+    }
+    let flag = match op {
+        SnapshotOp::Create => {
+            // qemu-img admite dos con el mismo nombre, y volver usaría la vieja.
+            if let Some((slot, _)) = with.first() {
+                return Err(std::io::Error::other(format!(
+                    "el disco {slot} ya tiene una instantánea {name}"
+                ))
+                .into());
+            }
+            for (i, (_, disk)) in without.iter().enumerate() {
+                if let Err(e) = img_snapshot(disk, "-c", name).await {
+                    for (_, done) in &without[..i] {
+                        let _ = img_snapshot(done, "-d", name).await;
+                    }
+                    return Err(e);
+                }
+            }
+            return Ok(());
+        }
+        SnapshotOp::Revert => {
+            if with.first().is_none_or(|(slot, _)| *slot != 0) {
+                return Err(std::io::Error::other(format!(
+                    "el disco del sistema no tiene la instantánea {name}"
+                ))
+                .into());
+            }
+            "-a"
+        }
+        SnapshotOp::Delete => "-d",
+    };
+    for (_, disk) in &with {
+        img_snapshot(disk, flag, name).await?;
+    }
     Ok(())
 }
 
@@ -1287,26 +1359,50 @@ mod tests {
         let id = Uuid::new_v4();
         let dir = instance_dir(tmp.path(), id);
         std::fs::create_dir_all(&dir).unwrap();
-        create_blank_disk(&dir.join("disk0.qcow2"), 1)
-            .await
-            .unwrap();
-        let list = || async {
-            let out = qemu_img(&[
-                "snapshot".as_ref(),
-                "-l".as_ref(),
-                dir.join("disk0.qcow2").as_os_str(),
-            ])
-            .await
-            .unwrap();
-            String::from_utf8(out).unwrap()
+        let disk = |slot: u8| dir.join(format!("disk{slot}.qcow2"));
+        for slot in [0, 1] {
+            create_blank_disk(&disk(slot), 1).await.unwrap();
+        }
+        let names = |slot: u8| {
+            let disk = disk(slot);
+            async move { snapshot_names(&disk).await.unwrap() }
+        };
+        // Lo que se lee del principio del disco.
+        let filled = |slot: u8, pattern: &str| {
+            std::process::Command::new("qemu-io")
+                .args(["-c", &format!("read -P {pattern} 0 1M")])
+                .arg(disk(slot))
+                .output()
+                .is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("failed"))
         };
         snapshot(tmp.path(), id, SnapshotOp::Create, "antes")
             .await
             .unwrap();
-        assert!(list().await.contains("antes"));
+        assert_eq!(
+            (names(0).await, names(1).await),
+            (vec!["antes".into()], vec!["antes".into()])
+        );
+        assert!(
+            snapshot(tmp.path(), id, SnapshotOp::Create, "antes")
+                .await
+                .is_err(),
+            "nombre repetido"
+        );
+        assert_eq!(names(0).await.len(), 1);
+        // Un disco añadido después no la tiene: volver no lo toca.
+        create_blank_disk(&disk(2), 1).await.unwrap();
+        for slot in 0..3 {
+            let out = std::process::Command::new("qemu-io")
+                .args(["-c", "write -P 7 0 1M"])
+                .arg(disk(slot))
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        }
         snapshot(tmp.path(), id, SnapshotOp::Revert, "antes")
             .await
             .unwrap();
+        assert!(filled(0, "0") && filled(1, "0") && filled(2, "7"));
         assert!(
             snapshot(tmp.path(), id, SnapshotOp::Revert, "no-existe")
                 .await
@@ -1315,6 +1411,14 @@ mod tests {
         snapshot(tmp.path(), id, SnapshotOp::Delete, "antes")
             .await
             .unwrap();
-        assert!(!list().await.contains("antes"));
+        assert!(names(0).await.is_empty() && names(1).await.is_empty());
+        // Si un disco falla, los anteriores no se quedan con la instantánea.
+        std::fs::write(disk(3), b"no es un qcow2").unwrap();
+        assert!(
+            snapshot(tmp.path(), id, SnapshotOp::Create, "rota")
+                .await
+                .is_err()
+        );
+        assert!(names(0).await.is_empty());
     }
 }

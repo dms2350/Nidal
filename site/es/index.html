@@ -93,10 +93,10 @@
 			<table>
 				<thead><tr><th scope="col"></th><th scope="col">Nidal hoy</th><th scope="col">Nidal próximamente</th></tr></thead>
 				<tbody>
-					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas, varios discos y tarjetas de red por VM, modelo de CPU elegible, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK)</td><td>Instantáneas de todos los discos de la VM</td></tr>
+					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de todos los discos, varios discos y tarjetas de red por VM, modelo de CPU elegible, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK)</td><td>Agrandar los discos de datos</td></tr>
 					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2, en el disco local o en NFS</td><td>LVM-thin y después más tipos</td></tr>
 					<tr><th scope="row">Red</th><td>NAT con DHCP, puente a la red local, cortafuegos de entrada por VM y reglas para todo el centro de datos</td><td>VLANs, reglas de salida</td></tr>
-					<tr><th scope="row">Copias de seguridad</th><td>Copias en caliente (con el invitado congelado si tiene Guest Agent) y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host</td><td>Copias de todos los discos de la VM, destinos S3, copias incrementales</td></tr>
+					<tr><th scope="row">Copias de seguridad</th><td>Copias en caliente (todos los discos en el mismo instante, con el invitado congelado si tiene Guest Agent) y programadas con retención, restaurar, copia a imagen, almacenes NFS fuera del host</td><td>Destinos S3, copias incrementales</td></tr>
 					<tr><th scope="row">Usuarios</th><td>Usuarios y grupos con roles predefinidos o propios y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos</td><td>Varios proyectos e inicio de sesión externo (LDAP)</td></tr>
 					<tr><th scope="row">Escala</th><td>Varios nodos desde un control, migración en frío y en vivo y alta disponibilidad de VMs con discos en NFS</td><td>Cerco por watchdog de hardware, más almacenamiento compartido (Ceph, iSCSI)</td></tr>
 				</tbody>

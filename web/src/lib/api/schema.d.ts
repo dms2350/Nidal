@@ -1284,10 +1284,12 @@ export interface components {
             /** @description Servidor NFS (nombre o IP); `null` en `local`. */
             server?: string | null;
         };
-        /** @description Copia de seguridad del disco de una VM (qcow2 comprimido en `backups/`). */
+        /** @description Copia de seguridad de los discos de una VM (un qcow2 comprimido por disco). */
         BackupView: {
             /** Format: int64 */
             created_at: number;
+            /** @description Discos de datos que lleva; vacío en las copias anteriores a la v0.18. */
+            data_disks: components["schemas"]["DataDiskView"][];
             /** Format: int32 */
             disk_gb: number;
             /** Format: uuid */
@@ -1558,7 +1560,7 @@ export interface components {
             cdroms: (string | null)[];
             /** @description Modelo de CPU (`host` = la del nodo). */
             cpu: string;
-            /** @description Discos de datos (independientes: no entran en instantáneas ni copias). */
+            /** @description Discos de datos; entran en instantáneas y copias, como el del sistema. */
             data_disks: components["schemas"]["DataDiskView"][];
             desired_state: components["schemas"]["DesiredState"];
             disk_bus: components["schemas"]["DiskBus"];
@@ -1622,7 +1624,7 @@ export interface components {
             /** @description `null` si la hizo Nidal solo (autoarranque, apagado desde el invitado). */
             user?: string | null;
         };
-        /** @description Instantánea del disco de una VM (interna del qcow2). */
+        /** @description Instantánea de todos los discos de una VM (interna de cada qcow2). */
         InstanceSnapshot: {
             /** Format: int64 */
             created_at: number;
@@ -1858,6 +1860,11 @@ export interface components {
             user?: string | null;
         };
         ToImageRequest: {
+            /**
+             * Format: int32
+             * @description Qué disco de la copia: 0 (por defecto) es el del sistema; los demás, sus `data_disks`.
+             */
+            disk?: number;
             /** @description Nombre de la imagen qcow2 resultante. */
             name: string;
             /**
@@ -2538,7 +2545,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No existe la copia o el nodo */
+            /** @description No existe la copia, el nodo o ese disco en la copia */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2566,7 +2573,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Tarea `restore`: el disco de la VM vuelve al de la copia */
+            /** @description Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -2589,7 +2596,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM ya no existe, no está apagada o está en otro nodo que la copia local */
+            /** @description La VM ya no existe, no está apagada, está en otro nodo que la copia local o se pasaría la cuota de disco */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3674,7 +3681,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description VM encendida */
+            /** @description VM encendida o con instantáneas */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4298,7 +4305,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Borrada (el estado actual del disco no cambia) */
+            /** @description Borrada (el estado actual de los discos no cambia) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -4335,7 +4342,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description El disco vuelve al estado de la instantánea; lo posterior se pierde */
+            /** @description Los discos vuelven al estado de la instantánea; lo posterior se pierde. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia */
             204: {
                 headers: {
                     [name: string]: unknown;

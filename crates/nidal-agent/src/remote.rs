@@ -116,12 +116,18 @@ async fn run_task(
 ) -> anyhow::Result<Option<u64>> {
     match t {
         Task::DownloadIso(spec) => return Ok(Some(node.download_iso(&spec, p).await?)),
-        Task::Backup { id, store, file } => {
+        Task::BackupDisks { id, store, file } => {
             return Ok(Some(node.backup(id, &store, &file, p).await?));
         }
         Task::ImportDisk { token, name } => node.import_disk(token, &name, p).await?,
-        Task::RestoreBackup { id, store, file } => {
-            node.restore_backup(id, &store, &file, p).await?
+        Task::RestoreDisks {
+            id,
+            store,
+            file,
+            data_disks,
+        } => {
+            node.restore_backup(id, &store, &file, &data_disks, p)
+                .await?
         }
         Task::BackupToImage { store, file, name } => {
             node.backup_to_image(&store, &file, &name, p).await?
@@ -287,7 +293,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         }
         Call::DeleteDataDisk { id, slot } => v(node.delete_data_disk(id, slot).await?)?,
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
-        Call::Snapshot { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
+        Call::SnapshotDisks { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
         Call::DeleteBackup { store, file } => v(node.delete_backup(&store, &file).await?)?,
         Call::MountBackupStore {
             name,

@@ -135,13 +135,20 @@ wait_ssh 120 || fail "SSH no volvió tras migrar"
 
 log "5a. copia de la VM encendida con el invitado congelado (Guest Agent)"
 if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yqq qemu-guest-agent' >/dev/null 2>&1; then
+  # Con un disco de datos: la copia lo lleva y restaurar lo devuelve aunque se haya quitado.
+  nidal vm stop e2e-nodo
+  jpost "/api/instances/$ID/disks" '{"size_gb": 1}' >/dev/null
+  nidal vm start e2e-nodo
+  wait_ssh 120 || fail "SSH no volvió con el disco de datos"
+  ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L datos "/dev/$D" && sudo mkdir /datos && sudo mount LABEL=datos /datos' \
+    || fail "la VM no montó el disco de datos"
   ssh_vm 'sudo systemctl start qemu-guest-agent'
   for _ in $(seq 20); do
     api "$SERVER_URL/api/instances/$ID/runtime" | jq -e .guest_agent >/dev/null && break
     sleep 1
   done
   # Una escritura sin sync justo antes: congelar es lo que la lleva al disco.
-  ssh_vm 'echo congelada | sudo tee /var/marca-congelada >/dev/null'
+  ssh_vm 'echo congelada | sudo tee /var/marca-congelada /datos/marca >/dev/null'
   run_task "/api/instances/$ID/backup" '{"store": "local"}' 300
   BID="$(api "$SERVER_URL/api/backups" | jq -r '.[] | select(.store == "local") | .id')"
   TAREA="$(api "$SERVER_URL/api/tasks" | jq -r '[.[] | select(.kind == "backup")][0].id')"
@@ -152,11 +159,30 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
     -i "$WORK/key" "nidal@$IP" 'sudo touch /var/descongelada && sync' || fail "el invitado sigue congelado tras la copia"
   [ ! -e "$RUN_DIR/$ID/frozen" ] || fail "quedó la marca de invitado congelado"
   nidal vm stop e2e-nodo
+  api -X DELETE "$SERVER_URL/api/instances/$ID/disks/1" >/dev/null
   run_task "/api/backups/$BID/restore" '{}' 300
+  api "$SERVER_URL/api/instances/$ID" | jq -e '.data_disks == [{slot: 1, size_gb: 1}]' >/dev/null \
+    || fail "restaurar no devolvió el disco de datos"
   nidal vm start e2e-nodo
   wait_ssh 120 || fail "SSH no volvió tras restaurar la copia"
   [ "$(ssh_vm cat /var/marca-congelada)" = congelada ] || fail "la copia no lleva lo que el invitado tenía sin escribir"
   ssh_vm 'test ! -e /var/descongelada' || fail "no se restauró la copia"
+  [ "$(ssh_vm 'sudo mount LABEL=datos /datos && cat /datos/marca')" = congelada ] \
+    || fail "el disco de datos no volvió como estaba en la copia"
+  # Una instantánea en caliente guarda los dos discos en el mismo instante.
+  jpost "/api/instances/$ID/snapshots" '{"name": "dos-discos"}' >/dev/null
+  ssh_vm 'sudo rm /datos/marca /var/marca-congelada && sync'
+  nidal vm stop e2e-nodo
+  api -X POST "$SERVER_URL/api/instances/$ID/snapshots/dos-discos/revert" >/dev/null
+  nidal vm start e2e-nodo
+  wait_ssh 120 || fail "SSH no volvió tras la instantánea"
+  [ "$(ssh_vm 'sudo mount LABEL=datos /datos && cat /datos/marca /var/marca-congelada | sort -u')" = congelada ] \
+    || fail "la instantánea no guardó los dos discos"
+  nidal vm stop e2e-nodo
+  api -X DELETE "$SERVER_URL/api/instances/$ID/snapshots/dos-discos" >/dev/null
+  api -X DELETE "$SERVER_URL/api/instances/$ID/disks/1" >/dev/null
+  nidal vm start e2e-nodo
+  wait_ssh 120 || fail "SSH no volvió sin el disco de datos"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
 else
   log "5a. la VM no pudo instalar qemu-guest-agent: se omite"

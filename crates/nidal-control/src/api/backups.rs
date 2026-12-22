@@ -1,6 +1,7 @@
 //! Copias de seguridad: a mano o con tareas programadas (días de la semana y hora local del
 //! servidor), restaurar sobre la VM (apagada) o convertir una copia en imagen.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,8 +9,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, FieldError, NodeApi,
-    ObservedState, Progress, is_image_name, is_iso_name,
+    BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView, FieldError, NodeApi,
+    ObservedState, Progress, backup_disk_file, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -21,8 +22,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::backup_stores::LOCAL;
+use crate::api::disks::data_disks;
 use crate::api::history;
 use crate::api::instances::resolve_as;
+use crate::api::quota;
 use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
@@ -95,8 +98,19 @@ struct BackupFilter {
     instance: Option<String>,
 }
 
+fn parse_disks(json: &str) -> Result<Vec<DataDiskView>, ApiError> {
+    serde_json::from_str(json).map_err(|e| ApiError::Internal(format!("discos de la copia: {e}")))
+}
+
 async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
+    let mut disks: HashMap<String, String> =
+        sqlx::query_as("SELECT id, data_disks FROM backups WHERE project_id = ?")
+            .bind(&project)
+            .fetch_all(&s.pool)
+            .await?
+            .into_iter()
+            .collect();
     let rows = sqlx::query!(
         r#"SELECT b.id AS "id!", b.instance_id AS "instance_id?", b.instance_name AS "instance_name!",
                   b.created_at AS "created_at!", b.size_bytes AS "size_bytes!", j.name AS "job?",
@@ -115,6 +129,7 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
         .map(|r| {
             let id = |s: &str| Uuid::parse_str(s).map_err(|e| ApiError::Internal(e.to_string()));
             Ok(BackupView {
+                data_disks: parse_disks(&disks.remove(&r.id).unwrap_or_else(|| "[]".into()))?,
                 id: id(&r.id)?,
                 instance_id: r.instance_id.as_deref().map(id).transpose()?,
                 instance_name: r.instance_name,
@@ -135,6 +150,8 @@ struct BackupRow {
     instance_id: Option<String>,
     file: String,
     disk_gb: i64,
+    /// JSON (`Vec<DataDiskView>`).
+    data_disks: String,
     /// Almacén donde está el fichero (`local` o un NFS).
     store: String,
     /// Nodo que la hizo: el único que tiene las copias del almacén `local`.
@@ -161,11 +178,13 @@ impl BackupRow {
 }
 
 async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
-    sqlx::query_as("SELECT instance_id, file, disk_gb, store, node_id FROM backups WHERE id = ?")
-        .bind(id.to_string())
-        .fetch_optional(&s.pool)
-        .await?
-        .ok_or_else(|| ApiError::NotFound(format!("no existe la copia {id}")))
+    sqlx::query_as(
+        "SELECT instance_id, file, disk_gb, data_disks, store, node_id FROM backups WHERE id = ?",
+    )
+    .bind(id.to_string())
+    .fetch_optional(&s.pool)
+    .await?
+    .ok_or_else(|| ApiError::NotFound(format!("no existe la copia {id}")))
 }
 
 /// El nodo `id` del clúster, o 404.
@@ -174,7 +193,7 @@ fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
     node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))
 }
 
-/// Copia del disco de la VM, guardada en la tabla `backups`. La usan la API y las tareas
+/// Copia de los discos de la VM, guardada en la tabla `backups`. La usan la API y las tareas
 /// programadas (`job`).
 pub async fn do_backup(
     s: &AppState,
@@ -195,16 +214,23 @@ pub async fn do_backup(
     let created = now();
     let file = format!(
         "{}-{}-{}.qcow2",
-        inst.name,
+        // El agente no admite nombres de fichero de más de 64 caracteres, con `.diskN` incluido.
+        inst.name.chars().take(28).collect::<String>(),
         local_time(created).2,
         &Uuid::new_v4().simple().to_string()[..6]
     );
     // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
     // cambios de disco a medias; las demás acciones esperan a que acabe.
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let r = {
+    let (disks, r) = {
         let _guard = s.locks.lock(id).await;
-        node.backup(id, store, &file, progress).await
+        let mut disks = data_disks(s, Some(&sid))
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        (
+            disks.remove(&sid).unwrap_or_default(),
+            node.backup(id, store, &file, progress).await,
+        )
     };
     history::record_as(
         s,
@@ -229,11 +255,12 @@ pub async fn do_backup(
     .execute(&s.pool)
     .await?;
     sqlx::query(
-        "UPDATE backups SET store = ?,
+        "UPDATE backups SET store = ?, data_disks = ?,
            node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?), 'local')
          WHERE id = ?",
     )
     .bind(store)
+    .bind(serde_json::to_string(&disks)?)
     .bind(&sid)
     .bind(&bid)
     .execute(&s.pool)
@@ -241,7 +268,43 @@ pub async fn do_backup(
     Ok(())
 }
 
-/// Borra fichero y fila.
+/// Tras restaurar: la VM ya no tiene instantáneas, sus discos vuelven a su tamaño de entonces y
+/// los de datos que se habían quitado vuelven a existir.
+async fn restored(
+    s: &AppState,
+    vm: &str,
+    disk_gb: i64,
+    data: &[DataDiskView],
+) -> anyhow::Result<()> {
+    let mut tx = s.pool.begin().await?;
+    sqlx::query!("DELETE FROM instance_snapshots WHERE instance_id = ?", vm)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("UPDATE instances SET disk_gb = ? WHERE id = ?", disk_gb, vm)
+        .execute(&mut *tx)
+        .await?;
+    let system = (0, disk_gb);
+    let data = data.iter().map(|d| (d.slot, i64::from(d.size_gb)));
+    for (slot, size_gb) in std::iter::once(system).chain(data) {
+        sqlx::query(
+            "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (instance_id, slot) DO UPDATE SET size_bytes = excluded.size_bytes",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .bind(vm)
+        .bind(format!("instances/{vm}/disk{slot}.qcow2"))
+        .bind(size_gb << 30)
+        .bind(slot)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Borra ficheros y fila.
 async fn remove_backup(s: &AppState, id: Uuid, b: &BackupRow) -> Result<(), ApiError> {
     node_by_id(s, b.home())?
         .delete_backup(&b.store, &b.file)
@@ -375,10 +438,10 @@ async fn delete_backup(
 }
 
 #[utoipa::path(post, path = "/api/backups/{id}/restore", params(("id" = Uuid, Path, description = "Copia")), responses(
-    (status = 202, body = TaskRef, description = "Tarea `restore`: el disco de la VM vuelve al de la copia"),
+    (status = 202, body = TaskRef, description = "Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la copia"),
-    (status = 409, description = "La VM ya no existe, no está apagada o está en otro nodo que la copia local"),
+    (status = 409, description = "La VM ya no existe, no está apagada, está en otro nodo que la copia local o se pasaría la cuota de disco"),
 ))]
 async fn restore_backup(
     State(s): State<AppState>,
@@ -414,6 +477,19 @@ async fn restore_backup(
         ));
     }
     let (state, user, sid) = (s.clone(), u.user_id.clone(), vm.to_string());
+    let disks = parse_disks(&b.data_disks)?;
+    let current = data_disks(&s, Some(&sid)).await?.remove(&sid);
+    let current = current.unwrap_or_default();
+    // Un disco que se quitó, o que ahora es más pequeño, vuelve a contar para la cuota.
+    let grows = |d: &DataDiskView| {
+        let now = current.iter().find(|c| c.slot == d.slot);
+        u64::from(d.size_gb.saturating_sub(now.map_or(0, |c| c.size_gb)))
+    };
+    let add = quota::Usage {
+        disk_gb: disks.iter().map(grows).sum(),
+        ..Default::default()
+    };
+    quota::check(&s, add).await?;
     let target = sid.clone();
     let task = tasks::spawn(
         &s,
@@ -431,19 +507,10 @@ async fn restore_backup(
                     super::instances::ensure_no_clones(&state, vm)
                         .await
                         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                    node.restore_backup(vm, &b.store, &b.file, progress).await?;
-                    // El disco restaurado no tiene instantáneas y vuelve a su tamaño de entonces.
-                    sqlx::query!("DELETE FROM instance_snapshots WHERE instance_id = ?", sid)
-                        .execute(&state.pool)
+                    let slots: Vec<u8> = disks.iter().map(|d| d.slot).collect();
+                    node.restore_backup(vm, &b.store, &b.file, &slots, progress)
                         .await?;
-                    sqlx::query!(
-                        "UPDATE instances SET disk_gb = ? WHERE id = ?",
-                        b.disk_gb,
-                        sid
-                    )
-                    .execute(&state.pool)
-                    .await?;
-                    anyhow::Ok(())
+                    restored(&state, &sid, b.disk_gb, &disks).await
                 }
                 .await;
                 let err = r.as_ref().err().map(|e| format!("{e:#}"));
@@ -460,6 +527,9 @@ async fn restore_backup(
 struct ToImageRequest {
     /// Nombre de la imagen qcow2 resultante.
     name: String,
+    /// Qué disco de la copia: 0 (por defecto) es el del sistema; los demás, sus `data_disks`.
+    #[serde(default)]
+    disk: u8,
     /// Nodo donde crear la imagen; sin él, `local`. Otro nodo solo si la copia está en un
     /// almacén NFS (lo montan todos): así se recupera una VM en otro nodo.
     node: Option<String>,
@@ -470,7 +540,7 @@ struct ToImageRequest {
     (status = 202, body = TaskRef, description = "Tarea `backup_to_image`"),
     (status = 400, description = "Nombre no válido"),
     (status = 401, description = "Sin credenciales"),
-    (status = 404, description = "No existe la copia o el nodo"),
+    (status = 404, description = "No existe la copia, el nodo o ese disco en la copia"),
     (status = 409, description = "Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo"),
 ))]
 async fn backup_to_image(
@@ -501,6 +571,14 @@ async fn backup_to_image(
         )));
     }
     let b = fetch_backup(&s, id).await?;
+    let in_backup = |slot| parse_disks(&b.data_disks).map(|d| d.iter().any(|d| d.slot == slot));
+    if req.disk != 0 && !in_backup(req.disk)? {
+        return Err(ApiError::NotFound(format!(
+            "la copia no lleva el disco {}",
+            req.disk
+        )));
+    }
+    let file = backup_disk_file(&b.file, req.disk);
     let node_id = req.node.as_deref().unwrap_or(b.home());
     let node = node_by_id(&s, node_id)?;
     if b.store == LOCAL && node_id != b.node_id {
@@ -518,7 +596,7 @@ async fn backup_to_image(
         Some(&req.name),
         move |progress| {
             Box::pin(async move {
-                node.backup_to_image(&b.store, &b.file, &name, progress)
+                node.backup_to_image(&b.store, &file, &name, progress)
                     .await?;
                 reconcile::sync_images(&state)
                     .await

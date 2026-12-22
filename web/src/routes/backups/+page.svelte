@@ -68,8 +68,15 @@
 	}
 
 	function toImage(b: BackupView) {
+		let disk = 0;
+		if (b.data_disks.length) {
+			const list = [{ slot: 0, size_gb: b.disk_gb }, ...b.data_disks].map((d) => `${d.slot} (${d.size_gb} GiB)`);
+			const answer = prompt(t('bk.diskPrompt', { list: list.join(', ') }), '0');
+			if (answer === null) return;
+			disk = Number(answer);
+		}
 		const n = prompt(t('bk.imagePrompt'), `${b.instance_name}-${t('bk.copySuffix')}`);
-		if (n) task('POST', `/api/backups/${b.id}/image`, { name: n });
+		if (n) task('POST', `/api/backups/${b.id}/image`, { name: n, disk });
 	}
 
 	async function removeBackup(b: BackupView) {
@@ -166,7 +173,7 @@
 					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
 					<td>{formatTime(b.created_at)}</td>
 					<td>{formatBytes(b.size_bytes)}</td>
-					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {b.disk_gb} GB</td>
+					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
 					<td class="whitespace-nowrap">

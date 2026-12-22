@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.17.0"
+    "version": "0.18.0"
   },
   "paths": {
     "/api/about": {
@@ -480,7 +480,7 @@
             "description": "Sin credenciales"
           },
           "404": {
-            "description": "No existe la copia o el nodo"
+            "description": "No existe la copia, el nodo o ese disco en la copia"
           },
           "409": {
             "description": "Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo"
@@ -505,7 +505,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Tarea `restore`: el disco de la VM vuelve al de la copia",
+            "description": "Tarea `restore`: vuelven los discos que lleva la copia, también los de datos que se quitaron; los demás de la VM no cambian",
             "content": {
               "application/json": {
                 "schema": {
@@ -521,7 +521,7 @@
             "description": "No existe la copia"
           },
           "409": {
-            "description": "La VM ya no existe, no está apagada o está en otro nodo que la copia local"
+            "description": "La VM ya no existe, no está apagada, está en otro nodo que la copia local o se pasaría la cuota de disco"
           }
         }
       }
@@ -1467,7 +1467,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "VM encendida"
+            "description": "VM encendida o con instantáneas"
           }
         }
       }
@@ -2067,7 +2067,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Borrada (el estado actual del disco no cambia)"
+            "description": "Borrada (el estado actual de los discos no cambia)"
           },
           "401": {
             "description": "Sin credenciales"
@@ -2103,7 +2103,7 @@
         ],
         "responses": {
           "204": {
-            "description": "El disco vuelve al estado de la instantánea; lo posterior se pierde"
+            "description": "Los discos vuelven al estado de la instantánea; lo posterior se pierde. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia"
           },
           "401": {
             "description": "Sin credenciales"
@@ -3402,7 +3402,7 @@
       },
       "BackupView": {
         "type": "object",
-        "description": "Copia de seguridad del disco de una VM (qcow2 comprimido en `backups/`).",
+        "description": "Copia de seguridad de los discos de una VM (un qcow2 comprimido por disco).",
         "required": [
           "id",
           "instance_name",
@@ -3411,12 +3411,20 @@
           "vcpus",
           "memory_mb",
           "disk_gb",
+          "data_disks",
           "store"
         ],
         "properties": {
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "data_disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataDiskView"
+            },
+            "description": "Discos de datos que lleva; vacío en las copias anteriores a la v0.18."
           },
           "disk_gb": {
             "type": "integer",
@@ -4236,7 +4244,7 @@
             "items": {
               "$ref": "#/components/schemas/DataDiskView"
             },
-            "description": "Discos de datos (independientes: no entran en instantáneas ni copias)."
+            "description": "Discos de datos; entran en instantáneas y copias, como el del sistema."
           },
           "desired_state": {
             "$ref": "#/components/schemas/DesiredState"
@@ -4405,7 +4413,7 @@
       },
       "InstanceSnapshot": {
         "type": "object",
-        "description": "Instantánea del disco de una VM (interna del qcow2).",
+        "description": "Instantánea de todos los discos de una VM (interna de cada qcow2).",
         "required": [
           "name",
           "description",
@@ -5085,6 +5093,12 @@
           "name"
         ],
         "properties": {
+          "disk": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Qué disco de la copia: 0 (por defecto) es el del sistema; los demás, sus `data_disks`.",
+            "minimum": 0
+          },
           "name": {
             "type": "string",
             "description": "Nombre de la imagen qcow2 resultante."

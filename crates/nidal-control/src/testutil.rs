@@ -515,9 +515,11 @@ impl NodeApi for FakeNode {
         id: Uuid,
         store: &str,
         file: &str,
+        data_disks: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         self.record(&format!("restore {}", in_store(store, file)));
+        self.record(&format!("restore discos {data_disks:?}"));
         if self.observe_state(id) != ObservedState::Stopped {
             anyhow::bail!("apaga la VM antes de restaurar una copia");
         }

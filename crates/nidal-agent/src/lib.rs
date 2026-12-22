@@ -586,18 +586,41 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             return Ok(storage::snapshot(&self.data_dir, id, op, name).await?);
         }
-        let cmd = match op {
-            SnapshotOp::Create => "blockdev-snapshot-internal-sync",
-            SnapshotOp::Delete => "blockdev-snapshot-delete-internal-sync",
-            SnapshotOp::Revert => bail!("apaga la VM antes de volver a una instantánea"),
-        };
-        let args = serde_json::json!({ "device": "disk0", "name": name });
+        let disks = storage::vm_disks(&self.data_dir, id)
+            .into_iter()
+            .map(|slot| format!("disk{slot}"));
         let mut qmp = self.qmp(id).await?;
-        let run = qmp.execute(cmd, Some(args));
-        if matches!(op, SnapshotOp::Create) {
-            qga::with_frozen_fs(&self.qga_sock(id), run).await.0?;
-        } else {
-            run.await?;
+        match op {
+            SnapshotOp::Create => {
+                // En una transacción: todos los discos del mismo instante, o ninguno.
+                let actions: Vec<_> = disks
+                    .map(|device| {
+                        serde_json::json!({
+                            "type": "blockdev-snapshot-internal-sync",
+                            "data": { "device": device, "name": name }
+                        })
+                    })
+                    .collect();
+                let args = serde_json::json!({ "actions": actions });
+                let run = qmp.execute("transaction", Some(args));
+                qga::with_frozen_fs(&self.qga_sock(id), run).await.0?;
+            }
+            SnapshotOp::Delete => {
+                let blocks = qmp.execute("query-block", None).await?;
+                for device in disks {
+                    let has = blocks
+                        .as_array()
+                        .and_then(|b| b.iter().find(|d| d["device"] == device.as_str()))
+                        .and_then(|d| d["inserted"]["image"]["snapshots"].as_array())
+                        .is_some_and(|s| s.iter().any(|s| s["name"] == name));
+                    if has {
+                        let args = serde_json::json!({ "device": device, "name": name });
+                        qmp.execute("blockdev-snapshot-delete-internal-sync", Some(args))
+                            .await?;
+                    }
+                }
+            }
+            SnapshotOp::Revert => bail!("apaga la VM antes de volver a una instantánea"),
         }
         Ok(())
     }
@@ -750,6 +773,7 @@ impl NodeApi for Agent {
                 &dir,
                 self.qmp(id).await?,
                 &self.qga_sock(id),
+                &storage::vm_disks(&self.data_dir, id),
                 file,
                 progress,
             )
@@ -765,13 +789,14 @@ impl NodeApi for Agent {
         id: Uuid,
         store: &str,
         file: &str,
+        data_disks: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de restaurar una copia");
         }
         let dir = backup::store_dir(&self.data_dir, store).await?;
-        backup::restore(&self.data_dir, &dir, id, file, progress)
+        backup::restore(&self.data_dir, &dir, id, file, data_disks, progress)
             .await
             .map_err(image_err)
     }
@@ -1071,7 +1096,7 @@ mod tests {
         assert!(!rt.guest_agent && rt.guest_ips.is_empty(), "{rt:?}");
         assert!(agent.vm_run_dir(id).join("qga.sock").exists());
 
-        // Instantáneas en caliente (QMP) sobre el disco SATA; volver exige la VM apagada.
+        // Instantáneas en caliente (QMP) de los dos discos SATA; volver exige la VM apagada.
         agent
             .snapshot(id, SnapshotOp::Create, "en-marcha")
             .await
@@ -1082,21 +1107,32 @@ mod tests {
                 .await
                 .is_err()
         );
-        let blk = agent.qmp_cmd(id, "query-block").await.unwrap();
-        let disk0 = blk
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["device"] == "disk0")
-            .unwrap();
-        assert_eq!(
-            disk0["inserted"]["image"]["snapshots"][0]["name"], "en-marcha",
-            "{disk0}"
-        );
-        agent
-            .snapshot(id, SnapshotOp::Delete, "en-marcha")
+        let snaps = |disk: u8| {
+            let agent = &agent;
+            async move {
+                let blk = agent.qmp_cmd(id, "query-block").await.unwrap();
+                let blk = blk.as_array().unwrap();
+                let device = format!("disk{disk}");
+                let disk = blk.iter().find(|d| d["device"] == device).unwrap();
+                disk["inserted"]["image"]["snapshots"].clone()
+            }
+        };
+        for disk in [0, 1] {
+            assert_eq!(snaps(disk).await[0]["name"], "en-marcha", "disco {disk}");
+        }
+        // Una anterior a la v0.18 solo está en el disco del sistema: también se borra.
+        let mut qmp = agent.qmp(id).await.unwrap();
+        let old = serde_json::json!({ "device": "disk0", "name": "vieja" });
+        qmp.execute("blockdev-snapshot-internal-sync", Some(old))
             .await
             .unwrap();
+        drop(qmp);
+        for name in ["en-marcha", "vieja"] {
+            agent.snapshot(id, SnapshotOp::Delete, name).await.unwrap();
+        }
+        for disk in [0, 1] {
+            assert!(snaps(disk).await[0].is_null(), "disco {disk}");
+        }
 
         // Copia en caliente (blockdev-backup): la VM sigue en marcha y QEMU suelta el temporal.
         let (tx, mut rx) = mpsc::channel(64);
@@ -1116,11 +1152,21 @@ mod tests {
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
         let blk = agent.qmp_cmd(id, "query-named-block-nodes").await.unwrap();
         assert!(!blk.to_string().contains("nidal-backup"), "{blk}");
-        let left: Vec<_> = std::fs::read_dir(data.join("backups"))
+        let mut left: Vec<_> = std::fs::read_dir(data.join("backups"))
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(left, ["en-marcha.qcow2"]);
+        left.sort();
+        assert_eq!(left, ["en-marcha.disk1.qcow2", "en-marcha.qcow2"]);
+        // La copia del disco de datos es entera: lo escrito y lo que lee de su base.
+        assert_eq!(
+            sh(&format!(
+                "qemu-img compare -U {} {} >/dev/null; echo $?",
+                disk1.display(),
+                data.join("backups/en-marcha.disk1.qcow2").display()
+            )),
+            "0"
+        );
 
         // Clonado en caliente: los dos discos en una transacción, cada uno con su base.
         let copy = Uuid::new_v4();
@@ -1138,7 +1184,7 @@ mod tests {
         agent.clone_vm_files(id, copy, false, tx).await.unwrap();
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
         let blk = agent.qmp_cmd(id, "query-named-block-nodes").await.unwrap();
-        assert!(!blk.to_string().contains("clone-disk"), "{blk}");
+        assert!(!blk.to_string().contains("clone-"), "{blk}");
         let jobs = agent.qmp_cmd(id, "query-jobs").await.unwrap();
         assert_eq!(jobs, serde_json::json!([]));
         // Compara el contenido (no solo la cabecera): los datos escritos y lo que se lee de la base.
@@ -1169,7 +1215,7 @@ mod tests {
         std::fs::remove_dir_all(&copy_dir).unwrap();
         assert!(
             agent
-                .restore_backup(id, "local", "en-marcha.qcow2", mpsc::channel(4).0)
+                .restore_backup(id, "local", "en-marcha.qcow2", &[1], mpsc::channel(4).0)
                 .await
                 .is_err()
         );

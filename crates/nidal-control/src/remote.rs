@@ -276,7 +276,7 @@ impl NodeApi for RemoteNode {
     }
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()> {
         let name = name.to_owned();
-        self.call(Call::Snapshot { id, op, name }).await
+        self.call(Call::SnapshotDisks { id, op, name }).await
     }
     async fn stage_import(
         &self,
@@ -309,7 +309,7 @@ impl NodeApi for RemoteNode {
     ) -> anyhow::Result<u64> {
         let (store, file) = (store.to_owned(), file.to_owned());
         let bytes = self
-            .task(Task::Backup { id, store, file }, progress)
+            .task(Task::BackupDisks { id, store, file }, progress)
             .await?;
         bytes.context("el nodo no dijo el tamaño de la copia")
     }
@@ -318,11 +318,16 @@ impl NodeApi for RemoteNode {
         id: Uuid,
         store: &str,
         file: &str,
+        data_disks: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        let (store, file) = (store.to_owned(), file.to_owned());
-        self.task(Task::RestoreBackup { id, store, file }, progress)
-            .await?;
+        let t = Task::RestoreDisks {
+            id,
+            store: store.to_owned(),
+            file: file.to_owned(),
+            data_disks: data_disks.to_vec(),
+        };
+        self.task(t, progress).await?;
         Ok(())
     }
     async fn backup_to_image(

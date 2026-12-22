@@ -158,7 +158,7 @@ pub struct Instance {
     pub nic_model: NicModel,
     /// Tarjetas de red además de la principal.
     pub extra_nics: Vec<ExtraNicView>,
-    /// Discos de datos (independientes: no entran en instantáneas ni copias).
+    /// Discos de datos; entran en instantáneas y copias, como el del sistema.
     pub data_disks: Vec<DataDiskView>,
     /// CPU y RAM que tiene la VM en marcha (`null` si está apagada). Si difieren de `vcpus` y
     /// `memory_mb`, el cambio está pendiente y se aplica al apagarla y encenderla.
@@ -496,7 +496,7 @@ pub enum NicModel {
     Vmxnet3,
 }
 
-/// Instantánea del disco de una VM (interna del qcow2).
+/// Instantánea de todos los discos de una VM (interna de cada qcow2).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct InstanceSnapshot {
     pub name: String,
@@ -521,7 +521,7 @@ pub enum SnapshotOp {
     Delete,
 }
 
-/// Copia de seguridad del disco de una VM (qcow2 comprimido en `backups/`).
+/// Copia de seguridad de los discos de una VM (un qcow2 comprimido por disco).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BackupView {
     pub id: Uuid,
@@ -535,6 +535,8 @@ pub struct BackupView {
     pub vcpus: u32,
     pub memory_mb: u32,
     pub disk_gb: u32,
+    /// Discos de datos que lleva; vacío en las copias anteriores a la v0.18.
+    pub data_disks: Vec<DataDiskView>,
     /// Almacén donde está (`local` o un NFS).
     pub store: String,
 }
