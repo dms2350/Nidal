@@ -244,6 +244,41 @@ pub(crate) async fn fixed_ip(
     Ok((addr.to_string(), prefix.parse().ok()))
 }
 
+/// Da de alta en la VM `vm` una tarjeta de la red `network`, con MAC nueva y, en la red interna, IP
+/// nueva; en la puente, por DHCP. La usan el clonado y restaurar una copia como VM nueva.
+pub(crate) async fn insert_nic(
+    tx: &mut sqlx::SqliteConnection,
+    vm: &str,
+    network: &str,
+    slot: i64,
+    model: &str,
+    fixed_pci: bool,
+) -> Result<(), ApiError> {
+    let (net_id, ip) = net_and_ip(tx, network).await?;
+    let mut mac = random_mac()?;
+    while sqlx::query_scalar::<_, i64>("SELECT 1 FROM nics WHERE mac = ?")
+        .bind(&mac)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some()
+    {
+        mac = random_mac()?;
+    }
+    sqlx::query("INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(Uuid::new_v4().to_string())
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .bind(vm)
+        .bind(net_id)
+        .bind(mac)
+        .bind(ip)
+        .bind(slot)
+        .bind(model)
+        .bind(fixed_pci)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
 async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView, ApiError> {
     let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
     let mut tx = s.pool.begin().await?;

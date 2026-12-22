@@ -213,6 +213,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backups/{id}/instance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["backup_to_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backups/{id}/restore": {
         parameters: {
             query?: never;
@@ -1283,6 +1299,17 @@ export interface components {
             name: string;
             /** @description Servidor NFS (nombre o IP); `null` en `local`. */
             server?: string | null;
+        };
+        BackupToVmRequest: {
+            /** @description Nombre de la VM nueva. */
+            name: string;
+            /**
+             * @description Nodo donde crearla; sin él, el que tiene la copia (`local` si está en un almacén NFS). Otro
+             *     nodo solo si la copia está en un NFS.
+             */
+            node?: string | null;
+            /** @description Almacén de sus discos: `local` (por defecto) o un NFS. */
+            store?: string | null;
         };
         /** @description Copia de seguridad de los discos de una VM (un qcow2 comprimido por disco). */
         BackupView: {
@@ -2580,6 +2607,61 @@ export interface operations {
                 content?: never;
             };
             /** @description Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backup_to_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Copia */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupToVmRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarea `backup_to_vm`: una VM nueva, apagada, con los discos, las variables UEFI y el TPM de la copia y la configuración de entonces; MAC e IP nuevas */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Nombre no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la copia, el nodo o el almacén */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre en uso, sin IPs libres, cuota superada, al nodo le falta la imagen de la VM, la copia es del almacén local de otro nodo, o es anterior a la v0.27 y su VM ya no existe */
             409: {
                 headers: {
                     [name: string]: unknown;

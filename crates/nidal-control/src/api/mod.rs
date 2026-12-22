@@ -1074,6 +1074,113 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// Una copia vuelve como VM nueva, con la configuración de entonces, aunque la original ya no
+    /// exista; si algo falla no queda nada a medias.
+    #[tokio::test]
+    async fn backup_becomes_a_new_vm() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["firmware"] = json!("uefi");
+        body["tpm"] = json!(true);
+        body["secure_boot"] = json!(true);
+        app.call("POST", "/api/instances", Some(body)).await;
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        app.call(
+            "POST",
+            "/api/instances/web/disks",
+            Some(json!({"size_gb": 5})),
+        )
+        .await;
+        let nic = Some(json!({"network": "default", "model": "e1000e"}));
+        app.call("POST", "/api/instances/web/nics", nic).await;
+        let notes = Some(json!({"notes": "la \"buena\"", "tags": ["prod"]}));
+        app.call("PATCH", "/api/instances/web", notes).await;
+        let rules = r#"{"enabled":true,"rules":[]}"#;
+        sqlx::query("UPDATE instances SET firewall = ?")
+            .bind(rules)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (_, v) = post(&app, "backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, old) = app.call("GET", "/api/instances/web", None).await;
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let url = format!("/api/backups/{}/instance", list[0]["id"].as_str().unwrap());
+        let named = |name: &str| Some(json!({ "name": name }));
+
+        for (body, want) in [
+            (json!({"name": "no válido"}), StatusCode::BAD_REQUEST),
+            (json!({"name": "web"}), StatusCode::CONFLICT),
+            (json!({"name": "x", "node": "n9"}), StatusCode::NOT_FOUND),
+            (json!({"name": "x", "store": "nas"}), StatusCode::NOT_FOUND),
+        ] {
+            let (st, v) = app.call("POST", &url, Some(body.clone())).await;
+            assert_eq!(st, want, "{body}: {v}");
+        }
+        // Cuenta para la cuota.
+        app.call("PUT", "/api/quota", Some(json!({"disk_gb": 16})))
+            .await;
+        let (st, _) = app.call("POST", &url, named("x")).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        app.call("PUT", "/api/quota", Some(json!({}))).await;
+
+        app.call("DELETE", "/api/instances/web", None).await;
+        let (st, v) = app.call("POST", &url, named("web")).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, new) = app.call("GET", "/api/instances/web", None).await;
+        for key in [
+            "vcpus",
+            "memory_mb",
+            "disk_gb",
+            "firmware",
+            "tpm",
+            "secure_boot",
+            "image",
+            "cdroms",
+            "disk_bus",
+            "nic_model",
+            "cpu",
+            "notes",
+            "tags",
+            "autostart",
+            "start_order",
+            "network",
+            "data_disks",
+        ] {
+            assert_eq!(new[key], old[key], "{key}");
+        }
+        assert_eq!(new["observed_state"], "stopped");
+        assert_eq!(new["extra_nics"][0]["model"], "e1000e");
+        assert_ne!(new["id"], old["id"]);
+        assert_ne!(new["mac"], old["mac"]);
+        let firewall: String = sqlx::query_scalar("SELECT firewall FROM instances")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(firewall, rules);
+        assert!(app.node.calls().contains(&"restore discos [1]".to_owned()));
+
+        // Falta la imagen de la VM.
+        let images = std::mem::take(&mut *app.node.images.lock().unwrap());
+        let (st, v) = app.call("POST", &url, named("otra")).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains("debian-13"), "{v}");
+        *app.node.images.lock().unwrap() = images;
+
+        // Copia anterior a la v0.27: vale la configuración de la VM solo mientras exista.
+        sqlx::query("UPDATE backups SET config = NULL, instance_id = ?")
+            .bind(new["id"].as_str())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (_, v) = app.call("POST", &url, named("antigua")).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        app.call("DELETE", "/api/instances/web", None).await;
+        let (st, _) = app.call("POST", &url, named("web")).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
     /// Copias con discos de datos: restaurar devuelve el que se quitó, con su tamaño y contando
     /// para la cuota; una copia antigua no los toca.
     #[tokio::test]

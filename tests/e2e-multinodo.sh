@@ -282,6 +282,32 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"
   [ "$code" = 204 ] || fail "quitar el segundo disco en caliente dio HTTP $code"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
+  # Borrada la VM, la copia vuelve como VM nueva con sus discos, sus variables UEFI y su TPM.
+  jpost "/api/instances/$ID/disks" '{"size_gb": 1}' | jq -e '.slot == 1' >/dev/null || fail "no se conectó el disco de datos"
+  wait_disk 1073741824 || fail "el invitado no vio el disco de datos"
+  ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L nueva "/dev/$D" && sudo mkdir -p /nueva && sudo mount LABEL=nueva /nueva && echo vuelve | sudo tee /nueva/marca >/dev/null && sync' \
+    || fail "la VM no preparó el disco de datos"
+  TPM_RESETS="$(tpm_resets)"
+  run_task "/api/instances/$ID/backup" '{"store": "local"}' 300
+  BID="$(api "$SERVER_URL/api/backups" | jq -r '.[0].id')"
+  nidal vm delete e2e-nodo
+  run_task "/api/backups/$BID/instance" '{"name": "e2e-nodo"}' 300
+  vm="$(api "$SERVER_URL/api/instances/e2e-nodo")"
+  echo "$vm" | jq -e --arg id "$ID" '.id != $id and .tpm and .secure_boot and .firmware == "uefi" and .data_disks == [{slot: 1, size_gb: 1}]' >/dev/null \
+    || fail "la VM nueva no tiene la configuración de la copia: $vm"
+  ID="$(echo "$vm" | jq -r .id)"
+  IP="$(echo "$vm" | jq -r .ip)"
+  nidal vm start e2e-nodo
+  wait_ssh 120 || fail "SSH no respondió en la VM creada desde la copia ($IP)"
+  [ "$(ssh_vm 'sudo mkdir -p /nueva && sudo mount LABEL=nueva /nueva && cat /nueva/marca')" = vuelve ] || fail "la VM nueva no lleva el disco de datos"
+  [ "$(secure_boot)" = 1 ] || fail "la VM nueva no arrancó con Secure Boot"
+  [ "$(ssh_vm "sudo cat $EFIVAR | tail -c +5")" = nidal ] || fail "la VM nueva no lleva las variables UEFI"
+  RESETS="$(tpm_resets)"
+  [ "${RESETS:-0}" -gt "$TPM_RESETS" ] || fail "la VM nueva no lleva el TPM: $TPM_RESETS -> $RESETS"
+  ssh_vm sudo umount /nueva
+  code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/disks/1")"
+  [ "$code" = 204 ] || fail "quitar el disco de la VM nueva dio HTTP $code"
+  api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
   [ -z "$(ls "$WORK/backups")" ] || fail "borrar la copia dejó ficheros: $(ls "$WORK/backups")"
 else
   log "5a. la VM no pudo instalar qemu-guest-agent: se omite"

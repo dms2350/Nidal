@@ -2,7 +2,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance } from '#lib/api/client.ts';
+	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance, type NodeEntry } from '#lib/api/client.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { formatBytes, formatTime } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -18,6 +18,12 @@
 	let sServer = $state('');
 	let sExport = $state('');
 	let storeErr = $state<Record<string, string>>({});
+	// Copia que se está restaurando como VM nueva.
+	let fresh = $state<BackupView | null>(null);
+	let newName = $state('');
+	let newNode = $state('');
+	let newStore = $state('local');
+	let nodes = $state<NodeEntry[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
@@ -35,11 +41,12 @@
 
 	async function load() {
 		try {
-			[backups, jobs, vms, stores] = await Promise.all([
+			[backups, jobs, vms, stores, nodes] = await Promise.all([
 				api<BackupView[]>('GET', '/api/backups'),
 				api<BackupJob[]>('GET', '/api/backup-jobs'),
 				api<Instance[]>('GET', '/api/instances'),
-				api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])
+				api<BackupStore[]>('GET', '/api/backup-stores').catch(() => []),
+				api<NodeEntry[]>('GET', '/api/nodes').catch(() => [])
 			]);
 		} catch (e) {
 			error = errorText(e);
@@ -77,6 +84,18 @@
 		}
 		const n = prompt(t('bk.imagePrompt'), `${b.instance_name}-${t('bk.copySuffix')}`);
 		if (n) task('POST', `/api/backups/${b.id}/image`, { name: n, disk });
+	}
+
+	function openNew(b: BackupView) {
+		fresh = b;
+		newName = b.instance_id ? `${b.instance_name.slice(0, 55)}-${t('bk.copySuffix')}` : b.instance_name;
+		newNode = '';
+		newStore = 'local';
+	}
+
+	function createVm(e: SubmitEvent) {
+		e.preventDefault();
+		task('POST', `/api/backups/${fresh!.id}/instance`, { name: newName, node: newNode || undefined, store: newStore });
 	}
 
 	async function removeBackup(b: BackupView) {
@@ -178,6 +197,7 @@
 					<td class="text-sm">{b.store}</td>
 					<td class="whitespace-nowrap">
 						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
+						{#if can('VM.Allocate')}<button type="button" class="btn" disabled={busy} onclick={() => openNew(b)}>{t('bk.toVm')}</button>{/if}
 						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
 						<button type="button" class="btn btn-danger" onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: b.instance_name, time: formatTime(b.created_at) })}>{t('common.delete')}</button>
 					</td>
@@ -187,6 +207,35 @@
 			{/each}
 		</tbody>
 	</table>
+	{#if fresh}
+		<form class="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-700 pt-4" onsubmit={createVm}>
+			<h3 class="w-full font-medium">{t('bk.toVmTitle', { name: fresh.instance_name, time: formatTime(fresh.created_at) })}</h3>
+			<div>
+				<label for="new-name" class="mb-1 block text-sm">{t('col.name')}</label>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input id="new-name" class="input" bind:value={newName} required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="63" autofocus />
+			</div>
+			{#if fresh.store !== 'local' && nodes.length > 1}
+				<div>
+					<label for="new-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
+					<select id="new-node" class="input" bind:value={newNode}>
+						{#each nodes as n (n.id)}<option value={n.id === 'local' ? '' : n.id}>{n.name}</option>{/each}
+					</select>
+				</div>
+			{/if}
+			{#if stores.length > 1}
+				<div>
+					<label for="new-store" class="mb-1 block text-sm">{t('bk.disksIn')}</label>
+					<select id="new-store" class="input" bind:value={newStore}>
+						{#each stores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+					</select>
+				</div>
+			{/if}
+			<button class="btn btn-primary" disabled={busy}>{t('common.create')}</button>
+			<button type="button" class="btn" onclick={() => (fresh = null)}>{t('common.cancel')}</button>
+			<p class="w-full text-sm text-slate-600">{t('bk.toVmHelp')}</p>
+		</form>
+	{/if}
 	<p class="mt-2 text-xs text-slate-600">{t('bk.help')}</p>
 </section>
 

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.26.0"
+    "version": "0.27.0"
   },
   "paths": {
     "/api/about": {
@@ -484,6 +484,57 @@
           },
           "409": {
             "description": "Ya hay una imagen con ese nombre, o la copia es del almacén local y se pide otro nodo"
+          }
+        }
+      }
+    },
+    "/api/backups/{id}/instance": {
+      "post": {
+        "operationId": "backup_to_vm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Copia",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupToVmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `backup_to_vm`: una VM nueva, apagada, con los discos, las variables UEFI y el TPM de la copia y la configuración de entonces; MAC e IP nuevas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la copia, el nodo o el almacén"
+          },
+          "409": {
+            "description": "Nombre en uso, sin IPs libres, cuota superada, al nodo le falta la imagen de la VM, la copia es del almacén local de otro nodo, o es anterior a la v0.27 y su VM ya no existe"
           }
         }
       }
@@ -3515,6 +3566,32 @@
               "null"
             ],
             "description": "Servidor NFS (nombre o IP); `null` en `local`."
+          }
+        }
+      },
+      "BackupToVmRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Nombre de la VM nueva."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nodo donde crearla; sin él, el que tiene la copia (`local` si está en un almacén NFS). Otro\nnodo solo si la copia está en un NFS."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Almacén de sus discos: `local` (por defecto) o un NFS."
           }
         }
       },

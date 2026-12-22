@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
     BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView, FieldError, NodeApi,
-    ObservedState, Progress, backup_disk_file, is_image_name, is_iso_name,
+    ObservedState, Progress, backup_disk_file, is_hostname, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -24,7 +24,8 @@ use uuid::Uuid;
 use crate::api::backup_stores::LOCAL;
 use crate::api::disks::data_disks;
 use crate::api::history;
-use crate::api::instances::resolve_as;
+use crate::api::instances::{load_spec, resolve_as, sync_dhcp_logged};
+use crate::api::nics::insert_nic;
 use crate::api::quota;
 use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
@@ -38,6 +39,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(backup_now))
         .routes(routes!(delete_backup))
         .routes(routes!(restore_backup))
+        .routes(routes!(backup_to_vm))
         .routes(routes!(backup_to_image))
         .routes(routes!(list_jobs, create_job))
         .routes(routes!(update_job, delete_job))
@@ -145,9 +147,39 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
         .collect()
 }
 
+/// Configuración de una VM en JSON: lo que hace falta para crear otra igual desde una copia
+/// (docs/fase27-plan.md, D1). Imágenes y redes, por nombre.
+const CONFIG_SQL: &str = "SELECT json_object(
+    'firmware', i.firmware, 'cloud_user', i.cloud_user, 'ssh_keys', i.ssh_keys, 'notes', i.notes,
+    'tags', i.tags, 'autostart', i.autostart, 'start_order', i.start_order, 'disk_bus', i.disk_bus,
+    'nic_model', i.nic_model, 'firewall', i.firewall, 'cpu', i.cpu, 'tpm', i.tpm,
+    'secure_boot', i.secure_boot, 'image', img.name,
+    'cdroms', json_array(c0.name, c1.name),
+    'nics', json((SELECT json_group_array(json_array(net.name, n.slot, n.model, json(iif(n.fixed_pci, 'true', 'false'))))
+                  FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = i.id)),
+    'fixed_disks', json((SELECT json_group_array(slot) FROM volumes WHERE instance_id = i.id AND fixed_pci = 1)))
+  FROM instances i JOIN images img ON img.id = i.image_id
+    LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
+    LEFT JOIN images c1 ON c1.id = i.cdrom1_image_id
+  WHERE i.id = ?";
+
+/// La parte de la configuración que no se copia tal cual a la fila de la VM nueva.
+#[derive(Deserialize)]
+struct VmConfig {
+    image: String,
+    cdroms: [Option<String>; 2],
+    /// Red, hueco, modelo y si va en el bus raíz.
+    nics: Vec<(String, i64, String, bool)>,
+    /// Discos de datos en el bus raíz.
+    fixed_disks: Vec<u8>,
+}
+
 #[derive(sqlx::FromRow)]
 struct BackupRow {
     instance_id: Option<String>,
+    instance_name: String,
+    vcpus: i64,
+    memory_mb: i64,
     file: String,
     disk_gb: i64,
     /// JSON (`Vec<DataDiskView>`).
@@ -156,6 +188,8 @@ struct BackupRow {
     store: String,
     /// Nodo que la hizo: el único que tiene las copias del almacén `local`.
     node_id: String,
+    /// JSON de `CONFIG_SQL`; `None` en las copias anteriores a la v0.27.
+    config: Option<String>,
 }
 
 impl BackupRow {
@@ -179,7 +213,8 @@ impl BackupRow {
 
 async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
     sqlx::query_as(
-        "SELECT instance_id, file, disk_gb, data_disks, store, node_id FROM backups WHERE id = ?",
+        "SELECT instance_id, instance_name, vcpus, memory_mb, file, disk_gb, data_disks, store, node_id, config
+         FROM backups WHERE id = ?",
     )
     .bind(id.to_string())
     .fetch_optional(&s.pool)
@@ -222,13 +257,18 @@ pub async fn do_backup(
     // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
     // cambios de disco a medias; las demás acciones esperan a que acabe.
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let (disks, r) = {
+    let (disks, config, r) = {
         let _guard = s.locks.lock(id).await;
         let mut disks = data_disks(s, Some(&sid))
             .await
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let config: String = sqlx::query_scalar(CONFIG_SQL)
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
         (
             disks.remove(&sid).unwrap_or_default(),
+            config,
             node.backup(id, store, &file, progress).await,
         )
     };
@@ -255,12 +295,13 @@ pub async fn do_backup(
     .execute(&s.pool)
     .await?;
     sqlx::query(
-        "UPDATE backups SET store = ?, data_disks = ?,
+        "UPDATE backups SET store = ?, data_disks = ?, config = ?,
            node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?), 'local')
          WHERE id = ?",
     )
     .bind(store)
     .bind(serde_json::to_string(&disks)?)
+    .bind(config)
     .bind(&sid)
     .bind(&bid)
     .execute(&s.pool)
@@ -450,9 +491,7 @@ async fn restore_backup(
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let b = fetch_backup(&s, id).await?;
     let vm = b.instance_id()?.ok_or_else(|| {
-        ApiError::Conflict(
-            "la VM de esta copia ya no existe: conviértela en imagen y crea una VM nueva".into(),
-        )
+        ApiError::Conflict("la VM de esta copia ya no existe: restáurala como VM nueva".into())
     })?;
     let svm = vm.to_string();
     if !u.can(Priv::VmAudit, Some(&svm)) {
@@ -520,6 +559,216 @@ async fn restore_backup(
         },
     )
     .await?;
+    Ok(accepted(task))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct BackupToVmRequest {
+    /// Nombre de la VM nueva.
+    name: String,
+    /// Nodo donde crearla; sin él, el que tiene la copia (`local` si está en un almacén NFS). Otro
+    /// nodo solo si la copia está en un NFS.
+    node: Option<String>,
+    /// Almacén de sus discos: `local` (por defecto) o un NFS.
+    store: Option<String>,
+}
+
+#[utoipa::path(post, path = "/api/backups/{id}/instance", params(("id" = Uuid, Path, description = "Copia")),
+    request_body = BackupToVmRequest, responses(
+    (status = 202, body = TaskRef, description = "Tarea `backup_to_vm`: una VM nueva, apagada, con los discos, las variables UEFI y el TPM de la copia y la configuración de entonces; MAC e IP nuevas"),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la copia, el nodo o el almacén"),
+    (status = 409, description = "Nombre en uso, sin IPs libres, cuota superada, al nodo le falta la imagen de la VM, la copia es del almacén local de otro nodo, o es anterior a la v0.27 y su VM ya no existe"),
+))]
+async fn backup_to_vm(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<BackupToVmRequest>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::VmAllocate, None)?;
+    let b = fetch_backup(&s, id).await?;
+    let visible = u.can(Priv::DatastoreAudit, None)
+        || b.instance_id
+            .as_deref()
+            .is_some_and(|vm| u.can(Priv::VmAudit, Some(vm)));
+    if !visible {
+        return Err(ApiError::NotFound(format!("no existe la copia {id}")));
+    }
+    if !is_hostname(&req.name) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: "nombre no válido: letras, números y guiones".into(),
+        }]));
+    }
+    let node_id = req.node.as_deref().unwrap_or(b.home()).to_owned();
+    let node = node_by_id(&s, &node_id)?;
+    if b.store == LOCAL && node_id != b.node_id {
+        return Err(ApiError::Conflict(format!(
+            "esta copia está en el almacén local del nodo {}: solo se puede usar en él",
+            b.node_id
+        )));
+    }
+    let store = req.store.unwrap_or_else(|| LOCAL.to_owned());
+    check_store(&s, &store).await?;
+    // Una copia anterior a la v0.27 no lleva configuración: vale la de la VM, si sigue ahí.
+    let config = match b.config {
+        Some(c) => Some(c),
+        None => {
+            sqlx::query_scalar(CONFIG_SQL)
+                .bind(&b.instance_id)
+                .fetch_optional(&s.pool)
+                .await?
+        }
+    };
+    let config = config.ok_or_else(|| {
+        ApiError::Conflict(
+            "la copia es anterior a la v0.27 y no guarda la configuración de la VM, que ya no existe: conviértela en imagen y crea una VM nueva".into(),
+        )
+    })?;
+    let vm: VmConfig = serde_json::from_str(&config)
+        .map_err(|e| ApiError::Internal(format!("configuración de la copia: {e}")))?;
+    let on_node = node.list_images().await?;
+    let on_node = |name: &str| on_node.iter().any(|i| i.name == name);
+    let image_id = async |name: &str| {
+        sqlx::query_scalar::<_, String>("SELECT id FROM images WHERE project_id = ? AND name = ?")
+            .bind(DEFAULT_PROJECT_ID.to_string())
+            .bind(name)
+            .fetch_optional(&s.pool)
+            .await
+    };
+    let image = match image_id(&vm.image).await? {
+        Some(image) if on_node(&vm.image) => image,
+        _ => {
+            return Err(ApiError::Conflict(format!(
+                "el nodo {node_id} no tiene la imagen {}, de la que salió la VM: vuelve a subirla o cópiala a ese nodo",
+                vm.image
+            )));
+        }
+    };
+    let mut cdroms = [None, None];
+    for (id, name) in cdroms.iter_mut().zip(&vm.cdroms) {
+        if let Some(name) = name.as_deref().filter(|n| on_node(n)) {
+            *id = image_id(name).await?;
+        }
+    }
+    let disks = parse_disks(&b.data_disks)?;
+    let add = quota::Usage {
+        vcpus: b.vcpus as u64,
+        memory_mb: b.memory_mb as u64,
+        disk_gb: b.disk_gb as u64 + disks.iter().map(|d| u64::from(d.size_gb)).sum::<u64>(),
+    };
+    quota::check(&s, add).await?;
+
+    let (vm_id, project) = (Uuid::new_v4(), DEFAULT_PROJECT_ID.to_string());
+    let sid = vm_id.to_string();
+    {
+        // Como al crear: IPAM lee y luego escribe.
+        let _creating = s.locks.lock(Uuid::nil()).await;
+        let mut tx = s.pool.begin().await?;
+        let taken: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM instances WHERE project_id = ? AND name = ?")
+                .bind(&project)
+                .bind(&req.name)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if taken.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "ya existe una instancia llamada {}",
+                req.name
+            )));
+        }
+        sqlx::query(
+            "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, image_id, disk_gb, desired_state, observed_state,
+                created_at, cdrom0_image_id, cdrom1_image_id, node_id, store, firmware, cloud_user, ssh_keys, notes, tags,
+                autostart, start_order, disk_bus, nic_model, firewall, cpu, tpm, secure_boot)
+             SELECT ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?, ?, ?, ?, c ->> 'firmware', c ->> 'cloud_user',
+                c ->> 'ssh_keys', c ->> 'notes', c ->> 'tags', c ->> 'autostart', c ->> 'start_order', c ->> 'disk_bus',
+                c ->> 'nic_model', c ->> 'firewall', c ->> 'cpu', c ->> 'tpm', c ->> 'secure_boot'
+             FROM (SELECT ? AS c)",
+        )
+        .bind(&sid)
+        .bind(&project)
+        .bind(&req.name)
+        .bind(b.vcpus)
+        .bind(b.memory_mb)
+        .bind(image)
+        .bind(b.disk_gb)
+        .bind(now())
+        .bind(&cdroms[0])
+        .bind(&cdroms[1])
+        .bind(&node_id)
+        .bind(&store)
+        .bind(&config)
+        .execute(&mut *tx)
+        .await?;
+        let system = (0, b.disk_gb);
+        let data = disks.iter().map(|d| (d.slot, i64::from(d.size_gb)));
+        for (slot, size_gb) in std::iter::once(system).chain(data) {
+            sqlx::query(
+                "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&project)
+            .bind(&sid)
+            .bind(format!("instances/{sid}/disk{slot}.qcow2"))
+            .bind(size_gb << 30)
+            .bind(slot)
+            .bind(vm.fixed_disks.contains(&slot))
+            .execute(&mut *tx)
+            .await?;
+        }
+        for (net, slot, model, fixed_pci) in &vm.nics {
+            let exists: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM networks WHERE project_id = ? AND name = ?")
+                    .bind(&project)
+                    .bind(net)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let net = exists.map_or("default", |_| net);
+            insert_nic(&mut tx, &sid, net, *slot, model, *fixed_pci).await?;
+        }
+        tx.commit().await?;
+    }
+
+    let (state, target, from) = (s.clone(), sid.clone(), b.instance_name);
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "backup_to_vm",
+        Some(&sid),
+        move |progress| {
+            Box::pin(async move {
+                let _guard = state.locks.lock(vm_id).await;
+                let r = async {
+                    let _ = progress
+                        .send(Progress::Log(format!("copia de {from}")))
+                        .await;
+                    let spec = load_spec(&state, vm_id)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                    node.create_instance(&spec).await?;
+                    let slots: Vec<u8> = disks.iter().map(|d| d.slot).collect();
+                    node.restore_backup(vm_id, &b.store, &b.file, &slots, progress)
+                        .await
+                }
+                .await;
+                if r.is_err() {
+                    // Nada de lo creado debe quedar a medias.
+                    let _ = node.delete_instance(vm_id).await;
+                    sqlx::query("DELETE FROM instances WHERE id = ?")
+                        .bind(&target)
+                        .execute(&state.pool)
+                        .await?;
+                }
+                sync_dhcp_logged(&state).await;
+                r
+            })
+        },
+    )
+    .await?;
+    history::record(&s, vm_id, Some(&u), "backup_to_vm", &Ok::<(), ApiError>(())).await;
     Ok(accepted(task))
 }
 

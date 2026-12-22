@@ -448,7 +448,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
 }
 
 /// Un fallo del DHCP no debe impedir crear o borrar la VM: la reconciliación lo reintenta.
-async fn sync_dhcp_logged(s: &AppState) {
+pub(crate) async fn sync_dhcp_logged(s: &AppState) {
     if let Err(e) = reconcile::sync_dhcp(s).await {
         tracing::error!("reservas de DHCP: {e:?}");
     }
@@ -1592,51 +1592,15 @@ async fn clone_instance(
                 .execute(&mut *tx)
                 .await?;
         }
-        let nics: Vec<(String, i64, String, bool, String, String, String)> = sqlx::query_as(
-            "SELECT n.network_id, n.slot, n.model, n.fixed_pci, net.kind, net.cidr, net.gateway
+        let nics: Vec<(String, i64, String, bool)> = sqlx::query_as(
+            "SELECT net.name, n.slot, n.model, n.fixed_pci
              FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = ?",
         )
         .bind(&ssrc)
         .fetch_all(&mut *tx)
         .await?;
-        for (net_id, slot, model, fixed_pci, kind, cidr, gateway) in nics {
-            // En la red interna, IP nueva del IPAM; en la puente, DHCP de la red física.
-            let ip = if kind == "nat" {
-                let used: Vec<Option<String>> =
-                    sqlx::query_scalar("SELECT ip FROM nics WHERE network_id = ?")
-                        .bind(&net_id)
-                        .fetch_all(&mut *tx)
-                        .await?;
-                let used: Vec<String> = used.into_iter().flatten().collect();
-                Some(
-                    pick_ip(&cidr, &gateway, &used)
-                        .ok_or_else(|| ApiError::Conflict("no quedan IPs libres en la red".into()))?
-                        .to_string(),
-                )
-            } else {
-                None
-            };
-            let mut mac = random_mac()?;
-            while sqlx::query_scalar::<_, i64>("SELECT 1 FROM nics WHERE mac = ?")
-                .bind(&mac)
-                .fetch_optional(&mut *tx)
-                .await?
-                .is_some()
-            {
-                mac = random_mac()?;
-            }
-            sqlx::query("INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                .bind(Uuid::new_v4().to_string())
-                .bind(&project)
-                .bind(&sid)
-                .bind(&net_id)
-                .bind(mac)
-                .bind(ip)
-                .bind(slot)
-                .bind(model)
-                .bind(fixed_pci)
-                .execute(&mut *tx)
-                .await?;
+        for (net, slot, model, fixed_pci) in nics {
+            super::nics::insert_nic(&mut tx, &sid, &net, slot, &model, fixed_pci).await?;
         }
         tx.commit().await?;
     }
