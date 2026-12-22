@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.22.0"
+    "version": "0.23.0"
   },
   "paths": {
     "/api/about": {
@@ -1902,7 +1902,7 @@
         },
         "responses": {
           "200": {
-            "description": "En la red nueva, con otra IP y la misma MAC; una VM encendida nota el cable desconectado un momento",
+            "description": "En la red y con la IP pedidas y la misma MAC; una VM encendida puede notar el cable desconectado un momento",
             "content": {
               "application/json": {
                 "schema": {
@@ -1911,6 +1911,9 @@
               }
             }
           },
+          "400": {
+            "description": "IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique"
+          },
           "401": {
             "description": "Sin credenciales"
           },
@@ -1918,7 +1921,7 @@
             "description": "No existe la VM, la tarjeta o la red"
           },
           "409": {
-            "description": "Sin IPs libres en la red, VM en pausa o el nodo no tiene esa red"
+            "description": "Sin IPs libres en la red, IP fija ya usada, VM en pausa o el nodo no tiene esa red"
           }
         }
       }
@@ -3607,9 +3610,23 @@
           "network"
         ],
         "properties": {
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Puerta de enlace de la IP fija."
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IP fija con prefijo (`192.168.1.50/24`), solo en `lan` y en la tarjeta principal. Sin ella, por DHCP."
+          },
           "network": {
             "type": "string",
-            "description": "Red nueva: `default` (NAT) o `lan`."
+            "description": "Red en la que queda: `default` (NAT) o `lan`."
           }
         }
       },

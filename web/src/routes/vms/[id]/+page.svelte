@@ -201,6 +201,15 @@
 		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/nics/${slot}`, { network }));
 	}
 
+	function changeIp(e: SubmitEvent) {
+		e.preventDefault();
+		const form = new FormData(e.currentTarget as HTMLFormElement);
+		const text = (name: string) => String(form.get(name)).trim() || null;
+		const body = { network: vm!.network, ip: text('ip'), gateway: text('gateway') };
+		if (!confirm(t('vmd.confirmChangeIp', { vm: vm!.name, ip: body.ip ?? 'DHCP' }))) return;
+		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/nics/0`, body));
+	}
+
 	async function backupNow() {
 		error = null;
 		snapBusy = true;
@@ -541,6 +550,21 @@
 			<button class="btn" disabled={nicsLocked || snapBusy || vm.extra_nics.length >= 7}>{t('vmd.addNic')}</button>
 			{#if nicsLocked}<p class="text-sm text-slate-600">{t('vmd.stopForNics')}</p>{/if}
 		</form>
+		{#if network?.kind === 'bridge'}
+			{@const fixed = vm.ip_source === 'static'}
+			<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={changeIp}>
+				<div>
+					<label for="nic-ip" class="block text-sm">{t('vmd.fixedIp')}</label>
+					<input id="nic-ip" name="ip" class="input font-mono" placeholder="192.168.1.50/24" value={fixed ? `${vm.ip}/${vm.ip_prefix}` : ''} aria-describedby="nic-ip-help" />
+				</div>
+				<div>
+					<label for="nic-gw" class="block text-sm">{t('new.gateway')}</label>
+					<input id="nic-gw" name="gateway" class="input font-mono" placeholder="192.168.1.1" value={fixed ? vm.gateway : ''} />
+				</div>
+				<button class="btn" disabled={nicsLocked || snapBusy}>{t('common.save')}</button>
+				<p id="nic-ip-help" class="w-full text-sm text-slate-600">{t('vmd.fixedIpHelp')}</p>
+			</form>
+		{/if}
 		<p class="mt-2 text-sm text-slate-600">{t('vmd.nicsHelp')}</p>
 	</section>
 

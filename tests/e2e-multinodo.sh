@@ -149,7 +149,7 @@ for _ in $(seq 20); do IF="$(nic_name "$MAC")"; [ -n "$IF" ] && break; sleep 0.5
 ssh_vm "sudo ip addr add $(echo "$nic" | jq -r .ip)/32 dev $IF && sudo ip link set $IF up && sudo ip route add 10.77.0.1 dev $IF && for i in 1 2 3 4 5; do ping -c1 -W1 -I $IF 10.77.0.1 >/dev/null && exit 0; done; exit 1" \
   || fail "la tarjeta nueva no llega al bridge"
 
-log "4b. cambiar de red la tarjeta principal con la VM encendida"
+log "4b. cambiar la IP fija y la red de la tarjeta principal con la VM encendida"
 IP_NODO="$IP"; IP=10.99.7.2
 vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
   '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-red", node: "local", ssh_keys: [$k],
@@ -157,8 +157,16 @@ vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
 RED="$(echo "$vm" | jq -r .id)"
 [ "$RED" != null ] || fail "no se creó la VM en lan: $vm"
 wait_ssh 120 || fail "SSH no respondió en la red lan"
-ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo systemd-run --on-active=8 systemctl reboot' >/dev/null 2>&1 || true
-vm="$(api -X PATCH -H 'Content-Type: application/json' -d '{"network": "default"}' "$SERVER_URL/api/instances/$RED/nics/0")"
+change_nic() { # change_nic <cuerpo>: cambia la tarjeta principal y reinicia desde dentro
+  ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo systemd-run --on-active=8 systemctl reboot' >/dev/null 2>&1 || true
+  api -X PATCH -H 'Content-Type: application/json' -d "$1" "$SERVER_URL/api/instances/$RED/nics/0"
+}
+vm="$(change_nic '{"network": "lan", "ip": "10.99.7.3/24", "gateway": "10.99.7.1"}')"
+[ "$(echo "$vm" | jq -r .ip)" = 10.99.7.3 ] || fail "la IP fija no cambió: $vm"
+IP=10.99.7.3
+wait_ssh 120 || fail "SSH no respondió en la IP fija nueva"
+ssh_vm '! ip -4 addr show eth0 | grep -F 10.99.7.2/' || fail "la VM conserva la IP fija anterior"
+vm="$(change_nic '{"network": "default"}')"
 [ "$(echo "$vm" | jq -r .network)" = default ] || fail "la tarjeta no cambió de red: $vm"
 [ -e "/sys/class/net/nidalbr0/brif/nv$(echo "$RED" | tr -d - | cut -c1-12)" ] || fail "el tap no pasó a nidalbr0"
 # Al reiniciar desde dentro, cloud-init lee del mismo disco la IP nueva.

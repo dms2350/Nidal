@@ -1316,7 +1316,11 @@ export interface components {
             iso?: string | null;
         };
         ChangeNicRequest: {
-            /** @description Red nueva: `default` (NAT) o `lan`. */
+            /** @description Puerta de enlace de la IP fija. */
+            gateway?: string | null;
+            /** @description IP fija con prefijo (`192.168.1.50/24`), solo en `lan` y en la tarjeta principal. Sin ella, por DHCP. */
+            ip?: string | null;
+            /** @description Red en la que queda: `default` (NAT) o `lan`. */
             network: string;
         };
         CloneRequest: {
@@ -4122,7 +4126,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description En la red nueva, con otra IP y la misma MAC; una VM encendida nota el cable desconectado un momento */
+            /** @description En la red y con la IP pedidas y la misma MAC; una VM encendida puede notar el cable desconectado un momento */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4130,6 +4134,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Instance"];
                 };
+            };
+            /** @description IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Sin credenciales */
             401: {
@@ -4145,7 +4156,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Sin IPs libres en la red, VM en pausa o el nodo no tiene esa red */
+            /** @description Sin IPs libres en la red, IP fija ya usada, VM en pausa o el nodo no tiene esa red */
             409: {
                 headers: {
                     [name: string]: unknown;

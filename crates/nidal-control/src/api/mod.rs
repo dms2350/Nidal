@@ -1976,6 +1976,120 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT, "en pausa");
     }
 
+    /// IP fija después de crear la VM: ponerla, cambiarla y quitarla, con las reglas del alta.
+    #[tokio::test]
+    async fn fixed_ip_changes_after_create() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.node.lan_bridge.store(true, Ordering::SeqCst);
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        for name in ["web", "otra"] {
+            app.call("POST", "/api/instances", Some(create_body(Some(name))))
+                .await;
+        }
+        let patch = async |vm: &str, slot: u8, body: Value| {
+            app.call(
+                "PATCH",
+                &format!("/api/instances/{vm}/nics/{slot}"),
+                Some(body),
+            )
+            .await
+        };
+        let lan = |ip: &str| json!({"network": "lan", "ip": ip, "gateway": "192.168.1.1"});
+        let moves = || {
+            let calls = app.node.calls.lock().unwrap();
+            calls.iter().filter(|c| c.starts_with("move_nic")).count()
+        };
+        let cidr = async |vm: &Value| {
+            let id = vm["id"].as_str().unwrap().parse().unwrap();
+            let spec = crate::api::instances::load_spec(&app.state, id).await;
+            spec.unwrap().nic.ip_cidr
+        };
+
+        // Red e IP a la vez; luego, otra IP en la misma red.
+        for (ip, want) in [
+            ("192.168.1.50/24", "192.168.1.50"),
+            ("192.168.1.51/24", "192.168.1.51"),
+        ] {
+            let (st, vm) = patch("web", 0, lan(ip)).await;
+            assert_eq!(st, StatusCode::OK, "{vm}");
+            assert_eq!(
+                (
+                    &vm["ip"],
+                    &vm["ip_prefix"],
+                    &vm["gateway"],
+                    &vm["ip_source"]
+                ),
+                (
+                    &json!(want),
+                    &json!(24),
+                    &json!("192.168.1.1"),
+                    &json!("static")
+                )
+            );
+            assert_eq!(cidr(&vm).await.as_deref(), Some(ip));
+        }
+        assert_eq!(moves(), 2);
+        // Lo mismo otra vez no toca el nodo.
+        assert_eq!(
+            patch("web", 0, lan("192.168.1.51/24")).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(moves(), 2);
+
+        // La IP de otra VM, la red NAT, una tarjeta adicional y una IP sin puerta de enlace.
+        let (st, v) = patch("otra", 0, lan("192.168.1.51/24")).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        let nat = json!({"network": "default", "ip": "10.77.0.9/24", "gateway": "10.77.0.1"});
+        let no_gw = json!({"network": "lan", "ip": "192.168.1.60/24"});
+        app.call(
+            "POST",
+            "/api/instances/web/nics",
+            Some(json!({"network": "lan"})),
+        )
+        .await;
+        for (slot, body) in [(0, nat), (0, no_gw), (1, lan("192.168.1.60/24"))] {
+            let (st, v) = patch("web", slot, body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        }
+
+        // Si el nodo falla, vuelve la IP anterior.
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        let (st, _) = patch("web", 0, lan("192.168.1.60/24")).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(
+            (&vm["ip"], &vm["ip_prefix"]),
+            (&json!("192.168.1.51"), &json!(24))
+        );
+
+        // Sin IP: por DHCP.
+        let (st, vm) = patch("web", 0, json!({"network": "lan"})).await;
+        assert_eq!(st, StatusCode::OK, "{vm}");
+        assert!(vm["ip"].is_null() && vm["gateway"].is_null(), "{vm}");
+        assert_eq!(cidr(&vm).await, None);
+
+        // Un disco importado sin claves no tiene cloud-init: se rechaza.
+        sqlx::query("UPDATE instances SET ssh_keys = '[]' WHERE name = 'web'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let (st, v) = patch("web", 0, lan("192.168.1.50/24")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        // Instalada desde ISO: se apunta, sin tocar el nodo.
+        sqlx::query("UPDATE images SET format = 'iso'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let before = moves();
+        let (st, vm) = patch("web", 0, lan("192.168.1.50/24")).await;
+        assert_eq!((st, &vm["ip"]), (StatusCode::OK, &json!("192.168.1.50")));
+        assert_eq!(moves(), before);
+    }
+
     /// Discos de datos: hasta 3, y el agente los recibe en la especificación.
     #[tokio::test]
     async fn data_disks_added_and_removed() {

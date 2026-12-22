@@ -6,8 +6,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    AddNicRequest, ChangeNicRequest, DEFAULT_PROJECT_ID, ExtraNic, ExtraNicView, Instance,
-    MAX_EXTRA_NICS, ObservedState,
+    AddNicRequest, ChangeNicRequest, DEFAULT_PROJECT_ID, ExtraNic, ExtraNicView, FieldError,
+    ImageFormat, Instance, MAX_EXTRA_NICS, ObservedState, validate_static_ip,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -206,6 +206,44 @@ async fn net_and_ip(
     Ok((net.id, Some(ip.to_string())))
 }
 
+fn ip_error(message: impl Into<String>) -> ApiError {
+    ApiError::Validation(vec![FieldError {
+        field: "ip",
+        message: message.into(),
+    }])
+}
+
+pub(crate) fn nat_ip_error(network: &str) -> ApiError {
+    ip_error(format!(
+        "en la red {network} la IP la asigna Nidal; la IP fija es para la red lan"
+    ))
+}
+
+/// Dirección y prefijo de una IP fija ya validada, si ninguna otra tarjeta de la red `(id, nombre)` la
+/// usa. La tarjeta que la recibe es la principal de `instance`.
+pub(crate) async fn fixed_ip(
+    tx: &mut sqlx::SqliteConnection,
+    (net_id, network): (&str, &str),
+    cidr: &str,
+    instance: &str,
+) -> Result<(String, Option<i64>), ApiError> {
+    let (addr, prefix) = cidr.split_once('/').unwrap_or((cidr, "24"));
+    let taken: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM nics WHERE network_id = ? AND ip = ? AND NOT (instance_id = ? AND slot = 0)",
+    )
+    .bind(net_id)
+    .bind(addr)
+    .bind(instance)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if taken.is_some() {
+        return Err(ApiError::Conflict(format!(
+            "la IP {addr} ya la usa otra VM de la red {network}"
+        )));
+    }
+    Ok((addr.to_string(), prefix.parse().ok()))
+}
+
 async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView, ApiError> {
     let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
     let mut tx = s.pool.begin().await?;
@@ -252,10 +290,11 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
     ("id" = String, Path, description = "UUID o nombre"),
     ("slot" = u8, Path, description = "0 a 7 (la 0 es la principal)"),
 ), request_body = ChangeNicRequest, responses(
-    (status = 200, body = Instance, description = "En la red nueva, con otra IP y la misma MAC; una VM encendida nota el cable desconectado un momento"),
+    (status = 200, body = Instance, description = "En la red y con la IP pedidas y la misma MAC; una VM encendida puede notar el cable desconectado un momento"),
+    (status = 400, description = "IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM, la tarjeta o la red"),
-    (status = 409, description = "Sin IPs libres en la red, VM en pausa o el nodo no tiene esa red"),
+    (status = 409, description = "Sin IPs libres en la red, IP fija ya usada, VM en pausa o el nodo no tiene esa red"),
 ))]
 async fn change_nic(
     State(s): State<AppState>,
@@ -264,17 +303,31 @@ async fn change_nic(
     Json(req): Json<ChangeNicRequest>,
 ) -> Result<Json<Instance>, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    validate_static_ip(req.ip.as_deref(), req.gateway.as_deref())
+        .map_err(|e| ApiError::Validation(vec![e]))?;
+    if req.ip.is_some() && slot != 0 {
+        return Err(ip_error(
+            "la IP fija es solo para la tarjeta principal; en las demás, ponla dentro de la VM",
+        ));
+    }
     let _guard = s.locks.lock(id).await;
     ensure_changeable(&s, id, None).await?;
-    let r = change(&s, id, slot, &req.network).await;
+    let r = change(&s, id, slot, &req).await;
     history::record(&s, id, Some(&u), "nic_change", &r).await;
     r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
-async fn change(s: &AppState, id: Uuid, slot: u8, network: &str) -> Result<(), ApiError> {
+async fn change(s: &AppState, id: Uuid, slot: u8, req: &ChangeNicRequest) -> Result<(), ApiError> {
     type Row = (String, Option<String>, Option<i64>, Option<String>);
     let sid = id.to_string();
+    let spec = load_spec(s, id).await?;
+    // Como al crear la VM: un disco importado sin claves no tiene quien aplique la IP.
+    if req.ip.is_some() && spec.image_format != ImageFormat::Iso && !spec.uses_cloud_init() {
+        return Err(ip_error(
+            "esta VM no tiene cloud-init que aplique la IP fija: configúrala dentro de la VM",
+        ));
+    }
     let mut tx = s.pool.begin().await?;
     let old: Row = sqlx::query_as(
         "SELECT network_id, ip, prefix, gateway FROM nics WHERE instance_id = ? AND slot = ?",
@@ -284,21 +337,36 @@ async fn change(s: &AppState, id: Uuid, slot: u8, network: &str) -> Result<(), A
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene la tarjeta {slot}")))?;
-    let (net_id, ip) = net_and_ip(&mut tx, network).await?;
-    if net_id == old.0 {
+    let (net_id, nat_ip) = net_and_ip(&mut tx, &req.network).await?;
+    let same_net = net_id == old.0;
+    let new: Row = match &req.ip {
+        Some(_) if nat_ip.is_some() => return Err(nat_ip_error(&req.network)),
+        Some(cidr) => {
+            let (ip, prefix) = fixed_ip(&mut tx, (&net_id, &req.network), cidr, &sid).await?;
+            (net_id, Some(ip), prefix, req.gateway.clone())
+        }
+        // En la misma red NAT conserva su IP.
+        None if same_net && nat_ip.is_some() => return Ok(()),
+        None => (net_id, nat_ip, None, None),
+    };
+    if new == old {
         return Ok(());
     }
     let set = "UPDATE nics SET network_id = ?, ip = ?, prefix = ?, gateway = ? WHERE instance_id = ? AND slot = ?";
     sqlx::query(set)
-        .bind(net_id)
-        .bind(ip)
-        .bind(None::<i64>)
-        .bind(None::<String>)
+        .bind(new.0)
+        .bind(new.1)
+        .bind(new.2)
+        .bind(new.3)
         .bind(&sid)
         .bind(slot)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // Sin cambio de red ni cloud-init, la IP solo se apunta: el nodo no tiene nada que hacer.
+    if same_net && !spec.uses_cloud_init() {
+        return Ok(());
+    }
     // La reserva de DHCP, antes de que el invitado pida su IP.
     sync_dhcp(s).await;
     let node = s.node_of(id).await?;

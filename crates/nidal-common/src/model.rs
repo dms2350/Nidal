@@ -222,8 +222,12 @@ pub struct AddNicRequest {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct ChangeNicRequest {
-    /// Red nueva: `default` (NAT) o `lan`.
+    /// Red en la que queda: `default` (NAT) o `lan`.
     pub network: String,
+    /// IP fija con prefijo (`192.168.1.50/24`), solo en `lan` y en la tarjeta principal. Sin ella, por DHCP.
+    pub ip: Option<String>,
+    /// Puerta de enlace de la IP fija.
+    pub gateway: Option<String>,
 }
 
 /// Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).

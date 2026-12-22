@@ -931,12 +931,7 @@ async fn create_instance(
         // En una red puente la IP la da el router de la red física, salvo que se pida una fija.
         let (ip, prefix, gateway) = if net.kind == "nat" {
             if req.ip.is_some() {
-                return Err(ApiError::Validation(vec![FieldError {
-                    field: "ip",
-                    message: format!(
-                        "en la red {net_name} la IP la asigna Nidal; la IP fija es para la red lan"
-                    ),
-                }]));
+                return Err(super::nics::nat_ip_error(net_name));
             }
             let used: Vec<String> =
                 sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
@@ -950,26 +945,9 @@ async fn create_instance(
             })?;
             (Some(ip.to_string()), None, None)
         } else if let (Some(cidr), Some(gw)) = (&req.ip, &req.gateway) {
-            // validate() ya comprobó el formato.
-            let (addr, prefix) = cidr.split_once('/').unwrap_or((cidr, "24"));
-            if sqlx::query_scalar!(
-                "SELECT 1 AS \"x!: i64\" FROM nics WHERE network_id = ? AND ip = ?",
-                net.id,
-                addr
-            )
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_some()
-            {
-                return Err(ApiError::Conflict(format!(
-                    "la IP {addr} ya la usa otra VM de la red {net_name}"
-                )));
-            }
-            (
-                Some(addr.to_string()),
-                prefix.parse::<i64>().ok(),
-                Some(gw.clone()),
-            )
+            let (addr, prefix) =
+                super::nics::fixed_ip(&mut tx, (&net.id, net_name), cidr, &sid).await?;
+            (Some(addr), prefix, Some(gw.clone()))
         } else {
             (None, None, None)
         };

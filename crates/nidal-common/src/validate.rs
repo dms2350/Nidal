@@ -174,15 +174,8 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     if req.network.as_deref().is_some_and(|n| !is_hostname(n)) {
         err("network", "nombre de red no válido");
     }
-    match (req.ip.as_deref(), req.gateway.as_deref()) {
-        (None, None) => {}
-        (Some(ip), Some(gw)) => {
-            if let Err((field, message)) = static_ip_error(ip, gw) {
-                err(field, &message);
-            }
-        }
-        (Some(_), None) => err("gateway", "con una IP fija hace falta la puerta de enlace"),
-        (None, Some(_)) => err("ip", "la puerta de enlace solo se indica con una IP fija"),
+    if let Err(e) = validate_static_ip(req.ip.as_deref(), req.gateway.as_deref()) {
+        err(e.field, &e.message);
     }
     if !req.ssh_keys.iter().all(|k| is_ssh_key(k)) {
         err(
@@ -198,6 +191,26 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     errs.extend(cpu_error(req.cpu.as_deref()));
 
     if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// IP fija y puerta de enlace: las dos o ninguna.
+pub fn validate_static_ip(ip: Option<&str>, gateway: Option<&str>) -> Result<(), FieldError> {
+    let (field, message) = match (ip, gateway) {
+        (None, None) => return Ok(()),
+        (Some(ip), Some(gw)) => match static_ip_error(ip, gw) {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        },
+        (Some(_), None) => (
+            "gateway",
+            "con una IP fija hace falta la puerta de enlace".into(),
+        ),
+        (None, Some(_)) => (
+            "ip",
+            "la puerta de enlace solo se indica con una IP fija".into(),
+        ),
+    };
+    Err(FieldError { field, message })
 }
 
 /// IP fija `a.b.c.d/prefijo` (8 a 30) que no sea la de red ni la de broadcast, y una puerta de
