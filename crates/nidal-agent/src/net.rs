@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use nidal_common::NetworkSpec;
-use rtnetlink::{Handle, LinkBridge, LinkUnspec};
+use rtnetlink::{Handle, LinkBridge, LinkUnspec, LinkVlan};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tracing::info;
@@ -36,6 +36,8 @@ pub enum NetError {
         status: std::process::ExitStatus,
         stderr: String,
     },
+    #[error("no se pudo crear la VLAN {1} sobre {0}: ¿la usa ya otra interfaz del host?")]
+    VlanBusy(String, u16),
     #[error("la interfaz {0} no apareció a tiempo")]
     LinkTimeout(String),
 }
@@ -266,23 +268,92 @@ pub(crate) async fn nft_apply(script: &str) -> Result<(), NetError> {
     Ok(())
 }
 
-/// `true` si `name` es un bridge del host (lo crea el administrador o el instalador, no Nidal).
+/// Puente y etiqueta de una red VLAN, escrita `<puente>.<etiqueta>` (p. ej. `br0.100`).
+fn parse_vlan(name: &str) -> Option<(&str, u16)> {
+    let (parent, tag) = name.split_once('.')?;
+    let tag = tag.parse().ok().filter(|t| (1..=4094).contains(t))?;
+    valid_ifname(parent).then_some((parent, tag))
+}
+
+/// `true` si `name` es un bridge del host (lo crea el administrador o el instalador, no Nidal). El de
+/// una VLAN lo crea `attach_tap`: basta con que exista el puente sobre el que va.
 pub async fn bridge_exists(name: &str) -> bool {
+    let name = parse_vlan(name).map_or(name, |(parent, _)| parent);
     valid_ifname(name)
         && tokio::fs::try_exists(format!("/sys/class/net/{name}/bridge"))
             .await
             .unwrap_or(false)
 }
 
-/// Engancha el tap (creado por QEMU) al bridge y lo levanta. Espera hasta 2 s a que exista.
+/// El host no participa en la VLAN: sin IPv6, que se configuraría solo y abriría el panel desde ella.
+async fn disable_ipv6(ifname: &str) -> Result<(), NetError> {
+    let path = format!("/proc/sys/net/ipv6/conf/{ifname}/disable_ipv6");
+    match tokio::fs::write(path, "1").await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Bridge `nidalv<tag>` con la VLAN `tag` de `parent` (interfaz `nidalt<tag>`). Idempotente; devuelve
+/// el índice del bridge.
+// shortcut: al borrar la red, las dos interfaces quedan en el nodo hasta que se reinicia; quitarlas
+// si algún día se crean y borran VLANs a menudo.
+async fn ensure_vlan_bridge(handle: &Handle, parent: &str, tag: u16) -> Result<u32, NetError> {
+    let parent_idx = link_index(handle, parent)
+        .await?
+        .ok_or_else(|| NetError::LinkTimeout(parent.to_owned()))?;
+    let (port, bridge) = (format!("nidalt{tag}"), format!("nidalv{tag}"));
+    // Si cambió el puente de `lan`, la interfaz antigua lleva a otra red.
+    if let Some(old) = link_index(handle, &port).await?
+        && !tokio::fs::try_exists(format!("/sys/class/net/{port}/lower_{parent}")).await?
+    {
+        handle.link().del(old).execute().await?;
+    }
+    // Se crean apagadas, para quitarles IPv6 antes. EEXIST: ya estaban, o las crea a la vez otra VM.
+    for msg in [
+        LinkVlan::new(&port, parent_idx, tag).build(),
+        LinkBridge::new(&bridge).build(),
+    ] {
+        match handle.link().add(msg).execute().await {
+            Err(e) if errno(&e) != Some(EEXIST) => return Err(e.into()),
+            _ => {}
+        }
+    }
+    let port_idx = link_index(handle, &port)
+        .await?
+        .ok_or_else(|| NetError::VlanBusy(parent.to_owned(), tag))?;
+    let br = link_index(handle, &bridge)
+        .await?
+        .ok_or_else(|| NetError::LinkTimeout(bridge.clone()))?;
+    disable_ipv6(&port).await?;
+    disable_ipv6(&bridge).await?;
+    for msg in [
+        LinkUnspec::new_with_index(port_idx)
+            .controller(br)
+            .up()
+            .build(),
+        LinkUnspec::new_with_index(br).up().build(),
+    ] {
+        handle.link().set(msg).execute().await?;
+    }
+    ensure_forward_accept(&bridge).await?;
+    Ok(br)
+}
+
+/// Engancha el tap (creado por QEMU) al bridge, o al de una VLAN suya (`br0.100`), y lo levanta.
+/// Espera hasta 2 s a que exista el tap.
 pub async fn attach_tap(tap: &str, bridge: &str) -> Result<(), NetError> {
-    if !valid_ifname(tap) || !valid_ifname(bridge) {
+    let vlan = parse_vlan(bridge);
+    if !valid_ifname(tap) || (vlan.is_none() && !valid_ifname(bridge)) {
         return Err(NetError::Invalid(format!("{tap}/{bridge}")));
     }
     let handle = connect()?;
-    let br = link_index(&handle, bridge)
-        .await?
-        .ok_or_else(|| NetError::LinkTimeout(bridge.to_owned()))?;
+    let br = match vlan {
+        Some((parent, tag)) => ensure_vlan_bridge(&handle, parent, tag).await?,
+        None => link_index(&handle, bridge)
+            .await?
+            .ok_or_else(|| NetError::LinkTimeout(bridge.to_owned()))?,
+    };
     let deadline = tokio::time::Instant::now() + TAP_WAIT;
     let idx = loop {
         if let Some(i) = link_index(&handle, tap).await? {
@@ -321,6 +392,16 @@ mod tests {
             nat_script("10.77.0.0/24")
                 .contains("ip saddr 10.77.0.0/24 ip daddr != 10.77.0.0/24 masquerade")
         );
+    }
+
+    #[test]
+    fn vlan_names() {
+        assert_eq!(parse_vlan("br0.100"), Some(("br0", 100)));
+        for bad in [
+            "br0", "br0.0", "br0.4095", "br0.", ".5", "br0.1.2", "br 0.5", "br0.-1",
+        ] {
+            assert_eq!(parse_vlan(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -429,6 +510,68 @@ mod tests {
         assert!(matches!(
             attach_tap("noexiste0", "nidalbr0").await,
             Err(NetError::LinkTimeout(_))
+        ));
+    }
+
+    struct DelVlanTest;
+    impl Drop for DelVlanTest {
+        fn drop(&mut self) {
+            for l in [
+                "nidalvtbr",
+                "nidalvtbr2",
+                "nidalv77",
+                "nidalv78",
+                "nidalv79",
+            ] {
+                sh(&format!("ip link del {l}"));
+            }
+            sh("ip netns del nidalvta; ip netns del nidalvtb");
+        }
+    }
+
+    /// Una "VM" de mentira en la VLAN 77 llega al equipo que está en ella al otro lado del cable, y
+    /// en la 78 no.
+    #[tokio::test]
+    #[ignore = "requiere root"]
+    async fn vlan_tags_the_traffic_of_the_vm() {
+        drop(DelVlanTest);
+        let _clean = DelVlanTest;
+        sh(
+            "set -e; ip link add nidalvtbr type bridge; ip link set nidalvtbr up; ip netns add nidalvta; ip netns add nidalvtb; \
+             ip link add nvtcable type veth peer name eth0 netns nidalvta; ip link set nvtcable master nidalvtbr up; \
+             ip -n nidalvta link set eth0 up; ip -n nidalvta link add link eth0 name v77 type vlan id 77; \
+             ip -n nidalvta addr add 10.99.8.1/24 dev v77; ip -n nidalvta link set v77 up; \
+             ip link add nvtvm type veth peer name eth0 netns nidalvtb; \
+             ip -n nidalvtb addr add 10.99.8.2/24 dev eth0; ip -n nidalvtb link set eth0 up",
+        );
+        let ping = || {
+            sh("ip netns exec nidalvtb ping -c3 -i0.3 -W1 10.99.8.1").contains(" 0% packet loss")
+        };
+
+        assert!(bridge_exists("nidalvtbr.77").await && !bridge_exists("noexiste0.77").await);
+        for _ in 0..2 {
+            attach_tap("nvtvm", "nidalvtbr.77").await.unwrap();
+        }
+        assert!(ping(), "{}", sh("ip -d link; bridge fdb"));
+        for l in ["nidalt77", "nidalv77"] {
+            assert_eq!(sh(&format!("ip addr show {l} | grep inet")), "");
+        }
+
+        attach_tap("nvtvm", "nidalvtbr.78").await.unwrap();
+        assert!(!ping());
+
+        // Otro puente para `lan`: la VLAN pasa a colgar de él.
+        sh(
+            "ip link add nidalvtbr2 type bridge; ip link set nidalvtbr2 up; ip link set nvtcable master nidalvtbr2",
+        );
+        attach_tap("nvtvm", "nidalvtbr2.77").await.unwrap();
+        assert!(ping(), "{}", sh("ip -d link"));
+
+        // La VLAN ya es de otra interfaz del host.
+        sh("ip link add link nidalvtbr2 name nidalvtx type vlan id 79");
+        assert!(matches!(
+            attach_tap("nvtvm", "nidalvtbr2.79").await,
+            Err(NetError::VlanBusy(_, 79))
         ));
     }
 }

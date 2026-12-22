@@ -878,8 +878,24 @@ export interface paths {
         };
         get: operations["list_networks"];
         put?: never;
-        post?: never;
+        post: operations["create_network"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/networks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_network"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1430,6 +1446,15 @@ export interface components {
             /** Format: int32 */
             vcpus: number;
         };
+        CreateNetworkRequest: {
+            /** @description Minúsculas, cifras y guiones; `default` y `lan` están reservados. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.
+             */
+            vlan: number;
+        };
         CreateRole: {
             privileges: components["schemas"]["Priv"][];
             role: string;
@@ -1771,6 +1796,11 @@ export interface components {
             name: string;
             /** Format: int32 */
             used: number;
+            /**
+             * Format: int32
+             * @description Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.
+             */
+            vlan?: number | null;
         };
         /**
          * @description Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel
@@ -4840,6 +4870,105 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNetworkRequest"];
+            };
+        };
+        responses: {
+            /** @description Creada; cada nodo prepara la VLAN al arrancar en ella una VM */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre o etiqueta no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya hay una red con ese nombre o esa VLAN, o el nodo no tiene la red `lan` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Red VLAN */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrada */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Es `default` o `lan`, o hay VMs en ella */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

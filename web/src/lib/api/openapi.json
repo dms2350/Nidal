@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.28.0"
+    "version": "0.29.0"
   },
   "paths": {
     "/api/about": {
@@ -2504,6 +2504,69 @@
             "description": "Sin credenciales"
           }
         }
+      },
+      "post": {
+        "operationId": "create_network",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNetworkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Creada; cada nodo prepara la VLAN al arrancar en ella una VM"
+          },
+          "400": {
+            "description": "Nombre o etiqueta no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Ya hay una red con ese nombre o esa VLAN, o el nodo no tiene la red `lan`"
+          }
+        }
+      }
+    },
+    "/api/networks/{name}": {
+      "delete": {
+        "operationId": "delete_network",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Red VLAN",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Es `default` o `lan`, o hay VMs en ella"
+          }
+        }
       }
     },
     "/api/node": {
@@ -3929,6 +3992,25 @@
           }
         }
       },
+      "CreateNetworkRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "vlan"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Minúsculas, cifras y guiones; `default` y `lan` están reservados."
+          },
+          "vlan": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.",
+            "minimum": 0
+          }
+        }
+      },
       "CreateRole": {
         "type": "object",
         "required": [
@@ -4938,6 +5020,15 @@
           "used": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "vlan": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.",
             "minimum": 0
           }
         }

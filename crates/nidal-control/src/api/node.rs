@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
-use axum::extract::State;
-use nidal_common::{DEFAULT_PROJECT_ID, HostCounters, HostInfo};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use nidal_common::{DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, is_hostname};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -23,7 +24,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(get_node_by_id))
         .routes(routes!(create_join_token))
         .routes(routes!(join_node))
-        .routes(routes!(list_networks))
+        .routes(routes!(list_networks, create_network))
+        .routes(routes!(delete_network))
         .routes(routes!(list_volumes))
 }
 
@@ -155,7 +157,7 @@ pub struct JoinToken {
 async fn create_join_token(
     State(s): State<AppState>,
     u: AuthUser,
-) -> Result<(axum::http::StatusCode, Json<JoinToken>), ApiError> {
+) -> Result<(StatusCode, Json<JoinToken>), ApiError> {
     u.require(Priv::SysModify, None)?;
     let token = format!("nidaljoin_{}", random_hex(32)?);
     let expires_at = now() + JOIN_TOKEN_TTL_SECS;
@@ -168,10 +170,7 @@ async fn create_join_token(
         .bind(expires_at)
         .execute(&s.pool)
         .await?;
-    Ok((
-        axum::http::StatusCode::CREATED,
-        Json(JoinToken { token, expires_at }),
-    ))
+    Ok((StatusCode::CREATED, Json(JoinToken { token, expires_at })))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -205,7 +204,7 @@ pub struct JoinResponse {
 async fn join_node(
     State(s): State<AppState>,
     Json(req): Json<JoinRequest>,
-) -> Result<(axum::http::StatusCode, Json<JoinResponse>), ApiError> {
+) -> Result<(StatusCode, Json<JoinResponse>), ApiError> {
     let used = sqlx::query("DELETE FROM node_tokens WHERE token_hash = ? AND expires_at > ?")
         .bind(sha256_hex(&req.token))
         .bind(now())
@@ -264,7 +263,7 @@ async fn join_node(
     };
     s.load_remote_nodes().await?;
     Ok((
-        axum::http::StatusCode::CREATED,
+        StatusCode::CREATED,
         Json(JoinResponse {
             id,
             cert: cert.pem,
@@ -286,6 +285,8 @@ pub struct NetworkView {
     bridge: String,
     /// `nat` (interna, con IPAM, NAT y DHCP de Nidal) o `bridge` (puente a la red física).
     kind: String,
+    /// Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.
+    vlan: Option<u16>,
     /// En una red puente: si el bridge existe ahora en el host.
     available: bool,
     cidr: String,
@@ -323,6 +324,10 @@ async fn list_networks(
         )
         .fetch_all(&s.pool)
         .await?;
+        let vlan = sqlx::query_scalar("SELECT vlan FROM networks WHERE id = ?")
+            .bind(&n.id)
+            .fetch_one(&s.pool)
+            .await?;
         let hosts = parse_cidr(&n.cidr).map_or(0, |(_, p)| (1u32 << (32 - u32::from(p))) - 2);
         let used = leases.len() as u32;
         let available = n.kind == "nat" || s.node.bridge_exists(&n.bridge).await.unwrap_or(false);
@@ -330,6 +335,7 @@ async fn list_networks(
             name: n.name,
             bridge: n.bridge,
             kind: n.kind,
+            vlan,
             available,
             cidr: n.cidr,
             gateway: n.gateway,
@@ -349,6 +355,104 @@ async fn list_networks(
         });
     }
     Ok(Json(out))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateNetworkRequest {
+    /// Minúsculas, cifras y guiones; `default` y `lan` están reservados.
+    pub name: String,
+    /// Etiqueta 802.1Q (1 a 4094) que lleva el cable del puente de `lan`.
+    pub vlan: u16,
+}
+
+#[utoipa::path(post, path = "/api/networks", request_body = CreateNetworkRequest, responses(
+    (status = 201, description = "Creada; cada nodo prepara la VLAN al arrancar en ella una VM"),
+    (status = 400, description = "Nombre o etiqueta no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 409, description = "Ya hay una red con ese nombre o esa VLAN, o el nodo no tiene la red `lan`"),
+))]
+async fn create_network(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(req): Json<CreateNetworkRequest>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let mut errs = vec![];
+    if !is_hostname(&req.name) || ["default", "lan"].contains(&req.name.as_str()) {
+        errs.push(FieldError {
+            field: "name",
+            message: "minúsculas, cifras y guiones, empezando por letra; `default` y `lan` están reservados".into(),
+        });
+    }
+    if !(1..=4094).contains(&req.vlan) {
+        errs.push(FieldError {
+            field: "vlan",
+            message: "de 1 a 4094".into(),
+        });
+    }
+    if !errs.is_empty() {
+        return Err(ApiError::Validation(errs));
+    }
+    if !s.node.bridge_exists(&s.lan_bridge).await? {
+        return Err(ApiError::Conflict(format!(
+            "las VLANs van sobre la red lan, y el nodo no tiene el puente {}",
+            s.lan_bridge
+        )));
+    }
+    sqlx::query(
+        "INSERT INTO networks (id, project_id, name, bridge, cidr, gateway, kind, vlan)
+         VALUES (?, ?, ?, ?, '', '', 'bridge', ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(DEFAULT_PROJECT_ID.to_string())
+    .bind(&req.name)
+    .bind(format!("{}.{}", s.lan_bridge, req.vlan))
+    .bind(req.vlan)
+    .execute(&s.pool)
+    .await
+    .map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => ApiError::Conflict(format!(
+            "ya hay una red llamada {} o con la VLAN {}",
+            req.name, req.vlan
+        )),
+        _ => e.into(),
+    })?;
+    Ok(StatusCode::CREATED)
+}
+
+#[utoipa::path(delete, path = "/api/networks/{name}", params(("name" = String, Path, description = "Red VLAN")), responses(
+    (status = 204, description = "Borrada"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Es `default` o `lan`, o hay VMs en ella"),
+))]
+async fn delete_network(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    if ["default", "lan"].contains(&name.as_str()) {
+        return Err(ApiError::Conflict(format!("la red {name} no se borra")));
+    }
+    // La clave ajena de `nics` impide borrar una red con VMs.
+    let gone = sqlx::query("DELETE FROM networks WHERE project_id = ? AND name = ?")
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .bind(&name)
+        .execute(&s.pool)
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+                ApiError::Conflict(format!("hay VMs en la red {name}: cámbialas de red antes"))
+            }
+            _ => e.into(),
+        })?;
+    if gone.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!("la red {name} no existe")));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize, ToSchema)]
@@ -498,5 +602,84 @@ mod tests {
         assert_eq!(v[0]["base_image"], "debian-13");
         assert!(v[0]["path"].as_str().unwrap().ends_with("/disk0.qcow2"));
         assert_eq!(v[0]["size_bytes"], 10i64 << 30);
+    }
+
+    #[tokio::test]
+    async fn vlan_networks() {
+        use std::sync::atomic::Ordering;
+        let mut app = TestApp::new().await;
+        let make = async |app: &TestApp, name: &str, vlan: i64| {
+            let body = json!({"name": name, "vlan": vlan});
+            app.call("POST", "/api/networks", Some(body)).await.0
+        };
+        assert_eq!(
+            make(&app, "dmz", 100).await,
+            StatusCode::CONFLICT,
+            "sin lan"
+        );
+        app.node.lan_bridge.store(true, Ordering::SeqCst);
+        for (name, vlan) in [
+            ("lan", 5),
+            ("default", 5),
+            ("A b", 5),
+            ("x", 0),
+            ("x", 4095),
+        ] {
+            assert_eq!(
+                make(&app, name, vlan).await,
+                StatusCode::BAD_REQUEST,
+                "{name} {vlan}"
+            );
+        }
+        assert_eq!(make(&app, "dmz", 100).await, StatusCode::CREATED);
+        assert_eq!(make(&app, "dmz", 101).await, StatusCode::CONFLICT);
+        assert_eq!(make(&app, "otra", 100).await, StatusCode::CONFLICT);
+        let (_, other) = app.user_with_token("ana").await;
+        let body = Some(json!({"name": "suya", "vlan": 7}));
+        let (st, _) = app.call_as(&other, "POST", "/api/networks", body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = app
+            .call_as(&other, "DELETE", "/api/networks/dmz", None)
+            .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // La VM lleva la VLAN en el puente que recibe el agente, también tras cambiar el de `lan`.
+        let body = json!({"name": "web", "image": "debian-13", "vcpus": 1, "memory_mb": 512, "ssh_keys": [TEST_KEY],
+            "network": "dmz", "ip": "10.5.0.2/24", "gateway": "10.5.0.1"});
+        let (st, vm) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED, "{vm}");
+        app.state.lan_bridge = "br9".into();
+        crate::reconcile::reconcile(&app.state, false)
+            .await
+            .unwrap();
+        let id = vm["id"].as_str().unwrap().parse().unwrap();
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!(spec.nic.bridge, "br9.100");
+        let (_, nets) = app.call("GET", "/api/networks", None).await;
+        let dmz = nets
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == "dmz")
+            .unwrap();
+        assert_eq!(
+            (&dmz["vlan"], &dmz["kind"]),
+            (&json!(100), &json!("bridge"))
+        );
+        assert_eq!(dmz["leases"][0]["instance"], "web");
+
+        let del = async |name: &str| {
+            app.call("DELETE", &format!("/api/networks/{name}"), None)
+                .await
+                .0
+        };
+        for name in ["dmz", "lan", "default"] {
+            assert_eq!(del(name).await, StatusCode::CONFLICT, "{name}");
+        }
+        app.call("DELETE", "/api/instances/web", None).await;
+        assert_eq!(del("dmz").await, StatusCode::NO_CONTENT);
+        assert_eq!(del("dmz").await, StatusCode::NOT_FOUND);
     }
 }

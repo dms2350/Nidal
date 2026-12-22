@@ -51,7 +51,9 @@ cleanup_all() {
     mkdir -p "${E2E_LOG_DIR:-/tmp}" && cp "$WORK2/agent.log" "${E2E_LOG_DIR:-/tmp}/agent.log" || true
   fi
   # Desmontar antes de borrar: rm -rf no debe entrar en el recurso NFS.
+  ip link del nidale2ea 2>/dev/null || true
   ip link del "$NIDAL_LAN_BRIDGE" 2>/dev/null || true
+  ip link del nidalv77 2>/dev/null || true
   umount -l "$WORK"/backup-stores/* "$WORK2"/backup-stores/* 2>/dev/null || true
   if [ -n "$NFS_DIR" ]; then exportfs -u "127.0.0.1:$NFS_DIR" 2>/dev/null || true; rm -rf "$NFS_DIR"; fi
   rm -rf "$WORK2" "$RUN_DIR2"
@@ -105,6 +107,13 @@ export NIDAL_LAN_BRIDGE=nidale2e0
 ip link add "$NIDAL_LAN_BRIDGE" type bridge
 ip addr add 10.99.7.1/24 dev "$NIDAL_LAN_BRIDGE"
 ip link set "$NIDAL_LAN_BRIDGE" up
+# Al otro extremo del cable, un equipo en la VLAN 77 de esa red.
+ip link add nidale2ea type veth peer name nidale2eb
+ip link set nidale2ea master "$NIDAL_LAN_BRIDGE" up
+ip link set nidale2eb up
+ip link add link nidale2eb name nidale2ev type vlan id 77
+ip addr add 10.99.8.1/24 dev nidale2ev
+ip link set nidale2ev up
 
 log "1. control y login"
 start_server
@@ -178,14 +187,26 @@ vm="$(change_nic '{"network": "lan", "ip": "10.99.7.3/24", "gateway": "10.99.7.1
 IP=10.99.7.3
 wait_ssh 120 || fail "SSH no respondió en la IP fija nueva"
 ssh_vm '! ip -4 addr show eth0 | grep -F 10.99.7.2/' || fail "la VM conserva la IP fija anterior"
+# A una VLAN del mismo cable: solo llega a ella quien etiqueta sus tramas.
+code="$(api -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"name": "vlan77", "vlan": 77}' "$SERVER_URL/api/networks")"
+[ "$code" = 201 ] || fail "crear la red VLAN dio HTTP $code"
+vm="$(change_nic '{"network": "vlan77", "ip": "10.99.8.2/24", "gateway": "10.99.8.1"}')"
+[ "$(echo "$vm" | jq -r .network)" = vlan77 ] || fail "la tarjeta no pasó a la VLAN: $vm"
+[ -e "/sys/class/net/nidalv77/brif/nv$(echo "$RED" | tr -d - | cut -c1-12)" ] || fail "el tap no pasó a la VLAN"
+IP=10.99.8.2
+wait_ssh 120 || fail "SSH no respondió en la VLAN"
+code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/networks/vlan77")"
+[ "$code" = 409 ] || fail "borrar una red con VMs dio HTTP $code"
 vm="$(change_nic '{"network": "default"}')"
 [ "$(echo "$vm" | jq -r .network)" = default ] || fail "la tarjeta no cambió de red: $vm"
 [ -e "/sys/class/net/nidalbr0/brif/nv$(echo "$RED" | tr -d - | cut -c1-12)" ] || fail "el tap no pasó a nidalbr0"
 # Al reiniciar desde dentro, cloud-init lee del mismo disco la IP nueva.
 IP="$(echo "$vm" | jq -r .ip)"
 wait_ssh 120 || fail "SSH no respondió en la red nueva ($IP)"
-ssh_vm '! ip -4 addr show eth0 | grep 10.99.7.' || fail "la VM conserva la IP de la red anterior"
+ssh_vm '! ip -4 addr show eth0 | grep 10.99.' || fail "la VM conserva la IP de la red anterior"
 nidal vm delete e2e-red
+code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/networks/vlan77")"
+[ "$code" = 204 ] || fail "borrar la red VLAN dio HTTP $code"
 IP="$IP_NODO"
 
 log "5. migración en frío al control"

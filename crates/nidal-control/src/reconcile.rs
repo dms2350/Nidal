@@ -180,6 +180,11 @@ async fn ensure_lan_network(s: &AppState) -> Result<(), ApiError> {
     )
     .execute(&s.pool)
     .await?;
+    // Las VLANs van sobre el mismo puente.
+    sqlx::query("UPDATE networks SET bridge = ? || '.' || vlan WHERE vlan IS NOT NULL")
+        .bind(&s.lan_bridge)
+        .execute(&s.pool)
+        .await?;
     Ok(())
 }
 
