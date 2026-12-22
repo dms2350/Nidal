@@ -1486,6 +1486,11 @@ mod tests {
             ("POST", "/api/instances/web/snapshots/antes/revert", None),
             ("DELETE", "/api/instances/web/snapshots/antes", None),
             ("DELETE", "/api/instances/web/disks/1", None),
+            (
+                "PATCH",
+                "/api/instances/web/disks/1",
+                Some(json!({"size_gb": 9})),
+            ),
             ("POST", restore.as_str(), None),
         ] {
             let (st, v) = app.call(method, path, body).await;
@@ -1918,6 +1923,66 @@ mod tests {
             (st, v["slot"].as_u64()),
             (StatusCode::CREATED, Some(2)),
             "reutiliza el hueco"
+        );
+    }
+
+    /// Un disco de datos crece con la VM encendida o apagada; ni se reduce ni pasa de la cuota.
+    #[tokio::test]
+    async fn data_disks_grow_on_and_off() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        post(&app, "stop", None).await;
+        let size = |gb: u32| Some(json!({ "size_gb": gb }));
+        let disk = "/api/instances/web/disks/1";
+        let (st, _) = app.call("PATCH", disk, size(20)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "aún no tiene ese disco");
+        app.call("POST", "/api/instances/web/disks", size(10)).await;
+        let (st, v) = app.call("PATCH", disk, size(20)).await;
+        assert_eq!((st, v), (StatusCode::OK, json!({"slot": 1, "size_gb": 20})));
+        post(&app, "start", None).await;
+        let (st, v) = app.call("PATCH", disk, size(30)).await;
+        assert_eq!(st, StatusCode::OK, "encendida: {v}");
+        for (gb, want) in [
+            (30, StatusCode::OK),
+            (29, StatusCode::BAD_REQUEST),
+            (0, StatusCode::BAD_REQUEST),
+            (2049, StatusCode::BAD_REQUEST),
+        ] {
+            let (st, v) = app.call("PATCH", disk, size(gb)).await;
+            assert_eq!(st, want, "{gb}: {v}");
+        }
+        let (st, _) = app
+            .call("PATCH", "/api/instances/web/disks/0", size(50))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "el del sistema va por la VM");
+        let (_, q) = app.call("GET", "/api/quota", None).await;
+        let used = q["used"]["disk_gb"].as_u64().unwrap();
+        app.call("PUT", "/api/quota", Some(json!({"disk_gb": used + 5})))
+            .await;
+        let (st, _) = app.call("PATCH", disk, size(36)).await;
+        assert_eq!(st, StatusCode::CONFLICT, "pasa de la cuota");
+        let (st, _) = app.call("PATCH", disk, size(35)).await;
+        assert_eq!(st, StatusCode::OK, "solo cuenta lo que crece");
+        post(&app, "snapshots", Some(json!({"name": "s"}))).await;
+        app.call("PUT", "/api/quota", Some(json!({}))).await;
+        let (st, v) = app.call("PATCH", disk, size(40)).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        assert!(v.to_string().contains("instantáneas"), "{v}");
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(vm["data_disks"], json!([{"slot": 1, "size_gb": 35}]));
+        let calls = app.node.calls();
+        let grown: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("resize_data_disk"))
+            .collect();
+        assert_eq!(
+            grown,
+            [
+                "resize_data_disk 1 a 20",
+                "resize_data_disk 1 a 30",
+                "resize_data_disk 1 a 35"
+            ]
         );
     }
 

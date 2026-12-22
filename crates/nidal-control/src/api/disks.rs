@@ -7,7 +7,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    AddDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, FieldError, MAX_DATA_DISKS, ObservedState,
+    AddDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, FieldError, GrowDiskRequest, MAX_DATA_DISKS,
+    ObservedState,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -23,7 +24,7 @@ use crate::perm::Priv;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(add_disk))
-        .routes(routes!(remove_disk))
+        .routes(routes!(grow_disk, remove_disk))
 }
 
 /// Discos de datos de cada VM (o solo de `only`), por id de VM.
@@ -52,6 +53,20 @@ pub(crate) async fn data_disks(
     Ok(map)
 }
 
+fn check_size(size_gb: u32) -> Result<(), ApiError> {
+    if (1..=2048).contains(&size_gb) {
+        return Ok(());
+    }
+    Err(bad_size("debe estar entre 1 y 2048".into()))
+}
+
+fn bad_size(message: String) -> ApiError {
+    ApiError::Validation(vec![FieldError {
+        field: "size_gb",
+        message,
+    }])
+}
+
 async fn ensure_stopped(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict(
@@ -75,12 +90,7 @@ async fn add_disk(
     Path(key): Path<String>,
     Json(req): Json<AddDiskRequest>,
 ) -> Result<(StatusCode, Json<DataDiskView>), ApiError> {
-    if !(1..=2048).contains(&req.size_gb) {
-        return Err(ApiError::Validation(vec![FieldError {
-            field: "size_gb",
-            message: "debe estar entre 1 y 2048".into(),
-        }]));
-    }
+    check_size(req.size_gb)?;
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     ensure_stopped(&s, id).await?;
@@ -130,6 +140,83 @@ async fn add(s: &AppState, id: Uuid, size_gb: u32) -> Result<DataDiskView, ApiEr
         let _ = s.node_of(id).await?.delete_data_disk(id, slot).await;
         return Err(e.into());
     }
+    Ok(DataDiskView { slot, size_gb })
+}
+
+#[utoipa::path(patch, path = "/api/instances/{id}/disks/{slot}", params(
+    ("id" = String, Path, description = "UUID o nombre"),
+    ("slot" = u8, Path, description = "1 a 3; el del sistema (0) se agranda con `disk_gb` de la VM"),
+), request_body = GrowDiskRequest, responses(
+    (status = 200, body = DataDiskView, description = "Agrandado, con la VM encendida o apagada; la partición se amplía desde el invitado"),
+    (status = 400, description = "Tamaño fuera de rango o menor que el actual"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "VM con instantáneas o clones enlazados, o sin cuota"),
+))]
+async fn grow_disk(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path((key, slot)): Path<(String, u8)>,
+    Json(req): Json<GrowDiskRequest>,
+) -> Result<Json<DataDiskView>, ApiError> {
+    check_size(req.size_gb)?;
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    if slot == 0 {
+        return Err(ApiError::Conflict(
+            "el disco del sistema se agranda en los recursos de la VM".into(),
+        ));
+    }
+    let _guard = s.locks.lock(id).await;
+    let r = grow(&s, id, slot, req.size_gb).await;
+    history::record(&s, id, Some(&u), "disk_resize", &r).await;
+    Ok(Json(r?))
+}
+
+async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<DataDiskView, ApiError> {
+    let sid = id.to_string();
+    let now = data_disks(s, Some(&sid))
+        .await?
+        .remove(&sid)
+        .and_then(|disks| disks.into_iter().find(|d| d.slot == slot))
+        .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene el disco {slot}")))?;
+    if size_gb < now.size_gb {
+        return Err(bad_size(format!(
+            "el disco solo puede crecer (ahora tiene {} GiB)",
+            now.size_gb
+        )));
+    }
+    if size_gb == now.size_gb {
+        return Ok(now);
+    }
+    crate::api::instances::ensure_no_clones(s, id).await?;
+    // qemu-img no agranda un qcow2 con instantáneas internas.
+    if super::snapshots::count(s, id).await? > 0 {
+        return Err(ApiError::Conflict(
+            "borra las instantáneas de la VM antes de agrandar su disco".into(),
+        ));
+    }
+    super::quota::check(
+        s,
+        super::quota::Usage {
+            disk_gb: (size_gb - now.size_gb).into(),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let node = s.node_of(id).await?;
+    let observed = node.observe(id).await?;
+    if !matches!(observed, ObservedState::Stopped | ObservedState::Running) {
+        return Err(ApiError::Conflict(format!(
+            "la VM debe estar encendida o apagada para agrandar un disco (ahora: {observed:?})"
+        )));
+    }
+    node.resize_data_disk(id, slot, size_gb).await?;
+    sqlx::query("UPDATE volumes SET size_bytes = ? WHERE instance_id = ? AND slot = ?")
+        .bind(i64::from(size_gb) << 30)
+        .bind(&sid)
+        .bind(slot)
+        .execute(&s.pool)
+        .await?;
     Ok(DataDiskView { slot, size_gb })
 }
 

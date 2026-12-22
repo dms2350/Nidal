@@ -291,6 +291,9 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::CreateDataDisk { id, slot, size_gb } => {
             v(node.create_data_disk(id, slot, size_gb).await?)?
         }
+        Call::ResizeDataDisk { id, slot, size_gb } => {
+            v(node.resize_data_disk(id, slot, size_gb).await?)?
+        }
         Call::DeleteDataDisk { id, slot } => v(node.delete_data_disk(id, slot).await?)?,
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::SnapshotDisks { id, op, name } => v(node.snapshot(id, op, &name).await?)?,

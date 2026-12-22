@@ -170,6 +170,11 @@
 		snapAction(() => api('POST', `/api/instances/${vm!.id}/disks`, { size_gb: diskGb }));
 	}
 
+	function growDisk(slot: number, now: number) {
+		const answer = prompt(t('vmd.growPrompt', { slot, now }), String(now));
+		if (answer) snapAction(() => api('PATCH', `/api/instances/${vm!.id}/disks/${slot}`, { size_gb: Number(answer) }));
+	}
+
 	function removeDisk(slot: number) {
 		if (!confirm(t('vmd.confirmRemoveDisk', { slot, vm: vm!.name }))) return;
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/disks/${slot}`));
@@ -457,7 +462,10 @@
 				{#each vm.data_disks as d (d.slot)}
 					<tr>
 						<td>{d.slot}</td><td>{d.size_gb} GiB</td><td>{t('vmd.dataDisk')}</td>
-						<td><button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeDisk(d.slot)}>{t('users.remove')}</button></td>
+						<td>
+							<button type="button" class="btn" disabled={snapBusy} onclick={() => growDisk(d.slot, d.size_gb)}>{t('action.disk_resize')}</button>
+							<button type="button" class="btn" disabled={alive || snapBusy} onclick={() => removeDisk(d.slot)}>{t('users.remove')}</button>
+						</td>
 					</tr>
 				{/each}
 			</tbody>

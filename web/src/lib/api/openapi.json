@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.18.0"
+    "version": "0.19.0"
   },
   "paths": {
     "/api/about": {
@@ -1468,6 +1468,65 @@
           },
           "409": {
             "description": "VM encendida o con instantáneas"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "grow_disk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "description": "1 a 3; el del sistema (0) se agranda con `disk_gb` de la VM",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrowDiskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Agrandado, con la VM encendida o apagada; la partición se amplía desde el invitado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDiskView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Tamaño fuera de rango o menor que el actual"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "VM con instantáneas o clones enlazados, o sin cuota"
           }
         }
       }
@@ -3986,6 +4045,20 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "GrowDiskRequest": {
+        "type": "object",
+        "required": [
+          "size_gb"
+        ],
+        "properties": {
+          "size_gb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tamaño nuevo, 1 a 2048; nunca menor que el actual.",
+            "minimum": 0
           }
         }
       },

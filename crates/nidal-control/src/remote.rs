@@ -267,6 +267,9 @@ impl NodeApi for RemoteNode {
     async fn create_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
         self.call(Call::CreateDataDisk { id, slot, size_gb }).await
     }
+    async fn resize_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
+        self.call(Call::ResizeDataDisk { id, slot, size_gb }).await
+    }
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.call(Call::DeleteDataDisk { id, slot }).await
     }

@@ -109,6 +109,11 @@ pub enum Call {
         slot: u8,
         size_gb: u32,
     },
+    ResizeDataDisk {
+        id: Uuid,
+        slot: u8,
+        size_gb: u32,
+    },
     DeleteDataDisk {
         id: Uuid,
         slot: u8,

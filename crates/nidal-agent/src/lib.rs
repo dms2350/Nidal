@@ -553,7 +553,8 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("la instancia está en ejecución; detenla antes de agrandar su disco");
         }
-        Ok(storage::resize_disk(&self.data_dir, id, size_gb).await?)
+        let disk = storage::instance_dir(&self.data_dir, id).join("disk0.qcow2");
+        Ok(storage::resize_disk(&disk, size_gb).await?)
     }
 
     async fn create_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
@@ -565,6 +566,20 @@ impl NodeApi for Agent {
             bail!("la VM ya tiene el disco {slot}");
         }
         Ok(storage::create_blank_disk(&disk, size_gb).await?)
+    }
+
+    async fn resize_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
+        let disk = data_disk_path(&self.data_dir, id, slot)?;
+        if !systemd::is_active(id).await? {
+            return Ok(storage::resize_disk(&disk, size_gb).await?);
+        }
+        let mut qmp = self.qmp(id).await?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            hotplug::grow_disk(&mut qmp, slot, size_gb),
+        )
+        .await
+        .context("QMP no respondió en 30 s")?
     }
 
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
@@ -1286,6 +1301,17 @@ mod tests {
             disk["inserted"]["image"]["virtual-size"].as_u64(),
             Some(2 << 30)
         );
+        // Un disco de datos crece en marcha y apagado, y no se reduce de ninguna de las dos formas.
+        agent.resize_data_disk(id, 1, 2).await.unwrap();
+        assert!(agent.resize_data_disk(id, 1, 1).await.is_err());
+        assert!(agent.resize_data_disk(id, 2, 2).await.is_err(), "no existe");
+        let blk = agent.qmp_cmd(id, "query-block").await.unwrap();
+        let mut disks = blk.as_array().unwrap().iter();
+        let disk = disks.find(|d| d["device"] == "disk1").unwrap();
+        assert_eq!(
+            disk["inserted"]["image"]["virtual-size"].as_u64(),
+            Some(2 << 30)
+        );
         let odd = LiveResize {
             memory_mb: Some(400),
             ..LiveResize::default()
@@ -1299,6 +1325,15 @@ mod tests {
         let (tx, _rx) = mpsc::channel(64);
         assert!(agent.clone_disk(id, "tpl", tx.clone()).await.is_err());
         agent.destroy(id).await.unwrap();
+        agent.resize_data_disk(id, 1, 3).await.unwrap();
+        assert!(agent.resize_data_disk(id, 1, 2).await.is_err());
+        assert_eq!(
+            sh(&format!(
+                "qemu-io -c 'read -P 2 4M 8M' -c 'read -P 3 100M 1M' -c 'read -P 0 2500M 1M' {} >/dev/null 2>&1; echo $?",
+                disk1.display()
+            )),
+            "0"
+        );
         agent.clone_disk(id, "tpl", tx).await.unwrap();
         assert!(images.join("tpl.qcow2").exists());
         agent.delete_instance(id).await.unwrap();

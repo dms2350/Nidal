@@ -538,7 +538,7 @@ export interface paths {
         delete: operations["remove_disk"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["grow_disk"];
         trace?: never;
     };
     "/api/instances/{id}/events": {
@@ -1486,6 +1486,13 @@ export interface components {
             /** @description IDs de los usuarios que pertenecen al grupo. */
             members: string[];
             name: string;
+        };
+        GrowDiskRequest: {
+            /**
+             * Format: int32
+             * @description Tamaño nuevo, 1 a 2048; nunca menor que el actual.
+             */
+            size_gb: number;
         };
         /** @description Respuesta de `GET /api/health`. */
         Health: {
@@ -3682,6 +3689,63 @@ export interface operations {
                 content?: never;
             };
             /** @description VM encendida o con instantáneas */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    grow_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description 1 a 3; el del sistema (0) se agranda con `disk_gb` de la VM */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrowDiskRequest"];
+            };
+        };
+        responses: {
+            /** @description Agrandado, con la VM encendida o apagada; la partición se amplía desde el invitado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataDiskView"];
+                };
+            };
+            /** @description Tamaño fuera de rango o menor que el actual */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VM con instantáneas o clones enlazados, o sin cuota */
             409: {
                 headers: {
                     [name: string]: unknown;

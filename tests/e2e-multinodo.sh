@@ -142,6 +142,10 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   wait_ssh 120 || fail "SSH no volvió con el disco de datos"
   ssh_vm 'D="$(lsblk -dnbo NAME,SIZE | awk "\$2 == 1073741824 {print \$1}")"; sudo mkfs.ext4 -q -L datos "/dev/$D" && sudo mkdir /datos && sudo mount LABEL=datos /datos' \
     || fail "la VM no montó el disco de datos"
+  # Crece con la VM encendida: el invitado ve el tamaño nuevo sin reiniciar.
+  api -X PATCH -H 'Content-Type: application/json' -d '{"size_gb": 2}' "$SERVER_URL/api/instances/$ID/disks/1" >/dev/null
+  ssh_vm 'D="$(findmnt -no SOURCE /datos)"; [ "$(lsblk -dnbo SIZE "$D")" = 2147483648 ] && sudo resize2fs "$D" >/dev/null 2>&1' \
+    || fail "el invitado no vio crecer el disco de datos"
   ssh_vm 'sudo systemctl start qemu-guest-agent'
   for _ in $(seq 20); do
     api "$SERVER_URL/api/instances/$ID/runtime" | jq -e .guest_agent >/dev/null && break
@@ -161,7 +165,7 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   nidal vm stop e2e-nodo
   api -X DELETE "$SERVER_URL/api/instances/$ID/disks/1" >/dev/null
   run_task "/api/backups/$BID/restore" '{}' 300
-  api "$SERVER_URL/api/instances/$ID" | jq -e '.data_disks == [{slot: 1, size_gb: 1}]' >/dev/null \
+  api "$SERVER_URL/api/instances/$ID" | jq -e '.data_disks == [{slot: 1, size_gb: 2}]' >/dev/null \
     || fail "restaurar no devolvió el disco de datos"
   nidal vm start e2e-nodo
   wait_ssh 120 || fail "SSH no volvió tras restaurar la copia"

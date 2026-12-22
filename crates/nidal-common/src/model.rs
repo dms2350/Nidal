@@ -203,6 +203,12 @@ pub struct AddDiskRequest {
     pub size_gb: u32,
 }
 
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct GrowDiskRequest {
+    /// Tamaño nuevo, 1 a 2048; nunca menor que el actual.
+    pub size_gb: u32,
+}
+
 /// Como mucho 3 discos de datos: con SATA, el AHCI de q35 tiene 6 puertos (2 CD y el sistema).
 pub const MAX_DATA_DISKS: u8 = 3;
 

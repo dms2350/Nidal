@@ -384,6 +384,11 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn resize_data_disk(&self, _id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
+        self.record(&format!("resize_data_disk {slot} a {size_gb}"));
+        Ok(())
+    }
+
     async fn delete_data_disk(&self, _id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.record(&format!("delete_data_disk {slot}"));
         Ok(())

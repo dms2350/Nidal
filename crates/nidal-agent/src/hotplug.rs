@@ -61,6 +61,31 @@ pub fn cpus_to_plug(hotpluggable: &Value, n: usize) -> anyhow::Result<Vec<Value>
         .collect()
 }
 
+/// Agranda el disco `disk<slot>`. `block_resize` también sabe reducir, y eso perdería datos.
+pub async fn grow_disk<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    slot: u8,
+    size_gb: u32,
+) -> anyhow::Result<()> {
+    let (device, size) = (format!("disk{slot}"), u64::from(size_gb) << 30);
+    let blocks = qmp.execute("query-block", None).await?;
+    let now = blocks
+        .as_array()
+        .and_then(|b| b.iter().find(|d| d["device"] == device.as_str()))
+        .and_then(|d| d["inserted"]["image"]["virtual-size"].as_u64())
+        .with_context(|| format!("la VM no tiene el disco {slot}"))?;
+    if size < now {
+        bail!("el disco {slot} solo puede crecer");
+    }
+    qmp.execute(
+        "block_resize",
+        Some(json!({ "device": device, "size": size })),
+    )
+    .await
+    .context("no se pudo agrandar el disco en caliente")?;
+    Ok(())
+}
+
 pub async fn apply<S: AsyncRead + AsyncWrite + Unpin>(
     qmp: &mut Qmp<S>,
     vcpus: Option<u32>,
@@ -68,12 +93,7 @@ pub async fn apply<S: AsyncRead + AsyncWrite + Unpin>(
     disk_gb: Option<u32>,
 ) -> anyhow::Result<()> {
     if let Some(gb) = disk_gb {
-        qmp.execute(
-            "block_resize",
-            Some(json!({ "device": "disk0", "size": u64::from(gb) << 30 })),
-        )
-        .await
-        .context("no se pudo agrandar el disco en caliente")?;
+        grow_disk(qmp, 0, gb).await?;
     }
     if let Some(want) = vcpus {
         let now = qmp.execute("query-cpus-fast", None).await?;
