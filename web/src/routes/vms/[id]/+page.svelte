@@ -53,7 +53,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; template: boolean } | null>(null);
+	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; secure_boot: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
@@ -77,7 +77,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			error = null;
 			metrics.loadVm(vm.id);
-			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, template: vm.template };
+			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, secure_boot: vm.secure_boot, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -127,6 +127,7 @@
 				ha: s.ha,
 				cpu: s.cpu,
 				tpm: s.tpm,
+				secure_boot: s.secure_boot,
 				template: s.template
 			});
 			settings = { ...s, tags: vm.tags.join(', ') };
@@ -316,7 +317,7 @@
 			<dt class="text-slate-600">RAM</dt>
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
 			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
-			<dt class="text-slate-600">Firmware</dt><dd> · CPU {vm.cpu}</dd>
+			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}{vm.secure_boot ? ' + Secure Boot' : ''}{vm.tpm ? ' · TPM' : ''} · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>
 			<dt class="text-slate-600">{t('vmd.uptime')}</dt>
@@ -369,6 +370,12 @@
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
 				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
+				{#if vm.firmware === 'uefi'}
+					<label class="flex items-center gap-2 text-sm">
+						<input type="checkbox" bind:checked={settings.secure_boot} disabled={vm.observed_state !== 'stopped'} aria-describedby="sb-help" /> {t('new.secureBoot')}
+					</label>
+					<p id="sb-help" class="-mt-2 text-xs text-slate-600">{t('new.secureBootHelp')}</p>
+				{/if}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.tpm} disabled={vm.observed_state !== 'stopped'} aria-describedby="tpm-help" /> {t('new.tpm')}
 				</label>

@@ -416,6 +416,8 @@ export default {
 	'new.storeHelp': 'En un almacén NFS los discos los ven todos los nodos: la VM se migra sin copiarlos y sobrevive a la pérdida del host.',
 	'new.tpm': 'TPM 2.0 virtual',
 	'new.tpmHelp': 'Para sistemas que lo piden, como Windows 11, o para cifrar el disco (BitLocker). Sus claves viven con la VM y no entran en las copias de seguridad: guarda aparte la clave de recuperación. Con TPM, la VM no se migra en vivo. Se cambia con la VM apagada.',
+	'new.secureBoot': 'Secure Boot',
+	'new.secureBootHelp': 'Solo con UEFI. La VM arranca únicamente sistemas firmados, como Windows o las distribuciones de Linux más usadas; Windows 11 lo pide junto con el TPM. Se cambia con la VM apagada.',
 	'new.cpu': 'Modelo de CPU',
 	'new.cpuHelp': 'host usa la CPU del nodo tal cual (lo más rápido). Un modelo genérico permite migrar en vivo entre nodos con CPUs distintas: qemu64 vale en cualquiera; Nehalem, Haswell-noTSX y EPYC piden al menos esa generación. Se cambia con la VM apagada.',
 	'new.staticIp': 'IP fija (opcional)',

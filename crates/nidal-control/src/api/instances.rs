@@ -256,16 +256,16 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    type Later = (String, bool, String, bool, Option<String>, bool);
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm FROM instances WHERE (? IS NULL OR id = ?)",
+    type Later = (String, bool, String, bool, Option<String>, bool, bool);
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm)| (id, (store, ha, cpu, template, base, tpm)))
+    .map(|(id, store, ha, cpu, template, base, tpm, sb)| (id, (store, ha, cpu, template, base, tpm, sb)))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -298,9 +298,18 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&r.observed)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
-            let (store, ha, cpu, template, base, tpm) = stores
-                .remove(&r.id)
-                .unwrap_or_else(|| ("local".into(), false, "host".into(), false, None, false));
+            let (store, ha, cpu, template, base, tpm, secure_boot) =
+                stores.remove(&r.id).unwrap_or_else(|| {
+                    (
+                        "local".into(),
+                        false,
+                        "host".into(),
+                        false,
+                        None,
+                        false,
+                        false,
+                    )
+                });
             Ok(Instance {
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
@@ -312,6 +321,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 ha,
                 cpu,
                 tpm,
+                secure_boot,
                 template,
                 linked_to: base
                     .map(|b| Uuid::parse_str(&b))
@@ -387,8 +397,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             r.gateway,
         ),
     };
-    let (store, ha, cpu, tpm): (String, bool, String, bool) =
-        sqlx::query_as("SELECT store, ha, cpu, tpm FROM instances WHERE id = ?")
+    let (store, ha, cpu, tpm, secure_boot): (String, bool, String, bool, bool) =
+        sqlx::query_as("SELECT store, ha, cpu, tpm, secure_boot FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -397,6 +407,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         ha,
         cpu: (cpu != "host").then_some(cpu),
         tpm,
+        secure_boot,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -554,6 +565,9 @@ async fn update_instance(
     if let Some(tpm) = req.tpm {
         set_tpm(&s, id, tpm).await?;
     }
+    if let Some(on) = req.secure_boot {
+        set_secure_boot(&s, id, on).await?;
+    }
     if let Some(template) = req.template {
         set_template(&s, id, template).await?;
     }
@@ -639,6 +653,36 @@ async fn set_tpm(s: &AppState, id: Uuid, tpm: bool) -> Result<(), ApiError> {
     }
     sqlx::query("UPDATE instances SET tpm = ? WHERE id = ?")
         .bind(tpm)
+        .bind(&sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+/// Secure Boot, solo con UEFI y con la VM apagada: cambia el firmware con el que arranca.
+async fn set_secure_boot(s: &AppState, id: Uuid, on: bool) -> Result<(), ApiError> {
+    let sid = id.to_string();
+    let (current, firmware, observed): (bool, String, String) =
+        sqlx::query_as("SELECT secure_boot, firmware, observed_state FROM instances WHERE id = ?")
+            .bind(&sid)
+            .fetch_one(&s.pool)
+            .await?;
+    if on == current {
+        return Ok(());
+    }
+    if from_db::<Firmware>(&firmware)? != Firmware::Uefi {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "secure_boot",
+            message: "Secure Boot exige firmware UEFI, que se elige al crear la VM".into(),
+        }]));
+    }
+    if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM para poner o quitar Secure Boot".into(),
+        ));
+    }
+    sqlx::query("UPDATE instances SET secure_boot = ? WHERE id = ?")
+        .bind(on)
         .bind(&sid)
         .execute(&s.pool)
         .await?;
@@ -994,11 +1038,12 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ? WHERE id = ?")
             .bind(&node_id)
             .bind(&store)
             .bind(req.cpu.as_deref().unwrap_or("host"))
             .bind(req.tpm)
+            .bind(req.secure_boot)
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
@@ -1513,10 +1558,10 @@ async fn clone_instance(
         sqlx::query(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, linked_to)
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm,
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot,
                 CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
@@ -1980,6 +2025,9 @@ async fn copy_vm(
     }
     if spec.firmware == Firmware::Uefi {
         files.push("OVMF_VARS.fd".into());
+    }
+    if spec.secure_boot {
+        files.push(nidal_common::SECURE_VARS.into());
     }
     if spec.tpm {
         files.push(nidal_common::TPM_STATE.into());

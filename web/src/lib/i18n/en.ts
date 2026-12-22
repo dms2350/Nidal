@@ -417,6 +417,8 @@ export default {
 	'new.storeHelp': 'On an NFS store every node sees the disks: the VM migrates without copying them and survives losing the host.',
 	'new.tpm': 'Virtual TPM 2.0',
 	'new.tpmHelp': 'For systems that ask for one, such as Windows 11, or for disk encryption (BitLocker). Its keys live with the VM and are not in the backups: keep the recovery key somewhere else. A VM with a TPM is not live-migrated. Change it with the VM stopped.',
+	'new.secureBoot': 'Secure Boot',
+	'new.secureBootHelp': 'UEFI only. The VM boots signed systems only, such as Windows or the most common Linux distributions; Windows 11 asks for it along with the TPM. Change it with the VM stopped.',
 	'new.cpu': 'CPU model',
 	'new.cpuHelp': 'host passes the node CPU through as is (fastest). A generic model allows live migration between nodes with different CPUs: qemu64 works on any; Nehalem, Haswell-noTSX and EPYC need at least that generation. Change it with the VM stopped.',
 	'new.staticIp': 'Static IP (optional)',

@@ -81,6 +81,9 @@ tpm_resets() {
   # La orden, en base64, de una sola escritura: el TPM rechaza una orden partida.
   ssh_vm 'sudo bash -c "exec 3<>/dev/tpm0; echo gAEAAAAKAAABgQ== | base64 -d >&3; dd bs=64 count=1 <&3 2>/dev/null | od -An -tu1 -j29 -N1"' | tr -d " "
 }
+secure_boot() { # 1 si la VM arrancó con Secure Boot
+  ssh_vm 'od -An -tu1 -j4 /sys/firmware/efi/efivars/SecureBoot-*' | tr -d " "
+}
 # run_task <ruta> <cuerpo> <máx s>: lanza la tarea y falla si no termina bien
 run_task() {
   local id t
@@ -135,7 +138,7 @@ api "$SERVER_URL/api/images" | jq -e --arg n "$NODE" 'any(.[]; .name == "debian-
 
 log "4. VM en el nodo remoto"
 vm="$(jpost /api/instances "$(jq -nc --arg n "$NODE" --arg k "$(cat "$WORK/key.pub")" \
-  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nodo", node: $n, tpm: true, ssh_keys: [$k]}')")"
+  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nodo", node: $n, tpm: true, firmware: "uefi", secure_boot: true, ssh_keys: [$k]}')")"
 ID="$(echo "$vm" | jq -r .id)"
 [ "$ID" != null ] || fail "no se creó la VM: $vm"
 [ "$(echo "$vm" | jq -r .node)" = "$NODE" ] || fail "la VM no está en $NODE: $vm"
@@ -145,6 +148,8 @@ IP="$(echo "$vm" | jq -r .ip)"
 wait_ssh 120 || fail "SSH no respondió en la VM del nodo remoto ($IP)"
 TPM_RESETS="$(tpm_resets)"
 [ "${TPM_RESETS:-0}" -ge 1 ] || fail "la VM no tiene un TPM 2.0 que responda: $TPM_RESETS"
+
+[ "$(secure_boot)" = 1 ] || fail "la VM no arrancó con Secure Boot"
 
 log "4a. tarjeta de red en caliente en el nodo remoto"
 nic="$(jpost "/api/instances/$ID/nics" '{"network": "default"}')"
@@ -193,6 +198,7 @@ nidal vm start e2e-nodo
 wait_ssh 120 || fail "SSH no volvió tras migrar"
 RESETS="$(tpm_resets)"
 [ "${RESETS:-0}" -gt "$TPM_RESETS" ] || fail "el TPM perdió su estado al migrar: $TPM_RESETS -> $RESETS"
+[ "$(secure_boot)" = 1 ] || fail "la VM perdió Secure Boot al migrar"
 # La tarjeta añadida en caliente conserva su nombre al reiniciar, y se quita con la VM encendida.
 [ "$(nic_name "$MAC")" = "$IF" ] || fail "la tarjeta $IF cambió de nombre: $(nic_name "$MAC")"
 code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/$ID/nics/1")"

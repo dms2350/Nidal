@@ -231,9 +231,13 @@ pub trait NodeApi: Send + Sync {
 /// Estado del TPM virtual, en la carpeta de la VM.
 pub const TPM_STATE: &str = "tpm.state";
 
+/// Variables UEFI con Secure Boot, aparte de las normales: ponerlo o quitarlo no pierde ninguna.
+pub const SECURE_VARS: &str = "OVMF_VARS.ms.fd";
+
 /// Ficheros de una VM que se copian al migrarla: sus discos, las variables UEFI y el TPM.
 pub fn is_vm_file(name: &str) -> bool {
     name == "OVMF_VARS.fd"
+        || name == SECURE_VARS
         || name == TPM_STATE
         || (0..=crate::MAX_DATA_DISKS).any(|slot| name == format!("disk{slot}.qcow2"))
 }
@@ -258,7 +262,13 @@ mod tests {
 
     #[test]
     fn vm_files_are_disks_uefi_vars_and_tpm_only() {
-        for ok in ["disk0.qcow2", "disk3.qcow2", "OVMF_VARS.fd", "tpm.state"] {
+        for ok in [
+            "disk0.qcow2",
+            "disk3.qcow2",
+            "OVMF_VARS.fd",
+            "OVMF_VARS.ms.fd",
+            "tpm.state",
+        ] {
             assert!(super::is_vm_file(ok), "{ok}");
         }
         for bad in [

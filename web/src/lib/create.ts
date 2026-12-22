@@ -26,6 +26,8 @@ export interface CreateForm {
 	cpu: string;
 	/** TPM 2.0 virtual. */
 	tpm: boolean;
+	/** Secure Boot; solo cuenta con UEFI. */
+	secureBoot: boolean;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -49,6 +51,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		store: f.store || null,
 		cpu: f.cpu,
 		tpm: f.tpm,
+		secure_boot: f.secureBoot && f.firmware === 'uefi',
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {

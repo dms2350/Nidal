@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.24.0"
+    "version": "0.25.0"
   },
   "paths": {
     "/api/about": {
@@ -3816,6 +3816,10 @@
             ],
             "description": "Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen."
           },
+          "secure_boot": {
+            "type": "boolean",
+            "description": "Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no."
+          },
           "ssh_keys": {
             "type": "array",
             "items": {
@@ -4365,6 +4369,7 @@
           "ha",
           "cpu",
           "tpm",
+          "secure_boot",
           "template"
         ],
         "properties": {
@@ -4515,6 +4520,10 @@
           "protection": {
             "type": "boolean",
             "description": "Protegida contra borrado: no se puede borrar ni quitarle discos."
+          },
+          "secure_boot": {
+            "type": "boolean",
+            "description": "Secure Boot."
           },
           "start_order": {
             "type": "integer",
@@ -5388,6 +5397,13 @@
               "null"
             ],
             "description": "Protección contra borrado."
+          },
+          "secure_boot": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Secure Boot; solo con la VM apagada y con firmware UEFI."
           },
           "start_order": {
             "type": [

@@ -19,7 +19,7 @@
 
 	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, tpm: 1, network: 1, node: 1, store: 1, cpu: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, tpm: 1, secure_boot: 1, network: 1, node: 1, store: 1, cpu: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
 
 	let step = $state(0);
 	let images = $state<ImageView[]>([]);
@@ -50,7 +50,8 @@
 		node: '',
 		store: '',
 		cpu: 'host',
-		tpm: false
+		tpm: false,
+		secureBoot: false
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -187,6 +188,12 @@
 		</div>
 		<div>
 			<label class="flex items-center gap-2 text-sm font-medium">
+				<input type="checkbox" bind:checked={form.secureBoot} disabled={form.firmware !== 'uefi'} aria-describedby="sb-help" /> {t('new.secureBoot')}
+			</label>
+			<p id="sb-help" class="mt-1 text-sm text-slate-600">{t('new.secureBootHelp')}</p>
+		</div>
+		<div>
+			<label class="flex items-center gap-2 text-sm font-medium">
 				<input type="checkbox" bind:checked={form.tpm} aria-describedby="tpm-help" /> {t('new.tpm')}
 			</label>
 			<p id="tpm-help" class="mt-1 text-sm text-slate-600">{t('new.tpmHelp')}</p>
@@ -305,7 +312,7 @@
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
 			<dt class="text-slate-600">{t('new.source')}</dt><dd>{form.source === 'cloud' ? t('new.diskImage') : 'ISO'} · {form.image}</dd>
 			<dt class="text-slate-600">{t('col.name')}</dt><dd>{form.name.trim() || `(${t('new.autoLower')})`}</dd>
-			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB ·  · CPU {form.cpu} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
+			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}{form.secureBoot && form.firmware === 'uefi' ? ' + Secure Boot' : ''}{form.tpm ? ' · TPM' : ''} · CPU {form.cpu} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{form.network}{#if form.ip.trim()} · {t('new.staticIpLower')} {form.ip.trim()}, {t('new.gatewayLower')} {form.gateway.trim()}{/if}</dd>
 			{#if nodes.length > 1}<dt class="text-slate-600">{t('col.node')}</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? t('new.autoLower')}</dd>{/if}
 			{#if stores.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}

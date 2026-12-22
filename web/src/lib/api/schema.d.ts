@@ -1387,6 +1387,8 @@ export interface components {
             nic_model?: components["schemas"]["NicModel"] | null;
             /** @description Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen. */
             node?: string | null;
+            /** @description Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no. */
+            secure_boot?: boolean;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
             /**
@@ -1618,6 +1620,8 @@ export interface components {
             observed_state: components["schemas"]["ObservedState"];
             /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */
             protection: boolean;
+            /** @description Secure Boot. */
+            secure_boot: boolean;
             /** Format: int32 */
             start_order: number;
             /** @description Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido. */
@@ -1930,6 +1934,8 @@ export interface components {
             notes?: string | null;
             /** @description Protección contra borrado. */
             protection?: boolean | null;
+            /** @description Secure Boot; solo con la VM apagada y con firmware UEFI. */
+            secure_boot?: boolean | null;
             /**
              * Format: int32
              * @description Orden de arranque con el host: menor antes.

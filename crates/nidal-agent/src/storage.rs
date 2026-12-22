@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use nidal_common::{
-    ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SnapshotOp, TPM_STATE,
-    is_image_name, is_iso_name,
+    ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SECURE_VARS, SnapshotOp,
+    TPM_STATE, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -20,6 +20,9 @@ use crate::qmp::Qmp;
 
 pub const OVMF_CODE: &str = "/usr/share/OVMF/OVMF_CODE_4M.fd";
 pub const OVMF_VARS: &str = "/usr/share/OVMF/OVMF_VARS_4M.fd";
+/// Firmware que exige SMM y variables con las claves de Microsoft y Secure Boot activado.
+pub const OVMF_CODE_SECURE: &str = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd";
+const OVMF_VARS_SECURE: &str = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd";
 
 const GIB: u64 = 1 << 30;
 
@@ -148,6 +151,25 @@ pub async fn copy_ovmf_vars(dst: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// Crea las variables de Secure Boot de la VM si no las tiene ya.
+pub async fn ensure_secure_vars(dir: &Path) -> Result<(), StorageError> {
+    let dst = dir.join(SECURE_VARS);
+    if tokio::fs::try_exists(&dst).await? {
+        return Ok(());
+    }
+    // Vía un temporal: unas variables a medias dejarían la VM sin arrancar.
+    let tmp = dir.join(format!(".{SECURE_VARS}.part-{}", Uuid::new_v4()));
+    let r = async {
+        tokio::fs::copy(OVMF_VARS_SECURE, &tmp).await?;
+        tokio::fs::rename(&tmp, &dst).await
+    }
+    .await;
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    Ok(r?)
+}
+
 /// Disco vacío para una VM que arranca desde ISO.
 pub async fn create_blank_disk(dst: &Path, size_gb: u32) -> Result<(), StorageError> {
     let size = format!("{size_gb}G");
@@ -260,6 +282,9 @@ pub async fn open_vm_file(
         // Si la VM aún no ha arrancado no existe: viaja vacío y swtpm lo inicializa.
         let mut new = tokio::fs::OpenOptions::new();
         new.append(true).create(true).open(&path).await?;
+    }
+    if file == SECURE_VARS {
+        ensure_secure_vars(&dir).await?;
     }
     let flat = file == "disk0.qcow2" || file.ends_with(".qcow2") && is_linked(&path).await?;
     let f = if flat {
@@ -1277,6 +1302,10 @@ mod tests {
         assert_eq!(names, ["disk0.qcow2"]);
         // el temporal del origen tampoco queda
         assert!(std::fs::read_dir(&dir).unwrap().count() == 2);
+
+        // Con Secure Boot y sin arrancar aún, viajan las variables de fábrica.
+        let (size, _) = open_vm_file(src.path(), id, SECURE_VARS).await.unwrap();
+        assert_eq!(size, std::fs::metadata(OVMF_VARS_SECURE).unwrap().len());
 
         // Con TPM y sin arrancar aún, su estado viaja vacío.
         let (size, f) = open_vm_file(src.path(), id, TPM_STATE).await.unwrap();

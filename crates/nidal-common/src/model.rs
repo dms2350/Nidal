@@ -92,6 +92,9 @@ pub struct CreateInstanceRequest {
     /// TPM 2.0 virtual; por defecto no.
     #[serde(default)]
     pub tpm: bool,
+    /// Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no.
+    #[serde(default)]
+    pub secure_boot: bool,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -118,6 +121,8 @@ pub struct UpdateInstanceRequest {
     pub cpu: Option<String>,
     /// TPM 2.0 virtual; solo con la VM apagada. Quitarlo no borra sus claves.
     pub tpm: Option<bool>,
+    /// Secure Boot; solo con la VM apagada y con firmware UEFI.
+    pub secure_boot: Option<bool>,
     /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
     pub template: Option<bool>,
 }
@@ -179,6 +184,8 @@ pub struct Instance {
     pub cpu: String,
     /// TPM 2.0 virtual.
     pub tpm: bool,
+    /// Secure Boot.
+    pub secure_boot: bool,
     /// Plantilla: no se enciende; sirve de origen para clonar.
     pub template: bool,
     /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
@@ -344,6 +351,9 @@ pub struct InstanceSpec {
     /// TPM 2.0 virtual, con su estado en `TPM_STATE`.
     #[serde(default)]
     pub tpm: bool,
+    /// Secure Boot, con sus variables UEFI en `SECURE_VARS`.
+    #[serde(default)]
+    pub secure_boot: bool,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

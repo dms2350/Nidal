@@ -188,6 +188,9 @@ impl NodeApi for FakeNode {
         if spec.tpm {
             self.record("start con tpm");
         }
+        if spec.secure_boot {
+            self.record("start con secure boot");
+        }
         if self.fail_start.load(Ordering::SeqCst) {
             anyhow::bail!("fallo programado");
         }

@@ -1392,6 +1392,40 @@ mod tests {
         assert_eq!((st, &v["tpm"]), (StatusCode::OK, &json!(false)));
     }
 
+    /// Secure Boot exige UEFI, llega al agente, pasa al clon y solo cambia con la VM apagada.
+    #[tokio::test]
+    async fn secure_boot_per_vm() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["secure_boot"] = json!(true);
+        let (st, _) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "con BIOS");
+        body["firmware"] = json!("uefi");
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!((st, &v["secure_boot"]), (StatusCode::CREATED, &json!(true)));
+        let calls = app.node.calls();
+        let started = "start con secure boot".to_owned();
+        assert!(calls.contains(&started), "{calls:?}");
+        let off = Some(json!({"secure_boot": false}));
+        let (st, _) = app.call("PATCH", "/api/instances/web", off.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "solo con la VM apagada");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (_, v) = post(&app, "clone", Some(json!({"name": "c"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, v) = app.call("GET", "/api/instances/c", None).await;
+        assert_eq!(v["secure_boot"], true);
+        let (st, v) = app.call("PATCH", "/api/instances/web", off).await;
+        assert_eq!((st, &v["secure_boot"]), (StatusCode::OK, &json!(false)));
+
+        let bios = Some(create_body(Some("bios")));
+        app.call("POST", "/api/instances", bios).await;
+        let stop = Some(json!({"force": true}));
+        app.call("POST", "/api/instances/bios/stop", stop).await;
+        let on = Some(json!({"secure_boot": true}));
+        let (st, _) = app.call("PATCH", "/api/instances/bios", on).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "la VM es BIOS");
+    }
+
     /// Una plantilla se marca con la VM apagada, no arranca ni sola ni a mano y vuelve a ser VM.
     #[tokio::test]
     async fn template_flag() {

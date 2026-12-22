@@ -42,7 +42,7 @@ for cmd in qemu-system-x86_64 qemu-img swtpm xorriso; do
   if command -v "$cmd" >/dev/null 2>&1; then ok "$cmd: $("$cmd" $v 2>&1 | head -n1)"; else bad "falta $cmd" "apt install qemu-system-x86 qemu-utils swtpm xorriso"; fi
 done
 if command -v cc >/dev/null 2>&1; then ok "compilador de C: $(cc --version | head -n1)"; else bad "falta un compilador de C (Rust lo usa para enlazar)" "apt install build-essential"; fi
-for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd; do
+for f in /usr/share/OVMF/OVMF_{CODE_4M,VARS_4M,CODE_4M.secboot,VARS_4M.ms}.fd; do
   if [ -f "$f" ]; then ok "$f"; else bad "falta $f" "apt install ovmf"; fi
 done
 

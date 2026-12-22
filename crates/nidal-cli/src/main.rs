@@ -398,6 +398,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         store: None,
         cpu: None,
         tpm: false,
+        secure_boot: false,
     })
 }
 

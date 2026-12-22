@@ -30,8 +30,9 @@ use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware, HostCounters, HostInfo,
     ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS, MAX_EXTRA_NICS,
-    MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, ShutdownTimeout,
-    SnapshotOp, VmCounters, VmFirewall, is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
+    MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, SECURE_VARS,
+    ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall, is_iso_name, is_snapshot_name, is_vm_file,
+    nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -164,9 +165,18 @@ impl Agent {
         }
         let firmware = match spec.firmware {
             Firmware::Bios => FirmwareCfg::Bios,
+            Firmware::Uefi if spec.secure_boot => {
+                storage::ensure_secure_vars(&idir).await?;
+                FirmwareCfg::Uefi {
+                    code: storage::OVMF_CODE_SECURE.into(),
+                    vars: idir.join(SECURE_VARS),
+                    secure: true,
+                }
+            }
             Firmware::Uefi => FirmwareCfg::Uefi {
                 code: storage::OVMF_CODE.into(),
                 vars: idir.join("OVMF_VARS.fd"),
+                secure: false,
             },
         };
         let images = self.data_dir.join("images");
@@ -1068,6 +1078,7 @@ mod tests {
             ha: false,
             cpu: None,
             tpm: true,
+            secure_boot: false,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -1211,6 +1222,7 @@ mod tests {
             ha: false,
             cpu: None,
             tpm: false,
+            secure_boot: false,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

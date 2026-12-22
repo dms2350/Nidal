@@ -137,6 +137,7 @@ mod tests {
             ha: false,
             cpu: None,
             tpm: false,
+            secure_boot: false,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

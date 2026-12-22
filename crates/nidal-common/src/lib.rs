@@ -7,7 +7,8 @@ mod validate;
 
 pub use model::*;
 pub use node::{
-    ConsoleStream, ImageError, NodeApi, ShutdownTimeout, TPM_STATE, backup_disk_file, is_vm_file,
+    ConsoleStream, ImageError, NodeApi, SECURE_VARS, ShutdownTimeout, TPM_STATE, backup_disk_file,
+    is_vm_file,
 };
 pub use remote::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMAGE_PATH, IMPORT_PATH,

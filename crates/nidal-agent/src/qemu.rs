@@ -10,7 +10,12 @@ use nidal_common::{DiskBus, ExtraNic, MAX_DATA_DISKS, MAX_EXTRA_NICS, NicModel};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareCfg {
     Bios,
-    Uefi { code: PathBuf, vars: PathBuf },
+    Uefi {
+        code: PathBuf,
+        vars: PathBuf,
+        /// Secure Boot: solo el firmware, en modo SMM, puede escribir las variables.
+        secure: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,14 +141,16 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         path("vnc_sock", &cfg.vnc_sock)?,
     );
 
+    let secure = matches!(cfg.firmware, FirmwareCfg::Uefi { secure: true, .. });
     let mut a: Vec<String> = [
         "-name".into(),
         format!("guest={name}"),
         "-no-user-config".into(),
         "-nodefaults".into(),
         "-machine".into(),
-        // smm=off: con SMM el arranque BIOS de Debian 13 se reinicia en bucle bajo KVM anidado (WSL2).
-        "q35,accel=kvm,smm=off".into(),
+        // SMM solo con Secure Boot, que lo exige: con él, el arranque BIOS de Debian 13 se reinicia
+        // en bucle bajo KVM anidado (WSL2).
+        format!("q35,accel=kvm,smm={}", if secure { "on" } else { "off" }),
         "-cpu".into(),
         cfg.cpu.clone(),
         "-smp".into(),
@@ -302,7 +309,13 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         ]);
     }
 
-    if let FirmwareCfg::Uefi { code, vars } = &cfg.firmware {
+    if let FirmwareCfg::Uefi { code, vars, .. } = &cfg.firmware {
+        if secure {
+            a.extend([
+                "-global".into(),
+                "driver=cfi.pflash01,property=secure,value=on".into(),
+            ]);
+        }
         a.extend([
             "-drive".into(),
             format!(
@@ -475,8 +488,24 @@ mod tests {
         let fw = FirmwareCfg::Uefi {
             code: "/usr/share/OVMF/OVMF_CODE_4M.fd".into(),
             vars: "/var/lib/nidal/instances/X/OVMF_VARS.fd".into(),
+            secure: false,
         };
         insta::assert_snapshot!(qemu_args(&cfg(fw)).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn smm_and_protected_vars_only_with_secure_boot() {
+        for secure in [false, true] {
+            let args = qemu_args(&cfg(FirmwareCfg::Uefi {
+                code: "/c.fd".into(),
+                vars: "/v.fd".into(),
+                secure,
+            }))
+            .unwrap()
+            .join(" ");
+            assert_eq!(args.contains("smm=on"), secure);
+            assert_eq!(args.contains("property=secure,value=on"), secure);
+        }
     }
 
     #[test]
@@ -528,6 +557,7 @@ mod tests {
         let c = cfg(FirmwareCfg::Uefi {
             code: "/a,b".into(),
             vars: "/v".into(),
+            secure: false,
         });
         assert!(qemu_args(&c).is_err());
     }

@@ -6,7 +6,7 @@ use serde::Serialize;
 use url::{Host, Url};
 use utoipa::ToSchema;
 
-use crate::{CreateInstanceRequest, UpdateInstanceRequest};
+use crate::{CreateInstanceRequest, Firmware, UpdateInstanceRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FieldError {
@@ -166,6 +166,9 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
         .is_some_and(|u| u == "root" || !is_unix_user(u))
     {
         err("user", "usuario de Unix no válido (y distinto de root)");
+    }
+    if req.secure_boot && req.firmware != Some(Firmware::Uefi) {
+        err("secure_boot", "Secure Boot exige firmware UEFI");
     }
     // Con imagen cloud hacen falta claves; lo decide el control, que conoce el formato.
     if req.extra_iso.as_deref().is_some_and(|n| !is_iso_name(n)) {
@@ -457,6 +460,7 @@ mod tests {
             store: None,
             cpu: None,
             tpm: false,
+            secure_boot: false,
         }
     }
 
