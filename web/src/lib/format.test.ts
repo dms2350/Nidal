@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setLang } from './i18n/index.svelte.ts';
-import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate, formatUptime, parseTags } from './format';
+import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate, formatUptime, parseTags, taskTarget } from './format';
 
 setLang('es');
 
@@ -66,4 +66,11 @@ describe('formato en inglés', () => {
 		expect(formatIp({ ip: '192.168.1.50', ip_source: 'static' })).toBe('192.168.1.50 (static)');
 		setLang('es');
 	});
+});
+
+it('el destino de una tarea no enseña códigos de cosas borradas', () => {
+	const id = '22350a22-a9c8-4a29-ba9a-ec3760ce66eb';
+	expect(taskTarget({ target_id: id, target_name: 'web-01' })).toBe('web-01');
+	expect(taskTarget({ target_id: 'debian-13', target_name: null })).toBe('debian-13');
+	expect(taskTarget({ target_id: id, target_name: null })).toBe('–');
 });

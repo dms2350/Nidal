@@ -26,10 +26,10 @@
 	onMount(() => {
 		load();
 		const timer = setInterval(load, 5000);
-		metrics.start();
+		if (can('Sys.Audit')) metrics.start();
 		return () => {
 			clearInterval(timer);
-			metrics.stop();
+			if (can('Sys.Audit')) metrics.stop();
 		};
 	});
 
@@ -90,6 +90,7 @@
 	</section>
 {/if}
 
+{#if can('Sys.Audit')}
 <section aria-label={t('dash.charts')} class="mt-4 grid gap-4 lg:grid-cols-2">
 	<div class="card">
 		<Chart title={t('dash.nodeCpu')} unit="pct" series={[{ label: 'CPU', samples: pick(metrics.host, (p) => p.cpu_pct) }]} />
@@ -106,3 +107,4 @@
 <p class="mt-2 text-xs text-slate-600" role="status">
 	{metrics.live ? t('dash.live') : t('dash.notLive')}
 </p>
+{/if}

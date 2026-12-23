@@ -176,6 +176,8 @@ pub struct Instance {
     pub booted_memory_mb: Option<u32>,
     /// Id del nodo donde vive (`local` en el nodo del plano de control).
     pub node: String,
+    /// Nombre de ese nodo: quien no puede ver los nodos solo lo recibe aquí.
+    pub node_name: String,
     /// Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido.
     pub store: String,
     /// Alta disponibilidad: si su nodo cae, se enciende en otro.

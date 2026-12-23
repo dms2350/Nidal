@@ -153,6 +153,8 @@
 		color: var(--muted);
 	}
 	.table-wrap {
+		/* Sin esto, los textos solo para lectores de pantalla se salen y ensanchan la página. */
+		position: relative;
 		overflow-x: auto;
 	}
 	.table-wrap table {

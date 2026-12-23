@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Instance, NodeEntry } from '#lib/api/client.ts';
 import { buildTree } from './tree.ts';
 
-const vm = (name: string, node: string) => ({ id: name, name, node }) as Instance;
+const vm = (name: string, node: string) => ({ id: name, name, node, node_name: node }) as Instance;
 const node = (id: string, name: string) => ({ id, name, instances: 0 }) as NodeEntry;
 
 describe('buildTree', () => {

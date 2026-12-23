@@ -764,7 +764,7 @@ async fn restore_backup(
     if b.store == LOCAL && vm_node.as_deref().unwrap_or(LOCAL) != b.node_id {
         return Err(ApiError::Conflict(format!(
             "esta copia está en el almacén local del nodo {} y la VM ya no está en él",
-            b.node_id
+            s.node_name(&b.node_id).await
         )));
     }
     super::instances::ensure_no_clones(&s, vm).await?;
@@ -866,7 +866,7 @@ async fn backup_to_vm(
     if b.store == LOCAL && node_id != b.node_id {
         return Err(ApiError::Conflict(format!(
             "esta copia está en el almacén local del nodo {}: solo se puede usar en él",
-            b.node_id
+            s.node_name(&b.node_id).await
         )));
     }
     let store = req.store.unwrap_or_else(|| LOCAL.to_owned());
@@ -901,7 +901,8 @@ async fn backup_to_vm(
         Some(image) if on_node(&vm.image) => image,
         _ => {
             return Err(ApiError::Conflict(format!(
-                "el nodo {node_id} no tiene la imagen {}, de la que salió la VM: vuelve a subirla o cópiala a ese nodo",
+                "el nodo {} no tiene la imagen {}, de la que salió la VM: vuelve a subirla o cópiala a ese nodo",
+                s.node_name(&node_id).await,
                 vm.image
             )));
         }
@@ -1092,7 +1093,7 @@ async fn backup_to_image(
     if b.store == LOCAL && node_id != b.node_id {
         return Err(ApiError::Conflict(format!(
             "esta copia está en el almacén local del nodo {}: solo se puede usar en él",
-            b.node_id
+            s.node_name(&b.node_id).await
         )));
     }
     let state = s.clone();

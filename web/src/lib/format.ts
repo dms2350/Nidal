@@ -31,6 +31,12 @@ export function formatTime(ts: number | null | undefined): string {
 	return ts ? new Date(ts * 1000).toLocaleString(i18n.lang) : '–';
 }
 
+/** Destino de una tarea; "–" si es el código de algo ya borrado. */
+export function taskTarget(task: { target_name?: string | null; target_id?: string | null }): string {
+	if (task.target_name) return task.target_name;
+	return task.target_id && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(task.target_id) ? task.target_id : '–';
+}
+
 /** "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds…)" → "QEMU 10.0.13". */
 export function formatQemu(raw: string): string {
 	const v = raw.match(/\d+\.\d+(?:\.\d+)?/)?.[0];

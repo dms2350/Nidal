@@ -15,6 +15,7 @@
 		type InstanceSnapshot,
 		type NetworkView,
 		type NodeEntry,
+		type Priv,
 		type RuntimeInfo
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
@@ -35,6 +36,8 @@
 	let networks = $state<NetworkView[]>([]);
 	let network = $derived(networks.find((x) => x.name === vm?.network));
 	let error = $state<string | null>(null);
+	/** Fallo de la recarga periódica, aparte: si no, cada recarga borraría el error de la última acción. */
+	let loadError = $state<string | null>(null);
 	let notFound = $state(false);
 	let console_ = $state<'serial' | 'vnc' | null>(null);
 	let picked = $state<[string, string]>(['', '']);
@@ -48,6 +51,19 @@
 	// Las pestañas (`?tab=`) salen en la segunda columna del menú; aquí solo en pantallas estrechas.
 	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id)));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
+	// Privilegio que falta para usar los formularios de la pestaña (`null`: ninguno). Quien decide es la API.
+	const TAB_PRIVS: Partial<Record<string, Priv>> = {
+		opciones: 'VM.Config',
+		hardware: 'VM.Config',
+		cortafuegos: 'VM.Config',
+		instantaneas: 'VM.Snapshot',
+		copias: 'VM.Backup',
+		consola: 'VM.Console'
+	};
+	let readOnly = $derived.by(() => {
+		const p = TAB_PRIVS[tab];
+		return p && vm && !can(p, vm.id) ? p : null;
+	});
 	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
 	let runtime = $state<RuntimeInfo>();
 	let events = $state<InstanceEvent[]>([]);
@@ -75,7 +91,7 @@
 	async function load() {
 		try {
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
-			error = null;
+			loadError = null;
 			metrics.loadVm(vm.id);
 			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, secure_boot: vm.secure_boot, template: vm.template };
 			now = Date.now() / 1000;
@@ -87,7 +103,7 @@
 			api<RuntimeInfo>('GET', `/api/instances/${id}/runtime`).then((r) => (runtime = r), () => {});
 		} catch (e) {
 			notFound = (e as { status?: number }).status === 404;
-			error = errorText(e);
+			loadError = errorText(e);
 		}
 	}
 
@@ -177,7 +193,9 @@
 
 	function growDisk(slot: number, now: number) {
 		const answer = prompt(t('vmd.growPrompt', { slot, now }), String(now));
-		if (answer) snapAction(() => api('PATCH', `/api/instances/${vm!.id}/disks/${slot}`, { size_gb: Number(answer) }));
+		if (!answer) return;
+		if (!/^\d+$/.test(answer.trim())) return (error = t('common.needNumber'));
+		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/disks/${slot}`, { size_gb: Number(answer) }));
 	}
 
 	function removeDisk(slot: number) {
@@ -289,14 +307,14 @@
 <svelte:head><title>{vm?.name ?? 'VM'} · Nidal</title></svelte:head>
 
 <p class="mb-2"><a class="link" href="/vms">← VMs</a></p>
-<ErrorBanner message={error} />
+<ErrorBanner message={error ?? loadError} />
 {#if vm}
 	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
 		<h1>{vm.name}</h1>
 		<StateBadge state={vm.observed_state} />
 		{#each vm.tags as tag (tag)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{tag}</span>{/each}
 	</div>
-	<VmActions {vm} onchange={load} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
+	<VmActions {vm} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
 	<div class="mt-4">
 		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:hidden">
@@ -304,7 +322,7 @@
 				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{t(name)}</a>
 			{/each}
 		</nav>
-		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0">
+		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0 [&>fieldset>section:first-child]:mt-0">
 	{#if tab === 'resumen'}
 	<section class="card mt-4" aria-label={t('vmd.data')}>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
@@ -334,6 +352,8 @@
 	</section>
 
 	{/if}
+	{#if readOnly}<p class="card mb-4 text-sm">{t('vmd.readOnly', { priv: readOnly })}</p>{/if}
+	<fieldset class="contents" disabled={!!readOnly}>
 	{#if tab === 'opciones'}
 	{#if settings}
 		<section class="card mt-4" aria-label={t('vmd.notesBoot')}>
@@ -426,6 +446,7 @@
 				<p class="mt-2 text-sm">{t('vmd.growPartition')}</p>
 			{/if}
 		{:else}
+			<p class="mt-1 text-sm">{vm.vcpus} vCPU · {vm.memory_mb} MiB · {vm.disk_gb} GiB</p>
 			<button type="button" class="btn mt-2" onclick={() => (editing = { vcpus: vm!.vcpus, memory_mb: vm!.memory_mb, disk_gb: vm!.disk_gb })}>{t('vmd.editRes')}</button>
 		{/if}
 	</section>
@@ -487,7 +508,7 @@
 
 	<section class="card mt-4" aria-labelledby="disk-h">
 		<h2 id="disk-h">{t('nav.disks')}</h2>
-		<table class="mt-2 w-full text-sm">
+		<div class="overflow-x-auto"><table class="mt-2 w-full text-sm">
 			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('col.size')}</th><th>{t('task.kind')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
 				<tr><td>0</td><td>{vm.disk_gb} GiB</td><td>{t('vmd.systemDisk')}</td><td></td></tr>
@@ -501,7 +522,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</table></div>
 		<p class="mt-2 text-sm text-slate-600">{t('vmd.dataDiskHelp')}</p>
 		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addDisk}>
 			<div>
@@ -534,7 +555,7 @@
 				{#each networks.filter((n) => n.name !== now) as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
 			</select>
 		{/snippet}
-		<table class="mt-2 w-full text-sm">
+		<div class="overflow-x-auto"><table class="mt-2 w-full text-sm">
 			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('new.network')}</th><th>{t('vmd.model')}</th><th>MAC</th><th>IP</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
 				<tr><td>0</td><td>{@render nicNetwork(0, vm.network)}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">{t('vmd.primary')}</td></tr>
@@ -545,7 +566,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</table></div>
 		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addNic}>
 			<div>
 				<label for="nic-net" class="block text-sm">{t('new.network')}</label>
@@ -660,7 +681,9 @@
 	</section>
 
 	{/if}
+	</fieldset>
 	{#if tab === 'opciones'}
+	{#if can('Datastore.Allocate')}
 	<section class="card mt-4" aria-label={t('vmd.saveImage')}>
 		<h2>{t('vmd.saveImage')}</h2>
 		{#if vm.observed_state === 'stopped'}
@@ -675,6 +698,7 @@
 			<p class="text-sm text-slate-600">{t('vmd.stopToSave')}</p>
 		{/if}
 	</section>
+	{/if}
 	{#if can('VM.Allocate')}
 	<section class="card mt-4" aria-labelledby="clone-h">
 		<h2 id="clone-h">{t('vmd.clone')}</h2>
@@ -682,7 +706,7 @@
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={cloneVm}>
 				<div>
 					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
-					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9-]*" maxlength="63" />
+					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="63" />
 				</div>
 				{#if vm.store !== 'local' && nodes.length > 1}
 					<div>
@@ -737,8 +761,8 @@
 	<section class="card mt-4" aria-label={t('vmd.consoles')}>
 		<h2>{t('vmd.consoles')}</h2>
 		<div class="mt-2 flex flex-wrap gap-2">
-			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>{t('vmd.serial')}</button>
-			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} disabled={!alive} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive || !!readOnly} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>{t('vmd.serial')}</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} disabled={!alive || !!readOnly} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>
 		</div>
 		{#if !alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.consoleNeedsRun')}</p>{/if}
 		<div class="mt-3">

@@ -43,7 +43,8 @@
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
 	<main id="main" class="mx-auto max-w-6xl px-4 py-4">
 		{#if session.ready && (session.me || onLogin)}
-			{@render children()}
+			<!-- Al pasar de una VM, nodo o tarea a otra la página se crea de nuevo: sin esto conservaría los datos y formularios de la anterior. -->
+			{#key page.url.pathname}{@render children()}{/key}
 		{:else if !session.ready}
 			<p class="text-slate-600" role="status">{t('layout.loading')}</p>
 		{/if}

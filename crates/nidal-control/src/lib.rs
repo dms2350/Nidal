@@ -156,6 +156,17 @@ impl AppState {
         v
     }
 
+    /// Nombre del nodo `id` para los mensajes; el propio id si no está dado de alta.
+    pub async fn node_name(&self, id: &str) -> String {
+        sqlx::query_scalar("SELECT name FROM nodes WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| id.to_owned())
+    }
+
     /// El nodo donde vive la instancia `id` (columna `instances.node_id`).
     pub async fn node_of(&self, id: Uuid) -> Result<Arc<dyn NodeApi>, error::ApiError> {
         let node_id: Option<String> =

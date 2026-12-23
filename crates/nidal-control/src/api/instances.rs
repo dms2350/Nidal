@@ -111,7 +111,8 @@ async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String
             .ok_or_else(|| ApiError::NotFound(format!("el nodo {want} no existe")))?;
         if id != "local" && !has_images(node.as_ref(), req).await {
             return Err(ApiError::Conflict(format!(
-                "el nodo {want} no tiene la imagen {}",
+                "el nodo {} no tiene la imagen {}",
+                s.node_name(want).await,
                 req.image
             )));
         }
@@ -256,16 +257,25 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    type Later = (String, bool, String, bool, Option<String>, bool, bool);
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot FROM instances WHERE (? IS NULL OR id = ?)",
+    type Later = (
+        String,
+        bool,
+        String,
+        bool,
+        Option<String>,
+        bool,
+        bool,
+        String,
+    );
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm, sb)| (id, (store, ha, cpu, template, base, tpm, sb)))
+    .map(|(id, store, ha, cpu, template, base, tpm, sb, node)| (id, (store, ha, cpu, template, base, tpm, sb, node)))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -298,7 +308,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&r.observed)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
-            let (store, ha, cpu, template, base, tpm, secure_boot) =
+            let (store, ha, cpu, template, base, tpm, secure_boot, node_name) =
                 stores.remove(&r.id).unwrap_or_else(|| {
                     (
                         "local".into(),
@@ -308,6 +318,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                         None,
                         false,
                         false,
+                        r.node.clone(),
                     )
                 });
             Ok(Instance {
@@ -355,6 +366,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 disk_bus: from_db(&r.disk_bus)?,
                 nic_model: from_db(&r.nic_model)?,
                 node: r.node,
+                node_name,
             })
         })
         .collect()
@@ -1515,7 +1527,12 @@ async fn clone_instance(
                     "clonar en otro nodo exige los discos en un almacén compartido".into(),
                 ));
             }
-            ensure_images(dest.as_ref(), &to, &load_spec(&s, src).await?).await?;
+            ensure_images(
+                dest.as_ref(),
+                &s.node_name(&to).await,
+                &load_spec(&s, src).await?,
+            )
+            .await?;
             Some((to, dest))
         }
         _ => None,
@@ -1720,7 +1737,7 @@ async fn migrate_instance(
     if current == req.node {
         return Err(ApiError::Conflict(format!(
             "la VM ya está en el nodo {}",
-            req.node
+            s.node_name(&req.node).await
         )));
     }
     if super::snapshots::count(&s, id).await? > 0 {
@@ -1760,7 +1777,7 @@ async fn migrate_instance(
         None
     };
     let spec = load_spec(&s, id).await?;
-    ensure_images(dest.as_ref(), &req.node, &spec).await?;
+    ensure_images(dest.as_ref(), &s.node_name(&req.node).await, &spec).await?;
     let disks = crate::api::disks::data_disks(&s, Some(&sid))
         .await?
         .remove(&sid)

@@ -2,7 +2,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
-	import { formatTime, taskLabel, taskStatus } from '#lib/format.ts';
+	import { formatTime, taskLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let tasks = $state<TaskView[]>([]);
@@ -39,7 +39,7 @@
 			{#each tasks as task (task.id)}
 				<tr>
 					<td><a class="link" href="/tasks/{task.id}">{taskLabel(task.kind)}</a></td>
-					<td>{task.target_name ?? task.target_id ?? '–'}</td>
+					<td>{taskTarget(task)}</td>
 					<td>{taskStatus(task.status)}{task.error ? ` (${task.error})` : ''}</td>
 					<td>{task.progress != null ? `${task.progress} %` : '–'}</td>
 					<td>{formatTime(task.started_at ?? task.created_at)}</td>

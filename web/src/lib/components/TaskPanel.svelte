@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, type TaskView } from '#lib/api/client.ts';
-	import { formatTime, taskLabel, taskStatus } from '#lib/format.ts';
+	import { formatTime, taskLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let tasks = $state<TaskView[]>([]);
@@ -37,7 +37,7 @@
 					{#each tasks as task (task.id)}
 						<tr class="border-t border-slate-100">
 							<td class="px-4 py-1"><a class="link" href="/tasks/{task.id}">{taskLabel(task.kind)}</a></td>
-							<td class="px-2 py-1">{task.target_name ?? task.target_id ?? '–'}</td>
+							<td class="px-2 py-1">{taskTarget(task)}</td>
 							<td class="px-2 py-1 {task.status === 'failed' ? 'text-red-700' : ''}">{taskStatus(task.status)}{task.progress != null && task.status === 'running' ? ` (${task.progress} %)` : ''}</td>
 							<td class="px-2 py-1 text-slate-600">{formatTime(task.started_at ?? task.created_at)}</td>
 							<td class="px-4 py-1 text-slate-600">{task.user ?? '–'}</td>

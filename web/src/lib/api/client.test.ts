@@ -37,6 +37,11 @@ describe('api', () => {
 		expect(f.mock.calls[0][1].headers).toBeUndefined();
 	});
 
+	it('un 201 sin cuerpo no es un error', async () => {
+		reply(201);
+		expect(await api('POST', '/api/networks', {})).toBeUndefined();
+	});
+
 	it('un 400 con campos se convierte en ApiError con los campos', async () => {
 		reply(400, { error: 'datos no válidos', fields: [{ field: 'vcpus', message: 'debe estar entre 1 y 64' }] });
 		const e = await api('POST', '/api/instances', {}).catch((x) => x);

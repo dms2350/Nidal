@@ -52,10 +52,11 @@
 	{#if fw.rules.length}
 		<div class="table-wrap mb-2">
 			<table class="w-full text-sm">
-				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-2 font-normal">{t('vmd.direction')}</th><th class="py-1 pr-2 font-normal">{t('vmd.action')}</th><th class="py-1 pr-2 font-normal">{t('vmd.proto')}</th><th class="py-1 pr-2 font-normal">{t('vmd.port')}</th><th class="py-1 pr-2 font-normal">{t('vmd.sourceDest')}</th><th class="py-1 pr-2 font-normal">{t('vmd.comment')}</th><th><span class="sr-only">{t('vmd.orderCol')}</span></th></tr></thead>
+				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-2 font-normal">{t('vmd.direction')}</th><th class="py-1 pr-2 font-normal">{t('vmd.action')}</th><th class="py-1 pr-2 font-normal">{t('vmd.proto')}</th><th class="py-1 pr-2 font-normal">{t('vmd.port')}</th><th class="py-1 pr-2 font-normal">{t('vmd.sourceDest')}</th></tr></thead>
 				<tbody>
 					{#each fw.rules as r, i (i)}
-						<tr>
+						<!-- Comentario y botones, en una segunda línea: en la misma quedarían fuera de la vista. -->
+						<tr class="[&>td]:border-b-0">
 							<td class="py-1 pr-2"><select class="input w-28" bind:value={() => r.direction, (d) => setDirection(r, d)} aria-label={t('vmd.ruleDirection', { n: i + 1 })}><option value="in">{t('vmd.dirIn')}</option><option value="out">{t('vmd.dirOut')}</option></select></td>
 							<td class="py-1 pr-2"><select class="input w-28" bind:value={r.action} aria-label={t('vmd.ruleAction', { n: i + 1 })}><option value="accept">{t('vmd.allow')}</option><option value="drop">{t('vmd.block')}</option></select></td>
 							<td class="py-1 pr-2"><select class="input w-32" bind:value={r.proto} aria-label={t('vmd.ruleProto', { n: i + 1 })}><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">Ping (ICMP)</option><option value="any">{t('vmd.anyProto')}</option></select></td>
@@ -67,8 +68,10 @@
 									<input class="input w-40" bind:value={r.source} placeholder={t('vmd.anySource')} aria-label={t('vmd.ruleSource', { n: i + 1 })} />
 								{/if}
 							</td>
-							<td class="py-1 pr-2"><input class="input" bind:value={r.comment} aria-label={t('vmd.ruleComment', { n: i + 1 })} /></td>
-							<td class="py-1 whitespace-nowrap">
+						</tr>
+						<tr>
+							<td colspan="3" class="pt-0"><input class="input" placeholder={t('vmd.comment')} bind:value={r.comment} aria-label={t('vmd.ruleComment', { n: i + 1 })} /></td>
+							<td colspan="2" class="pt-0 whitespace-nowrap">
 								<button type="button" class="btn" disabled={i === 0} onclick={() => moveRule(i, -1)} aria-label={t('vmd.ruleUp', { n: i + 1 })}>↑</button>
 								<button type="button" class="btn" disabled={i === fw.rules.length - 1} onclick={() => moveRule(i, 1)} aria-label={t('vmd.ruleDown', { n: i + 1 })}>↓</button>
 								<button type="button" class="btn btn-danger" onclick={() => fw.rules.splice(i, 1)} aria-label={t('vmd.ruleRemove', { n: i + 1 })}>{t('users.remove')}</button>

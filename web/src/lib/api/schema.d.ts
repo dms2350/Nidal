@@ -1718,6 +1718,8 @@ export interface components {
             nic_model: components["schemas"]["NicModel"];
             /** @description Id del nodo donde vive (`local` en el nodo del plano de control). */
             node: string;
+            /** @description Nombre de ese nodo: quien no puede ver los nodos solo lo recibe aquí. */
+            node_name: string;
             notes: string;
             observed_state: components["schemas"]["ObservedState"];
             /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */
@@ -1985,7 +1987,7 @@ export interface components {
             /** @description `queued`, `running`, `succeeded` o `failed`. */
             status: string;
             target_id?: string | null;
-            /** @description Nombre de la VM si el destino es una que aún existe. */
+            /** @description Nombre de la VM o de la copia programada, si aún existe. */
             target_name?: string | null;
             user?: string | null;
         };

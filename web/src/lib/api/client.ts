@@ -85,8 +85,9 @@ export async function api<T = void>(method: string, path: string, body?: unknown
 		}
 		throw new ApiError(res.status, data?.error ?? res.statusText, data?.fields ?? []);
 	}
-	if (res.status === 204) return undefined as T;
-	return (await res.json()) as T;
+	// Algunas altas (redes, almacenes) contestan 201 sin cuerpo.
+	const text = await res.text();
+	return (text ? JSON.parse(text) : undefined) as T;
 }
 
 /** Mensaje legible de cualquier error capturado. */

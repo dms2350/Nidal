@@ -143,7 +143,7 @@ async fn copy_image(
     if dest.list_images().await?.iter().any(|i| i.name == name) {
         return Err(ApiError::Conflict(format!(
             "el nodo {} ya tiene la imagen {name}",
-            req.node
+            s.node_name(&req.node).await
         )));
     }
     let src = s.node.clone();

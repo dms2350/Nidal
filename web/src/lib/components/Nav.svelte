@@ -42,10 +42,13 @@
 	onMount(() => {
 		api<AboutView>('GET', '/api/about').then((a) => (update = a.update_available), () => {});
 		load();
-		const timer = setInterval(load, 10000);
+		const timer = setInterval(load, 5000);
 		return () => clearInterval(timer);
 	});
-	afterNavigate(() => (open = false));
+	afterNavigate(() => {
+		open = false;
+		load();
+	});
 
 	let ctx = $derived(context(page.url));
 	let title = $derived(
@@ -80,7 +83,7 @@
 		</svg>
 		<span class="sr-only">{open ? t('nav.closeMenu') : t('nav.openMenu')}</span>
 	</button>
-	<a href="/" class="flex items-center gap-2 pr-2 text-lg font-semibold"><img src={logo} alt="" width="26" height="26" />Nidal</a>
+	<a href="/" class="flex shrink-0 items-center gap-2 pr-2 text-lg font-semibold"><img src={logo} alt="" width="26" height="26" /><span class="max-sm:sr-only">Nidal</span></a>
 	<form role="search" class="hidden items-center sm:flex" onsubmit={search}>
 		<label class="relative">
 			<span class="sr-only">{t('nav.search')}</span>

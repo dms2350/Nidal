@@ -173,41 +173,55 @@ fn now_ms() -> i64 {
 pub async fn collect_once(s: &AppState) {
     let m = &s.metrics;
     let project = DEFAULT_PROJECT_ID.to_string();
-    let rows = match sqlx::query!(
-        r#"SELECT id AS "id!", vcpus AS "vcpus!: u32" FROM instances WHERE project_id = ?"#,
-        project
+    let rows: Vec<(String, u32, String)> = match sqlx::query_as(
+        "SELECT id, vcpus, COALESCE(node_id, 'local') FROM instances WHERE project_id = ?",
     )
+    .bind(project)
     .fetch_all(&s.pool)
     .await
     {
         Ok(r) => r,
         Err(e) => return warn!("métricas: {e}"),
     };
-    let vcpus: HashMap<Uuid, u32> = rows
-        .into_iter()
-        .filter_map(|r| Some((Uuid::parse_str(&r.id).ok()?, r.vcpus)))
+    let mut vcpus = HashMap::new();
+    let mut by_node: HashMap<String, HashSet<Uuid>> = HashMap::new();
+    for (id, cpus, node) in rows {
+        let Ok(id) = Uuid::parse_str(&id) else {
+            continue;
+        };
+        vcpus.insert(id, cpus);
+        by_node.entry(node).or_default().insert(id);
+    }
+    let nodes: Vec<_> = s
+        .nodes
+        .read()
+        .unwrap()
+        .iter()
+        .filter(|(id, _)| s.down.since(id).is_none())
+        .filter_map(|(id, n)| Some((n.clone(), by_node.remove(id)?)))
         .collect();
-    // Un error o un timeout salta la muestra; las VMs paradas no están en `list_live`.
-    let live = timeout(SAMPLE_TIMEOUT, s.node.list_live())
+    // Cada VM se mide en su nodo. Un error o un timeout salta la muestra; las VMs paradas no
+    // están en `list_live`.
+    let samples = futures_util::future::join_all(nodes.iter().map(|(node, mine)| async move {
+        let live = timeout(SAMPLE_TIMEOUT, node.list_live())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let live = live.into_iter().filter(|id| mine.contains(id));
+        futures_util::future::join_all(live.map(|id| async move {
+            let r = timeout(SAMPLE_TIMEOUT, node.sample(id)).await;
+            (id, Instant::now(), r.ok().and_then(Result::ok))
+        }))
         .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
-    let live: Vec<Uuid> = live
-        .into_iter()
-        .filter(|id| vcpus.contains_key(id))
-        .collect();
-    let live_set: HashSet<Uuid> = live.iter().copied().collect();
-
-    let samples = futures_util::future::join_all(live.iter().map(|id| async move {
-        let r = timeout(SAMPLE_TIMEOUT, s.node.sample(*id)).await;
-        (*id, Instant::now(), r.ok().and_then(Result::ok))
     }));
     let host = async {
         let r = timeout(SAMPLE_TIMEOUT, s.node.host_sample()).await;
         (Instant::now(), r.ok().and_then(Result::ok))
     };
     let (samples, (host_t, host_sample)) = tokio::join!(samples, host);
+    let samples: Vec<_> = samples.into_iter().flatten().collect();
+    let live_set: HashSet<Uuid> = samples.iter().map(|(id, ..)| *id).collect();
 
     let ts = now_ms();
     let mut snap = Snapshot {
@@ -361,6 +375,32 @@ mod tests {
         app.call("DELETE", "/api/instances/web", None).await;
         collect_once(&app.state).await;
         assert!(app.state.metrics.vm_history(uuid).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_vm_is_sampled_on_its_own_node() {
+        use crate::testutil::FakeNode;
+        use nidal_common::ObservedState;
+        let app = TestApp::new().await;
+        let id: Uuid = running_vm(&app).await.parse().unwrap();
+        // Tras migrar a n2: el local sigue contándola viva, pero ya no es suya.
+        sqlx::query("UPDATE instances SET node_id = 'n2'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            collect_once(&app.state).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(app.state.metrics.vm_history(id).is_empty());
+        let n2 = Arc::new(FakeNode::default());
+        n2.vms.lock().unwrap().insert(id, ObservedState::Running);
+        app.state.nodes.write().unwrap().insert("n2".into(), n2);
+        for _ in 0..2 {
+            collect_once(&app.state).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(app.state.metrics.vm_history(id).len(), 1);
     }
 
     #[tokio::test]

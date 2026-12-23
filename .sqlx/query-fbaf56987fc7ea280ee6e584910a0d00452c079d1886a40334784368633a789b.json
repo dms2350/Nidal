@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id!\", t.kind AS \"kind!\", t.target_id, i.name AS \"target_name?\", t.status AS \"status!\", t.progress,\n                  t.error, u.username AS \"user?\", t.created_at AS \"created_at!\", t.started_at, t.finished_at,\n                  t.log AS \"log!\"\n           FROM tasks t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN instances i ON i.id = t.target_id\n           WHERE t.id = ? AND t.project_id = ? AND (? OR t.user_id = ?)",
+  "query": "SELECT t.id AS \"id!\", t.kind AS \"kind!\", t.target_id, COALESCE(i.name, j.name) AS \"target_name?: String\", t.status AS \"status!\", t.progress,\n                  t.error, u.username AS \"user?\", t.created_at AS \"created_at!\", t.started_at, t.finished_at,\n                  t.log AS \"log!\"\n           FROM tasks t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN instances i ON i.id = t.target_id\n                LEFT JOIN backup_jobs j ON j.id = t.target_id\n           WHERE t.id = ? AND t.project_id = ? AND (? OR t.user_id = ?)",
   "describe": {
     "columns": [
       {
@@ -37,15 +37,10 @@
         }
       },
       {
-        "name": "target_name?",
+        "name": "target_name?: String",
         "ordinal": 3,
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "instances",
-            "name": "name"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "name": "status!",
@@ -154,5 +149,5 @@
       false
     ]
   },
-  "hash": "abf411560b55be4dbbd7fd8166cd948c1b9fac66b76b8db75d1352b26a7041cc"
+  "hash": "fbaf56987fc7ea280ee6e584910a0d00452c079d1886a40334784368633a789b"
 }

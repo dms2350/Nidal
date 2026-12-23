@@ -59,6 +59,8 @@
 			ondeleted?.();
 			onchange();
 		} catch (e) {
+			// Abierto taparía el error.
+			deleteDialog?.close();
 			onerror(errorText(e));
 		} finally {
 			busy = false;
@@ -67,7 +69,7 @@
 </script>
 
 {#snippet primary()}
-	{#if power && st === 'stopped'}
+	{#if power && st === 'stopped' && !vm.template}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('start')}>{t('vm.start')}</button>
 	{:else if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop')}>{t('vm.stop')}</button>
@@ -81,7 +83,7 @@
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>{t('vm.pause')}</button>
 	{/if}
 	{#if power && alive}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop', { force: true })}>{t('vm.forceStop')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && forceStop()}>{t('vm.forceStop')}</button>
 	{/if}
 	{#if allocate && !vm.protection}
 		<button
@@ -133,7 +135,7 @@
 	</div>
 {/if}
 
-<dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg p-4 backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
+<dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
 	<h2 id="force-{vm.id}">{t('vm.noShutdown')}</h2>
 	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vm.name })}</p>
 	<div class="flex justify-end gap-2">
@@ -142,7 +144,7 @@
 	</div>
 </dialog>
 
-<dialog bind:this={deleteDialog} class="m-auto max-w-sm rounded-lg p-4 backdrop:bg-black/40" aria-labelledby="del-{vm.id}">
+<dialog bind:this={deleteDialog} class="m-auto max-w-sm rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="del-{vm.id}">
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();

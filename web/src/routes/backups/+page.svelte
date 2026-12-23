@@ -82,6 +82,7 @@
 			const list = [{ slot: 0, size_gb: b.disk_gb }, ...b.data_disks].map((d) => `${d.slot} (${d.size_gb} GiB)`);
 			const answer = prompt(t('bk.diskPrompt', { list: list.join(', ') }), '0');
 			if (answer === null) return;
+			if (!/^\d+$/.test(answer.trim())) return (error = t('common.needNumber'));
 			disk = Number(answer);
 		}
 		const n = prompt(t('bk.imagePrompt'), `${b.instance_name}-${t('bk.copySuffix')}`);
@@ -189,18 +190,21 @@
 <section class="card table-wrap mt-3" aria-labelledby="bk-h">
 	<h2 id="bk-h" class="mb-2">{t('nav.backups')}</h2>
 	<table>
-		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th>{t('bk.verified')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th>{t('bk.verified')}</th></tr></thead>
 		<tbody>
 			{#each backups as b (b.id)}
-				<tr>
+				<!-- Las acciones, en una segunda línea: en la misma quedarían fuera de la vista. -->
+				<tr class="[&>td]:border-b-0">
 					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
 					<td>{formatTime(b.created_at)}</td>
 					<td>{formatBytes(b.size_bytes)}{#if b.base} <span class="text-xs text-slate-600" title={t('bk.incrementalTitle')}>({t('bk.incrementalMark')})</span>{/if}</td>
 					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
-					<td class="text-sm">{#if b.verify_error}<span class="text-red-400">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}✓ {formatTime(b.verified_at)}{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
-					<td class="whitespace-nowrap">
+					<td class="text-sm whitespace-normal">{#if b.verify_error}<span class="text-red-400">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}✓ {formatTime(b.verified_at)}{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
+				</tr>
+				<tr>
+					<td colspan="7" class="pt-0">
 						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
 						{#if can('VM.Allocate')}<button type="button" class="btn" disabled={busy} onclick={() => openNew(b)}>{t('bk.toVm')}</button>{/if}
 						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
@@ -209,7 +213,7 @@
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="8" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -248,23 +252,25 @@
 <section class="card table-wrap mt-4" aria-labelledby="jobs-h">
 	<h2 id="jobs-h" class="mb-2">{t('taskKind.backup_job')}</h2>
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>VMs</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>VMs</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th></tr></thead>
 		<tbody>
 			{#each jobs as j (j.id)}
-				<tr class:opacity-60={!j.enabled}>
+				<tr class={['[&>td]:border-b-0', !j.enabled && 'opacity-60']}>
 					<td>{j.name}{#if !j.enabled} <span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'} <span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
 					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
 					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
 					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental} <span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify} <span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
-					<td class="whitespace-nowrap">
+				</tr>
+				<tr>
+					<td colspan="5" class="pt-0">
 						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backup-jobs/${j.id}/run`)}>{t('bk.runNow')}</button>
 						<button type="button" class="btn" onclick={() => edit(j)}>{t('common.edit')}</button>
 						<button type="button" class="btn btn-danger" onclick={() => removeJob(j)} aria-label={t('bk.deleteJobLabel', { name: j.name })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
+				<tr><td colspan="5" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
