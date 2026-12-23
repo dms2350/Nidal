@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.39.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.40.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.39.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.40.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -233,6 +233,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.38.2**: a VM that does not fit in the node memory is no longer started. Until now Nidal started it anyway and, if the VMs together asked for more RAM than there is, the whole server stopped responding, web UI and SSH included; for example, when starting a clone next to the original. Now it says how much is needed and how much is left. It counts the full RAM of the running VMs, because they take it up little by little, and keeps 512 MiB for the system. It applies when creating or starting a VM, on autostart, when adding RAM live, in live migration and in high availability, which tries another node. **Before upgrading:** if your VMs add up to more RAM than the node has, they keep running, but after a host reboot not all of them will start; lower their RAM or set the start order so the important ones go first. Also, in the VM list, the text of the delete and force-off dialogs no longer overflows.
 - **v0.38.3**: the IP of the VMs on your local network (`lan` and VLAN networks) no longer stays at "waiting for VM traffic" after restarting or upgrading Nidal. The learned IPs are saved and survive a service restart, and Nidal also sees the ARP messages a VM sends only to the router, not just the ones for the whole network. When upgrading from an earlier version, the IP of a VM that is already running shows up with its next ARP. Also, the VM page shows the commands to install `qemu-guest-agent` on Debian, Ubuntu, Fedora and Windows. With several nodes, upgrade them all.
 - **v0.39.0**: a full disk stops every VM, and Nidal now prevents it and warns about it. Cloning, moving, backing up, restoring, importing, downloading or cold-migrating is refused before it starts if it does not fit, and the message says how much is missing; if the disk fills up while copying, the copy is stopped and what it had written is deleted. 1 GiB is always left free. The size of a compressed backup is not known beforehand, so it is only watched. The dashboard and the Nodes page warn when a node is low on disk (less than a tenth, or than 20 GiB on large ones) or on memory (less than a tenth, or than 1 GiB); with `NIDAL_NOTIFY_WEBHOOK` set you also get `disk_low`, `disk_ok`, `memory_low` and `memory_ok`, control plane node included. VM disks grow as the VMs write, and Nidal does not stop that: act on the warning. The space on NFS stores is not watched, except while copying to them.
+- **v0.40.0**: cloud images install the guest agent by themselves. When you create a VM from a cloud image with an SSH key, `cloud-init` installs `qemu-guest-agent` on first boot, so Nidal shows the IPs the guest has and freezes its file systems during live backups without you doing anything. It runs in the background, takes a minute or two and needs Internet access: without it the VM works the same, just without the agent. A box in the "Create VM" form turns it off (or `guest_agent: false` in the API, `--no-guest-agent` in the CLI). Note that the API and the CLI also install it by default now. Existing VMs do not change; ISO installs and imported disks still need it installed by hand. Upgrade the secondary nodes too: an older one ignores the option.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

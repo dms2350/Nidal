@@ -1604,6 +1604,46 @@ mod tests {
         assert_eq!((st, &v["tpm"]), (StatusCode::OK, &json!(false)));
     }
 
+    /// Instalar el agente invitado: por defecto sí, se puede quitar y pasa al clon y a la VM nueva
+    /// desde una copia; una copia anterior a la v0.40 no lo pide.
+    #[tokio::test]
+    async fn guest_agent_per_vm() {
+        let app = TestApp::new().await;
+        let asks = async |name: &str| -> bool {
+            sqlx::query_scalar("SELECT guest_agent FROM instances WHERE name = ?")
+                .bind(name)
+                .fetch_one(&app.pool)
+                .await
+                .unwrap()
+        };
+        let mut body = create_body(Some("sin"));
+        body["guest_agent"] = json!(false);
+        app.call("POST", "/api/instances", Some(body)).await;
+        assert!(!asks("sin").await);
+        let body = create_body(Some("web"));
+        app.call("POST", "/api/instances", Some(body)).await;
+        assert!(asks("web").await);
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (_, v) = post(&app, "clone", Some(json!({"name": "c"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(asks("c").await);
+
+        let (_, v) = post(&app, "backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let url = format!("/api/backups/{}/instance", list[0]["id"].as_str().unwrap());
+        let (_, v) = app.call("POST", &url, Some(json!({"name": "n"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(asks("n").await);
+        sqlx::query("UPDATE backups SET config = json_remove(config, '$.guest_agent')")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (_, v) = app.call("POST", &url, Some(json!({"name": "v"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(!asks("v").await);
+    }
+
     /// Secure Boot exige UEFI, llega al agente, pasa al clon y solo cambia con la VM apagada.
     #[tokio::test]
     async fn secure_boot_per_vm() {

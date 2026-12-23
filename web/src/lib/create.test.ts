@@ -20,7 +20,8 @@ const base: CreateForm = {
 	store: '',
 	cpu: 'host',
 	tpm: false,
-	secureBoot: false
+	secureBoot: false,
+	guestAgent: true
 };
 
 describe('buildRequest', () => {
@@ -28,6 +29,8 @@ describe('buildRequest', () => {
 		const r = buildRequest(base);
 		expect(r.ssh_keys).toEqual(['ssh-ed25519 AAAA a@b', 'ssh-rsa BBBB c@d']);
 		expect(r).not.toHaveProperty('extra_iso');
+		expect(r.guest_agent).toBe(true);
+		expect(buildRequest({ ...base, guestAgent: false }).guest_agent).toBe(false);
 		expect(r).toMatchObject({ name: 'web', image: 'debian-13', vcpus: 2, memory_mb: 1024, disk_gb: null, network: null });
 		expect(buildRequest({ ...base, network: 'lan' }).network).toBe('lan');
 		expect(r.node).toBeNull();

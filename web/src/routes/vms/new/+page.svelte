@@ -51,7 +51,8 @@
 		store: '',
 		cpu: 'host',
 		tpm: false,
-		secureBoot: false
+		secureBoot: false,
+		guestAgent: true
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -283,6 +284,12 @@
 				<textarea id="keys" rows="4" class="input font-mono text-xs" bind:value={form.sshKeys} aria-invalid={!!problem('ssh_keys')} aria-describedby="keys-err"></textarea>
 				<p id="keys-err" class="mt-1 text-sm text-red-800">{problem('ssh_keys') ?? ''}</p>
 			</div>
+			<div>
+				<label class="flex items-center gap-2 text-sm font-medium">
+					<input type="checkbox" bind:checked={form.guestAgent} disabled={!form.sshKeys.trim()} aria-describedby="agent-help" /> {t('new.agent')}
+				</label>
+				<p id="agent-help" class="mt-1 text-sm text-slate-600">{t('new.agentHelp')}</p>
+			</div>
 		{:else}
 			<div>
 				<label for="extra" class="mb-1 block text-sm font-medium">{t('new.secondCd')}</label>
@@ -317,7 +324,7 @@
 			{#if nodes.length > 1}<dt class="text-slate-600">{t('col.node')}</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? t('new.autoLower')}</dd>{/if}
 			{#if stores.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}
 			{#if form.source === 'cloud'}
-				<dt class="text-slate-600">{t('new.sshKeys')}</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}</dd>
+				<dt class="text-slate-600">{t('new.sshKeys')}</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}{form.guestAgent && form.sshKeys.trim() ? ' · qemu-guest-agent' : ''}</dd>
 			{:else}
 				<dt class="text-slate-600">{t('new.secondCdShort')}</dt><dd>{form.extraIso || t('new.noneLower')}</dd>
 			{/if}

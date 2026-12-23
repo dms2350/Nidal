@@ -122,6 +122,9 @@ struct CreateArgs {
     /// Nodo donde crearla; por defecto, el de más memoria libre con la imagen.
     #[arg(long)]
     node: Option<String>,
+    /// No instalar qemu-guest-agent en el primer arranque de una imagen cloud.
+    #[arg(long)]
+    no_guest_agent: bool,
 }
 
 fn parse_firmware(s: &str) -> Result<Firmware, String> {
@@ -399,6 +402,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         cpu: None,
         tpm: false,
         secure_boot: false,
+        guest_agent: Some(!args.no_guest_agent),
     })
 }
 
@@ -519,6 +523,7 @@ mod tests {
                 ip: None,
                 gateway: None,
                 node: None,
+                no_guest_agent: false,
             }
         );
         assert!(
@@ -562,6 +567,7 @@ mod tests {
             ip: None,
             gateway: None,
             node: None,
+            no_guest_agent: false,
         };
         // sin clave por defecto no falla: lo decide el servidor según la imagen
         assert!(

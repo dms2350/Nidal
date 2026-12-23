@@ -51,7 +51,7 @@ nidal login --server "$SERVER_URL" --ca-cert "$WORK/tls/ca.pem"
 
 log "3. vm create"
 t0=$(now)
-out="$(nidal vm create --image debian-13 --cpu 2 --ram 2048 --name e2e --ssh-key "$WORK/key.pub")"
+out="$(nidal vm create --image debian-13 --cpu 2 --ram 2048 --name e2e --ssh-key "$WORK/key.pub" --no-guest-agent)"
 echo "$out"
 IP="$(echo "$out" | grep -o 'ip=[0-9.]*' | cut -d= -f2)"
 [ -n "$IP" ] || fail "no se obtuvo la IP"

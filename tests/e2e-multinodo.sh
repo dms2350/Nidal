@@ -196,6 +196,14 @@ TPM_RESETS="$(tpm_resets)"
 [ "${TPM_RESETS:-0}" -ge 1 ] || fail "la VM no tiene un TPM 2.0 que responda: $TPM_RESETS"
 
 [ "$(secure_boot)" = 1 ] || fail "la VM no arrancó con Secure Boot"
+# El Guest Agent se instala solo, si la VM tiene Internet; hasta que acabe no se la apaga ni reinicia.
+ssh_vm 'cloud-init status --wait >/dev/null' || true
+AGENTE=
+if api "$SERVER_URL/api/instances/$ID/runtime" | jq -e .guest_agent >/dev/null; then
+  AGENTE=1
+elif ssh_vm 'timeout 30 bash -c "</dev/tcp/deb.debian.org/80"' 2>/dev/null; then
+  fail "la VM tiene Internet y no instaló qemu-guest-agent"
+fi
 
 log "4a. tarjeta de red en caliente en el nodo remoto"
 nic="$(jpost "/api/instances/$ID/nics" '{"network": "default"}')"
@@ -210,7 +218,7 @@ ssh_vm "sudo ip addr add $(echo "$nic" | jq -r .ip)/32 dev $IF && sudo ip link s
 log "4b. cambiar la IP fija y la red de la tarjeta principal con la VM encendida"
 IP_NODO="$IP"; IP=10.99.7.2
 vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
-  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-red", node: "local", ssh_keys: [$k],
+  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-red", node: "local", guest_agent: false, ssh_keys: [$k],
     network: "lan", ip: "10.99.7.2/24", gateway: "10.99.7.1"}')")"
 RED="$(echo "$vm" | jq -r .id)"
 [ "$RED" != null ] || fail "no se creó la VM en lan: $vm"
@@ -286,7 +294,7 @@ code="$(api -X DELETE -o /dev/null -w '%{http_code}' "$SERVER_URL/api/instances/
 [ "$code" = 204 ] || fail "quitar la segunda tarjeta en caliente dio HTTP $code"
 
 log "5a. copia de la VM encendida con el invitado congelado (Guest Agent)"
-if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yqq qemu-guest-agent' >/dev/null 2>&1; then
+if [ -n "$AGENTE" ]; then
   # Con un disco de datos: la copia lo lleva y restaurar lo devuelve aunque se haya quitado.
   # Se conecta con la VM encendida: el invitado lo ve sin reiniciar.
   jpost "/api/instances/$ID/disks" '{"size_gb": 1}' | jq -e '.slot == 1' >/dev/null || fail "no se conectó el disco de datos"
@@ -297,7 +305,6 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   api -X PATCH -H 'Content-Type: application/json' -d '{"size_gb": 2}' "$SERVER_URL/api/instances/$ID/disks/1" >/dev/null
   ssh_vm 'D="$(findmnt -no SOURCE /datos)"; [ "$(lsblk -dnbo SIZE "$D")" = 2147483648 ] && sudo resize2fs "$D" >/dev/null 2>&1' \
     || fail "el invitado no vio crecer el disco de datos"
-  ssh_vm 'sudo systemctl start qemu-guest-agent'
   for _ in $(seq 20); do
     api "$SERVER_URL/api/instances/$ID/runtime" | jq -e .guest_agent >/dev/null && break
     sleep 1
@@ -415,7 +422,7 @@ if ssh_vm 'sudo cloud-init status --wait >/dev/null; sudo apt-get update -qq && 
   api -X DELETE "$SERVER_URL/api/backup-jobs/$JOB" >/dev/null
   [ -z "$(ls "$WORK/backups")" ] || fail "borrar la copia dejó ficheros: $(ls "$WORK/backups")"
 else
-  log "5a. la VM no pudo instalar qemu-guest-agent: se omite"
+  log "5a. la VM no tiene Internet y no instaló qemu-guest-agent: se omite"
 fi
 
 if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
@@ -443,7 +450,7 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
 
   log "5c. v0.8: VM con discos en el almacén NFS, migrada en frío al otro nodo sin copiarlos"
   vm="$(jpost /api/instances "$(jq -nc --arg k "$(cat "$WORK/key.pub")" \
-    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nfs", store: "nas", node: "local", ssh_keys: [$k]}')")"
+    '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-nfs", store: "nas", node: "local", guest_agent: false, ssh_keys: [$k]}')")"
   ID2="$(echo "$vm" | jq -r .id)"
   [ "$ID2" != null ] || fail "no se creó la VM en el almacén: $vm"
   [ -L "$WORK/instances/$ID2" ] && [ -d "$NFS_DIR/vms/$ID2" ] || fail "los discos no están en el NFS"

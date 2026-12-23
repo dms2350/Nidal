@@ -95,6 +95,10 @@ pub struct CreateInstanceRequest {
     /// Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no.
     #[serde(default)]
     pub secure_boot: bool,
+    /// Instalar `qemu-guest-agent` en el primer arranque, con cloud-init (necesita Internet); por
+    /// defecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta.
+    #[serde(default)]
+    pub guest_agent: Option<bool>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -356,6 +360,9 @@ pub struct InstanceSpec {
     /// Secure Boot, con sus variables UEFI en `SECURE_VARS`.
     #[serde(default)]
     pub secure_boot: bool,
+    /// cloud-init instala `qemu-guest-agent` en el primer arranque.
+    #[serde(default)]
+    pub guest_agent: bool,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

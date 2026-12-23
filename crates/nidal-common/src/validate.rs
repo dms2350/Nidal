@@ -477,6 +477,7 @@ mod tests {
             cpu: None,
             tpm: false,
             secure_boot: false,
+            guest_agent: None,
         }
     }
 

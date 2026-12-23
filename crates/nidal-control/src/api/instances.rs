@@ -409,17 +409,20 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             r.gateway,
         ),
     };
-    let (store, ha, cpu, tpm, secure_boot): (String, bool, String, bool, bool) =
-        sqlx::query_as("SELECT store, ha, cpu, tpm, secure_boot FROM instances WHERE id = ?")
-            .bind(&sid)
-            .fetch_one(&s.pool)
-            .await?;
+    let (store, ha, cpu, tpm, secure_boot, guest_agent): (String, bool, String, bool, bool, bool) =
+        sqlx::query_as(
+            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent FROM instances WHERE id = ?",
+        )
+        .bind(&sid)
+        .fetch_one(&s.pool)
+        .await?;
     Ok(InstanceSpec {
         id,
         ha,
         cpu: (cpu != "host").then_some(cpu),
         tpm,
         secure_boot,
+        guest_agent,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -1111,12 +1114,13 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ? WHERE id = ?")
             .bind(&node_id)
             .bind(&store)
             .bind(req.cpu.as_deref().unwrap_or("host"))
             .bind(req.tpm)
             .bind(req.secure_boot)
+            .bind(req.guest_agent.unwrap_or(true))
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
@@ -1636,10 +1640,10 @@ async fn clone_instance(
         sqlx::query(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, linked_to)
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot,
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
                 CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )

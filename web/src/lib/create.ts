@@ -28,6 +28,8 @@ export interface CreateForm {
 	tpm: boolean;
 	/** Secure Boot; solo cuenta con UEFI. */
 	secureBoot: boolean;
+	/** cloud-init instala qemu-guest-agent (solo imágenes cloud con claves). */
+	guestAgent: boolean;
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
@@ -55,6 +57,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {
+					guest_agent: f.guestAgent,
 					ssh_keys: f.sshKeys
 						.split('\n')
 						.map((k) => k.trim())

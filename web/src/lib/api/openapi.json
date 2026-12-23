@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.39.0"
+    "version": "0.40.0"
   },
   "paths": {
     "/api/about": {
@@ -3986,6 +3986,13 @@
               "string",
               "null"
             ]
+          },
+          "guest_agent": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Instalar `qemu-guest-agent` en el primer arranque, con cloud-init (necesita Internet); por\ndefecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta."
           },
           "image": {
             "type": "string"

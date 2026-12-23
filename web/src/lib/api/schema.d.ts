@@ -1450,6 +1450,11 @@ export interface components {
             extra_iso?: string | null;
             firmware?: components["schemas"]["Firmware"] | null;
             gateway?: string | null;
+            /**
+             * @description Instalar `qemu-guest-agent` en el primer arranque, con cloud-init (necesita Internet); por
+             *     defecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta.
+             */
+            guest_agent?: boolean | null;
             image: string;
             /**
              * @description IP fija con prefijo (p. ej. `192.168.1.50/24`), solo en una red puente; con `gateway`.

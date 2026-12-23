@@ -1215,6 +1215,7 @@ mod tests {
             cpu: None,
             tpm: true,
             secure_boot: false,
+            guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -1411,6 +1412,7 @@ mod tests {
             cpu: None,
             tpm: false,
             secure_boot: false,
+            guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),

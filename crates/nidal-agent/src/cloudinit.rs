@@ -36,7 +36,7 @@ const NEW_MACHINE_ID: &str = "set -- /var/lib/cloud/instances/*; [ $# -gt 1 ] &&
 
 pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
     let meta: Value = json!({ "instance-id": spec.id, "local-hostname": spec.name });
-    let user: Value = json!({
+    let mut user: Value = json!({
         "users": [{
             "name": spec.user,
             "sudo": "ALL=(ALL) NOPASSWD:ALL",
@@ -49,6 +49,13 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
         "updates": { "network": { "when": ["boot-new-instance", "boot"] } },
         "bootcmd": [["cloud-init-per", "instance", "nidal-machine-id", "sh", "-c", NEW_MACHINE_ID]],
     });
+    if spec.guest_agent {
+        // Las imágenes cloud traen vacía la lista de paquetes.
+        user["package_update"] = json!(true);
+        user["packages"] = json!(["qemu-guest-agent"]);
+        // En Debian y Ubuntu no arranca al instalarse, solo en el siguiente encendido.
+        user["runcmd"] = json!([["systemctl", "start", "qemu-guest-agent"]]);
+    }
     let nic = match (&spec.nic.ip_cidr, &spec.nic.gateway) {
         (Some(ip), Some(gw)) => json!({
             "match": { "macaddress": spec.nic.mac },
@@ -138,6 +145,7 @@ mod tests {
             cpu: None,
             tpm: false,
             secure_boot: false,
+            guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),
@@ -166,6 +174,23 @@ mod tests {
         assert_eq!(nic["addresses"][0], "10.77.0.2/24");
         assert_eq!(nic["routes"][0]["via"], "10.77.0.1");
         assert_eq!(nic["nameservers"]["addresses"][1], "9.9.9.9");
+    }
+
+    #[test]
+    fn guest_agent_is_installed_only_if_asked() {
+        let user = |on| -> Value {
+            let mut s = spec("ssh-ed25519 AAAA t@h");
+            s.guest_agent = on;
+            let r = render(&s).unwrap();
+            serde_json::from_str(r.user_data.strip_prefix("#cloud-config\n").unwrap()).unwrap()
+        };
+        let on = user(true);
+        assert_eq!(on["package_update"], true);
+        assert_eq!(on["packages"][0], "qemu-guest-agent");
+        assert_eq!(on["runcmd"][0][2], "qemu-guest-agent");
+        let off = user(false);
+        assert_eq!(off["package_update"], false);
+        assert!(off.get("packages").is_none() && off.get("runcmd").is_none());
     }
 
     #[test]
