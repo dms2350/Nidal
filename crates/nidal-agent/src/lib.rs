@@ -1637,7 +1637,15 @@ mod tests {
         };
         let tpm_and_boot =
             "cat /proc/sys/kernel/random/boot_id /sys/class/tpm/tpm0/pcr-sha256/[0-7]";
-        let before = guest(tpm_and_boot);
+        // El puerto abre antes de que el invitado acepte sesiones: se espera a la primera.
+        let mut before = guest(tpm_and_boot);
+        for _ in 0..30 {
+            if !before.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            before = guest(tpm_and_boot);
+        }
         assert_eq!(before.lines().count(), 9, "{before}");
         // El arranque se midió: los PCR de un TPM nuevo están a cero.
         let pcr0 = before.lines().nth(1).unwrap();
