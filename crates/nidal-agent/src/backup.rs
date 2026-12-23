@@ -606,8 +606,8 @@ async fn release_target(qmp: &mut Qmp<UnixStream>, target: &str) {
             .execute("blockdev-del", Some(json!({ "node-name": target })))
             .await
         {
-            // Aún en uso: la cancelación no ha terminado.
-            Err(crate::qmp::QmpError::Command { .. }) => {
+            // Aún en uso (la cancelación no ha terminado) o QEMU ocupado con los discos.
+            Err(crate::qmp::QmpError::Command { .. } | crate::qmp::QmpError::Timeout(_)) => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             _ => return,

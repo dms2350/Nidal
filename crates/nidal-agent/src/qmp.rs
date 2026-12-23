@@ -1,7 +1,8 @@
 //! Cliente QMP mínimo: una conexión por operación, sin hilo de fondo.
 //!
 //! Protocolo: JSON por líneas; saludo `{"QMP": ...}`, `qmp_capabilities`, y respuestas en orden
-//! (sin OOB) con eventos intercalados que se descartan.
+//! (sin OOB) con eventos intercalados que se descartan. Cada orden lleva un `id`: la respuesta de una
+//! que agotó su plazo llega después, y no puede pasar por la de la siguiente.
 
 use std::path::Path;
 use std::time::Duration;
@@ -12,6 +13,15 @@ use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 const OP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Para las órdenes que escriben en los discos antes de contestar.
+const DISK_OP_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn time_limit(cmd: &str) -> Duration {
+    match cmd {
+        "transaction" | "blockdev-snapshot-delete-internal-sync" => DISK_OP_TIMEOUT,
+        _ => OP_TIMEOUT,
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum QmpError {
@@ -19,8 +29,8 @@ pub enum QmpError {
     Io(#[from] std::io::Error),
     #[error("JSON de QMP no válido: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("QMP no respondió en {}s", OP_TIMEOUT.as_secs())]
-    Timeout,
+    #[error("QMP no respondió en {}s", .0.as_secs())]
+    Timeout(Duration),
     #[error("conexión QMP cerrada")]
     Closed,
     #[error("protocolo QMP: {0}")]
@@ -31,13 +41,16 @@ pub enum QmpError {
 
 pub struct Qmp<S> {
     stream: BufReader<S>,
+    /// Lo leído del mensaje en curso; si se agota el plazo a medias, la siguiente orden sigue aquí.
+    line: Vec<u8>,
+    last_id: u64,
 }
 
 impl Qmp<UnixStream> {
     pub async fn connect_unix(path: &Path) -> Result<Self, QmpError> {
         let stream = timeout(OP_TIMEOUT, UnixStream::connect(path))
             .await
-            .map_err(|_| QmpError::Timeout)??;
+            .map_err(|_| QmpError::Timeout(OP_TIMEOUT))??;
         Self::handshake(stream).await
     }
 }
@@ -47,10 +60,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Qmp<S> {
     pub async fn handshake(stream: S) -> Result<Self, QmpError> {
         let mut qmp = Qmp {
             stream: BufReader::new(stream),
+            line: vec![],
+            last_id: 0,
         };
         let greeting = timeout(OP_TIMEOUT, qmp.read_message())
             .await
-            .map_err(|_| QmpError::Timeout)??;
+            .map_err(|_| QmpError::Timeout(OP_TIMEOUT))??;
         if greeting.get("QMP").is_none() {
             return Err(QmpError::Protocol(format!("saludo inesperado: {greeting}")));
         }
@@ -60,13 +75,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Qmp<S> {
 
     /// Ejecuta un comando y devuelve su `return`. Los errores de QEMU salen como `Err(Command)`.
     pub async fn execute(&mut self, cmd: &str, args: Option<Value>) -> Result<Value, QmpError> {
-        timeout(OP_TIMEOUT, self.execute_inner(cmd, args))
+        let limit = time_limit(cmd);
+        timeout(limit, self.execute_inner(cmd, args))
             .await
-            .map_err(|_| QmpError::Timeout)?
+            .map_err(|_| QmpError::Timeout(limit))?
     }
 
     async fn execute_inner(&mut self, cmd: &str, args: Option<Value>) -> Result<Value, QmpError> {
-        let mut req = json!({ "execute": cmd });
+        self.last_id += 1;
+        let mut req = json!({ "execute": cmd, "id": self.last_id });
         if let Some(args) = args {
             req["arguments"] = args;
         }
@@ -76,7 +93,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Qmp<S> {
         self.stream.flush().await?;
         loop {
             let mut msg = self.read_message().await?;
-            if msg.get("event").is_some() {
+            let late = msg.get("id").is_some_and(|id| *id != self.last_id);
+            if late || msg.get("event").is_some() {
                 continue;
             }
             if let Some(ret) = msg.get_mut("return") {
@@ -99,11 +117,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Qmp<S> {
     }
 
     async fn read_message(&mut self) -> Result<Value, QmpError> {
-        let mut line = String::new();
-        if self.stream.read_line(&mut line).await? == 0 {
+        if self.stream.read_until(b'\n', &mut self.line).await? == 0 {
             return Err(QmpError::Closed);
         }
-        Ok(serde_json::from_str(&line)?)
+        let msg = serde_json::from_slice(&self.line);
+        self.line.clear();
+        Ok(msg?)
     }
 }
 
@@ -194,6 +213,46 @@ mod tests {
             }
             other => panic!("se esperaba Command, llegó {other:?}"),
         }
+    }
+
+    /// Una orden agota su plazo con media respuesta leída; el resto llega después y no es la
+    /// respuesta de la siguiente.
+    #[tokio::test(start_paused = true)]
+    async fn a_late_reply_is_not_taken_for_the_next_one() {
+        let (client, server) = duplex(4096);
+        tokio::spawn(async move {
+            let mut server = BufReader::new(server);
+            let id = async |server: &mut BufReader<DuplexStream>| {
+                let mut req = String::new();
+                server.read_line(&mut req).await.unwrap();
+                serde_json::from_str::<Value>(&req).unwrap()["id"].clone()
+            };
+            let hello = format!("{GREETING}\n");
+            server.write_all(hello.as_bytes()).await.unwrap();
+            let caps = json!({ "return": {}, "id": id(&mut server).await });
+            server
+                .write_all(format!("{caps}\n").as_bytes())
+                .await
+                .unwrap();
+            let slow = json!({ "return": "tarde", "id": id(&mut server).await }).to_string();
+            let (start, end) = slow.split_at(9);
+            server.write_all(start.as_bytes()).await.unwrap();
+            tokio::time::sleep(OP_TIMEOUT * 2).await;
+            server
+                .write_all(format!("{end}\n").as_bytes())
+                .await
+                .unwrap();
+            let next = json!({ "return": "a tiempo", "id": id(&mut server).await });
+            server
+                .write_all(format!("{next}\n").as_bytes())
+                .await
+                .unwrap();
+        });
+        let mut q = Qmp::handshake(client).await.unwrap();
+        let slow = q.execute("blockdev-del", None).await;
+        assert!(matches!(slow, Err(QmpError::Timeout(_))), "{slow:?}");
+        tokio::time::sleep(OP_TIMEOUT).await;
+        assert_eq!(q.execute("query-block", None).await.unwrap(), "a tiempo");
     }
 
     #[test]
