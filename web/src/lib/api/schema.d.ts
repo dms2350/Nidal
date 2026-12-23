@@ -1862,6 +1862,10 @@ export interface components {
              * @description Número de VMs que viven en el nodo.
              */
             instances: number;
+            /** @description Le queda poco disco libre: la décima parte, o 20 GiB en los grandes. */
+            low_disk: boolean;
+            /** @description Le queda poca memoria libre: la décima parte, o 1 GiB en los que tienen más de 10. */
+            low_memory: boolean;
             name: string;
             /** @description Responde al latido del control (el nodo local, siempre). */
             online: boolean;
@@ -3327,7 +3331,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Ya existe */
+            /** @description Ya existe o no cabe en el disco */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4899,7 +4903,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Ya existe */
+            /** @description Ya existe o no cabe en el disco */
             409: {
                 headers: {
                     [name: string]: unknown;

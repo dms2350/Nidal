@@ -101,6 +101,10 @@ pub struct NodeEntry {
     pub online: bool,
     /// Desde cuándo no responde (segundos Unix); `null` si está en línea.
     pub down_since: Option<i64>,
+    /// Le queda poco disco libre: la décima parte, o 20 GiB en los grandes.
+    pub low_disk: bool,
+    /// Le queda poca memoria libre: la décima parte, o 1 GiB en los que tienen más de 10.
+    pub low_memory: bool,
 }
 
 struct NodeRow {
@@ -134,6 +138,8 @@ async fn list_nodes(
                 NodeEntry {
                     online: down_since.is_none(),
                     down_since,
+                    low_disk: s.down.has(&r.id, "disk_low"),
+                    low_memory: s.down.has(&r.id, "memory_low"),
                     id: r.id,
                     name: r.name,
                     url: r.url,
@@ -645,7 +651,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(
             v,
-            json!([{"id": "local", "name": "local", "url": null, "instances": 1, "online": true, "down_since": null}])
+            json!([{"id": "local", "name": "local", "url": null, "instances": 1, "online": true, "down_since": null, "low_disk": false, "low_memory": false}])
         );
 
         let (st, v) = app.call("GET", "/api/nodes/local", None).await;

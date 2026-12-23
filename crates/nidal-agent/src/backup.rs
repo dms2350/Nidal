@@ -25,8 +25,8 @@ use uuid::Uuid;
 use crate::download::hex;
 use crate::qmp::Qmp;
 use crate::storage::{
-    StorageError, convert, copy_state, drop_all_snapshot_state, drop_snapshots, instance_dir,
-    qemu_img, vm_disks,
+    StorageError, convert, copied_size, copy_state, drop_all_snapshot_state, drop_snapshots,
+    ensure_space, instance_dir, qemu_img, vm_disks,
 };
 
 /// Nombre de fichero de copia aceptable: sin rutas y acabado en `.qcow2`.
@@ -466,6 +466,7 @@ async fn copy_to_temps(
     let blocks = qmp.execute("query-block", None).await.map_err(qerr)?;
     let mut temps = vec![];
     let mut targets = vec![];
+    let mut need = 0;
     // Los mapas nuevos van antes que las copias, que ponen un filtro encima de cada disco.
     let (mut marks, mut copies) = (vec![], vec![]);
     let copied = async {
@@ -495,6 +496,13 @@ async fn copy_to_temps(
             };
             if let Some(base) = &base {
                 args.extend(["-F", "qcow2", "-b", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
+            }
+            // De una copia incremental no se sabe cuánto ocupará: solo se vigila.
+            let top = matches!(what, What::Top);
+            if (top || base.is_none())
+                && let Some(src) = image["filename"].as_str()
+            {
+                need += copied_size(Path::new(src), None, top).await.unwrap_or(0);
             }
             args.extend([tmp.0.as_os_str(), size.as_ref()]);
             qemu_img(&args).await?;
@@ -530,8 +538,9 @@ async fn copy_to_temps(
             targets.push(target);
             temps.push((tmp, base));
         }
+        ensure_space(dir, need).await?;
         marks.append(&mut copies);
-        copy_live(qmp, qga, marks, &targets, progress).await
+        copy_live(dir, qmp, qga, marks, &targets, progress).await
     }
     .await;
     for target in &targets {
@@ -543,8 +552,9 @@ async fn copy_to_temps(
 
 /// Lanza `actions` (las copias a los nodos `targets`) en una transacción, para que todas sean del
 /// mismo instante (con el invitado congelado, si tiene Guest Agent), y espera a que acaben,
-/// informando del avance.
+/// informando del avance y cuidando de que no llenen el disco de `dir`.
 async fn copy_live(
+    dir: &Path,
     qmp: &mut Qmp<UnixStream>,
     qga: &Path,
     actions: Vec<Value>,
@@ -567,6 +577,7 @@ async fn copy_live(
         match jobs_state(&jobs, targets.iter().map(String::as_str)) {
             JobState::Running(p) => {
                 let _ = progress.send(Progress::Percent(p)).await;
+                ensure_space(dir, 0).await?;
             }
             JobState::Done => return Ok(()),
             JobState::Failed(e) => return Err(std::io::Error::other(e).into()),

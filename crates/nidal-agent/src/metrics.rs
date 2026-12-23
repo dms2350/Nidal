@@ -164,20 +164,24 @@ pub async fn vm_counters(id: Uuid, blockstats: &Value) -> anyhow::Result<VmCount
     })
 }
 
+/// `(total, libre)` en bytes del sistema de ficheros de `dir`.
+pub async fn disk_space(dir: &Path) -> anyhow::Result<(u64, u64)> {
+    let out = Command::new("df")
+        .args(["-B1", "--output=size,avail"])
+        .arg(dir)
+        .output()
+        .await
+        .context("no se pudo ejecutar df")?;
+    parse_df(&String::from_utf8_lossy(&out.stdout)).context("salida de df")
+}
+
 pub async fn host_counters(data_dir: &Path) -> anyhow::Result<HostCounters> {
     let (busy, total) =
         parse_proc_stat(&read(Path::new("/proc/stat")).await?).context("/proc/stat")?;
     let (mem_total, mem_available) =
         parse_meminfo(&read(Path::new("/proc/meminfo")).await?).context("/proc/meminfo")?;
     let load1 = parse_loadavg(&read(Path::new("/proc/loadavg")).await?).context("/proc/loadavg")?;
-    let out = Command::new("df")
-        .args(["-B1", "--output=size,avail"])
-        .arg(data_dir)
-        .output()
-        .await
-        .context("no se pudo ejecutar df")?;
-    let (disk_total, disk_available) =
-        parse_df(&String::from_utf8_lossy(&out.stdout)).context("salida de df")?;
+    let (disk_total, disk_available) = disk_space(data_dir).await?;
     Ok(HostCounters {
         cpu_busy_ticks: busy,
         cpu_total_ticks: total,

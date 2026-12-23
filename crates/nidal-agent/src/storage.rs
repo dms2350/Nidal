@@ -3,7 +3,10 @@
 //! Disposición bajo `data_dir`: `images/<nombre>.qcow2`, `images/<nombre>.iso` e `instances/<uuid>/...`.
 //! Los binarios del host se lanzan con argumentos separados, nunca a través de una shell.
 
+use std::ffi::OsStr;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use nidal_common::{
     ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SECURE_VARS, SnapshotOp,
@@ -30,6 +33,11 @@ const SNAPSHOTS_DIR: &str = "snapshots";
 
 const GIB: u64 = 1 << 30;
 
+/// Lo que las copias dejan siempre libre: un disco lleno para todas las VMs que escriben en él.
+const DISK_RESERVE: u64 = GIB;
+/// Cada cuánto se mira, durante una copia, que el disco no se esté llenando.
+const SPACE_CHECK: Duration = Duration::from_secs(2);
+
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error("E/S: {0}")]
@@ -47,6 +55,8 @@ pub enum StorageError {
         "el disco pedido ({requested_gb} GiB) es menor que la imagen base ({base_bytes} bytes)"
     )]
     DiskTooSmall { requested_gb: u32, base_bytes: u64 },
+    #[error("{0}")]
+    NoSpace(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +89,54 @@ pub(crate) async fn qemu_img(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, Stora
 async fn img_info(path: &Path) -> Result<ImgInfo, StorageError> {
     let out = qemu_img(&["info".as_ref(), "--output=json".as_ref(), path.as_os_str()]).await?;
     Ok(serde_json::from_slice(&out)?)
+}
+
+/// Error si en el sistema de ficheros de `dir` no caben `need` bytes más dejando `DISK_RESERVE`.
+pub(crate) async fn ensure_space(dir: &Path, need: u64) -> Result<(), StorageError> {
+    let (_, free) = crate::metrics::disk_space(dir)
+        .await
+        .map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+    if need.saturating_add(DISK_RESERVE) <= free {
+        return Ok(());
+    }
+    let gib = |n: u64| n as f64 / GIB as f64;
+    let (dir, free) = (dir.display(), gib(free));
+    Err(StorageError::NoSpace(if need == 0 {
+        format!("operación cancelada: en {dir} solo quedan {free:.1} GiB libres")
+    } else {
+        format!(
+            "no cabe: hacen falta {:.1} GiB en {dir} y quedan {free:.1} GiB libres (se deja siempre 1 GiB)",
+            gib(need)
+        )
+    }))
+}
+
+/// Bytes que ocupará `src` convertido a qcow2; con `own`, sin contar su disco base. `None` si no se
+/// puede saber.
+pub(crate) async fn copied_size(src: &Path, fmt: Option<&OsStr>, own: bool) -> Option<u64> {
+    let source = if own {
+        let file = serde_json::json!({ "driver": "file", "filename": src.to_str()? });
+        let top = serde_json::json!({ "driver": "qcow2", "file": file, "backing": null });
+        format!("json:{top}").into()
+    } else {
+        src.as_os_str().to_owned()
+    };
+    // -U: el disco puede estar en uso.
+    let mut args: Vec<&OsStr> = ["measure", "-U", "--output=json", "-O", "qcow2"]
+        .map(OsStr::new)
+        .to_vec();
+    if let Some(fmt) = fmt {
+        args.extend([OsStr::new("-f"), fmt]);
+    }
+    args.push(&source);
+    let v: serde_json::Value = serde_json::from_slice(&qemu_img(&args).await.ok()?).ok()?;
+    let required = v["required"].as_u64()?;
+    if v["fully-allocated"].as_u64() == Some(required) {
+        // Un VHDX no dice qué partes usa y sale como lleno: cuenta lo que ocupa el fichero.
+        let used = tokio::fs::metadata(src).await.ok()?.blocks() * 512;
+        return Some(used.min(required));
+    }
+    Some(required)
 }
 
 async fn virtual_size(path: &Path) -> Result<u64, StorageError> {
@@ -225,13 +283,27 @@ pub(crate) fn parse_convert_progress(line: &str) -> Option<u8> {
     (0.0..=100.0).contains(&v).then_some(v as u8)
 }
 
-/// `qemu-img convert -p <args>`, con el avance en `progress`. Cancelar la tarea (soltar el
-/// futuro) mata a qemu-img.
+/// `qemu-img convert -p <args>` (los dos últimos, origen y destino), con el avance en `progress`.
+/// Se niega si el resultado no cabe, y se corta si el disco se va llenando. Cancelar la tarea
+/// (soltar el futuro) mata a qemu-img.
 pub(crate) async fn convert(
     args: &[&std::ffi::OsStr],
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     use std::process::Stdio;
+    let [opts @ .., src, dst] = args else {
+        return Err(std::io::Error::other("faltan el origen y el destino").into());
+    };
+    let dir = Path::new(dst).parent().unwrap_or(Path::new("."));
+    let has = |opt: &str| opts.iter().any(|a| *a == opt);
+    let fmt = opts.iter().position(|a| *a == "-f").map(|i| opts[i + 1]);
+    // Comprimida no se sabe cuánto ocupará: solo se vigila.
+    let need = if has("-c") {
+        None
+    } else {
+        copied_size(Path::new(src), fmt, has("-B")).await
+    };
+    ensure_space(dir, need.unwrap_or(0)).await?;
     let mut child = Command::new("qemu-img")
         .args(["convert", "-p"])
         .args(args)
@@ -254,8 +326,15 @@ pub(crate) async fn convert(
     });
     // qemu-img separa los avances con `\r`, sin salto de línea.
     let (mut buf, mut chunk) = (String::new(), [0u8; 256]);
+    let mut check = tokio::time::interval(SPACE_CHECK);
     loop {
-        let n = stdout.read(&mut chunk).await?;
+        let n = tokio::select! {
+            n = stdout.read(&mut chunk) => n?,
+            _ = check.tick() => {
+                ensure_space(dir, 0).await?;
+                continue;
+            }
+        };
         if n == 0 {
             break;
         }
@@ -339,6 +418,8 @@ pub async fn write_vm_file(
     if !tokio::fs::try_exists(&dir).await? {
         return Err(std::io::Error::other("la VM no existe en este nodo").into());
     }
+    // El control pasa en `max_bytes` lo que ocupa el fichero.
+    ensure_space(&dir, max_bytes).await?;
     let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
     let r = async {
         let mut out = tokio::fs::File::create(&tmp).await?;
@@ -607,7 +688,13 @@ pub async fn move_instance_dir(
         return Err(std::io::Error::other(format!("{} ya existe", dst.display())).into());
     }
     ignore_missing(tokio::fs::remove_dir_all(&tmp).await)?;
-    tokio::fs::create_dir_all(tmp.parent().unwrap_or(data_dir)).await?;
+    let parent = tmp.parent().unwrap_or(data_dir);
+    tokio::fs::create_dir_all(parent).await?;
+    let du = Command::new("du").args(["-s", "-B1"]).arg(&src).output();
+    let du = du.await?.stdout;
+    let used = String::from_utf8_lossy(&du);
+    let used = used.split_whitespace().next().and_then(|n| n.parse().ok());
+    ensure_space(parent, used.unwrap_or(0)).await?;
     // Sin conservar el dueño: un NFS con root_squash no deja cambiarlo.
     let out = Command::new("cp")
         .args(["-r", "--sparse=always", "--preserve=mode,timestamps"])
@@ -900,6 +987,78 @@ mod tests {
         .await
         .unwrap();
         p
+    }
+
+    #[tokio::test]
+    async fn copies_that_do_not_fit_are_refused() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let base = make_base(tmp.path(), "base", "64M").await;
+        let raw = tmp.path().join("raw");
+        std::fs::write(&raw, vec![1; 8 << 20]).unwrap();
+        let args = [
+            OsStr::new("-O"),
+            "qcow2".as_ref(),
+            raw.as_ref(),
+            base.as_ref(),
+        ];
+        let (progress, _) = mpsc::channel(1);
+        convert(&args, progress).await.unwrap();
+        let top = tmp.path().join("top.qcow2");
+        create_disk(&base, &top, 1).await.unwrap();
+        // Con la base cuentan sus 8 MiB; sin ella, el disco está vacío.
+        assert!(copied_size(&top, None, false).await.unwrap() > 8 << 20);
+        assert!(copied_size(&top, None, true).await.unwrap() < 4 << 20);
+        assert_eq!(
+            copied_size(&tmp.path().join("nada"), None, false).await,
+            None
+        );
+
+        ensure_space(tmp.path(), 1).await.unwrap();
+        let e = ensure_space(tmp.path(), 1 << 60).await.unwrap_err();
+        assert!(e.to_string().starts_with("no cabe"), "{e}");
+    }
+
+    /// En un disco de 1,3 GiB: 700 MiB se rechazan de entrada; comprimidos no se sabe si caben, así
+    /// que empiezan y se cortan al bajar de 1 GiB libre.
+    #[tokio::test]
+    #[ignore = "requiere root"]
+    async fn a_copy_that_fills_the_disk_is_stopped() {
+        struct Mount(PathBuf);
+        impl Drop for Mount {
+            fn drop(&mut self) {
+                let _ = std::process::Command::new("umount").arg(&self.0).status();
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let small = tmp.path().join("small");
+        std::fs::create_dir(&small).unwrap();
+        let mount = ["-t", "tmpfs", "-o", "size=1300M", "tmpfs"];
+        let mut cmd = std::process::Command::new("mount");
+        assert!(cmd.args(mount).arg(&small).status().unwrap().success());
+        let _mount = Mount(small.clone());
+        // Datos al azar: comprimirlos no los encoge.
+        let raw = tmp.path().join("raw");
+        let mut random =
+            std::io::Read::take(std::fs::File::open("/dev/urandom").unwrap(), 700 << 20);
+        std::io::copy(&mut random, &mut std::fs::File::create(&raw).unwrap()).unwrap();
+        let dst = small.join("dst.qcow2");
+        let plain = [
+            OsStr::new("-O"),
+            "qcow2".as_ref(),
+            raw.as_ref(),
+            dst.as_ref(),
+        ];
+        let (progress, _) = mpsc::channel(1);
+        let e = convert(&plain, progress).await.unwrap_err().to_string();
+        assert!(e.starts_with("no cabe"), "{e}");
+        assert!(!dst.exists());
+        let packed = [&[OsStr::new("-c")], &plain[..]].concat();
+        let (progress, _) = mpsc::channel(1);
+        let e = convert(&packed, progress).await.unwrap_err().to_string();
+        assert!(e.starts_with("operación cancelada"), "{e}");
     }
 
     #[tokio::test]

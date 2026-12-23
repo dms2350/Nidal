@@ -73,6 +73,8 @@ pub struct FakeNode {
     pub fail_plug: AtomicBool,
     /// Nodo caído: `list_live` falla (el latido lo da por caído).
     pub down: AtomicBool,
+    /// Le quedan 2 GiB de disco y 100 MiB de RAM libres.
+    pub full: AtomicBool,
     pub watchdog: Mutex<Option<WatchdogState>>,
     /// Nombres de las VMs arrancadas, en orden.
     pub started: Mutex<Vec<String>>,
@@ -334,14 +336,15 @@ impl NodeApi for FakeNode {
     }
 
     async fn host_sample(&self) -> anyhow::Result<HostCounters> {
+        let full = self.full.load(Ordering::SeqCst);
         let n = self.ticks.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(HostCounters {
             cpu_busy_ticks: 50 * n,
             cpu_total_ticks: 100 * n,
             mem_total: 8 << 30,
-            mem_available: 6 << 30,
+            mem_available: if full { 100 << 20 } else { 6 << 30 },
             disk_total: 100 << 30,
-            disk_available: 60 << 30,
+            disk_available: if full { 2 << 30 } else { 60 << 30 },
             load1: 0.5,
         })
     }

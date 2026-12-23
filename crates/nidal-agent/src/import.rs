@@ -14,7 +14,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::storage::{Partial, StorageError, convert, qemu_img};
+use crate::storage::{Partial, StorageError, convert, ensure_space, qemu_img};
 
 fn bad(msg: &str) -> StorageError {
     ImageError::BadDisk(msg.into()).into()
@@ -130,6 +130,9 @@ async fn extract_vmdk(ova: &Path) -> Result<Partial, StorageError> {
         .lines()
         .find(|m| m.to_ascii_lowercase().ends_with(".vmdk") && !m.split('/').any(|c| c == ".."))
         .ok_or_else(|| bad("la OVA no contiene ningún disco .vmdk"))?;
+    if let Some(dir) = ova.parent() {
+        ensure_space(dir, tokio::fs::metadata(ova).await?.len()).await?;
+    }
     let out = Partial(ova.with_extension("disk"));
     let file = std::fs::File::create(&out.0)?;
     // -O: el contenido va a la salida estándar, nunca a una ruta elegida por el archivo.

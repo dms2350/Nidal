@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, errorText, type NodeView } from '#lib/api/client.ts';
+	import { api, errorText, type NodeEntry, type NodeView } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
 	import { formatBytes, formatPct, formatQemu } from '#lib/format.ts';
@@ -11,12 +11,14 @@
 	import { i18n, t } from '#lib/i18n/index.svelte.ts';
 
 	let node = $state<NodeView>();
+	let nodes = $state<NodeEntry[]>([]);
 	let error = $state<string | null>(null);
 
 	async function load() {
 		if (!can('Sys.Audit')) return;
 		try {
 			node = await api<NodeView>('GET', '/api/node');
+			nodes = await api<NodeEntry[]>('GET', '/api/nodes');
 			error = null;
 		} catch (e) {
 			error = errorText(e);
@@ -55,6 +57,10 @@
 	{#if node}<p class="text-sm text-slate-600">{node.info.hostname} · {formatQemu(node.info.qemu_version)} · kernel {node.info.kernel}</p>{/if}
 </div>
 <ErrorBanner message={error} />
+{#each nodes as n (n.id)}
+	{#if n.low_disk}<p class="mt-2 rounded bg-amber-100 px-3 py-2 text-sm text-amber-900">{t('dash.lowDisk', { name: n.name })}</p>{/if}
+	{#if n.low_memory}<p class="mt-2 rounded bg-amber-100 px-3 py-2 text-sm text-amber-900">{t('dash.lowMemory', { name: n.name })}</p>{/if}
+{/each}
 {#if !can('Sys.Audit')}
 	<p class="card">{t('dash.noPerm')} <a class="link" href="/vms">{t('dash.goVms')}</a>.</p>
 {/if}

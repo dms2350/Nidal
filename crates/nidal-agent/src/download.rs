@@ -185,6 +185,8 @@ pub async fn download(
         return Err(ImageError::TooLarge.into());
     }
 
+    storage::ensure_space(&data_dir.join("images"), total.unwrap_or(0)).await?;
+
     let part = Partial::new(data_dir, &spec.name);
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)

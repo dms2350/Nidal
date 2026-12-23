@@ -81,6 +81,8 @@ nidal-server --agent-only --client-ca /var/lib/nidal/tls/control-ca.pem</code
 									><span class="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true"></span>{t('nodes.downSince')} {formatTime(n.down_since)}</span
 								>
 							{/if}
+							{#if n.low_disk}<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{t('nodes.lowDisk')}</span>{/if}
+							{#if n.low_memory}<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{t('nodes.lowMemory')}</span>{/if}
 						</td>
 						<td>{n.instances}</td>
 					</tr>

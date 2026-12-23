@@ -23,13 +23,24 @@ const BEAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// agente tarda menos.
 const ALERT_AFTER: i64 = 60;
 
+/// Poco espacio libre: menos de la décima parte del disco o de la RAM, sin pasar de estos topes.
+const LOW_DISK_MAX: u64 = 20 << 30;
+const LOW_MEMORY_MAX: u64 = 1 << 30;
+
+/// ¿Queda poco? Una vez avisado (`was`), hace falta la mitad más para darlo por resuelto.
+fn is_low(total: u64, free: u64, max: u64, was: bool) -> bool {
+    let limit = (total / 10).min(max);
+    free < if was { limit + limit / 2 } else { limit }
+}
+
 /// Nodos que no responden: id → desde cuándo (segundos Unix); sin entrada, en línea.
 #[derive(Default)]
 pub struct Down(
     Mutex<HashMap<String, i64>>,
     /// Último intento de recuperar cada VM (segundos Unix).
     Mutex<HashMap<Uuid, i64>>,
-    /// Problemas ya avisados por webhook: (nodo, `node_down` o `watchdog_failed`).
+    /// Problemas de cada nodo, ya avisados por webhook si lo hay: (nodo, `node_down`,
+    /// `watchdog_failed`, `disk_low` o `memory_low`).
     Mutex<HashSet<(String, &'static str)>>,
 );
 
@@ -37,12 +48,18 @@ impl Down {
     pub fn since(&self, node: &str) -> Option<i64> {
         self.0.lock().unwrap().get(node).copied()
     }
+
+    /// ¿Tiene el nodo el problema `problem`?
+    pub fn has(&self, node: &str, problem: &'static str) -> bool {
+        self.2.lock().unwrap().contains(&(node.to_owned(), problem))
+    }
 }
 
 /// Una vuelta del latido. El nodo local es el propio control: nunca se da por caído.
 pub async fn beat(s: &AppState) {
     for (id, node) in s.all_nodes() {
         if id == "local" {
+            alert(s, &id, node.as_ref()).await;
             continue;
         }
         let ok = matches!(
@@ -70,13 +87,11 @@ pub async fn beat(s: &AppState) {
     }
 }
 
-/// Avisa por webhook, una vez por problema, de que el nodo no responde o su watchdog no se puede
-/// usar, y de que se arregló.
+/// Apunta los problemas del nodo (no responde, su watchdog no se puede usar, le queda poco disco o
+/// poca memoria) y avisa por webhook una vez de cada uno, y otra al arreglarse.
 async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
-    let Some(url) = &s.notify_webhook else {
-        return;
-    };
     let mut problems = Vec::new();
+    let (mut disk, mut memory) = (0, 0);
     match s.down.since(id) {
         Some(since) if now() - since >= ALERT_AFTER => problems.push(("node_down", true)),
         Some(_) => {}
@@ -86,6 +101,15 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
             if let Ok(Ok(info)) = tokio::time::timeout(BEAT_TIMEOUT, node.host_info()).await {
                 let failed = info.watchdog == Some(WatchdogState::Failed);
                 problems.push(("watchdog_failed", failed));
+            }
+            if let Ok(Ok(h)) = tokio::time::timeout(BEAT_TIMEOUT, node.host_sample()).await {
+                (disk, memory) = (h.disk_available, h.mem_available);
+                let was = s.down.has(id, "disk_low");
+                let low = is_low(h.disk_total, disk, LOW_DISK_MAX, was);
+                problems.push(("disk_low", low));
+                let was = s.down.has(id, "memory_low");
+                let low = is_low(h.mem_total, memory, LOW_MEMORY_MAX, was);
+                problems.push(("memory_low", low));
             }
         }
     }
@@ -102,6 +126,10 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
         if !changed {
             continue;
         }
+        let Some(url) = &s.notify_webhook else {
+            continue;
+        };
+        let gib = |n: u64| format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64);
         let name: String = sqlx::query_scalar("SELECT name FROM nodes WHERE id = ?")
             .bind(id)
             .fetch_one(&s.pool)
@@ -110,6 +138,25 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
         let (event, text) = match (problem, on) {
             ("node_down", true) => ("node_down", format!("el nodo {name} no responde")),
             ("node_down", false) => ("node_up", format!("el nodo {name} vuelve a responder")),
+            ("disk_low", true) => (
+                "disk_low",
+                format!("al nodo {name} le quedan {} libres de disco", gib(disk)),
+            ),
+            ("disk_low", false) => (
+                "disk_ok",
+                format!("el nodo {name} vuelve a tener disco: {} libres", gib(disk)),
+            ),
+            ("memory_low", true) => (
+                "memory_low",
+                format!("al nodo {name} le quedan {} libres de memoria", gib(memory)),
+            ),
+            ("memory_low", false) => (
+                "memory_ok",
+                format!(
+                    "el nodo {name} vuelve a tener memoria: {} libres",
+                    gib(memory)
+                ),
+            ),
             (_, true) => (
                 "watchdog_failed",
                 format!("el watchdog del nodo {name} no se puede usar"),
@@ -421,6 +468,36 @@ mod tests {
         *n2.watchdog.lock().unwrap() = Some(WatchdogState::Armed);
         beat(&app.state).await;
         assert_eq!(next().await, "watchdog_ok");
+        // Poco disco y poca memoria: un aviso de cada, y se ve en la lista de nodos.
+        n2.full.store(true, Ordering::SeqCst);
+        beat(&app.state).await;
+        beat(&app.state).await;
+        let mut got = [next().await, next().await];
+        got.sort();
+        assert_eq!(got, ["disk_low", "memory_low"]);
+        let (_, v) = app.call("GET", "/api/nodes", None).await;
+        for (n, low) in [(0, false), (1, true)] {
+            assert_eq!(v[n]["low_disk"], low);
+            assert_eq!(v[n]["low_memory"], low);
+        }
+        n2.full.store(false, Ordering::SeqCst);
+        beat(&app.state).await;
+        let mut got = [next().await, next().await];
+        got.sort();
+        assert_eq!(got, ["disk_ok", "memory_ok"]);
+    }
+
+    #[test]
+    fn low_space_has_a_cap_and_does_not_flap() {
+        let g = 1 << 30;
+        // Disco pequeño: la décima parte. Grande: el tope.
+        assert!(is_low(40 * g, 3 * g, LOW_DISK_MAX, false));
+        assert!(!is_low(40 * g, 5 * g, LOW_DISK_MAX, false));
+        assert!(!is_low(4000 * g, 21 * g, LOW_DISK_MAX, false));
+        assert!(is_low(4000 * g, 19 * g, LOW_DISK_MAX, false));
+        // Ya avisado, no se da por resuelto hasta tener 30 GiB.
+        assert!(is_low(4000 * g, 29 * g, LOW_DISK_MAX, true));
+        assert!(!is_low(4000 * g, 30 * g, LOW_DISK_MAX, true));
     }
 
     /// Una VM HA de un nodo caído hace más de 120 s se enciende en el nodo en línea con menos

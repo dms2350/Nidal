@@ -147,6 +147,7 @@ async fn copy_image(
         )));
     }
     let src = s.node.clone();
+    let state = s.clone();
     let id = tasks::spawn(
         &s,
         Some(&u.user_id),
@@ -155,6 +156,9 @@ async fn copy_image(
         move |progress| {
             Box::pin(async move {
                 let (size, data) = src.read_image(&name).await?;
+                ensure_fits(&state, &req.node, size)
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.summary()))?;
                 if is_iso_name(&name) {
                     dest.store_iso(&name, data, size).await?;
                 } else {
@@ -196,6 +200,24 @@ fn image_error(e: anyhow::Error) -> ApiError {
     }
 }
 
+/// 409 si en la carpeta de datos del nodo no caben `bytes` dejando 1 GiB libre. Lo que el agente
+/// convierte o copia lo comprueba él.
+async fn ensure_fits(s: &AppState, node_id: &str, bytes: u64) -> Result<(), ApiError> {
+    let node = s.nodes.read().unwrap().get(node_id).cloned();
+    let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {node_id} no existe")))?;
+    let free = node.host_sample().await?.disk_available;
+    if bytes.saturating_add(1 << 30) <= free {
+        return Ok(());
+    }
+    let gib = |n: u64| n as f64 / (1u64 << 30) as f64;
+    Err(ApiError::Conflict(format!(
+        "no cabe en el disco del nodo {}: hacen falta {:.1} GiB y quedan {:.1} GiB libres (se deja siempre 1 GiB)",
+        s.node_name(node_id).await,
+        gib(bytes),
+        gib(free)
+    )))
+}
+
 async fn exists(s: &AppState, name: &str) -> Result<bool, ApiError> {
     Ok(!fetch_images(s, Some(name)).await?.is_empty())
 }
@@ -207,7 +229,7 @@ async fn exists(s: &AppState, name: &str) -> Result<bool, ApiError> {
         (status = 201, body = ImageView),
         (status = 400, description = "Nombre o contenido no válidos"),
         (status = 401, description = "Sin credenciales"),
-        (status = 409, description = "Ya existe"),
+        (status = 409, description = "Ya existe o no cabe en el disco"),
         (status = 413, description = "Supera el tamaño máximo"),
 ))]
 async fn upload_iso(
@@ -232,6 +254,7 @@ async fn upload_iso(
     if declared.is_some_and(|n| n > max) {
         return Err(ApiError::TooLarge("la ISO supera el tamaño máximo".into()));
     }
+    ensure_fits(&s, "local", declared.unwrap_or(0)).await?;
     let reader =
         tokio_util::io::StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
     s.node
@@ -254,7 +277,7 @@ async fn upload_iso(
         (status = 202, body = TaskRef, description = "Tarea `disk_import`: convierte el disco a qcow2"),
         (status = 400, description = "Nombre no válido o fichero vacío"),
         (status = 401, description = "Sin credenciales"),
-        (status = 409, description = "Ya existe"),
+        (status = 409, description = "Ya existe o no cabe en el disco"),
         (status = 413, description = "Supera el tamaño máximo"),
 ))]
 async fn import_disk(
@@ -284,6 +307,7 @@ async fn import_disk(
             "el disco supera el tamaño máximo (NIDAL_MAX_IMPORT_GB)".into(),
         ));
     }
+    ensure_fits(&s, "local", declared.unwrap_or(0)).await?;
     let reader =
         tokio_util::io::StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
     let token = s
@@ -431,6 +455,8 @@ mod tests {
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
+    use super::ensure_fits;
+    use crate::error::ApiError;
     use crate::testutil::{TEST_KEY, TEST_TOKEN, TestApp};
 
     async fn put(app: &TestApp, name: &str, body: Vec<u8>) -> (StatusCode, Value) {
@@ -458,6 +484,19 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("la tarea no terminó");
+    }
+
+    #[tokio::test]
+    async fn uploads_leave_a_gib_free() {
+        let app = TestApp::new().await;
+        app.node
+            .full
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(ensure_fits(&app.state, "local", 1 << 30).await.is_ok());
+        match ensure_fits(&app.state, "local", (1 << 30) + 1).await {
+            Err(ApiError::Conflict(m)) => assert!(m.starts_with("no cabe"), "{m}"),
+            r => panic!("{r:?}"),
+        }
     }
 
     #[tokio::test]
