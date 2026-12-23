@@ -93,7 +93,7 @@ async fn init_data(
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let cfg = Config::parse();
+    let mut cfg = Config::parse();
     if cfg.print_openapi {
         println!(
             "{}",
@@ -104,7 +104,10 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    info!(?cfg, "configuración efectiva");
+    // La URL del webhook suele llevar su clave dentro.
+    let webhook = cfg.notify_webhook.take();
+    info!(?cfg, webhook = webhook.is_some(), "configuración efectiva");
+    cfg.notify_webhook = webhook;
     if cfg.agent_only {
         return run_agent_only(&cfg).await;
     }

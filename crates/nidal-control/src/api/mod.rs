@@ -1360,6 +1360,27 @@ mod tests {
         assert_eq!(app.node.dhcp.lock().unwrap().len(), 1);
     }
 
+    /// Cerrar la pestaña mientras se crea una VM no la deja a medias.
+    #[tokio::test]
+    async fn a_create_finishes_even_if_the_client_hangs_up() {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        let app = TestApp::new().await;
+        app.node.slow_dhcp.store(true, Ordering::SeqCst);
+        let create = app.call("POST", "/api/instances", Some(create_body(Some("web"))));
+        let cut = tokio::time::timeout(Duration::from_millis(500), create).await;
+        assert!(cut.is_err() && !app.node.slow_dhcp.load(Ordering::SeqCst));
+        app.node.release.notify_one();
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let (_, v) = app.call("GET", "/api/instances/web", None).await;
+            if v["desired_state"] == "running" {
+                return;
+            }
+        }
+        panic!("la VM se quedó a medio crear");
+    }
+
     /// La copia espera a la operación en curso y apunta el tamaño que deja; el disco del sistema
     /// también cuenta para la cuota al restaurar.
     #[tokio::test]

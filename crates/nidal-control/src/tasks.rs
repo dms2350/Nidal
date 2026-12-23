@@ -204,7 +204,7 @@ pub(crate) async fn notify(url: String, body: serde_json::Value) {
         .await
         .and_then(reqwest::Response::error_for_status);
     if let Err(e) = r {
-        error!("no se pudo enviar el aviso al webhook: {e}");
+        error!("no se pudo enviar el aviso al webhook: {}", e.without_url());
     }
 }
 

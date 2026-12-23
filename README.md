@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.42.9).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.42.10).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.42.9-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.42.10-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -245,6 +245,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.42.7**: creating VMs and seeing the backups from the web now works without being an administrator. With the VMAdmin role, the "Create VM" wizard showed no images, and without permission to see the node the Backups page only showed an error; each page now asks only for what the user may see. With several nodes, the wizard no longer limits the vCPUs to those of the control node. A VM created just while Nidal is handing out the DHCP reservations can no longer be left without its own, and so without an IP if it was installed from an ISO. A backup that waits for another operation to end records the disk size that operation leaves, not the earlier one, and restoring a backup also counts the growth of the system disk towards the quota. Also, a malicious VM can no longer fill the memory of the node with endless guest agent replies or by making up MAC addresses, and `nidal vm create` no longer suggests `ssh user@dhcp` when the VM has no IP yet. With several nodes, upgrade them all.
 - **v0.42.8**: a failure to load the firewall or the notes in the web can no longer end up erasing them. If the rules did not load (for example, because of a network cut or because the server was restarting), the editor showed up empty with "Save and apply" enabled: saving it like that deleted every rule and turned the firewall off, both for a VM and for the datacenter. Something similar happened with the datacenter notes when typing and saving. Now they cannot be edited or saved until they have loaded; if loading fails, the error is shown and reloading the page is enough. Only the control node needs upgrading.
 - **v0.42.9**: an OVA with several disks is no longer imported halfway, and fewer errors when several things happen at once. From an OVA with more than one disk, Nidal kept only the first and said nothing: the image was missing the rest. Now it refuses and names the disks, so that you can extract them and upload each .vmdk separately; **if you imported an OVA with several disks, check that nothing is missing before deleting the original**. Creating or cloning a VM, creating one from a backup, or adding or changing a NIC could fail with an internal error if Nidal was saving something else at that very moment: now it waits its turn. Two clicks on "Update" can no longer delete each other's package. Upgrade every node.
+- **v0.42.10**: closing the browser tab, losing the network or pressing Ctrl+C in the CLI while Nidal creates, starts, stops or deletes a VM no longer leaves it halfway. Until now, if the connection was cut, Nidal dropped the operation wherever it was: a VM could end up half created, frozen while starting, or without disks but still in the list. Now what was asked for always finishes, also on the other nodes if their connection with the control node is cut (unless Nidal itself is stopped). If you have a VM like that, a forced stop or deleting it fixes it. Also, the address of the notification webhook, which usually carries a key, is no longer written to the server log: **if you use one and other people can read that log, consider changing its key**. Upgrade every node.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -17,6 +17,9 @@ pub mod testutil;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
+use axum::extract::Request;
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::{Json, Router, routing::get};
 use nidal_common::{Health, NodeApi, VERSION};
 use sqlx::SqlitePool;
@@ -205,10 +208,24 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     api_router().split_for_parts().1
 }
 
+/// Lo que cambia algo va en su propia tarea: si el cliente corta la conexión (cierra la pestaña, Ctrl+C),
+/// axum abandona el manejador donde esté, y una VM a medio crear, encender o borrar se quedaría así.
+/// El login no: lo puede pedir cualquiera, y abandonado seguiría en la cola y dejaría una sesión sin dueño.
+async fn finish_writes(req: Request, next: Next) -> Response {
+    if req.method().is_safe() || req.uri().path() == "/api/auth/login" {
+        return next.run(req).await;
+    }
+    match tokio::spawn(next.run(req)).await {
+        Ok(res) => res,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let (router, api) = api_router().split_for_parts();
     router
         .route("/api/openapi.json", get(move || async move { Json(api) }))
+        .layer(axum::middleware::from_fn(finish_writes))
         .with_state(state)
 }
 

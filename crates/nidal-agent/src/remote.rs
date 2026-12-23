@@ -242,8 +242,10 @@ async fn run_task(
     Ok(None)
 }
 
+/// En su propia tarea: si el control corta la conexión, la orden no se queda a medias.
 async fn call(State(node): State<Arc<dyn NodeApi>>, Json(c): Json<Call>) -> Response {
-    reply(dispatch(node.as_ref(), c).await)
+    let run = tokio::spawn(async move { dispatch(node.as_ref(), c).await });
+    reply(run.await.unwrap_or_else(|e| Err(e.into())))
 }
 
 fn reply(r: anyhow::Result<Value>) -> Response {
@@ -499,6 +501,23 @@ mod tests {
             err,
             RemoteError::Image { .. } | RemoteError::Other { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_call_finishes_even_if_the_control_hangs_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("run");
+        let node = Arc::new(Agent::new(dir.path().join("data"), run.clone()));
+        // Crea la carpeta y, después, la marca: se corta entre las dos.
+        let call = Box::pin(post_call(router(node), &Call::HostJustBooted));
+        assert!(futures_util::FutureExt::now_or_never(call).is_none());
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if run.join("host-booted").exists() {
+                return;
+            }
+        }
+        panic!("la orden se quedó a medias");
     }
 
     #[tokio::test]
