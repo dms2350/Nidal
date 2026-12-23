@@ -9,10 +9,13 @@
 	let saved = $state('');
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	// Si no se pudieron leer, no se editan: guardar borraría las que hay.
+	let loaded = $state(false);
 
 	onMount(async () => {
 		try {
 			saved = notes = (await api<Notes>('GET', '/api/notes')).notes;
+			loaded = true;
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -36,8 +39,8 @@
 <ErrorBanner message={error} />
 <div class="card">
 	<label for="dc-notes" class="mb-2 block text-sm text-slate-600">{t('notes.hint')}</label>
-	<textarea id="dc-notes" class="input h-72 w-full" maxlength="20000" readonly={!can('Sys.Modify')} bind:value={notes}></textarea>
+	<textarea id="dc-notes" class="input h-72 w-full" maxlength="20000" readonly={!loaded || !can('Sys.Modify')} bind:value={notes}></textarea>
 	{#if can('Sys.Modify')}
-		<button type="button" class="btn btn-primary mt-3" disabled={busy || notes === saved} onclick={save}>{t('common.save')}</button>
+		<button type="button" class="btn btn-primary mt-3" disabled={busy || !loaded || notes === saved} onclick={save}>{t('common.save')}</button>
 	{/if}
 </div>
