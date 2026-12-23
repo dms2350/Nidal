@@ -97,6 +97,9 @@ pub async fn mount_store(
         is_server(server) && is_export(export),
         "servidor o export NFS no válido"
     );
+    // El control puede pedirlo dos veces a la vez, y se montaría uno encima del otro.
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = LOCK.lock().await;
     let dir = store_mount_dir(data_dir, name);
     if is_mounted(&dir).await? {
         return Ok(());

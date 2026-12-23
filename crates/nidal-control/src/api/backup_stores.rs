@@ -1,6 +1,8 @@
 //! Almacenes de copias de seguridad: `local` (la carpeta de cada nodo, siempre presente),
 //! recursos NFS que cada nodo monta (plan en docs/fase5-plan.md) y buckets S3 (docs/fase42-plan.md).
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -331,6 +333,26 @@ pub async fn mount_all(s: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Monta en los nodos `nodes` los NFS donde tienen discos sus VMs.
+pub async fn mount_for_vms(s: &AppState, nodes: &HashSet<String>) -> Result<(), ApiError> {
+    let used: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT DISTINCT i.node_id, b.name, b.server, b.export
+         FROM instances i JOIN backup_stores b ON b.name = i.store WHERE b.s3 IS NULL",
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    for (node_id, name, server, export) in used {
+        if !nodes.contains(&node_id) {
+            continue;
+        }
+        let node = super::backups::node_by_id(s, &node_id)?;
+        if let Err(e) = node.mount_backup_store(&name, &server, &export).await {
+            tracing::error!(node = %node_id, "montar el almacén {name}: {e:#}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
@@ -369,10 +391,8 @@ mod tests {
         assert_eq!(v[1]["s3"]["bucket"], "copias");
         assert_eq!(v[1]["server"], serde_json::Value::Null);
 
-        crate::reconcile::reconcile(&app.state, false)
-            .await
-            .unwrap();
-        assert_eq!(calls(given), 3, "el reconciliador lo reparte");
+        super::mount_all(&app.state).await.unwrap();
+        assert_eq!(calls(given), 3, "se reparte a los nodos");
 
         // Otras claves: las que no valen no sustituyen a las de antes.
         let keys = |secret: &str| Some(json!({"access_key": "AK2", "secret_key": secret}));
@@ -433,9 +453,7 @@ mod tests {
 
         let (_, v) = app.call("GET", "/api/backup-stores", None).await;
         assert_eq!(v[1]["export"], "/srv/nidal");
-        crate::reconcile::reconcile(&app.state, false)
-            .await
-            .unwrap();
+        super::mount_all(&app.state).await.unwrap();
         let mount = "mount_backup_store nas 192.168.1.5:/srv/nidal".to_owned();
         assert!(app.node.calls().contains(&mount));
 

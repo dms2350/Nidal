@@ -151,6 +151,8 @@ async fn main() -> anyhow::Result<()> {
     };
     state.load_remote_nodes().await?;
 
+    // Antes de reconciliar, que puede tardar: sin contacto, los otros nodos apagan sus VMs HA.
+    nidal_control::ha::spawn_heartbeat(state.clone());
     // Crea el bridge y el NAT, sincroniza imágenes y arranca las VMs que deben estar encendidas.
     reconcile::reconcile(&state, true).await.map_err(|e| {
         anyhow::anyhow!(
@@ -158,7 +160,7 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     reconcile::spawn_periodic(state.clone());
-    nidal_control::ha::spawn_heartbeat(state.clone());
+    reconcile::spawn_stores(state.clone());
     nidal_control::api::backups::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
 

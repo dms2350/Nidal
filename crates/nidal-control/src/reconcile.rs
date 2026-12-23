@@ -71,6 +71,12 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
             Err(e) => error!(node = %node_id, "¿arrancó el host?: {e:#}"),
         }
     }
+    // Un host recién arrancado no tiene montados los NFS donde están los discos de sus VMs.
+    if !booted.is_empty()
+        && let Err(e) = crate::api::backup_stores::mount_for_vms(s, &booted).await
+    {
+        error!("almacenes de las VMs: {e:?}");
+    }
     // En orden de arranque: al arrancar el host las VMs se encienden una tras otra en este orden.
     let rows: Vec<(String, String, bool, String)> = sqlx::query_as(
         "SELECT id, desired_state, autostart, node_id FROM instances
@@ -106,10 +112,6 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
             }
             Err(e) => error!(node = %node_id, "list_live: {e:#}"),
         }
-    }
-    // Al final: un NAS caído puede tardar en responder y no debe retrasar a las VMs.
-    if let Err(e) = crate::api::backup_stores::mount_all(s).await {
-        error!("almacenes de copias: {e:?}");
     }
     Ok(())
 }
@@ -299,6 +301,19 @@ pub fn spawn_periodic(state: AppState) -> JoinHandle<()> {
     })
 }
 
+/// Los almacenes van aparte: uno que no responde tarda hasta un minuto por nodo, y no debe retrasar
+/// el arranque de Nidal ni el estado de las VMs.
+pub fn spawn_stores(state: AppState) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = crate::api::backup_stores::mount_all(&state).await {
+                error!("almacenes de copias: {e:?}");
+            }
+            tokio::time::sleep(PERIOD).await;
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -417,6 +432,33 @@ mod tests {
         reconcile(&app.state, true).await.unwrap();
         let (_, v) = app.call("GET", "/api/images", None).await;
         assert_eq!(v[0]["name"], "debian-13");
+    }
+
+    /// Al arrancar el host sus NFS no están montados: antes de encender una VM hace falta el suyo.
+    /// Los demás almacenes no se tocan, que uno que no responda no retrase el arranque de Nidal.
+    #[tokio::test]
+    async fn host_boot_mounts_the_store_of_a_vm_before_starting_it() {
+        let app = TestApp::new().await;
+        for name in ["nas", "copias"] {
+            let store = json!({"name": name, "server": "nas.lan", "export": "/srv"});
+            app.call("POST", "/api/backup-stores", Some(store)).await;
+        }
+        let id = create(&app, "web").await;
+        sqlx::query("UPDATE instances SET store = 'nas'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.node.set_state(id, ObservedState::Stopped);
+        app.node
+            .host_booted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let before = app.node.calls().len();
+        reconcile(&app.state, true).await.unwrap();
+        let calls = app.node.calls().split_off(before);
+        let at = |what: &str| calls.iter().position(|c| c.starts_with(what));
+        let (mount, start) = (at("mount_backup_store nas"), at("start"));
+        assert!(mount.is_some() && mount < start, "{calls:?}");
+        assert_eq!(at("mount_backup_store copias"), None, "{calls:?}");
     }
 
     #[tokio::test]
