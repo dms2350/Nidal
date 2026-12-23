@@ -12,6 +12,7 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
     ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
     ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
+    WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -25,6 +26,21 @@ use crate::{AppState, auth, db};
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Servidor que recibe los avisos: su URL y los cuerpos que van llegando.
+pub async fn webhook() -> (String, mpsc::Receiver<Value>) {
+    let (tx, rx) = mpsc::channel(8);
+    let hook = Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(v): axum::Json<Value>| async move {
+            tx.send(v).await.ok();
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, hook).await });
+    (url, rx)
 }
 
 /// Nodo en memoria: sin KVM ni root. Los campos públicos permiten programar su comportamiento.
@@ -57,6 +73,7 @@ pub struct FakeNode {
     pub fail_plug: AtomicBool,
     /// Nodo caído: `list_live` falla (el latido lo da por caído).
     pub down: AtomicBool,
+    pub watchdog: Mutex<Option<WatchdogState>>,
     /// Nombres de las VMs arrancadas, en orden.
     pub started: Mutex<Vec<String>>,
     /// `host_just_booted` devuelve esto (y lo pone a `false`, como la marca en /run).
@@ -312,7 +329,7 @@ impl NodeApi for FakeNode {
             kernel: "6.0-fake".into(),
             qemu_version: "QEMU emulator version 0.0.0".into(),
             agent_version: "test".into(),
-            watchdog: None,
+            watchdog: *guard(&self.watchdog),
         })
     }
 

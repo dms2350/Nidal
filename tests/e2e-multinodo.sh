@@ -23,7 +23,7 @@ SERVER_URL="https://localhost:$PORT"
 
 [ "$(id -u)" -eq 0 ] || { echo "ejecutar como root" >&2; exit 2; }
 [ -f "$IMAGES_DIR/debian-13.qcow2" ] || { echo "falta $IMAGES_DIR/debian-13.qcow2 (scripts/fetch-image.sh)" >&2; exit 2; }
-for bin in jq curl ssh ssh-keygen; do
+for bin in jq curl ssh ssh-keygen python3; do
   command -v "$bin" >/dev/null || { echo "falta $bin" >&2; exit 2; }
 done
 
@@ -38,6 +38,8 @@ export NIDAL_CONFIG="$WORK/cli.json"
 export NIDAL_ADMIN_PASSWORD="e2e-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 export NIDAL_PASSWORD="$NIDAL_ADMIN_PASSWORD"
 AGENT_PID=""
+HOOK_PID=""
+HOOK_PORT=18445
 NFS_DIR=""
 
 # shellcheck source=tests/lib.sh
@@ -46,6 +48,7 @@ cleanup_all() {
   code=$?
   set +e # con errexit, `(exit "$code")` cortaría la limpieza justo cuando algo falló
   [ -n "$AGENT_PID" ] && kill -TERM "$AGENT_PID" 2>/dev/null || true
+  [ -n "$HOOK_PID" ] && kill -TERM "$HOOK_PID" 2>/dev/null || true
   if [ "$code" -ne 0 ] && [ -f "$WORK2/agent.log" ]; then
     log "--- log del agente ---"; tail -n 40 "$WORK2/agent.log"
     mkdir -p "${E2E_LOG_DIR:-/tmp}" && cp "$WORK2/agent.log" "${E2E_LOG_DIR:-/tmp}/agent.log" || true
@@ -121,7 +124,20 @@ ip addr add 10.99.8.1/24 dev nidale2ev
 ip link set nidale2ev up
 
 log "1. control y login"
-start_server
+# Apunta en hook.log los avisos que manda el control, uno por línea.
+python3 -c '
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        with open(sys.argv[2], "ab") as f:
+            f.write(self.rfile.read(int(self.headers["Content-Length"])) + b"\n")
+        self.send_response(204)
+        self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+' "$HOOK_PORT" "$WORK/hook.log" &
+HOOK_PID=$!
+start_server --notify-webhook "http://127.0.0.1:$HOOK_PORT"
 nidal login --server "$SERVER_URL" --ca-cert "$WORK/tls/ca.pem"
 TOKEN="$(jq -r .token "$NIDAL_CONFIG")"
 
@@ -151,6 +167,12 @@ for _ in $(seq 20); do
   sleep 0.5
 done
 [ "$DOG" = failed ] || fail "watchdog de nodo2: $DOG"
+# Y llega el aviso con el siguiente latido (cada 10 s).
+for _ in $(seq 40); do
+  grep -qs '"watchdog_failed"' "$WORK/hook.log" && break
+  sleep 0.5
+done
+grep -s '"watchdog_failed"' "$WORK/hook.log" | jq -e '.node == "nodo2"' >/dev/null || fail "no llegó el aviso del watchdog"
 [ "$(api "$SERVER_URL/api/nodes/local" | jq -r .info.watchdog)" = null ] || fail "watchdog en el nodo local"
 [ -s "$RUN_DIR2/contact" ] || fail "no se guardó la hora del último contacto"
 [ "$code" = 000 ] || fail "el agente respondió sin certificado de cliente (HTTP $code)"

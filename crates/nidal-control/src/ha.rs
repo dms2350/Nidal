@@ -1,10 +1,10 @@
 //! Alta disponibilidad (v0.9, `docs/fase9-plan.md`): latido a los nodos remotos.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nidal_common::{DesiredState, NodeApi};
+use nidal_common::{DesiredState, NodeApi, WatchdogState};
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -19,6 +19,9 @@ use crate::{AppState, tasks};
 const BEAT: Duration = Duration::from_secs(10);
 /// Una llamada más lenta cuenta como fallo.
 const BEAT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Silencio con el que se avisa de un nodo caído: el del autocerco. Reiniciar o actualizar su
+/// agente tarda menos.
+const ALERT_AFTER: i64 = 60;
 
 /// Nodos que no responden: id → desde cuándo (segundos Unix); sin entrada, en línea.
 #[derive(Default)]
@@ -26,6 +29,8 @@ pub struct Down(
     Mutex<HashMap<String, i64>>,
     /// Último intento de recuperar cada VM (segundos Unix).
     Mutex<HashMap<Uuid, i64>>,
+    /// Problemas ya avisados por webhook: (nodo, `node_down` o `watchdog_failed`).
+    Mutex<HashSet<(String, &'static str)>>,
 );
 
 impl Down {
@@ -58,9 +63,69 @@ pub async fn beat(s: &AppState) {
                 _ => {}
             }
         }
+        alert(s, &id, node.as_ref()).await;
         if ok {
             cleanup(s, &id, node.as_ref()).await;
         }
+    }
+}
+
+/// Avisa por webhook, una vez por problema, de que el nodo no responde o su watchdog no se puede
+/// usar, y de que se arregló.
+async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
+    let Some(url) = &s.notify_webhook else {
+        return;
+    };
+    let mut problems = Vec::new();
+    match s.down.since(id) {
+        Some(since) if now() - since >= ALERT_AFTER => problems.push(("node_down", true)),
+        Some(_) => {}
+        None => {
+            problems.push(("node_down", false));
+            // Si no contesta, su watchdog se queda como estaba.
+            if let Ok(Ok(info)) = tokio::time::timeout(BEAT_TIMEOUT, node.host_info()).await {
+                let failed = info.watchdog == Some(WatchdogState::Failed);
+                problems.push(("watchdog_failed", failed));
+            }
+        }
+    }
+    for (problem, on) in problems {
+        let key = (id.to_owned(), problem);
+        let changed = {
+            let mut sent = s.down.2.lock().unwrap();
+            if on {
+                sent.insert(key)
+            } else {
+                sent.remove(&key)
+            }
+        };
+        if !changed {
+            continue;
+        }
+        let name: String = sqlx::query_scalar("SELECT name FROM nodes WHERE id = ?")
+            .bind(id)
+            .fetch_one(&s.pool)
+            .await
+            .unwrap_or_else(|_| id.to_owned());
+        let (event, text) = match (problem, on) {
+            ("node_down", true) => ("node_down", format!("el nodo {name} no responde")),
+            ("node_down", false) => ("node_up", format!("el nodo {name} vuelve a responder")),
+            (_, true) => (
+                "watchdog_failed",
+                format!("el watchdog del nodo {name} no se puede usar"),
+            ),
+            (_, false) => (
+                "watchdog_ok",
+                format!("el watchdog del nodo {name} vuelve a estar bien"),
+            ),
+        };
+        let body = serde_json::json!({
+            "event": event,
+            "node_id": id,
+            "node": name,
+            "text": format!("Nidal: {text}"),
+        });
+        tokio::spawn(tasks::notify(url.clone(), body));
     }
 }
 
@@ -301,6 +366,61 @@ mod tests {
         beat(&app.state).await;
         let (_, v) = app.call("GET", "/api/nodes", None).await;
         assert_eq!(online(&v), [("local".into(), true), ("n2".into(), true)]);
+    }
+
+    /// Cada problema de un nodo se avisa una vez, y otra al arreglarse; un corte corto, nunca.
+    #[tokio::test]
+    async fn node_problems_post_to_the_webhook_once() {
+        let mut app = TestApp::new().await;
+        let (url, mut rx) = crate::testutil::webhook().await;
+        app.state.notify_webhook = Some(url);
+        let n2 = Arc::new(FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), n2.clone());
+        sqlx::query(
+            "INSERT INTO nodes (id, name, url, created_at) VALUES ('n2', 'sala', 'https://n2', 0)",
+        )
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+        let mut next = async || {
+            let v = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(v["text"].as_str().unwrap().contains("sala"));
+            assert_eq!(v["node_id"], "n2");
+            v["event"].as_str().unwrap().to_owned()
+        };
+        // Un corte corto no avisa: el primer aviso que llega es el del watchdog.
+        n2.down.store(true, Ordering::SeqCst);
+        beat(&app.state).await;
+        n2.down.store(false, Ordering::SeqCst);
+        beat(&app.state).await;
+        *n2.watchdog.lock().unwrap() = Some(WatchdogState::Failed);
+        beat(&app.state).await;
+        beat(&app.state).await;
+        assert_eq!(next().await, "watchdog_failed");
+        n2.down.store(true, Ordering::SeqCst);
+        beat(&app.state).await;
+        app.state
+            .down
+            .0
+            .lock()
+            .unwrap()
+            .insert("n2".into(), now() - ALERT_AFTER);
+        beat(&app.state).await;
+        beat(&app.state).await;
+        assert_eq!(next().await, "node_down");
+        n2.down.store(false, Ordering::SeqCst);
+        beat(&app.state).await;
+        assert_eq!(next().await, "node_up");
+        *n2.watchdog.lock().unwrap() = Some(WatchdogState::Armed);
+        beat(&app.state).await;
+        assert_eq!(next().await, "watchdog_ok");
     }
 
     /// Una VM HA de un nodo caído hace más de 120 s se enciende en el nodo en línea con menos

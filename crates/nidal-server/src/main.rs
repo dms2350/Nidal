@@ -56,7 +56,8 @@ struct Config {
     /// Permite descargar ISOs desde redes privadas (desactivado: protege de SSRF).
     #[arg(long, env = "NIDAL_ALLOW_PRIVATE_DOWNLOADS")]
     allow_private_downloads: bool,
-    /// URL que recibe un POST JSON cada vez que falla una tarea (descargas, copias...).
+    /// URL que recibe un POST JSON cada vez que falla una tarea (descargas, copias...),
+    /// un nodo secundario deja de responder o vuelve, o su watchdog no se puede usar.
     #[arg(long, env = "NIDAL_NOTIFY_WEBHOOK")]
     notify_webhook: Option<String>,
     /// Imprime la especificación OpenAPI y sale (no toca la base de datos ni exige root).

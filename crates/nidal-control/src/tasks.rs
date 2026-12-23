@@ -195,7 +195,7 @@ async fn run(
 }
 
 /// Envía el aviso por POST JSON; un fallo solo queda en el log.
-async fn notify(url: String, body: serde_json::Value) {
+pub(crate) async fn notify(url: String, body: serde_json::Value) {
     let r = reqwest::Client::new()
         .post(&url)
         .timeout(Duration::from_secs(10))
@@ -360,19 +360,9 @@ mod tests {
 
     #[tokio::test]
     async fn failing_job_posts_to_the_webhook() {
-        let (tx, mut rx) = mpsc::channel::<Value>(1);
-        let hook = axum::Router::new().route(
-            "/hook",
-            axum::routing::post(move |axum::Json(v): axum::Json<Value>| async move {
-                tx.send(v).await.ok();
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, hook).await });
-
+        let (url, mut rx) = crate::testutil::webhook().await;
         let mut app = TestApp::new().await;
-        app.state.notify_webhook = Some(format!("http://{addr}/hook"));
+        app.state.notify_webhook = Some(url);
         let id = spawn(&app.state, None, "backup", Some("vm1"), |_| {
             Box::pin(async { anyhow::bail!("disco lleno") })
         })
