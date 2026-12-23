@@ -17,6 +17,7 @@ use nidal_common::{DEFAULT_PROJECT_ID, FieldError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
+use tokio::sync::Semaphore;
 use tracing::warn;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -29,6 +30,10 @@ use crate::perm::{self, Grant, Priv, Role};
 
 pub const SESSION_COOKIE: &str = "nidal_session";
 const SESSION_SECS: i64 = 43_200;
+/// Comprobar una contraseña ocupa unos 19 MiB y un núcleo, y cualquiera puede pedirlo sin
+/// credenciales: solo unas pocas a la vez, para no quitar la memoria a las VMs.
+const MAX_LOGINS: usize = 4;
+static LOGINS: Semaphore = Semaphore::const_new(MAX_LOGINS);
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -87,13 +92,15 @@ pub async fn bootstrap_admin(pool: &SqlitePool, password: Option<String>) -> any
     };
     let hash = hash_password(&password).map_err(|e| anyhow::anyhow!("argon2: {e}"))?;
     let (id, created) = (Uuid::new_v4().to_string(), now());
+    // Los dos o ninguno: un admin sin su rol no se volvería a crear.
+    let mut tx = pool.begin().await?;
     sqlx::query!(
         "INSERT INTO users (id, username, password_hash, created_at) VALUES (?, 'admin', ?, ?)",
         id,
         hash,
         created
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     let project = DEFAULT_PROJECT_ID.to_string();
     sqlx::query!(
@@ -101,8 +108,9 @@ pub async fn bootstrap_admin(pool: &SqlitePool, password: Option<String>) -> any
         project,
         id
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -273,13 +281,25 @@ async fn login(
         .as_ref()
         .map_or_else(|| dummy_hash().to_owned(), |r| r.password_hash.clone());
     let password = req.password;
-    let valid = tokio::task::spawn_blocking(move || verify_password(&hash, &password))
+    let permit = LOGINS
+        .acquire()
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let valid = tokio::task::spawn_blocking(move || {
+        // Aquí dentro: si el cliente corta, la comprobación sigue y cuenta hasta que acaba.
+        let _permit = permit;
+        verify_password(&hash, &password)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?;
     let user = row.filter(|_| valid).ok_or(ApiError::Unauthorized)?;
 
     let token = random_hex(32)?;
     let (hash, expires) = (sha256_hex(&token), now() + SESSION_SECS);
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+        .bind(now())
+        .execute(&s.pool)
+        .await?;
     sqlx::query!(
         "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
         hash,
@@ -618,6 +638,55 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    /// Cambiar la contraseña propia echa a las demás sesiones, no a la que la cambia.
+    #[tokio::test]
+    async fn changing_your_password_closes_your_other_sessions() {
+        let (app, pool) = app().await;
+        let (mine, other) = (login_ok(&app).await, login_ok(&app).await);
+        let me = |c: String| {
+            let app = app.clone();
+            async move { call(&app, "GET", "/api/auth/me", Some(("cookie", &c)), None).await }
+        };
+        let id = me(mine.clone()).await.2["id"].as_str().unwrap().to_owned();
+        let (st, ..) = call(
+            &app,
+            "PUT",
+            &format!("/api/users/{id}/password"),
+            Some(("cookie", &mine)),
+            Some(json!({"password": "secreto-nuevo"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert_eq!(me(mine).await.0, StatusCode::OK);
+        assert_eq!(me(other).await.0, StatusCode::UNAUTHORIZED);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+
+    /// Con todos los huecos ocupados el login espera, y al entrar borra las sesiones caducadas.
+    #[tokio::test]
+    async fn logins_are_bounded_and_purge_expired_sessions() {
+        let (app, pool) = app().await;
+        login_ok(&app).await;
+        sqlx::query("UPDATE sessions SET expires_at = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let all = LOGINS.acquire_many(MAX_LOGINS as u32).await.unwrap();
+        let wait = std::time::Duration::from_millis(300);
+        assert!(tokio::time::timeout(wait, login_ok(&app)).await.is_err());
+        drop(all);
+        login_ok(&app).await;
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
     }
 
     #[tokio::test]

@@ -878,7 +878,7 @@ pub(crate) async fn lock_for_task(
         })
 }
 
-async fn node_id_of(s: &AppState, id: Uuid) -> Result<String, ApiError> {
+pub(crate) async fn node_id_of(s: &AppState, id: Uuid) -> Result<String, ApiError> {
     Ok(
         sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
             .bind(id.to_string())
@@ -887,9 +887,18 @@ async fn node_id_of(s: &AppState, id: Uuid) -> Result<String, ApiError> {
     )
 }
 
+/// El cortafuegos de la VM en el nodo donde va a funcionar. Si falla, solo lo apunta, como la
+/// reconciliación, que lo reintenta.
+async fn firewall_logged(s: &AppState, id: Uuid) {
+    if let Err(e) = super::firewall::sync_node_of(s, id).await {
+        tracing::error!(%id, "cortafuegos: {e:?}");
+    }
+}
+
 /// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes.
 pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiError> {
     let _memory = reserve_memory(s, &node_id_of(s, spec.id).await?, spec.memory_mb).await?;
+    firewall_logged(s, spec.id).await;
     s.node_of(spec.id).await?.start(spec).await?;
     let sid = spec.id.to_string();
     sqlx::query!(
@@ -2010,6 +2019,7 @@ async fn migrate_live(
         }
         return Err(e);
     }
+    firewall_logged(state, id).await;
     let resumed = dest.resume(id).await;
     if let Err(e) = src.release_instance(id).await {
         tracing::warn!("no se pudo soltar la VM {id} en el nodo de origen: {e:#}");

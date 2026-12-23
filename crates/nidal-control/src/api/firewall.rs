@@ -1,16 +1,18 @@
 //! Cortafuegos por VM y del centro de datos: se guarda en la DB y el agente lo aplica
 //! en nft. Las reglas del centro de datos van delante de las de cada VM con el cortafuegos activo.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, State};
-use nidal_common::{DEFAULT_PROJECT_ID, Firewall, VmFirewall, firewall_errors};
+use nidal_common::{DEFAULT_PROJECT_ID, Firewall, NodeApi, VmFirewall, firewall_errors};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::resolve_as;
+use crate::api::instances::{node_id_of, resolve_as};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -28,6 +30,17 @@ fn parse(raw: &str) -> Result<Firewall, ApiError> {
 /// Aplica en cada nodo el cortafuegos de sus VMs que lo tienen activo. Un nodo que falla no
 /// impide aplicarlo en los demás; se devuelve el último error.
 pub async fn sync(s: &AppState) -> Result<(), ApiError> {
+    sync_nodes(s, s.all_nodes()).await
+}
+
+/// Como `sync`, solo en el nodo donde vive la VM `id`: antes de encenderla o reanudarla ahí, que la
+/// vuelta periódica puede tardar 30 s.
+pub async fn sync_node_of(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let node = (node_id_of(s, id).await?, s.node_of(id).await?);
+    sync_nodes(s, vec![node]).await
+}
+
+async fn sync_nodes(s: &AppState, nodes: Vec<(String, Arc<dyn NodeApi>)>) -> Result<(), ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let dc = dc_firewall(s).await?;
     let dc = if dc.enabled { dc.rules } else { vec![] };
@@ -52,7 +65,7 @@ pub async fn sync(s: &AppState) -> Result<(), ApiError> {
         }
     }
     let mut result = Ok(());
-    for (node_id, node) in s.all_nodes() {
+    for (node_id, node) in nodes {
         let mine: Vec<VmFirewall> = vms
             .iter()
             .filter(|(n, _)| *n == node_id)
@@ -167,7 +180,7 @@ async fn put_firewall(
     sqlx::query!("UPDATE instances SET firewall = ? WHERE id = ?", raw, sid)
         .execute(&s.pool)
         .await?;
-    let r = sync(&s).await;
+    let r = sync_node_of(&s, id).await;
     history::record(&s, id, Some(&u), "firewall", &r).await;
     r?;
     Ok(Json(fw))

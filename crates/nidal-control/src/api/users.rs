@@ -4,6 +4,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum_extra::extract::CookieJar;
 use nidal_common::{DEFAULT_PROJECT_ID, FieldError};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -13,7 +14,7 @@ use uuid::Uuid;
 
 use super::instances::{resolve, to_db};
 use crate::AppState;
-use crate::auth::{AuthUser, hash_password, now};
+use crate::auth::{AuthUser, SESSION_COOKIE, hash_password, now, sha256_hex};
 use crate::error::ApiError;
 use crate::perm::{Priv, Role, parse_privs};
 
@@ -416,6 +417,7 @@ async fn set_password(
     State(s): State<AppState>,
     u: AuthUser,
     Path(id): Path<String>,
+    jar: CookieJar,
     Json(req): Json<SetPassword>,
 ) -> Result<StatusCode, ApiError> {
     if id != u.user_id {
@@ -427,11 +429,17 @@ async fn set_password(
     sqlx::query!("UPDATE users SET password_hash = ? WHERE id = ?", h, id)
         .execute(&s.pool)
         .await?;
-    if id != u.user_id {
-        sqlx::query!("DELETE FROM sessions WHERE user_id = ?", id)
-            .execute(&s.pool)
-            .await?;
-    }
+    // Al cambiar la propia sigue abierta esta sesión; con un token de API no hay ninguna que dejar.
+    let keep = jar
+        .get(SESSION_COOKIE)
+        .filter(|_| id == u.user_id && u.expires_at.is_some())
+        .map(|c| sha256_hex(c.value()))
+        .unwrap_or_default();
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+        .bind(&id)
+        .bind(keep)
+        .execute(&s.pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

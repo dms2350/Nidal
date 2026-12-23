@@ -725,7 +725,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(node("web").await, "n3");
-        assert_eq!(n3.calls(), ["adopt_instance", "start"]);
+        assert_eq!(n3.calls(), ["adopt_instance", "apply_firewall", "start"]);
         assert_eq!(node("plain").await, "n2");
         assert_eq!(node("busy").await, "local");
         // n2 vuelve: suelta web (y solo web), una sola vez.

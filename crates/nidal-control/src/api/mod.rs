@@ -1478,6 +1478,10 @@ mod tests {
         assert_ne!(v["node"], "n2");
 
         other.fail_migration.store(false, Ordering::SeqCst);
+        let fw = json!({"enabled": true, "rules": []});
+        app.call("PUT", "/api/instances/db/firewall", Some(fw))
+            .await;
+        assert!(other.firewall.lock().unwrap().is_empty());
         let (st, v) = app.call("POST", url, Some(live)).await;
         assert_eq!(st, StatusCode::ACCEPTED);
         assert_eq!(finish(&app, &v).await["status"], "succeeded");
@@ -1491,6 +1495,35 @@ mod tests {
         assert_eq!(other.observe_state(id), ObservedState::Running);
         let (_, v) = app.call("GET", "/api/instances/db", None).await;
         assert_eq!(v["node"], "n2");
+        // El destino ya la filtraba al reanudarla, sin esperar a la vuelta periódica.
+        assert_eq!(*other.firewall.lock().unwrap(), [(id, 0)]);
+        let calls = other.calls();
+        let last = |c: &str| calls.iter().rposition(|x| x == c).unwrap();
+        assert!(last("apply_firewall") < last("resume"), "{calls:?}");
+    }
+
+    /// Una VM que llega a un nodo con el cortafuegos ya activo (clon, copia, migración, HA) no se
+    /// enciende sin él.
+    #[tokio::test]
+    async fn the_firewall_is_applied_before_starting_a_vm() {
+        let app = TestApp::new().await;
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        app.node.set_state(id, ObservedState::Stopped);
+        sqlx::query("UPDATE instances SET firewall = ?")
+            .bind(json!({"enabled": true, "rules": []}).to_string())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.node.firewall.lock().unwrap().clear();
+        let (st, _) = app.call("POST", "/api/instances/web/start", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(*app.node.firewall.lock().unwrap(), [(id, 0)]);
+        let calls = app.node.calls();
+        let last = |c: &str| calls.iter().rposition(|x| x == c).unwrap();
+        assert!(last("apply_firewall") < last("start"), "{calls:?}");
     }
 
     /// Discos en un almacén NFS: el agente lo recibe, el almacén no se puede borrar y, de momento,
