@@ -1561,6 +1561,22 @@ mod tests {
         assert!(app.node.calls().contains(&"move_disks a nas".to_owned()));
         let (_, v) = app.call("GET", "/api/instances/loc", None).await;
         assert_eq!(v["store"], "nas");
+        // De un NFS a un pool se pasa por el disco local: si el pool no puede, ahí se quedan.
+        let pool = nidal_common::ThinPool {
+            name: "vg0/vms".into(),
+            size: 100,
+            free: 60,
+        };
+        *app.node.thin_pools.lock().unwrap() = vec![pool];
+        *app.node.full_store.lock().unwrap() = Some("vg0/vms".into());
+        for (to, status, store) in [("vg0/vms", "failed", "local"), ("nas", "succeeded", "nas")] {
+            let (_, v) = app
+                .call("POST", "/api/instances/loc/move-store", mv(to))
+                .await;
+            assert_eq!(finish(&app, &v).await["status"], status);
+            let (_, v) = app.call("GET", "/api/instances/loc", None).await;
+            assert_eq!(v["store"], store);
+        }
         let (_, v) = app
             .call("POST", "/api/instances/loc/move-store", mv("local"))
             .await;

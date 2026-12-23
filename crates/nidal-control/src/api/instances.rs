@@ -1525,13 +1525,21 @@ async fn move_store(
                 ensure_no_clones(&state, id)
                     .await
                     .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                let to = (store != "local").then_some(store.as_str());
-                node.move_disks(id, to, progress).await?;
-                sqlx::query("UPDATE instances SET store = ?, linked_to = NULL WHERE id = ?")
-                    .bind(&store)
-                    .bind(id.to_string())
-                    .execute(&state.pool)
-                    .await?;
+                // Entre un pool y un NFS se pasa por el disco local: si falla el segundo tramo, los
+                // discos se quedan ahí y así consta.
+                let stop = is_thin_pool(&current) != is_thin_pool(&store)
+                    && current != "local"
+                    && store != "local";
+                let stops = stop.then_some("local").into_iter().chain([store.as_str()]);
+                for store in stops {
+                    let to = (store != "local").then_some(store);
+                    node.move_disks(id, to, progress.clone()).await?;
+                    sqlx::query("UPDATE instances SET store = ?, linked_to = NULL WHERE id = ?")
+                        .bind(store)
+                        .bind(id.to_string())
+                        .execute(&state.pool)
+                        .await?;
+                }
                 Ok(())
             })
         },

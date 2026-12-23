@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::storage::{StorageError, ignore_missing};
+use crate::storage::{StorageError, ignore_missing, sync};
 
 /// En la carpeta de la VM: el pool donde nacen sus discos.
 const POOL: &str = ".nidal-pool";
@@ -240,6 +240,8 @@ pub async fn remove(vm: &Path, all: bool) -> Result<(), StorageError> {
         while let Some(entry) = dir.next_entry().await? {
             used.extend(tokio::fs::read_link(entry.path()).await);
         }
+        // Un corte de luz no puede dejar los enlaces de antes apuntando a volúmenes ya borrados.
+        sync(vm).await?;
     }
     for volume in volumes {
         if !used.contains(&volume) {

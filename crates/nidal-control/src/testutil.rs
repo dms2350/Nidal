@@ -77,6 +77,8 @@ pub struct FakeNode {
     pub full: AtomicBool,
     pub watchdog: Mutex<Option<WatchdogState>>,
     pub thin_pools: Mutex<Vec<nidal_common::ThinPool>>,
+    /// `move_disks` a este almacén falla.
+    pub full_store: Mutex<Option<String>>,
     /// Nombres de las VMs arrancadas, en orden.
     pub started: Mutex<Vec<String>>,
     /// `host_just_booted` devuelve esto (y lo pone a `false`, como la marca en /run).
@@ -494,6 +496,8 @@ impl NodeApi for FakeNode {
         _progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         self.record(&format!("move_disks a {}", store.unwrap_or("local")));
+        let full = guard(&self.full_store).clone();
+        anyhow::ensure!(store.is_none() || store != full.as_deref(), "no cabe");
         Ok(())
     }
 

@@ -377,7 +377,13 @@ pub(crate) async fn convert(
         let stderr = errors.await.unwrap_or_default().trim().to_owned();
         return Err(StorageError::QemuImg { status, stderr });
     }
-    Ok(())
+    // qemu-img no lo hace, y quien llama puede borrar después el origen.
+    sync(dst).await
+}
+
+/// Espera a que un fichero, una carpeta (sus entradas) o un volumen esté de verdad en el disco.
+pub(crate) async fn sync(path: &Path) -> Result<(), StorageError> {
+    Ok(tokio::fs::File::open(path).await?.sync_all().await?)
 }
 
 /// ¿Se apoya este disco en el de una plantilla (`../<plantilla>/diskN.qcow2`)?
@@ -457,6 +463,8 @@ pub async fn write_vm_file(
         }
         out.sync_all().await?;
         tokio::fs::rename(&tmp, dir.join(file)).await?;
+        // El control borrará el del otro nodo.
+        sync(&dir).await?;
         Ok(n)
     }
     .await;
@@ -763,24 +771,62 @@ pub async fn move_instance_dir(
         ))
         .into());
     }
-    if let Err(e) = flatten_linked(&src, &tmp).await {
+    let old = data_dir.join("instances").join(format!(".{id}.old"));
+    let ready = async {
+        flatten_linked(&src, &tmp).await?;
+        sync_tree(&tmp).await?;
+        // La VM está en su sitio: es un resto de otra vez que no se pudo borrar.
+        ignore_missing(tokio::fs::remove_dir_all(&old).await)?;
+        // Lo que puede fallar por la red, antes de tocar el origen.
+        if dst != dir {
+            tokio::fs::rename(&tmp, &dst).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = ready {
         ignore_missing(tokio::fs::remove_dir_all(&tmp).await)?;
         return Err(e);
     }
-    // El origen se aparta antes de poner el destino en su sitio; se borra al final.
-    let old = if link.is_some() {
-        tokio::fs::remove_file(&dir).await?;
-        src
-    } else {
-        let old = data_dir.join("instances").join(format!(".{id}.old"));
+    // El origen (la carpeta o su enlace) se aparta antes de poner el destino en su sitio, y vuelve si
+    // eso falla.
+    let swapped = async {
         tokio::fs::rename(&dir, &old).await?;
-        old
-    };
-    tokio::fs::rename(&tmp, &dst).await?;
-    if dst != dir {
-        tokio::fs::symlink(&dst, &dir).await?;
+        let placed = if dst == dir {
+            tokio::fs::rename(&tmp, &dir).await
+        } else {
+            tokio::fs::symlink(&dst, &dir).await
+        };
+        if placed.is_err() {
+            tokio::fs::rename(&old, &dir).await?;
+        }
+        placed
     }
-    ignore_missing(tokio::fs::remove_dir_all(old).await)
+    .await;
+    if let Err(e) = swapped {
+        let copy = if dst == dir { &tmp } else { &dst };
+        ignore_missing(tokio::fs::remove_dir_all(copy).await)?;
+        return Err(e.into());
+    }
+    sync(&data_dir.join("instances")).await?;
+    // Los discos ya están en su sitio: un resto del origen no es un fallo. De un enlace, `old` es solo
+    // el enlace.
+    for left in link.as_ref().into_iter().chain([&old]) {
+        if let Err(e) = ignore_missing(tokio::fs::remove_dir_all(left).await) {
+            tracing::warn!("queda {} sin borrar: {e}", left.display());
+        }
+    }
+    Ok(())
+}
+
+/// Espera a que esté en el disco todo lo escrito en el sistema de ficheros de `dir`.
+async fn sync_tree(dir: &Path) -> Result<(), StorageError> {
+    let out = Command::new("sync").arg("-f").arg(dir).output().await?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(std::io::Error::other(format!("sync falló: {}", why.trim())).into());
+    }
+    Ok(())
 }
 
 /// Hasta dónde llegan los datos de un qcow2 guardado en un volumen, que es mayor.
@@ -1462,6 +1508,29 @@ mod tests {
         );
         let left: Vec<_> = std::fs::read_dir(data.join("instances")).unwrap().collect();
         assert_eq!(left.len(), 1, "sin temporales");
+    }
+
+    #[tokio::test]
+    async fn a_move_that_fails_leaves_the_vm_where_it_was() {
+        let (tmp, nas) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (data, id) = (tmp.path(), Uuid::new_v4());
+        let dir = instance_dir(data, id);
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        std::fs::write(dir.join("disk0.qcow2"), b"x").unwrap();
+        // Un enlace roto no «existe» al comprobar el destino, pero impide poner ahí la carpeta.
+        let target = nas.path().join("vms").join(id.to_string());
+        std::fs::create_dir(nas.path().join("vms")).unwrap();
+        std::os::unix::fs::symlink("/no/existe", &target).unwrap();
+        assert!(move_instance_dir(data, id, Some(nas.path())).await.is_err());
+        assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
+
+        // Un resto de otra vez no estorba.
+        std::fs::remove_file(&target).unwrap();
+        std::fs::create_dir(data.join("instances").join(format!(".{id}.old"))).unwrap();
+        move_instance_dir(data, id, Some(nas.path())).await.unwrap();
+        assert_eq!(std::fs::read(target.join("disk0.qcow2")).unwrap(), b"x");
+        let left = std::fs::read_dir(data.join("instances")).unwrap().count();
+        assert_eq!(left, 1, "sin temporales");
     }
 
     #[tokio::test]
