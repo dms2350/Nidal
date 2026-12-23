@@ -9,7 +9,8 @@ use axum::http::StatusCode;
 use nidal_common::{
     CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
     Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec, ObservedState,
-    ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name, validate, validate_update,
+    ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name, is_shared_store,
+    is_thin_pool, validate, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -94,7 +95,33 @@ async fn has_images(node: &dyn nidal_common::NodeApi, req: &CreateInstanceReques
     has(&req.image) && req.extra_iso.as_deref().is_none_or(has)
 }
 
-/// Nodo donde se crea la VM: el pedido o, sin él, el de más memoria libre con la imagen.
+async fn has_pool(node: &dyn nidal_common::NodeApi, pool: &str) -> bool {
+    let info = node.host_info().await;
+    info.is_ok_and(|i| i.thin_pools.iter().any(|p| p.name == pool))
+}
+
+/// 404 si los discos de una VM del nodo `node_id` no pueden ir a `store`: ni es `local`, ni un almacén
+/// NFS, ni un pool de ese nodo.
+pub(crate) async fn check_disk_store(
+    s: &AppState,
+    node_id: &str,
+    store: &str,
+) -> Result<(), ApiError> {
+    if !is_thin_pool(store) {
+        return super::backups::check_store(s, store).await;
+    }
+    let node = s.nodes.read().unwrap().get(node_id).cloned();
+    match node {
+        Some(node) if has_pool(node.as_ref(), store).await => Ok(()),
+        _ => Err(ApiError::NotFound(format!(
+            "el nodo {} no tiene el pool {store}",
+            s.node_name(node_id).await
+        ))),
+    }
+}
+
+/// Nodo donde se crea la VM: el pedido o, sin él, el de más memoria libre con la imagen (y el pool, si
+/// los discos van en uno).
 /// Las imágenes de la base de datos son las del nodo local; a los demás se les pregunta.
 async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String, ApiError> {
     let nodes: Vec<_> = s
@@ -125,6 +152,12 @@ async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String
     let mut free = Vec::new();
     for (id, node) in nodes {
         if id != "local" && !has_images(node.as_ref(), req).await {
+            continue;
+        }
+        let pool = req.store.as_deref().filter(|store| is_thin_pool(store));
+        if let Some(pool) = pool
+            && !has_pool(node.as_ref(), pool).await
+        {
             continue;
         }
         if let Ok(h) = node.host_sample().await {
@@ -601,7 +634,7 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
     if ha == current {
         return Ok(());
     }
-    if ha && store == "local" {
+    if ha && !is_shared_store(&store) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "ha",
             message: "la alta disponibilidad necesita los discos en un almacén compartido".into(),
@@ -1039,15 +1072,7 @@ async fn create_instance(
     .await?;
     let node_id = choose_node(&s, &req).await?;
     let store = req.store.clone().unwrap_or_else(|| "local".into());
-    if store != "local"
-        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM backup_stores WHERE name = ?")
-            .bind(&store)
-            .fetch_optional(&s.pool)
-            .await?
-            .is_none()
-    {
-        return Err(ApiError::NotFound(format!("el almacén {store} no existe")));
-    }
+    check_disk_store(&s, &node_id, &store).await?;
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
@@ -1429,7 +1454,8 @@ async fn save_image(
 
 #[derive(Deserialize, ToSchema)]
 struct MoveStoreRequest {
-    /// `local` (la carpeta del nodo) o el nombre de un almacén NFS (`GET /api/backup-stores`).
+    /// `local` (la carpeta del nodo), el nombre de un almacén NFS (`GET /api/backup-stores`) o un pool
+    /// de volúmenes finos del nodo de la VM (`GET /api/thin-pools`).
     store: String,
 }
 
@@ -1438,10 +1464,10 @@ struct MoveStoreRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_move_store` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el almacén no existen"),
-    (status = 409, description = "La VM no está parada, ya está en ese almacén, tiene HA y se pide `local`, es una plantilla con clones enlazados o es un clon enlazado con instantáneas"),
+    (status = 409, description = "La VM no está parada, ya está en ese almacén, tiene HA y se pide un almacén de un solo nodo, es una plantilla con clones enlazados o es un clon enlazado con instantáneas"),
 ))]
-/// Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre
-/// dos almacenes (docs/fase11-plan.md).
+/// Mueve los discos de una VM apagada entre la carpeta local de su nodo, sus pools de volúmenes
+/// finos y los almacenes NFS (docs/fase11-plan.md y docs/fase41-plan.md).
 async fn move_store(
     State(s): State<AppState>,
     u: AuthUser,
@@ -1451,30 +1477,20 @@ async fn move_store(
     u.require(Priv::DatastoreAllocate, None)?;
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let sid = id.to_string();
-    if req.store != "local"
-        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM backup_stores WHERE name = ?")
-            .bind(&req.store)
-            .fetch_optional(&s.pool)
-            .await?
-            .is_none()
-    {
-        return Err(ApiError::NotFound(format!(
-            "el almacén {} no existe",
-            req.store
-        )));
-    }
-    let (current, ha, linked): (String, bool, bool) =
-        sqlx::query_as("SELECT store, ha, linked_to IS NOT NULL FROM instances WHERE id = ?")
-            .bind(&sid)
-            .fetch_one(&s.pool)
-            .await?;
+    let (current, ha, linked, node_id): (String, bool, bool, String) = sqlx::query_as(
+        "SELECT store, ha, linked_to IS NOT NULL, COALESCE(node_id, 'local') FROM instances WHERE id = ?",
+    )
+    .bind(&sid)
+    .fetch_one(&s.pool)
+    .await?;
+    check_disk_store(&s, &node_id, &req.store).await?;
     if current == req.store {
         return Err(ApiError::Conflict(format!(
             "los discos ya están en {}",
             req.store
         )));
     }
-    if ha && req.store == "local" {
+    if ha && !is_shared_store(&req.store) {
         return Err(ApiError::Conflict(
             "quita la alta disponibilidad antes de traer los discos al nodo".into(),
         ));
@@ -1587,7 +1603,7 @@ async fn clone_instance(
         Some(to) if to != current => {
             let dest = s.nodes.read().unwrap().get(&to).cloned();
             let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {to} no existe")))?;
-            if store == "local" {
+            if !is_shared_store(&store) {
                 return Err(ApiError::Conflict(
                     "clonar en otro nodo exige los discos en un almacén compartido".into(),
                 ));
@@ -1781,7 +1797,7 @@ struct MigrateRequest {
     (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes o, en vivo, memoria"),
 ))]
 /// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
-/// origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
+/// origen; si estaban en un pool de volúmenes finos, llegan al disco local del destino. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
 // shortcut: las copias de seguridad se quedan en el nodo de origen; para restaurarlas tras
 // migrar habrá que moverlas también.
 async fn migrate_instance(
@@ -1816,7 +1832,7 @@ async fn migrate_instance(
         .await?;
     // Con discos en un almacén compartido no se copian: el origen la suelta y el destino la
     // adopta (docs/fase8-plan.md, D3).
-    let shared = shared != "local";
+    let shared = is_shared_store(&shared);
     if !shared {
         ensure_no_clones(&s, id).await?;
     }
@@ -1841,7 +1857,11 @@ async fn migrate_instance(
     } else {
         None
     };
-    let spec = load_spec(&s, id).await?;
+    let mut spec = load_spec(&s, id).await?;
+    if !shared {
+        // Un pool es de su nodo: en el destino, los discos van al local.
+        spec.store = None;
+    }
     ensure_images(dest.as_ref(), &s.node_name(&req.node).await, &spec).await?;
     if req.online {
         // shortcut: se mira al pedirla, no al llegar la RAM; reservarla si se migran varias a la vez.
@@ -1884,11 +1904,13 @@ async fn migrate_instance(
                     }
                     // Los discos copiados viajan aplanados: ya no dependen de una plantilla.
                     sqlx::query(
-                        "UPDATE instances SET node_id = ?,
-                                linked_to = CASE WHEN store = 'local' THEN NULL ELSE linked_to END
-                         WHERE id = ?",
+                        "UPDATE instances SET node_id = ?1,
+                                linked_to = CASE WHEN ?2 THEN linked_to END,
+                                store = CASE WHEN ?2 THEN store ELSE 'local' END
+                         WHERE id = ?3",
                     )
                     .bind(&to)
+                    .bind(shared)
                     .bind(id.to_string())
                     .execute(&state.pool)
                     .await?;

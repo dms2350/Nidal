@@ -76,6 +76,7 @@ pub struct FakeNode {
     /// Le quedan 2 GiB de disco y 100 MiB de RAM libres.
     pub full: AtomicBool,
     pub watchdog: Mutex<Option<WatchdogState>>,
+    pub thin_pools: Mutex<Vec<nidal_common::ThinPool>>,
     /// Nombres de las VMs arrancadas, en orden.
     pub started: Mutex<Vec<String>>,
     /// `host_just_booted` devuelve esto (y lo pone a `false`, como la marca en /run).
@@ -332,6 +333,7 @@ impl NodeApi for FakeNode {
             qemu_version: "QEMU emulator version 0.0.0".into(),
             agent_version: "test".into(),
             watchdog: *guard(&self.watchdog),
+            thin_pools: guard(&self.thin_pools).clone(),
         })
     }
 

@@ -10,6 +10,7 @@
 		type Instance,
 		type NetworkView,
 		type BackupStore,
+		type NodeThinPool,
 		type NodeEntry,
 		type NodeView
 	} from '#lib/api/client.ts';
@@ -28,6 +29,9 @@
 	let nodes = $state<NodeEntry[]>([]);
 	// NFS donde guardar los discos; sin Datastore.Audit, solo el local.
 	let stores = $state<BackupStore[]>([]);
+	let pools = $state<NodeThinPool[]>([]);
+	// Sin nodo elegido valen los de todos: el servidor busca uno que lo tenga.
+	let poolNames = $derived([...new Set(pools.filter((p) => !form.node || p.node === form.node).map((p) => p.name))]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let serverFields = $state<Record<string, string>>({});
@@ -79,11 +83,17 @@
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
 			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local');
+			pools = await api<NodeThinPool[]>('GET', '/api/thin-pools').catch(() => []);
 		} catch (e) {
 			error = errorText(e);
 		}
 		loaded = true;
 	});
+
+	// Un pool es de un nodo: al cambiar de nodo puede dejar de valer.
+	function clearPool() {
+		if (form.store.includes('/') && !poolNames.includes(form.store)) form.store = '';
+	}
 
 	// La IP fija solo existe en una red puente.
 	function clearStaticIp() {
@@ -233,7 +243,7 @@
 		{#if nodes.length > 1}
 			<div>
 				<label for="node" class="mb-1 block text-sm font-medium">{t('col.node')}</label>
-				<select id="node" class="input" bind:value={form.node} aria-describedby="node-help">
+				<select id="node" class="input" bind:value={form.node} aria-describedby="node-help" onchange={clearPool}>
 					<option value="">{t('new.auto')}</option>
 					{#each nodes as n (n.id)}<option value={n.id}>{n.name} ({n.instances} VMs)</option>{/each}
 				</select>
@@ -241,12 +251,13 @@
 				{#if serverFields.node}<p class="mt-1 text-sm text-red-800">{serverFields.node}</p>{/if}
 			</div>
 		{/if}
-		{#if stores.length}
+		{#if stores.length || poolNames.length}
 			<div>
 				<label for="store" class="mb-1 block text-sm font-medium">{t('bk.store')}</label>
 				<select id="store" class="input" bind:value={form.store} aria-describedby="store-help">
 					<option value="">{t('new.localDisk')}</option>
 					{#each stores as s (s.name)}<option value={s.name}>{s.name} ({s.server}:{s.export})</option>{/each}
+					{#each poolNames as p (p)}<option value={p}>{p} (LVM-thin)</option>{/each}
 				</select>
 				<p id="store-help" class="mt-1 text-sm text-slate-600">{t('new.storeHelp')}</p>
 				{#if serverFields.store}<p class="mt-1 text-sm text-red-800">{serverFields.store}</p>{/if}
@@ -322,7 +333,7 @@
 			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}{form.secureBoot && form.firmware === 'uefi' ? ' + Secure Boot' : ''}{form.tpm ? ' · TPM' : ''} · CPU {form.cpu} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{form.network}{#if form.ip.trim()} · {t('new.staticIpLower')} {form.ip.trim()}, {t('new.gatewayLower')} {form.gateway.trim()}{/if}</dd>
 			{#if nodes.length > 1}<dt class="text-slate-600">{t('col.node')}</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? t('new.autoLower')}</dd>{/if}
-			{#if stores.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}
+			{#if stores.length || poolNames.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">{t('new.sshKeys')}</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}{form.guestAgent && form.sshKeys.trim() ? ' · qemu-guest-agent' : ''}</dd>
 			{:else}

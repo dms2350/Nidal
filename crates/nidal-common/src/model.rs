@@ -81,8 +81,9 @@ pub struct CreateInstanceRequest {
     /// Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen.
     #[serde(default)]
     pub node: Option<String>,
-    /// Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local
-    /// del nodo. Con discos compartidos la VM se puede migrar sin copiarlos.
+    /// Almacén NFS (`GET /api/backup-stores`) o pool de volúmenes finos del nodo
+    /// (`GET /api/thin-pools`) donde guardar los discos; sin él, el disco local del nodo. Con
+    /// discos compartidos (NFS) la VM se puede migrar sin copiarlos.
     #[serde(default)]
     pub store: Option<String>,
     /// Modelo de CPU (`GET`: uno de `host`, `qemu64`, `Nehalem`, `Haswell-noTSX`, `EPYC`); por defecto
@@ -345,7 +346,8 @@ pub struct InstanceSpec {
     /// demás son anteriores a la v0.20 y siguen en el bus raíz.
     #[serde(default)]
     pub port_disks: Vec<u8>,
-    /// Almacén NFS con los ficheros de la VM; `None`, el disco local del nodo.
+    /// Almacén NFS con los ficheros de la VM, o pool de volúmenes finos (`grupo/pool`) con sus
+    /// discos; `None`, el disco local del nodo.
     #[serde(default)]
     pub store: Option<String>,
     /// Alta disponibilidad: el agente la cerca (la destruye) si pierde el contacto con el control.
@@ -490,6 +492,20 @@ pub struct HostInfo {
     /// `null`: el nodo del control, que no se cerca, o un agente anterior a la v0.37.
     #[serde(default)]
     pub watchdog: Option<WatchdogState>,
+    /// Pools de volúmenes finos de LVM activos; ninguno en un agente anterior a la v0.41.
+    #[serde(default)]
+    pub thin_pools: Vec<ThinPool>,
+}
+
+/// Pool de volúmenes finos de LVM de un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ThinPool {
+    /// `grupo/pool`: lo que se pone en `store`.
+    pub name: String,
+    /// Bytes.
+    pub size: u64,
+    /// Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.
+    pub free: u64,
 }
 
 /// Watchdog de un nodo secundario (`NIDAL_WATCHDOG`).

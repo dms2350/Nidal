@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::backup::Temp;
+use crate::lvm;
 use crate::qmp::Qmp;
 
 pub const OVMF_CODE: &str = "/usr/share/OVMF/OVMF_CODE_4M.fd";
@@ -91,11 +92,17 @@ async fn img_info(path: &Path) -> Result<ImgInfo, StorageError> {
     Ok(serde_json::from_slice(&out)?)
 }
 
-/// Error si en el sistema de ficheros de `dir` no caben `need` bytes más dejando `DISK_RESERVE`.
+/// Error si en `dir`, una carpeta o un volumen fino (cuenta su pool), no caben `need` bytes más
+/// dejando `DISK_RESERVE`.
 pub(crate) async fn ensure_space(dir: &Path, need: u64) -> Result<(), StorageError> {
-    let (_, free) = crate::metrics::disk_space(dir)
-        .await
-        .map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+    let free = if lvm::is_volume(dir) {
+        lvm::free(dir).await?
+    } else {
+        let space = crate::metrics::disk_space(dir).await;
+        space
+            .map_err(|e| std::io::Error::other(format!("{e:#}")))?
+            .1
+    };
     if need.saturating_add(DISK_RESERVE) <= free {
         return Ok(());
     }
@@ -115,7 +122,7 @@ pub(crate) async fn ensure_space(dir: &Path, need: u64) -> Result<(), StorageErr
 /// puede saber.
 pub(crate) async fn copied_size(src: &Path, fmt: Option<&OsStr>, own: bool) -> Option<u64> {
     let source = if own {
-        let file = serde_json::json!({ "driver": "file", "filename": src.to_str()? });
+        let file = serde_json::json!({ "driver": lvm::driver(src), "filename": src.to_str()? });
         let top = serde_json::json!({ "driver": "qcow2", "file": file, "backing": null });
         format!("json:{top}").into()
     } else {
@@ -139,7 +146,7 @@ pub(crate) async fn copied_size(src: &Path, fmt: Option<&OsStr>, own: bool) -> O
     Some(required)
 }
 
-async fn virtual_size(path: &Path) -> Result<u64, StorageError> {
+pub(crate) async fn virtual_size(path: &Path) -> Result<u64, StorageError> {
     Ok(img_info(path).await?.virtual_size)
 }
 
@@ -183,6 +190,15 @@ pub async fn list_images(data_dir: &Path) -> Result<Vec<ImageInfo>, StorageError
     Ok(images)
 }
 
+/// Si los discos de la VM van en un pool, crea el volumen de `disk`, un disco suyo aún sin crear;
+/// si no, nada: `qemu-img` creará el fichero.
+pub(crate) async fn prepare(disk: &Path, size: u64) -> Result<(), StorageError> {
+    match lvm::pool_of(disk.parent().unwrap_or(disk)).await? {
+        Some(pool) => lvm::create(&pool, disk, size).await,
+        None => Ok(()),
+    }
+}
+
 /// Crea un overlay qcow2 de `size_gb` GiB sobre `base`.
 pub async fn create_disk(base: &Path, dst: &Path, size_gb: u32) -> Result<(), StorageError> {
     let base_bytes = virtual_size(base).await?;
@@ -192,6 +208,7 @@ pub async fn create_disk(base: &Path, dst: &Path, size_gb: u32) -> Result<(), St
             base_bytes,
         });
     }
+    prepare(dst, u64::from(size_gb) * GIB).await?;
     let size = format!("{size_gb}G");
     qemu_img(&[
         "create".as_ref(),
@@ -257,6 +274,7 @@ pub async fn copy_state(src: &Path, dst: &Path) -> Result<(), StorageError> {
 
 /// Disco vacío para una VM que arranca desde ISO.
 pub async fn create_blank_disk(dst: &Path, size_gb: u32) -> Result<(), StorageError> {
+    prepare(dst, u64::from(size_gb) * GIB).await?;
     let size = format!("{size_gb}G");
     qemu_img(&[
         "create".as_ref(),
@@ -271,6 +289,7 @@ pub async fn create_blank_disk(dst: &Path, size_gb: u32) -> Result<(), StorageEr
 
 /// Agranda un disco; sin `--shrink`, `qemu-img` rechaza reducirlo.
 pub async fn resize_disk(disk: &Path, size_gb: u32) -> Result<(), StorageError> {
+    lvm::grow(disk, u64::from(size_gb) * GIB).await?;
     let size = format!("{size_gb}G");
     qemu_img(&["resize".as_ref(), disk.as_os_str(), size.as_ref()]).await?;
     Ok(())
@@ -294,7 +313,12 @@ pub(crate) async fn convert(
     let [opts @ .., src, dst] = args else {
         return Err(std::io::Error::other("faltan el origen y el destino").into());
     };
-    let dir = Path::new(dst).parent().unwrap_or(Path::new("."));
+    let dst = Path::new(dst);
+    let dir = if lvm::is_volume(dst) {
+        dst
+    } else {
+        dst.parent().unwrap_or(Path::new("."))
+    };
     let has = |opt: &str| opts.iter().any(|a| *a == opt);
     let fmt = opts.iter().position(|a| *a == "-f").map(|i| opts[i + 1]);
     // Comprimida no se sabe cuánto ocupará: solo se vigila.
@@ -373,8 +397,8 @@ async fn flatten(src: &Path, dst: &Path) -> Result<(), StorageError> {
     convert(&args, tx).await
 }
 
-/// Abre `instances/<id>/<file>` para copiarlo a otro nodo. `disk0.qcow2` y los discos apoyados en
-/// una plantilla se aplanan antes en un temporal que se borra en cuanto está abierto (el descriptor sigue valiendo). El llamador
+/// Abre `instances/<id>/<file>` para copiarlo a otro nodo. `disk0.qcow2`, los discos apoyados en
+/// una plantilla y los que están en un volumen se aplanan antes en un temporal que se borra en cuanto está abierto (el descriptor sigue valiendo). El llamador
 /// valida `file` y comprueba que la unidad está inactiva.
 /// shortcut: aplanar no informa de su avance; si un disco grande tarda, pasarle el `progress`.
 pub async fn open_vm_file(
@@ -392,7 +416,9 @@ pub async fn open_vm_file(
     if file == SECURE_VARS {
         ensure_secure_vars(&dir).await?;
     }
-    let flat = file == "disk0.qcow2" || file.ends_with(".qcow2") && is_linked(&path).await?;
+    let flat = file == "disk0.qcow2"
+        || lvm::is_volume(&path)
+        || file.ends_with(".qcow2") && is_linked(&path).await?;
     let f = if flat {
         let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
         let flat = flatten(&path, &tmp).await;
@@ -478,7 +504,14 @@ pub async fn clone_disk(
 pub fn vm_disks(data_dir: &Path, id: Uuid) -> Vec<u8> {
     let dir = instance_dir(data_dir, id);
     (0..=MAX_DATA_DISKS)
-        .filter(|slot| *slot == 0 || dir.join(format!("disk{slot}.qcow2")).exists())
+        // Sin seguir el enlace: un volumen inactivo es un error, no un disco que falta.
+        .filter(|slot| {
+            *slot == 0
+                || dir
+                    .join(format!("disk{slot}.qcow2"))
+                    .symlink_metadata()
+                    .is_ok()
+        })
         .collect()
 }
 
@@ -496,6 +529,19 @@ async fn img_snapshot(disk: &Path, flag: &str, name: &str) -> Result<(), Storage
     ])
     .await?;
     Ok(())
+}
+
+/// Antes de una instantánea: el disco podrá reescribirse entero sin perder lo que ella guarda. Solo
+/// hace falta en un volumen; un fichero crece solo.
+pub(crate) async fn room_for_snapshot(disk: &Path) -> Result<(), StorageError> {
+    if !lvm::is_volume(disk) {
+        return Ok(());
+    }
+    // -U: la VM puede tenerlo abierto.
+    let args = ["info", "-U", "--output=json"].map(OsStr::new);
+    let info = qemu_img(&[&args[..], &[disk.as_os_str()]].concat()).await?;
+    let info: ImgInfo = serde_json::from_slice(&info)?;
+    lvm::grow(disk, info.virtual_size).await
 }
 
 /// Borra todas las instantáneas de un disco de una VM apagada.
@@ -573,6 +619,9 @@ pub async fn snapshot(
                 ))
                 .into());
             }
+            for (_, disk) in &without {
+                room_for_snapshot(disk).await?;
+            }
             save_snapshot_state(&dir, name).await?;
             for (i, (_, disk)) in without.iter().enumerate() {
                 if let Err(e) = img_snapshot(disk, "-c", name).await {
@@ -642,6 +691,8 @@ pub async fn remove_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), Storag
         ignore_missing(tokio::fs::remove_dir_all(target).await)?;
         return ignore_missing(tokio::fs::remove_file(&dir).await);
     }
+    // Antes que la carpeta: su marca dice que hay volúmenes que borrar.
+    lvm::remove(&dir, true).await?;
     ignore_missing(tokio::fs::remove_dir_all(dir).await)
 }
 
@@ -730,6 +781,81 @@ pub async fn move_instance_dir(
     ignore_missing(tokio::fs::remove_dir_all(old).await)
 }
 
+/// Hasta dónde llegan los datos de un qcow2 guardado en un volumen, que es mayor.
+async fn image_end(disk: &Path) -> Result<u64, StorageError> {
+    // Sin mirar cómo termina: también falla si solo sobran bloques, que no es un daño.
+    let out = Command::new("qemu-img")
+        .args(["check", "--output=json", "-f", "qcow2"])
+        .arg(disk)
+        .output()
+        .await?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    v["image-end-offset"].as_u64().ok_or_else(|| {
+        let why = String::from_utf8_lossy(&out.stderr);
+        std::io::Error::other(format!("{}: {}", disk.display(), why.trim())).into()
+    })
+}
+
+/// Pasa los discos de una VM apagada, con los ficheros en la carpeta local del nodo, a volúmenes de
+/// `pool` o, con `None`, de vuelta a ficheros. Cada qcow2 se copia tal cual, con sus instantáneas;
+/// los apoyados en una plantilla, aplanados. Hasta tener todas las copias la VM sigue intacta.
+pub async fn move_to_pool(
+    data_dir: &Path,
+    id: Uuid,
+    pool: Option<&str>,
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    let dir = instance_dir(data_dir, id);
+    if lvm::pool_of(&dir).await?.as_deref() == pool {
+        return Err(std::io::Error::other("los discos de la VM ya están ahí").into());
+    }
+    let r = async {
+        let mut ready = vec![];
+        for slot in vm_disks(data_dir, id) {
+            let file = format!("disk{slot}.qcow2");
+            let (src, tmp) = (dir.join(&file), Temp::new(&dir, &file));
+            let linked = is_linked(&src).await?;
+            let size = virtual_size(&src).await?;
+            let volume = lvm::is_volume(&src);
+            let end = if volume {
+                image_end(&src).await?
+            } else {
+                tokio::fs::metadata(&src).await?.len()
+            };
+            if let Some(pool) = pool {
+                // Lo ya escrito puede ser de instantáneas: aparte queda sitio para el disco entero.
+                lvm::create(pool, &tmp.0, size + if linked { 0 } else { end }).await?;
+            }
+            let place = if pool.is_some() { &tmp.0 } else { &dir };
+            ensure_space(place, end).await?;
+            if linked {
+                flatten(&src, &tmp.0).await?;
+            } else {
+                let file = serde_json::json!({ "driver": lvm::driver(&src), "filename": src });
+                let mut raw = serde_json::json!({ "driver": "raw", "file": file });
+                if volume {
+                    raw["size"] = end.into();
+                }
+                let raw = format!("json:{raw}");
+                let mut args: Vec<&OsStr> = vec!["-O".as_ref(), "raw".as_ref()];
+                if pool.is_some() {
+                    args.push("-n".as_ref());
+                }
+                args.extend([raw.as_ref(), tmp.0.as_os_str()]);
+                convert(&args, progress.clone()).await?;
+            }
+            ready.push((tmp, src));
+        }
+        for (tmp, disk) in &ready {
+            tokio::fs::rename(&tmp.0, disk).await?;
+        }
+        lvm::set_pool(&dir, pool).await
+    }
+    .await;
+    lvm::tidy(&dir).await;
+    r
+}
+
 /// Sustituye en `dst`, copia de la carpeta de VM `src`, los discos enlazados por su versión plana.
 async fn flatten_linked(src: &Path, dst: &Path) -> Result<(), StorageError> {
     let mut dir = tokio::fs::read_dir(src).await?;
@@ -780,6 +906,7 @@ pub async fn clone_vm_files(
                 return copy_state(&path, &tmp).await;
             }
             if linked {
+                prepare(&tmp, virtual_size(&path).await?).await?;
                 let base = format!("../{src}/{file}");
                 qemu_img(&[
                     "create".as_ref(),
@@ -794,7 +921,9 @@ pub async fn clone_vm_files(
                 .await?;
                 return Ok(());
             }
-            let backing = img_info(&path).await?.backing;
+            let info = img_info(&path).await?;
+            prepare(&tmp, info.virtual_size).await?;
+            let backing = info.backing;
             let mut args: Vec<&std::ffi::OsStr> = vec!["-O".as_ref(), "qcow2".as_ref()];
             if let Some(b) = &backing {
                 args.extend([
@@ -817,6 +946,8 @@ pub async fn clone_vm_files(
     if let Some((qmp, qga)) = live {
         crate::backup::clone_disks(&to, id, qmp, qga, &live_disks, progress).await?;
     }
+    // Los discos con los que se creó la VM.
+    lvm::tidy(&to).await;
     Ok(())
 }
 

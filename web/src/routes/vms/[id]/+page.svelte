@@ -11,6 +11,7 @@
 		type Instance,
 		type InstanceEvent,
 		type BackupStore,
+		type NodeThinPool,
 		type BackupView,
 		type InstanceSnapshot,
 		type NetworkView,
@@ -20,7 +21,7 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
-	import { CPU_MODELS, NIC_MODELS, actionLabel, formatBytes, formatIp, formatTime, formatUptime, parseTags } from '#lib/format.ts';
+	import { CPU_MODELS, NIC_MODELS, actionLabel, formatBytes, formatIp, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import type { NicModel } from '#lib/api/client.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -77,6 +78,13 @@
 	let snapBusy = $state(false);
 	let backups = $state<BackupView[]>([]);
 	let stores = $state<BackupStore[]>([]);
+	let pools = $state<NodeThinPool[]>([]);
+	// Adónde se pueden mover los discos: con HA, solo a un almacén compartido.
+	let moveTargets = $derived(
+		[...stores.map((s) => s.name), ...pools.filter((p) => p.node === vm?.node).map((p) => p.name)].filter(
+			(s) => s !== vm?.store && (!vm?.ha || isSharedStore(s))
+		)
+	);
 	let backupStore = $state('local');
 	let nicNet = $state('default');
 	let diskGb = $state(10);
@@ -293,6 +301,7 @@
 		load();
 		api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
 		api<BackupStore[]>('GET', '/api/backup-stores').then((s) => (stores = s), () => {});
+		api<NodeThinPool[]>('GET', '/api/thin-pools').then((p) => (pools = p), () => {});
 		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
 		api<NetworkView[]>('GET', '/api/networks').then((n) => (networks = n), () => {});
 		const timer = setInterval(load, 5000);
@@ -392,9 +401,9 @@
 				</label>
 				<p id="prot-help" class="-mt-2 text-xs text-slate-600">{t('vmd.protectionHelp')}</p>
 				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" bind:checked={settings.ha} disabled={vm.store === 'local' || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
+					<input type="checkbox" bind:checked={settings.ha} disabled={!isSharedStore(vm.store) || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
-				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(vm.store === 'local' ? 'vmd.haLocal' : 'vmd.haHelp')}</p>
+				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(isSharedStore(vm.store) ? 'vmd.haHelp' : 'vmd.haLocal')}</p>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
@@ -541,13 +550,13 @@
 			<button class="btn" disabled={disksLocked || snapBusy || vm.data_disks.length >= 3}>{t('action.disk_add')}</button>
 			{#if disksLocked}<p class="text-sm text-slate-600">{t('vmd.stopForDisks')}</p>{/if}
 		</form>
-		{#if stores.length > 1 && can('Datastore.Allocate')}
+		{#if moveTargets.length && can('Datastore.Allocate')}
 			<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={moveStore}>
 				<div>
 					<label for="move-store" class="block text-sm">{t('vmd.moveDisks')} ({t('vmd.nowIn', { store: vm.store === 'local' ? t('new.localDisk') : vm.store })})</label>
 					<select id="move-store" class="input" bind:value={moveTo} required>
 						<option value="" disabled>{t('vmd.chooseStore')}</option>
-						{#each stores.filter((s) => s.name !== vm?.store && !(s.name === 'local' && vm?.ha)) as s (s.name)}<option value={s.name}>{s.name === 'local' ? t('new.localDisk') : s.name}</option>{/each}
+						{#each moveTargets as s (s)}<option value={s}>{s === 'local' ? t('new.localDisk') : s}</option>{/each}
 					</select>
 				</div>
 				<button class="btn" disabled={alive || snapBusy || !moveTo}>{t('vmd.move')}</button>
@@ -717,7 +726,7 @@
 					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
 					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="63" />
 				</div>
-				{#if vm.store !== 'local' && nodes.length > 1}
+				{#if isSharedStore(vm.store) && nodes.length > 1}
 					<div>
 						<label for="clone-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
 						<select id="clone-node" class="input" bind:value={cloneNode}>
@@ -745,7 +754,7 @@
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
 		<section class="card mt-4" aria-label={t('tab.migrate')}>
 			<h2>{t('vmd.migrateTitle')}</h2>
-			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && vm.store !== 'local')}
+			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && isSharedStore(vm.store))}
 				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
 					<div>
 						<label for="migrate-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>

@@ -220,6 +220,7 @@ pub async fn host_info() -> anyhow::Result<HostInfo> {
         qemu_version: qemu_version().await,
         agent_version: VERSION.to_owned(),
         watchdog: None,
+        thin_pools: crate::lvm::pools().await,
     })
 }
 

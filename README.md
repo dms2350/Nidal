@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.40.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.41.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -32,7 +32,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
 | Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots of the whole VM (disks, UEFI variables and TPM), several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | — |
-| Storage | qcow2 files, on the local disk or NFS | LVM-thin, then more backends |
+| Storage | qcow2 disks, on the local disk, LVM-thin or NFS | More backends |
 | Networking | Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules | — |
 | Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, off-host NFS stores | S3 targets |
 | Users | Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.40.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.41.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -234,8 +234,9 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.38.3**: the IP of the VMs on your local network (`lan` and VLAN networks) no longer stays at "waiting for VM traffic" after restarting or upgrading Nidal. The learned IPs are saved and survive a service restart, and Nidal also sees the ARP messages a VM sends only to the router, not just the ones for the whole network. When upgrading from an earlier version, the IP of a VM that is already running shows up with its next ARP. Also, the VM page shows the commands to install `qemu-guest-agent` on Debian, Ubuntu, Fedora and Windows. With several nodes, upgrade them all.
 - **v0.39.0**: a full disk stops every VM, and Nidal now prevents it and warns about it. Cloning, moving, backing up, restoring, importing, downloading or cold-migrating is refused before it starts if it does not fit, and the message says how much is missing; if the disk fills up while copying, the copy is stopped and what it had written is deleted. 1 GiB is always left free. The size of a compressed backup is not known beforehand, so it is only watched. The dashboard and the Nodes page warn when a node is low on disk (less than a tenth, or than 20 GiB on large ones) or on memory (less than a tenth, or than 1 GiB); with `NIDAL_NOTIFY_WEBHOOK` set you also get `disk_low`, `disk_ok`, `memory_low` and `memory_ok`, control plane node included. VM disks grow as the VMs write, and Nidal does not stop that: act on the warning. The space on NFS stores is not watched, except while copying to them.
 - **v0.40.0**: cloud images install the guest agent by themselves. When you create a VM from a cloud image with an SSH key, `cloud-init` installs `qemu-guest-agent` on first boot, so Nidal shows the IPs the guest has and freezes its file systems during live backups without you doing anything. It runs in the background, takes a minute or two and needs Internet access: without it the VM works the same, just without the agent. A box in the "Create VM" form turns it off (or `guest_agent: false` in the API, `--no-guest-agent` in the CLI). Note that the API and the CLI also install it by default now. Existing VMs do not change; ISO installs and imported disks still need it installed by hand. Upgrade the secondary nodes too: an older one ignores the option.
+- **v0.41.0**: VM disks on LVM-thin. If a node has a thin pool, it shows up as one more store when you create a VM, in "Move disks" (Hardware tab) and in the API (`"store": "group/pool"`, `GET /api/thin-pools`), and the node page shows how full it is. To use a spare disk, create the pool once on the node: `vgcreate vms /dev/sdX` (this erases the disk) and `lvcreate --type thin-pool -l 95%FREE -n pool vms`. Snapshots, incremental backups, linked clones and hot-plugged disks work as they do with files, because each volume holds a qcow2; moving disks to or from a pool keeps the snapshots. Nidal only touches its own volumes (`nidal-<vm>-*`) and never creates or deletes a pool. A pool belongs to one node: no high availability or live migration, and migrating the VM while it is off leaves its disks on the local disk of the target. Images and backups stay on the local disk or NFS. A pool that fills up stops all its VMs, so copies always leave 1 GiB free and the panel and the webhook (`pool_low`, `pool_ok`) warn before that. The package now depends on `lvm2` and `thin-provisioning-tools`.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
-- **Phase 3**: LVM-thin, several projects.
+- **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).
 
 ## Contributing

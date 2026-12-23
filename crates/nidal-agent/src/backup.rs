@@ -23,10 +23,11 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::download::hex;
+use crate::lvm;
 use crate::qmp::Qmp;
 use crate::storage::{
     StorageError, convert, copied_size, copy_state, drop_all_snapshot_state, drop_snapshots,
-    ensure_space, instance_dir, qemu_img, vm_disks,
+    ensure_space, instance_dir, prepare, qemu_img, virtual_size, vm_disks,
 };
 
 /// Nombre de fichero de copia aceptable: sin rutas y acabado en `.qcow2`.
@@ -478,11 +479,12 @@ async fn copy_to_temps(
                 .ok_or_else(|| {
                     std::io::Error::other(format!("la VM no tiene el disco {device}"))
                 })?;
-            let size = image["virtual-size"]
-                .as_u64()
-                .ok_or_else(|| std::io::Error::other(format!("QEMU no da el tamaño de {device}")))?
-                .to_string();
+            let size = image["virtual-size"].as_u64().ok_or_else(|| {
+                std::io::Error::other(format!("QEMU no da el tamaño de {device}"))
+            })?;
             let tmp = Temp::new(dir, &format!("{prefix}-{device}"));
+            prepare(&tmp.0, size).await?;
+            let size = size.to_string();
             let mut args: Vec<&std::ffi::OsStr> = vec![
                 "create".as_ref(),
                 "-q".as_ref(),
@@ -511,7 +513,7 @@ async fn copy_to_temps(
             let node = json!({
                 "driver": "qcow2",
                 "node-name": target,
-                "file": { "driver": "file", "filename": tmp.0.to_string_lossy() }
+                "file": { "driver": lvm::driver(&tmp.0), "filename": tmp.0.to_string_lossy() }
             });
             qmp.execute("blockdev-add", Some(node))
                 .await
@@ -538,9 +540,14 @@ async fn copy_to_temps(
             targets.push(target);
             temps.push((tmp, base));
         }
-        ensure_space(dir, need).await?;
+        // En un clon, las copias pueden ir a un pool: todas al mismo.
+        let place = match temps.first() {
+            Some((tmp, _)) if lvm::is_volume(&tmp.0) => tmp.0.as_path(),
+            _ => dir,
+        };
+        ensure_space(place, need).await?;
         marks.append(&mut copies);
-        copy_live(dir, qmp, qga, marks, &targets, progress).await
+        copy_live(place, qmp, qga, marks, &targets, progress).await
     }
     .await;
     for target in &targets {
@@ -698,6 +705,7 @@ pub async fn restore(
     for (i, (slot, src)) in slots.iter().zip(&sources).enumerate() {
         let disk = format!("disk{slot}.qcow2");
         let tmp = Temp::new(&dir, &disk);
+        prepare(&tmp.0, virtual_size(src).await?).await?;
         convert(
             &[
                 "-O".as_ref(),
@@ -729,7 +737,9 @@ pub async fn restore(
     for (tmp, disk) in &ready {
         tokio::fs::rename(&tmp.0, disk).await?;
     }
-    drop_all_snapshot_state(&dir).await
+    drop_all_snapshot_state(&dir).await?;
+    lvm::tidy(&dir).await;
+    Ok(())
 }
 
 /// Convierte la copia en la imagen `images/<name>.qcow2` (para crear otra VM con ella).

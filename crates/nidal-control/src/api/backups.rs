@@ -502,7 +502,7 @@ struct BackupNowRequest {
 }
 
 /// 404 si el almacén no es `local` ni está en `backup_stores`.
-async fn check_store(s: &AppState, store: &str) -> Result<(), ApiError> {
+pub(crate) async fn check_store(s: &AppState, store: &str) -> Result<(), ApiError> {
     let known: bool = store == LOCAL
         || sqlx::query_scalar("SELECT count(*) > 0 FROM backup_stores WHERE name = ?")
             .bind(store)
@@ -828,7 +828,7 @@ struct BackupToVmRequest {
     /// Nodo donde crearla; sin él, el que tiene la copia (`local` si está en un almacén NFS). Otro
     /// nodo solo si la copia está en un NFS.
     node: Option<String>,
-    /// Almacén de sus discos: `local` (por defecto) o un NFS.
+    /// Almacén de sus discos: `local` (por defecto), un NFS o un pool de volúmenes finos del nodo.
     store: Option<String>,
 }
 
@@ -870,7 +870,7 @@ async fn backup_to_vm(
         )));
     }
     let store = req.store.unwrap_or_else(|| LOCAL.to_owned());
-    check_store(&s, &store).await?;
+    super::instances::check_disk_store(&s, &node_id, &store).await?;
     // Una copia anterior a la v0.27 no lleva configuración: vale la de la VM, si sigue ahí.
     let config = match b.config {
         Some(c) => Some(c),

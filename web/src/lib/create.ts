@@ -20,7 +20,7 @@ export interface CreateForm {
 	nicModel: NicModel;
 	/** Id del nodo; vacío = lo elige el servidor (el de más memoria libre con la imagen). */
 	node: string;
-	/** Almacén NFS de los discos; vacío = el disco local del nodo. */
+	/** Almacén NFS o pool de volúmenes finos de los discos; vacío = el disco local del nodo. */
 	store: string;
 	/** Modelo de CPU (`host` = la del nodo). */
 	cpu: string;

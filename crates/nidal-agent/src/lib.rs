@@ -11,6 +11,7 @@ pub mod download;
 pub mod firewall;
 pub mod hotplug;
 pub mod import;
+pub mod lvm;
 pub mod metrics;
 pub mod net;
 pub mod qemu;
@@ -34,7 +35,7 @@ use nidal_common::{
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo,
     SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, WatchdogState,
-    is_iso_name, is_snapshot_name, is_vm_file, nic_tap_name,
+    is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -201,6 +202,7 @@ impl Agent {
         );
         self.remove_run_dir(id).await;
         tokio::fs::create_dir_all(&rdir).await?;
+        lvm::activate(&idir).await?;
         // La marca vive en el directorio de ejecución (local y solo mientras corre la VM).
         if spec.ha {
             tokio::fs::write(rdir.join(HA_MARK), b"").await?;
@@ -443,6 +445,11 @@ impl NodeApi for Agent {
         let dir = storage::instance_dir(&self.data_dir, spec.id);
         let result = async {
             match &spec.store {
+                Some(pool) if is_thin_pool(pool) => {
+                    lvm::check_pool(pool).await?;
+                    tokio::fs::create_dir_all(&dir).await?;
+                    lvm::set_pool(&dir, Some(pool)).await?;
+                }
                 Some(store) => {
                     let shared = backup::store_dir(&self.data_dir, store).await?;
                     storage::link_instance_dir(&self.data_dir, spec.id, &shared).await?;
@@ -708,14 +715,17 @@ impl NodeApi for Agent {
         if disk.exists() {
             bail!("la VM ya tiene el disco {slot}");
         }
-        storage::create_blank_disk(&disk, size_gb).await?;
-        if !systemd::is_active(id).await? {
-            return Ok(());
+        let r = async {
+            storage::create_blank_disk(&disk, size_gb).await?;
+            if !systemd::is_active(id).await? {
+                return Ok(());
+            }
+            hotplug::plug_disk(&mut self.qmp(id).await?, slot, &disk).await
         }
-        let plugged = async { hotplug::plug_disk(&mut self.qmp(id).await?, slot, &disk).await };
-        let r = plugged.await;
+        .await;
         if r.is_err() {
             let _ = tokio::fs::remove_file(&disk).await;
+            lvm::tidy(&storage::instance_dir(&self.data_dir, id)).await;
         }
         r
     }
@@ -725,6 +735,7 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             return Ok(storage::resize_disk(&disk, size_gb).await?);
         }
+        lvm::grow(&disk, u64::from(size_gb) << 30).await?;
         let mut qmp = self.qmp(id).await?;
         tokio::time::timeout(
             Duration::from_secs(30),
@@ -739,10 +750,9 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             self.unplug_disk(id, slot).await?;
         }
-        match tokio::fs::remove_file(&disk).await {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+        storage::ignore_missing(tokio::fs::remove_file(&disk).await)?;
+        lvm::tidy(&storage::instance_dir(&self.data_dir, id)).await;
+        Ok(())
     }
 
     async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()> {
@@ -806,9 +816,14 @@ impl NodeApi for Agent {
         let mut qmp = self.qmp(id).await?;
         match op {
             SnapshotOp::Create => {
+                let disks: Vec<_> = disks.collect();
+                for device in &disks {
+                    storage::room_for_snapshot(&dir.join(format!("{device}.qcow2"))).await?;
+                }
                 storage::save_snapshot_state(&dir, name).await?;
                 // En una transacción: todos los discos del mismo instante, o ninguno.
                 let actions: Vec<_> = disks
+                    .iter()
                     .map(|device| {
                         serde_json::json!({
                             "type": "blockdev-snapshot-internal-sync",
@@ -849,6 +864,10 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             bail!("la VM no está en ejecución");
         }
+        if let Some(gb) = change.disk_gb {
+            let disk = storage::instance_dir(&self.data_dir, id).join("disk0.qcow2");
+            lvm::grow(&disk, u64::from(gb) << 30).await?;
+        }
         let mut qmp = self.qmp(id).await?;
         tokio::time::timeout(
             Duration::from_secs(30),
@@ -881,15 +900,31 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de mover sus discos");
         }
-        let shared = match store {
-            Some(store) => Some(backup::store_dir(&self.data_dir, store).await?),
-            None => None,
+        let dir = storage::instance_dir(&self.data_dir, id);
+        let (shared, pool) = match store {
+            Some(pool) if is_thin_pool(pool) => {
+                lvm::check_pool(pool).await?;
+                (None, Some(pool))
+            }
+            Some(store) => (Some(backup::store_dir(&self.data_dir, store).await?), None),
+            None => (None, None),
         };
         let to = store.unwrap_or("local");
         let _ = progress
             .send(Progress::Log(format!("copiando los discos a {to}")))
             .await;
-        storage::move_instance_dir(&self.data_dir, id, shared.as_deref()).await?;
+        // Entre un pool y un NFS se pasa por la carpeta local del nodo.
+        let mut moved = false;
+        if pool.is_none() && lvm::pool_of(&dir).await?.is_some() {
+            storage::move_to_pool(&self.data_dir, id, None, progress.clone()).await?;
+            moved = true;
+        }
+        if shared.is_some() || dir.is_symlink() || pool.is_none() && !moved {
+            storage::move_instance_dir(&self.data_dir, id, shared.as_deref()).await?;
+        }
+        if pool.is_some() {
+            storage::move_to_pool(&self.data_dir, id, pool, progress).await?;
+        }
         Ok(())
     }
 
@@ -1115,6 +1150,203 @@ mod tests {
         fn drop(&mut self) {
             sh(&format!("ip link del {}", self.0));
         }
+    }
+
+    /// Pool de volúmenes finos en un fichero, borrado al terminar.
+    struct TestPool(String);
+    impl TestPool {
+        /// `None` si el host no tiene LVM.
+        fn new(img: &Path) -> Option<Self> {
+            let dev = sh(&format!(
+                "command -v lvcreate thin_check >/dev/null && modprobe dm-thin-pool && truncate -s 5G {0} && losetup -f --show {0}",
+                img.display()
+            ));
+            if dev.is_empty() {
+                return None;
+            }
+            let made = sh(&format!(
+                "vgcreate -q nidaltest {dev} >&2 && lvcreate -q --type thin-pool -L 4G -n vms nidaltest >&2 && echo sí"
+            ));
+            let pool = Self(dev);
+            assert_eq!(made, "sí");
+            Some(pool)
+        }
+    }
+    impl Drop for TestPool {
+        fn drop(&mut self) {
+            sh(&format!(
+                "vgremove -q -ff -y nidaltest; pvremove -q -ff -y {0}; losetup -d {0}",
+                self.0
+            ));
+        }
+    }
+
+    /// Una VM con los discos en volúmenes finos hace lo mismo que con ficheros, sin dejar volúmenes
+    /// sueltos.
+    #[tokio::test]
+    #[ignore = "requiere root, KVM y LVM"]
+    async fn thin_pool_disks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(_pool) = TestPool::new(&tmp.path().join("pv")) else {
+            eprintln!("sin LVM: test omitido");
+            return;
+        };
+        let (data, run) = (tmp.path().join("data"), tmp.path().join("run"));
+        std::fs::create_dir_all(data.join("images")).unwrap();
+        std::fs::write(data.join("images/min.iso"), vec![0; 1 << 20]).unwrap();
+        let agent = Agent::new(data.clone(), run);
+        let net = NetworkSpec {
+            bridge: "nidalbr0".into(),
+            gateway_cidr: "10.77.0.1/24".into(),
+            cidr: "10.77.0.0/24".into(),
+            dns: vec![],
+        };
+        agent.ensure_network(&net).await.unwrap();
+        let pools = agent.host_info().await.unwrap().thin_pools;
+        let pool = pools.iter().find(|p| p.name == "nidaltest/vms").unwrap();
+        assert!(pool.size == 4 << 30 && pool.free > 3 << 30, "{pool:?}");
+
+        let [id, copy, linked] = [(); 3].map(|()| Uuid::new_v4());
+        let _guards = [id, copy, linked].map(StopOnDrop);
+        let spec = |id: Uuid, store: Option<&str>| InstanceSpec {
+            id,
+            name: "agent-lvm".into(),
+            vcpus: 1,
+            memory_mb: 256,
+            firmware: Firmware::Bios,
+            image: "min.iso".into(),
+            image_format: ImageFormat::Iso,
+            cdroms: [None, None],
+            disk_bus: Default::default(),
+            nic_model: Default::default(),
+            extra_nics: vec![],
+            data_disks: vec![1],
+            port_disks: vec![1],
+            store: store.map(str::to_owned),
+            ha: false,
+            cpu: None,
+            tpm: false,
+            secure_boot: false,
+            guest_agent: false,
+            disk_gb: 1,
+            nic: NicSpec {
+                mac: "52:54:00:aa:bb:07".into(),
+                ip_cidr: None,
+                gateway: None,
+                dns: vec![],
+                bridge: "nidalbr0".into(),
+            },
+            user: String::new(),
+            ssh_keys: vec![],
+        };
+        let progress = || {
+            let (tx, mut rx) = mpsc::channel(64);
+            tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            tx
+        };
+        let disk =
+            |id: Uuid, n: u8| storage::instance_dir(&data, id).join(format!("disk{n}.qcow2"));
+        let io = |disk: &Path, cmd: &str| {
+            let ok = sh(&format!(
+                "qemu-io -c '{cmd}' {} 2>&1 | grep -qiE 'fail|error|could not' && echo mal || echo bien",
+                disk.display()
+            ));
+            ok == "bien"
+        };
+        let volumes = || sh("lvs --noheadings nidaltest | grep -c nidal-");
+
+        let missing = spec(id, Some("nidaltest/otro"));
+        assert!(agent.create_instance(&missing).await.is_err());
+        assert!(!storage::instance_dir(&data, id).exists());
+
+        let vm = spec(id, Some("nidaltest/vms"));
+        agent.create_instance(&vm).await.unwrap();
+        agent.create_data_disk(id, 1, 1).await.unwrap();
+        assert!(lvm::is_volume(&disk(id, 0)) && lvm::is_volume(&disk(id, 1)));
+        assert_eq!(volumes(), "2");
+
+        // Reescribir casi todo el disco tras una instantánea no cabía en el volumen de partida.
+        assert!(io(&disk(id, 0), "write -P 1 0 560M"));
+        let snapshot = |op, name| agent.snapshot(id, op, name);
+        snapshot(SnapshotOp::Create, "antes").await.unwrap();
+        assert!(io(&disk(id, 0), "write -P 2 0 560M"));
+        snapshot(SnapshotOp::Revert, "antes").await.unwrap();
+        assert!(io(&disk(id, 0), "read -P 1 0 560M"));
+        assert!(
+            !io(&disk(id, 0), "read -P 2 0 560M"),
+            "io no detecta fallos"
+        );
+
+        // Al disco local y de vuelta, con su instantánea.
+        agent.move_disks(id, None, progress()).await.unwrap();
+        assert!(!lvm::is_volume(&disk(id, 0)) && !disk(id, 0).is_symlink());
+        assert_eq!(volumes(), "0");
+        assert!(io(&disk(id, 0), "read -P 1 0 560M"));
+        assert!(agent.move_disks(id, None, progress()).await.is_err());
+        let pool = Some("nidaltest/vms");
+        agent.move_disks(id, pool, progress()).await.unwrap();
+        assert_eq!(volumes(), "2");
+        snapshot(SnapshotOp::Delete, "antes").await.unwrap();
+
+        // Encendida: instantánea, disco nuevo, agrandar y clonar.
+        agent.start(&vm).await.unwrap();
+        snapshot(SnapshotOp::Create, "viva").await.unwrap();
+        agent.create_data_disk(id, 2, 1).await.unwrap();
+        assert_eq!(volumes(), "3");
+        agent.resize_data_disk(id, 1, 2).await.unwrap();
+        let hmp = async |cmd: &str| {
+            let mut qmp = agent.qmp(id).await.unwrap();
+            hotplug::hmp(&mut qmp, cmd).await.unwrap()
+        };
+        let out = hmp("qemu-io disk1 \"write -P 3 1500M 64M\"").await;
+        assert!(!out.contains("fail"), "{out}");
+        agent.create_instance(&spec(copy, pool)).await.unwrap();
+        agent
+            .clone_vm_files(id, copy, false, progress())
+            .await
+            .unwrap();
+        // Los tres de la copia; el disco vacío con el que nació, no.
+        assert_eq!(volumes(), "6");
+        assert!(io(&disk(copy, 0), "read -P 1 0 560M"));
+        assert!(io(&disk(copy, 1), "read -P 3 1500M 64M"));
+        agent.destroy(id).await.unwrap();
+        snapshot(SnapshotOp::Delete, "viva").await.unwrap();
+        agent.delete_data_disk(id, 2).await.unwrap();
+        assert_eq!(volumes(), "5");
+
+        // Copia y restauración.
+        agent
+            .backup(id, "local", "c.qcow2", None, progress())
+            .await
+            .unwrap();
+        assert!(io(&disk(id, 0), "write -P 9 0 8M"));
+        agent
+            .restore_backup(id, "local", "c.qcow2", &[1], progress())
+            .await
+            .unwrap();
+        assert!(io(&disk(id, 0), "read -P 1 0 560M"));
+        assert!(lvm::is_volume(&disk(id, 0)));
+        assert_eq!(volumes(), "5");
+
+        // Clon enlazado, y el fichero que viaja al migrar.
+        agent.create_instance(&spec(linked, pool)).await.unwrap();
+        agent
+            .clone_vm_files(id, linked, true, progress())
+            .await
+            .unwrap();
+        assert!(io(&disk(linked, 0), "read -P 1 0 560M"));
+        agent.start(&spec(linked, pool)).await.unwrap();
+        // LVM no deja borrar un volumen abierto: los de la VM siguen en su sitio.
+        lvm::tidy(&storage::instance_dir(&data, linked)).await;
+        agent.destroy(linked).await.unwrap();
+        let (size, _) = agent.read_vm_file(linked, "disk1.qcow2").await.unwrap();
+        assert!((64 << 20..200 << 20).contains(&size), "{size}");
+
+        for vm in [linked, copy, id] {
+            agent.delete_instance(vm).await.unwrap();
+            assert!(!storage::instance_dir(&data, vm).exists());
+        }
+        assert_eq!(volumes(), "0");
     }
 
     /// Solo se cercan las VMs con la marca HA en su directorio de ejecución.

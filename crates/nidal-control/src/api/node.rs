@@ -32,6 +32,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_networks, create_network))
         .routes(routes!(delete_network))
         .routes(routes!(list_volumes))
+        .routes(routes!(list_thin_pools))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -101,7 +102,8 @@ pub struct NodeEntry {
     pub online: bool,
     /// Desde cuándo no responde (segundos Unix); `null` si está en línea.
     pub down_since: Option<i64>,
-    /// Le queda poco disco libre: la décima parte, o 20 GiB en los grandes.
+    /// Le queda poco disco libre, o poco en un pool de volúmenes finos: la décima parte, o 20 GiB en
+    /// los grandes.
     pub low_disk: bool,
     /// Le queda poca memoria libre: la décima parte, o 1 GiB en los que tienen más de 10.
     pub low_memory: bool,
@@ -138,7 +140,7 @@ async fn list_nodes(
                 NodeEntry {
                     online: down_since.is_none(),
                     down_since,
-                    low_disk: s.down.has(&r.id, "disk_low"),
+                    low_disk: s.down.has(&r.id, "disk_low") || s.down.has(&r.id, "pool_low"),
                     low_memory: s.down.has(&r.id, "memory_low"),
                     id: r.id,
                     name: r.name,
@@ -148,6 +150,40 @@ async fn list_nodes(
             })
             .collect(),
     ))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NodeThinPool {
+    /// Id del nodo que lo tiene.
+    pub node: String,
+    #[serde(flatten)]
+    pub pool: nidal_common::ThinPool,
+}
+
+/// Pools de volúmenes finos de LVM de los nodos que responden, para los discos de sus VMs.
+#[utoipa::path(get, path = "/api/thin-pools", responses(
+    (status = 200, body = Vec<NodeThinPool>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Audit"),
+))]
+async fn list_thin_pools(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<NodeThinPool>>, ApiError> {
+    u.require(Priv::DatastoreAudit, None)?;
+    let mut out = vec![];
+    for (id, node) in s.all_nodes() {
+        if s.down.since(&id).is_some() {
+            continue;
+        }
+        let info = tokio::time::timeout(crate::ha::BEAT_TIMEOUT, node.host_info()).await;
+        let pools = info.ok().and_then(Result::ok).map(|i| i.thin_pools);
+        out.extend(pools.into_iter().flatten().map(|pool| NodeThinPool {
+            node: id.clone(),
+            pool,
+        }));
+    }
+    Ok(Json(out))
 }
 
 /// Validez de un token para unir un nodo.

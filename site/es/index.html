@@ -99,7 +99,7 @@
 				<thead><tr><th scope="col"></th><th scope="col">Nidal hoy</th><th scope="col">Nidal próximamente</th></tr></thead>
 				<tbody>
 					<tr><th scope="row">Máquinas virtuales</th><td>KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de la VM entera (discos, variables UEFI y TPM), varios discos y tarjetas de red por VM (se añaden, quitan y cambian de red en caliente), IP fija que se puede cambiar, modelo de CPU elegible, TPM virtual y Secure Boot, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK)</td><td>—</td></tr>
-					<tr><th scope="row">Almacenamiento</th><td>Archivos qcow2, en el disco local o en NFS</td><td>LVM-thin y después más tipos</td></tr>
+					<tr><th scope="row">Almacenamiento</th><td>Discos qcow2, en el disco local, en LVM-thin o en NFS</td><td>Más tipos</td></tr>
 					<tr><th scope="row">Red</th><td>Redes internas con NAT y DHCP (aisladas entre sí), puente a la red local, redes VLAN, cortafuegos de entrada y salida por VM y reglas para todo el centro de datos</td><td>—</td></tr>
 					<tr><th scope="row">Copias de seguridad</th><td>Copias en caliente (todos los discos en el mismo instante, con el invitado congelado si tiene Guest Agent, junto con las variables UEFI y el TPM) y programadas con retención, completas o incrementales, comprobar que una copia no está dañada (también de forma programada), restaurar sobre la VM o como VM nueva, copia a imagen, almacenes NFS fuera del host</td><td>Destinos S3</td></tr>
 					<tr><th scope="row">Usuarios</th><td>Usuarios y grupos con roles predefinidos o propios y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos</td><td>Varios proyectos e inicio de sesión externo (LDAP)</td></tr>
@@ -113,7 +113,7 @@
 			<div class="grid">
 				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
 				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
-				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin y varios proyectos.</p></div>
+				<div class="card"><h3>Fase 3 · siguiente</h3><p>Varios proyectos.</p></div>
 				<div class="card"><h3>Fase 4 · en marcha</h3><p>Varios servidores desde un mismo panel. Ya están la unión de nodos, la migración en frío y en vivo, los discos en NFS y la alta disponibilidad con cerco por watchdog. Falta probarlo con varios servidores reales y añadir más almacenamiento compartido.</p></div>
 			</div>
 		</section>

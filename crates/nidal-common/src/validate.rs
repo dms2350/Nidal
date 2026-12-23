@@ -28,6 +28,23 @@ pub fn is_hostname(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// `grupo/pool` de LVM. La barra lo distingue de `local` y del nombre de un almacén NFS.
+pub fn is_thin_pool(s: &str) -> bool {
+    let name = |n: &str| {
+        !n.is_empty()
+            && n.len() <= 100
+            && !n.starts_with(['-', '.'])
+            && n.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"+_.-".contains(&c))
+    };
+    s.split_once('/').is_some_and(|(g, p)| name(g) && name(p))
+}
+
+/// ¿Ven todos los nodos los discos guardados en `store`? Los de `local` y los de un pool, no.
+pub fn is_shared_store(store: &str) -> bool {
+    store != "local" && !store.contains('/')
+}
+
 /// `^[a-z_][a-z0-9_-]{0,31}$`
 fn is_unix_user(s: &str) -> bool {
     let b = s.as_bytes();

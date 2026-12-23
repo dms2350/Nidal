@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.40.0"
+    "version": "0.41.0"
   },
   "paths": {
     "/api/about": {
@@ -1774,7 +1774,7 @@
     },
     "/api/instances/{id}/migrate": {
       "post": {
-        "summary": "Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del\norigen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.",
+        "summary": "Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del\norigen; si estaban en un pool de volúmenes finos, llegan al disco local del destino. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.",
         "operationId": "migrate_instance",
         "parameters": [
           {
@@ -1822,7 +1822,7 @@
     },
     "/api/instances/{id}/move-store": {
       "post": {
-        "summary": "Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre\ndos almacenes (docs/fase11-plan.md).",
+        "summary": "Mueve los discos de una VM apagada entre la carpeta local de su nodo, sus pools de volúmenes\nfinos y los almacenes NFS (docs/fase11-plan.md y docs/fase41-plan.md).",
         "operationId": "move_store",
         "parameters": [
           {
@@ -1863,7 +1863,7 @@
             "description": "La VM o el almacén no existen"
           },
           "409": {
-            "description": "La VM no está parada, ya está en ese almacén, tiene HA y se pide `local`, es una plantilla con clones enlazados o es un clon enlazado con instantáneas"
+            "description": "La VM no está parada, ya está en ese almacén, tiene HA y se pide un almacén de un solo nodo, es una plantilla con clones enlazados o es un clon enlazado con instantáneas"
           }
         }
       }
@@ -3114,6 +3114,32 @@
         }
       }
     },
+    "/api/thin-pools": {
+      "get": {
+        "summary": "Pools de volúmenes finos de LVM de los nodos que responden, para los discos de sus VMs.",
+        "operationId": "list_thin_pools",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeThinPool"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Audit"
+          }
+        }
+      }
+    },
     "/api/tokens": {
       "get": {
         "operationId": "list_tokens",
@@ -3708,7 +3734,7 @@
               "string",
               "null"
             ],
-            "description": "Almacén de sus discos: `local` (por defecto) o un NFS."
+            "description": "Almacén de sus discos: `local` (por defecto), un NFS o un pool de volúmenes finos del nodo."
           }
         }
       },
@@ -4056,7 +4082,7 @@
               "string",
               "null"
             ],
-            "description": "Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local\ndel nodo. Con discos compartidos la VM se puede migrar sin copiarlos."
+            "description": "Almacén NFS (`GET /api/backup-stores`) o pool de volúmenes finos del nodo\n(`GET /api/thin-pools`) donde guardar los discos; sin él, el disco local del nodo. Con\ndiscos compartidos (NFS) la VM se puede migrar sin copiarlos."
           },
           "tpm": {
             "type": "boolean",
@@ -4516,6 +4542,13 @@
           },
           "qemu_version": {
             "type": "string"
+          },
+          "thin_pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThinPool"
+            },
+            "description": "Pools de volúmenes finos de LVM activos; ninguno en un agente anterior a la v0.41."
           },
           "watchdog": {
             "oneOf": [
@@ -5068,7 +5101,7 @@
         "properties": {
           "store": {
             "type": "string",
-            "description": "`local` (la carpeta del nodo) o el nombre de un almacén NFS (`GET /api/backup-stores`)."
+            "description": "`local` (la carpeta del nodo), el nombre de un almacén NFS (`GET /api/backup-stores`) o un pool\nde volúmenes finos del nodo de la VM (`GET /api/thin-pools`)."
           }
         }
       },
@@ -5181,7 +5214,7 @@
           },
           "low_disk": {
             "type": "boolean",
-            "description": "Le queda poco disco libre: la décima parte, o 20 GiB en los grandes."
+            "description": "Le queda poco disco libre, o poco en un pool de volúmenes finos: la décima parte, o 20 GiB en\nlos grandes."
           },
           "low_memory": {
             "type": "boolean",
@@ -5202,6 +5235,25 @@
             "description": "URL del agente remoto; `null` en el nodo local."
           }
         }
+      },
+      "NodeThinPool": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ThinPool"
+          },
+          {
+            "type": "object",
+            "required": [
+              "node"
+            ],
+            "properties": {
+              "node": {
+                "type": "string",
+                "description": "Id del nodo que lo tiene."
+              }
+            }
+          }
+        ]
       },
       "NodeView": {
         "type": "object",
@@ -5566,6 +5618,33 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ThinPool": {
+        "type": "object",
+        "description": "Pool de volúmenes finos de LVM de un nodo.",
+        "required": [
+          "name",
+          "size",
+          "free"
+        ],
+        "properties": {
+          "free": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "`grupo/pool`: lo que se pone en `store`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes.",
+            "minimum": 0
           }
         }
       },

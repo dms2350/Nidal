@@ -1451,6 +1451,65 @@ mod tests {
     /// Discos en un almacén NFS: el agente lo recibe, el almacén no se puede borrar y, de momento,
     /// la VM no se migra (docs/fase8-plan.md, S1).
     #[tokio::test]
+    async fn vm_disks_in_a_thin_pool() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        let nodes = || app.state.nodes.write().unwrap();
+        nodes().insert("n2".into(), other.clone());
+        let pool = nidal_common::ThinPool {
+            name: "vg0/vms".into(),
+            size: 100,
+            free: 60,
+        };
+        let mut body = create_body(Some("web"));
+        body["store"] = json!("vg0/vms");
+        let create = async || app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(create().await.0, StatusCode::NOT_FOUND, "nadie lo tiene");
+        *other.thin_pools.lock().unwrap() = vec![pool];
+        let (_, v) = app.call("GET", "/api/thin-pools", None).await;
+        assert_eq!(
+            v,
+            json!([{"node": "n2", "name": "vg0/vms", "size": 100, "free": 60}])
+        );
+        let (st, v) = create().await;
+        assert_eq!(st, StatusCode::CREATED);
+        assert_eq!(
+            (v["node"].as_str(), v["store"].as_str()),
+            (Some("n2"), Some("vg0/vms")),
+            "elige el nodo que lo tiene"
+        );
+        assert!(
+            other
+                .calls()
+                .contains(&"create_instance en vg0/vms".to_owned())
+        );
+        // Un pool no guarda copias ni es compartido.
+        let copy = Some(json!({"store": "vg0/vms"}));
+        assert_eq!(post(&app, "backup", copy).await.0, StatusCode::NOT_FOUND);
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let ha = Some(json!({"ha": true}));
+        let (st, _) = app.call("PATCH", "/api/instances/web", ha).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let clone = Some(json!({"name": "otra", "node": "local"}));
+        assert_eq!(post(&app, "clone", clone).await.0, StatusCode::CONFLICT);
+        // Al migrar se copian los discos, y llegan al local del destino.
+        let (_, v) = post(&app, "migrate", Some(json!({"node": "local"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let calls = app.node.calls();
+        assert!(calls.contains(&"create_instance".to_owned()), "{calls:?}");
+        assert!(other.calls().contains(&"delete_instance".to_owned()));
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(
+            (v["node"].as_str(), v["store"].as_str()),
+            (Some("local"), Some("local"))
+        );
+        let to_pool = Some(json!({"store": "vg0/vms"}));
+        let (st, _) = post(&app, "move-store", to_pool).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "el pool es de otro nodo");
+    }
+
+    #[tokio::test]
     async fn vm_disks_in_a_shared_store() {
         let app = TestApp::new().await;
         let mut body = create_body(Some("web"));

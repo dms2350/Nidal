@@ -18,7 +18,7 @@ use crate::{AppState, tasks};
 /// Cada cuánto se llama a cada nodo remoto (D4). Muy por debajo del autocerco del agente (60 s).
 const BEAT: Duration = Duration::from_secs(10);
 /// Una llamada más lenta cuenta como fallo.
-const BEAT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const BEAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Silencio con el que se avisa de un nodo caído: el del autocerco. Reiniciar o actualizar su
 /// agente tarda menos.
 const ALERT_AFTER: i64 = 60;
@@ -40,7 +40,7 @@ pub struct Down(
     /// Último intento de recuperar cada VM (segundos Unix).
     Mutex<HashMap<Uuid, i64>>,
     /// Problemas de cada nodo, ya avisados por webhook si lo hay: (nodo, `node_down`,
-    /// `watchdog_failed`, `disk_low` o `memory_low`).
+    /// `watchdog_failed`, `disk_low`, `pool_low` o `memory_low`).
     Mutex<HashSet<(String, &'static str)>>,
 );
 
@@ -90,8 +90,9 @@ pub async fn beat(s: &AppState) {
 /// Apunta los problemas del nodo (no responde, su watchdog no se puede usar, le queda poco disco o
 /// poca memoria) y avisa por webhook una vez de cada uno, y otra al arreglarse.
 async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
+    let gib = |n: u64| format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64);
     let mut problems = Vec::new();
-    let (mut disk, mut memory) = (0, 0);
+    let (mut disk, mut memory, mut pool) = (0, 0, String::new());
     match s.down.since(id) {
         Some(since) if now() - since >= ALERT_AFTER => problems.push(("node_down", true)),
         Some(_) => {}
@@ -101,6 +102,13 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
             if let Ok(Ok(info)) = tokio::time::timeout(BEAT_TIMEOUT, node.host_info()).await {
                 let failed = info.watchdog == Some(WatchdogState::Failed);
                 problems.push(("watchdog_failed", failed));
+                let was = s.down.has(id, "pool_low");
+                let mut pools = info.thin_pools.into_iter();
+                let low = pools.find(|p| is_low(p.size, p.free, LOW_DISK_MAX, was));
+                problems.push(("pool_low", low.is_some()));
+                if let Some(p) = low {
+                    pool = format!("{} libres en el pool {}", gib(p.free), p.name);
+                }
             }
             if let Ok(Ok(h)) = tokio::time::timeout(BEAT_TIMEOUT, node.host_sample()).await {
                 (disk, memory) = (h.disk_available, h.mem_available);
@@ -129,7 +137,6 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
         let Some(url) = &s.notify_webhook else {
             continue;
         };
-        let gib = |n: u64| format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64);
         let name: String = sqlx::query_scalar("SELECT name FROM nodes WHERE id = ?")
             .bind(id)
             .fetch_one(&s.pool)
@@ -145,6 +152,11 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
             ("disk_low", false) => (
                 "disk_ok",
                 format!("el nodo {name} vuelve a tener disco: {} libres", gib(disk)),
+            ),
+            ("pool_low", true) => ("pool_low", format!("al nodo {name} le quedan {pool}")),
+            ("pool_low", false) => (
+                "pool_ok",
+                format!("los pools del nodo {name} vuelven a tener sitio"),
             ),
             ("memory_low", true) => (
                 "memory_low",
@@ -468,6 +480,21 @@ mod tests {
         *n2.watchdog.lock().unwrap() = Some(WatchdogState::Armed);
         beat(&app.state).await;
         assert_eq!(next().await, "watchdog_ok");
+        let pool = |free| nidal_common::ThinPool {
+            name: "vg0/vms".into(),
+            size: 100 << 30,
+            free,
+        };
+        *n2.thin_pools.lock().unwrap() = vec![pool(50 << 30)];
+        beat(&app.state).await;
+        *n2.thin_pools.lock().unwrap() = vec![pool(5 << 30)];
+        beat(&app.state).await;
+        beat(&app.state).await;
+        assert_eq!(next().await, "pool_low");
+        assert!(app.state.down.has("n2", "pool_low"));
+        *n2.thin_pools.lock().unwrap() = vec![pool(50 << 30)];
+        beat(&app.state).await;
+        assert_eq!(next().await, "pool_ok");
         // Poco disco y poca memoria: un aviso de cada, y se ve en la lista de nodos.
         n2.full.store(true, Ordering::SeqCst);
         beat(&app.state).await;

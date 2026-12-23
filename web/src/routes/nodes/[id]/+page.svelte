@@ -69,6 +69,15 @@
 			<UsageBar pct={diskPct} label={t('dash.diskUse')} />
 			<p class="text-xs text-slate-600">{t('dash.of', { total: formatBytes(c.disk_total), pct: formatPct(diskPct) })}</p>
 		</div>
+		{#each node.info.thin_pools ?? [] as p (p.name)}
+			{@const pct = ((p.size - p.free) / p.size) * 100}
+			<div class="card flex flex-col gap-1">
+				<h2 class="stat-label">LVM-thin {p.name}</h2>
+				<p class="stat-value">{formatBytes(p.size - p.free)}</p>
+				<UsageBar {pct} label={t('node.poolUse', { name: p.name })} />
+				<p class="text-xs text-slate-600">{t('dash.of', { total: formatBytes(p.size), pct: formatPct(pct) })}</p>
+			</div>
+		{/each}
 	</section>
 {/if}
 

@@ -632,7 +632,7 @@ export interface paths {
         put?: never;
         /**
          * Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
-         *     origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
+         *     origen; si estaban en un pool de volúmenes finos, llegan al disco local del destino. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
          */
         post: operations["migrate_instance"];
         delete?: never;
@@ -651,8 +651,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mueve los discos de una VM apagada entre la carpeta local de su nodo y un almacén NFS, o entre
-         *     dos almacenes (docs/fase11-plan.md).
+         * Mueve los discos de una VM apagada entre la carpeta local de su nodo, sus pools de volúmenes
+         *     finos y los almacenes NFS (docs/fase11-plan.md y docs/fase41-plan.md).
          */
         post: operations["move_store"];
         delete?: never;
@@ -1129,6 +1129,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/thin-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pools de volúmenes finos de LVM de los nodos que responden, para los discos de sus VMs. */
+        get: operations["list_thin_pools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tokens": {
         parameters: {
             query?: never;
@@ -1346,7 +1363,7 @@ export interface components {
              *     nodo solo si la copia está en un NFS.
              */
             node?: string | null;
-            /** @description Almacén de sus discos: `local` (por defecto) o un NFS. */
+            /** @description Almacén de sus discos: `local` (por defecto), un NFS o un pool de volúmenes finos del nodo. */
             store?: string | null;
         };
         /** @description Copia de seguridad de los discos de una VM (un qcow2 comprimido por disco). */
@@ -1474,8 +1491,9 @@ export interface components {
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
             /**
-             * @description Almacén NFS (`GET /api/backup-stores`) donde guardar los discos; sin él, el disco local
-             *     del nodo. Con discos compartidos la VM se puede migrar sin copiarlos.
+             * @description Almacén NFS (`GET /api/backup-stores`) o pool de volúmenes finos del nodo
+             *     (`GET /api/thin-pools`) donde guardar los discos; sin él, el disco local del nodo. Con
+             *     discos compartidos (NFS) la VM se puede migrar sin copiarlos.
              */
             store?: string | null;
             /** @description TPM 2.0 virtual; por defecto no. */
@@ -1640,6 +1658,8 @@ export interface components {
             hostname: string;
             kernel: string;
             qemu_version: string;
+            /** @description Pools de volúmenes finos de LVM activos; ninguno en un agente anterior a la v0.41. */
+            thin_pools?: components["schemas"]["ThinPool"][];
             watchdog?: components["schemas"]["WatchdogState"] | null;
         };
         HostPoint: {
@@ -1821,7 +1841,10 @@ export interface components {
             online?: boolean;
         };
         MoveStoreRequest: {
-            /** @description `local` (la carpeta del nodo) o el nombre de un almacén NFS (`GET /api/backup-stores`). */
+            /**
+             * @description `local` (la carpeta del nodo), el nombre de un almacén NFS (`GET /api/backup-stores`) o un pool
+             *     de volúmenes finos del nodo de la VM (`GET /api/thin-pools`).
+             */
             store: string;
         };
         NetworkView: {
@@ -1867,7 +1890,10 @@ export interface components {
              * @description Número de VMs que viven en el nodo.
              */
             instances: number;
-            /** @description Le queda poco disco libre: la décima parte, o 20 GiB en los grandes. */
+            /**
+             * @description Le queda poco disco libre, o poco en un pool de volúmenes finos: la décima parte, o 20 GiB en
+             *     los grandes.
+             */
             low_disk: boolean;
             /** @description Le queda poca memoria libre: la décima parte, o 1 GiB en los que tienen más de 10. */
             low_memory: boolean;
@@ -1876,6 +1902,10 @@ export interface components {
             online: boolean;
             /** @description URL del agente remoto; `null` en el nodo local. */
             url?: string | null;
+        };
+        NodeThinPool: components["schemas"]["ThinPool"] & {
+            /** @description Id del nodo que lo tiene. */
+            node: string;
         };
         NodeView: {
             counters: components["schemas"]["HostCounters"];
@@ -1999,6 +2029,21 @@ export interface components {
             /** @description Nombre de la VM o de la copia programada, si aún existe. */
             target_name?: string | null;
             user?: string | null;
+        };
+        /** @description Pool de volúmenes finos de LVM de un nodo. */
+        ThinPool: {
+            /**
+             * Format: int64
+             * @description Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.
+             */
+            free: number;
+            /** @description `grupo/pool`: lo que se pone en `store`. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
         };
         ToImageRequest: {
             /**
@@ -4241,7 +4286,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada, ya está en ese almacén, tiene HA y se pide `local`, es una plantilla con clones enlazados o es un clon enlazado con instantáneas */
+            /** @description La VM no está parada, ya está en ese almacén, tiene HA y se pide un almacén de un solo nodo, es una plantilla con clones enlazados o es un clon enlazado con instantáneas */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5706,6 +5751,39 @@ export interface operations {
             };
             /** @description Ya había terminado */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_thin_pools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeThinPool"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Audit */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

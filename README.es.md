@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.40.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.41.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -30,7 +30,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
 | Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de la VM entera (discos, variables UEFI y TPM), varios discos y tarjetas de red por VM (se añaden, quitan y cambian de red en caliente), IP fija que se puede cambiar, modelo de CPU elegible, TPM virtual y Secure Boot, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | — |
-| Almacenamiento | Archivos qcow2, en el disco local o en NFS | LVM-thin y después más tipos |
+| Almacenamiento | Discos qcow2, en el disco local, en LVM-thin o en NFS | Más tipos |
 | Red | Redes internas con NAT y DHCP (aisladas entre sí), puente a la red local, redes VLAN, cortafuegos de entrada y salida por VM y reglas para todo el centro de datos | — |
 | Copias de seguridad | Copias en caliente (todos los discos en el mismo instante, con el invitado congelado si tiene Guest Agent, junto con las variables UEFI y el TPM) y programadas con retención, completas o incrementales, comprobar que una copia no está dañada (también de forma programada), restaurar sobre la VM o como VM nueva, copia a imagen, almacenes NFS fuera del host | Destinos S3 |
 | Usuarios | Usuarios y grupos con roles predefinidos o propios y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos | Varios proyectos e inicio de sesión externo (LDAP) |
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.40.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.41.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -222,8 +222,9 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.38.3**: la IP de las VMs en tu red local (`lan` y redes VLAN) ya no se queda en «esperando tráfico de la VM» tras reiniciar o actualizar Nidal. Las IPs aprendidas se guardan y sobreviven al reinicio del servicio, y Nidal ve también los mensajes ARP que la VM envía solo al router, no únicamente los que van a toda la red. Al actualizar desde una versión anterior, la IP de una VM ya encendida aparece con su siguiente ARP. Además, la ficha de la VM enseña los comandos para instalar `qemu-guest-agent` en Debian, Ubuntu, Fedora y Windows. Con varios nodos, actualízalos todos.
 - **v0.39.0**: un disco lleno para todas las VMs, y ahora Nidal lo evita y lo avisa. Clonar, mover, copiar, restaurar, importar, descargar o migrar en frío se niega antes de empezar si no cabe, y dice cuánto falta; si mientras copia el disco se va llenando, lo corta y borra lo que llevaba. Siempre deja 1 GiB libre. Con la copia comprimida no se sabe de antemano cuánto ocupará, así que solo se vigila. El panel y la página Nodos avisan cuando a un nodo le queda poco disco (menos de la décima parte, o de 20 GiB en los grandes) o poca memoria (menos de la décima parte, o de 1 GiB); con `NIDAL_NOTIFY_WEBHOOK` definido llegan también `disk_low`, `disk_ok`, `memory_low` y `memory_ok`, incluido el nodo del plano de control. Los discos de las VMs crecen según escriben, y eso Nidal no lo frena: hazle caso al aviso. No se vigila el espacio de los almacenes NFS, salvo al copiar en ellos.
 - **v0.40.0**: las imágenes cloud instalan solas el agente invitado. Al crear una VM desde una imagen cloud con una clave SSH, `cloud-init` instala `qemu-guest-agent` en el primer arranque, así que Nidal muestra las IPs que tiene el invitado y congela sus sistemas de ficheros en las copias en caliente sin que hagas nada. Va en segundo plano, tarda un par de minutos y necesita Internet: sin él, la VM funciona igual, solo que sin agente. Una casilla del formulario «Crear VM» lo quita (o `guest_agent: false` en la API y `--no-guest-agent` en la CLI). Ojo: la API y la CLI también lo instalan ahora por defecto. Las VMs que ya tienes no cambian; en las instaladas desde una ISO y los discos importados sigue instalándose a mano. Actualiza también los nodos secundarios: uno anterior ignora la opción.
+- **v0.41.0**: discos de VMs en LVM-thin. Si un nodo tiene un pool de volúmenes finos, aparece como un almacén más al crear una VM, en «Mover discos» (pestaña Hardware) y en la API (`"store": "grupo/pool"`, `GET /api/thin-pools`), y la página del nodo muestra lo lleno que está. Para usar un disco libre, crea el pool una vez en el nodo: `vgcreate vms /dev/sdX` (borra ese disco) y `lvcreate --type thin-pool -l 95%FREE -n pool vms`. Las instantáneas, las copias incrementales, los clones enlazados y los discos en caliente funcionan como con ficheros, porque cada volumen lleva dentro un qcow2; mover los discos a un pool o sacarlos de él conserva las instantáneas. Nidal solo toca sus volúmenes (`nidal-<vm>-*`) y nunca crea ni borra un pool. Un pool es de un solo nodo: sin alta disponibilidad ni migración en vivo, y migrar la VM apagada deja sus discos en el disco local del destino. Las imágenes y las copias siguen en el disco local o en NFS. Un pool lleno para todas sus VMs: por eso las copias dejan siempre 1 GiB libre, y el panel y el webhook (`pool_low`, `pool_ok`) avisan antes. El paquete depende ahora de `lvm2` y `thin-provisioning-tools`.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
-- **Fase 3**: LVM-thin, varios proyectos.
+- **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
 
 ## Contribuir

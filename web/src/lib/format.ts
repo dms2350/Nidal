@@ -7,6 +7,11 @@ const dec = (s: string) => (i18n.lang === 'es' ? s.replace('.', ',') : s);
 const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
 
 /** 1536 → "1,5 KiB". */
+/** ¿Ven todos los nodos los discos de este almacén? Los de `local` y los de un pool (`grupo/pool`), no. */
+export function isSharedStore(store: string): boolean {
+	return store !== 'local' && !store.includes('/');
+}
+
 export function formatBytes(n: number): string {
 	if (!Number.isFinite(n) || n < 0) return '–';
 	let v = n;
