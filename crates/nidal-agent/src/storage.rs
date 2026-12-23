@@ -58,6 +58,8 @@ pub enum StorageError {
     DiskTooSmall { requested_gb: u32, base_bytes: u64 },
     #[error("{0}")]
     NoSpace(String),
+    #[error("S3: {0}")]
+    S3(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -1083,7 +1085,11 @@ pub async fn cleanup_partials(data_dir: &Path) -> Result<(), StorageError> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.starts_with('.') && name.contains(".part-") {
-                tokio::fs::remove_file(entry.path()).await?;
+                if entry.file_type().await?.is_dir() {
+                    tokio::fs::remove_dir_all(entry.path()).await?;
+                } else {
+                    tokio::fs::remove_file(entry.path()).await?;
+                }
             }
         }
     }

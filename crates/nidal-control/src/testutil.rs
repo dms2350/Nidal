@@ -11,8 +11,8 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
     ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
-    ObservedState, Progress, RuntimeInfo, ShutdownTimeout, SnapshotOp, VmCounters, VmFirewall,
-    WatchdogState,
+    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, VmCounters,
+    VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -661,6 +661,14 @@ impl NodeApi for FakeNode {
         export: &str,
     ) -> anyhow::Result<()> {
         self.record(&format!("mount_backup_store {name} {server}:{export}"));
+        Ok(())
+    }
+
+    async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()> {
+        self.record(&format!("set_s3_store {name} {}", s3.target.bucket));
+        if s3.secret_key == "mala" {
+            anyhow::bail!("SignatureDoesNotMatch");
+        }
         Ok(())
     }
 

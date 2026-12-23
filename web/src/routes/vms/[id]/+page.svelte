@@ -81,7 +81,7 @@
 	let pools = $state<NodeThinPool[]>([]);
 	// Adónde se pueden mover los discos: con HA, solo a un almacén compartido.
 	let moveTargets = $derived(
-		[...stores.map((s) => s.name), ...pools.filter((p) => p.node === vm?.node).map((p) => p.name)].filter(
+		[...stores.filter((s) => !s.s3).map((s) => s.name), ...pools.filter((p) => p.node === vm?.node).map((p) => p.name)].filter(
 			(s) => s !== vm?.store && (!vm?.ha || isSharedStore(s))
 		)
 	);

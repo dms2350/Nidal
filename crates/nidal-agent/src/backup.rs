@@ -77,7 +77,7 @@ fn nfs_source(server: &str, export: &str) -> String {
     }
 }
 
-fn check_store_name(name: &str) -> anyhow::Result<()> {
+pub(crate) fn check_store_name(name: &str) -> anyhow::Result<()> {
     ensure!(
         is_hostname(name) && name != "local",
         "nombre de almacén no válido: {name}"
@@ -179,7 +179,7 @@ fn check_file(name: &str) -> Result<(), StorageError> {
 }
 
 /// Reenvía el avance de una fase a `out`, en el tramo `from..to` del total.
-fn phase(out: &mpsc::Sender<Progress>, from: u8, to: u8) -> mpsc::Sender<Progress> {
+pub(crate) fn phase(out: &mpsc::Sender<Progress>, from: u8, to: u8) -> mpsc::Sender<Progress> {
     let (tx, mut rx) = mpsc::channel(16);
     let out = out.clone();
     tokio::spawn(async move {
@@ -830,13 +830,20 @@ pub async fn verify(
     Ok(())
 }
 
+/// Todos los ficheros que puede tener una copia.
+pub fn files(file: &str) -> Vec<String> {
+    let disks = (0..=MAX_DATA_DISKS).map(|slot| backup_disk_file(file, slot));
+    let state = VM_STATE_FILES.map(|state| backup_state_file(file, state));
+    disks
+        .chain(state)
+        .chain([backup_state_file(file, SUMS)])
+        .collect()
+}
+
 /// Borra los ficheros de una copia; si no existen no es un error.
 pub async fn delete(dir: &Path, file: &str) -> Result<(), StorageError> {
     check_file(file)?;
-    let disks = (0..=MAX_DATA_DISKS).map(|slot| backup_disk_file(file, slot));
-    let state = VM_STATE_FILES.map(|state| backup_state_file(file, state));
-    let sums = backup_state_file(file, SUMS);
-    for name in disks.chain(state).chain([sums]) {
+    for name in files(file) {
         match tokio::fs::remove_file(dir.join(name)).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}

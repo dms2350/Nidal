@@ -37,7 +37,7 @@ license-file = ["../../LICENSE", "0"]
 extended-description = "Plataforma de virtualización ligera con QEMU/KVM: API REST, Web UI embebida y CLI."
 section = "admin"
 priority = "optional"
-depends = "$auto, qemu-system-x86, qemu-utils, ovmf, swtpm, xorriso, nftables, lvm2, thin-provisioning-tools, systemd, ca-certificates, dnsmasq-base, nfs-common"
+depends = "$auto, qemu-system-x86, qemu-utils, ovmf, swtpm, xorriso, nftables, lvm2, thin-provisioning-tools, rclone, systemd, ca-certificates, dnsmasq-base, nfs-common"
 assets = [
     ["target/release/nidal-server", "usr/bin/", "755"],
     ["target/release/nidal", "usr/bin/", "755"],

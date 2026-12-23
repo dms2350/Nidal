@@ -82,7 +82,7 @@
 			form.extraIso = suggestExtraIso(imgs);
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
-			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local');
+			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local' && !s.s3);
 			pools = await api<NodeThinPool[]>('GET', '/api/thin-pools').catch(() => []);
 		} catch (e) {
 			error = errorText(e);

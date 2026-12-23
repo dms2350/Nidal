@@ -22,6 +22,33 @@ pub struct BackupChain {
     pub base: Option<String>,
 }
 
+/// Bucket S3 donde guardar copias, sin la clave secreta: lo que enseña la API.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct S3Target {
+    /// p. ej. `https://s3.eu-west-1.amazonaws.com`.
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    /// Carpeta dentro del bucket; vacía, la raíz.
+    #[serde(default)]
+    pub prefix: String,
+    pub access_key: String,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct S3Store {
+    #[serde(flatten)]
+    pub target: S3Target,
+    pub secret_key: String,
+}
+
+/// Sin la clave secreta, que si no acabaría en los registros.
+impl std::fmt::Debug for S3Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.target.fmt(f)
+    }
+}
+
 /// El invitado no se apagó dentro del plazo (`NodeApi::shutdown`); el control lo traduce a 409.
 #[derive(Debug, thiserror::Error)]
 #[error("el invitado no se apagó dentro del plazo")]
@@ -207,7 +234,10 @@ pub trait NodeApi: Send + Sync {
         server: &str,
         export: &str,
     ) -> anyhow::Result<()>;
-    /// Desmonta el almacén `name`; si no estaba montado no es un error.
+    /// Da al nodo el almacén S3 `name` y sus claves. Si es nuevo o ha cambiado, falla si no se puede
+    /// escribir y borrar en él.
+    async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()>;
+    /// Desmonta u olvida el almacén `name`; si no lo tenía no es un error.
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.
     async fn clone_disk(

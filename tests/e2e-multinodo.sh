@@ -9,7 +9,8 @@
 # systemd (nidal-vm-<id>) y el tap son globales en el host, y origen y destino no pueden tener la
 # misma VM a la vez en una sola máquina; necesita dos hosts.
 # Requiere root, KVM, systemd, jq y la imagen debian-13 (scripts/fetch-image.sh); para el paso
-# NFS, nfs-kernel-server y nfs-common.
+# NFS, nfs-kernel-server y nfs-common. Con NIDAL_TEST_S3 (dirección de un servidor S3 con el bucket
+# `copias` y las claves clave/secreto-de-prueba), prueba también las copias en S3.
 # Uso: sudo -E bash tests/e2e-multinodo.sh   (desde la raíz del repositorio)
 # Variables: IMAGES_DIR (/var/lib/nidal-dev/images), NIDAL_SERVER_BIN, NIDAL_BIN.
 set -euo pipefail
@@ -509,6 +510,27 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   ! mountpoint -q "$WORK2/backup-stores/nas" || fail "el almacén sigue montado en el nodo"
 else
   log "5b. sin exportfs o mount.nfs: se omite la prueba del almacén NFS"
+fi
+
+if [ -n "${NIDAL_TEST_S3:-}" ]; then
+  log "5d. v0.42: copia a un S3 y a imagen en el otro nodo"
+  S3="$(jq -nc --arg e "$NIDAL_TEST_S3" '{name: "nube", s3: {endpoint: $e, region: "us-east-1", bucket: "copias", prefix: "e2e",
+    access_key: "clave", secret_key: "secreto-de-prueba"}}')"
+  jpost /api/backup-stores "$S3" | jq -e '.s3.bucket == "copias" and (.s3 | has("secret_key") | not)' >/dev/null \
+    || fail "no se creó el almacén S3"
+  run_task "/api/instances/$ID/backup" '{"store": "nube"}' 300
+  BID="$(api "$SERVER_URL/api/backups" | jq -r '.[] | select(.store == "nube") | .id')"
+  [ -n "$BID" ] || fail "la copia no figura en el almacén nube"
+  run_task "/api/backups/$BID/verify" '{}' 300
+  # El otro nodo recibe las claves en la próxima vuelta del reconciliador (cada 30 s).
+  sleep 35
+  run_task "/api/backups/$BID/image" "$(jq -nc --arg n "$NODE" '{name: "de-s3", node: $n}')" 300
+  [ -f "$WORK2/images/de-s3.qcow2" ] || fail "la imagen no se creó en el nodo"
+  api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null
+  api -X DELETE "$SERVER_URL/api/backup-stores/nube" >/dev/null
+  ! ls -d "$WORK"/backups/.s3.part-* "$WORK2"/backups/.s3.part-* 2>/dev/null || fail "quedaron carpetas temporales"
+else
+  log "5d. sin NIDAL_TEST_S3: se omite la prueba del almacén S3"
 fi
 
 log "6. limpieza"

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.41.0"
+    "version": "0.42.0"
   },
   "paths": {
     "/api/about": {
@@ -322,7 +322,7 @@
             }
           },
           "400": {
-            "description": "Datos no válidos"
+            "description": "Datos no válidos, o no se puede escribir en el bucket"
           },
           "401": {
             "description": "Sin credenciales"
@@ -352,7 +352,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Borrado (las copias del recurso NFS no se tocan)"
+            "description": "Borrado (lo que haya en el recurso NFS o en el bucket no se toca)"
           },
           "401": {
             "description": "Sin credenciales"
@@ -365,6 +365,49 @@
           },
           "409": {
             "description": "Es `local`, aún tiene copias registradas o discos de VMs"
+          }
+        }
+      }
+    },
+    "/api/backup-stores/{name}/keys": {
+      "put": {
+        "operationId": "change_keys",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Almacén S3",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/S3Keys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiadas"
+          },
+          "400": {
+            "description": "Claves no válidas, o con ellas no se puede escribir en el bucket: siguen las de antes"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "404": {
+            "description": "No hay un almacén S3 con ese nombre"
           }
         }
       }
@@ -3697,18 +3740,29 @@
               "string",
               "null"
             ],
-            "description": "Ruta exportada, p. ej. `/srv/nidal`; `null` en `local`."
+            "description": "Ruta exportada, p. ej. `/srv/nidal`; `null` en los demás."
           },
           "name": {
             "type": "string",
             "description": "`local` o el nombre dado al crearlo."
+          },
+          "s3": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/S3Target",
+                "description": "Bucket S3, sin la clave secreta; `null` en los demás. Solo guarda copias."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "server": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Servidor NFS (nombre o IP); `null` en `local`."
+            "description": "Servidor NFS (nombre o IP); `null` en los demás."
           }
         }
       },
@@ -3918,10 +3972,9 @@
       },
       "CreateBackupStore": {
         "type": "object",
+        "description": "Un recurso NFS (`server` y `export`) o un bucket S3 (`s3`).",
         "required": [
-          "name",
-          "server",
-          "export"
+          "name"
         ],
         "properties": {
           "export": {
@@ -3929,6 +3982,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "s3": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/S3Store"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "server": {
             "type": "string"
@@ -5460,6 +5523,68 @@
             ],
             "format": "int64",
             "description": "Cuándo arrancó (segundos Unix); `null` si está apagada."
+          }
+        }
+      },
+      "S3Keys": {
+        "type": "object",
+        "required": [
+          "access_key",
+          "secret_key"
+        ],
+        "properties": {
+          "access_key": {
+            "type": "string"
+          },
+          "secret_key": {
+            "type": "string"
+          }
+        }
+      },
+      "S3Store": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/S3Target"
+          },
+          {
+            "type": "object",
+            "required": [
+              "secret_key"
+            ],
+            "properties": {
+              "secret_key": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "S3Target": {
+        "type": "object",
+        "description": "Bucket S3 donde guardar copias, sin la clave secreta: lo que enseña la API.",
+        "required": [
+          "endpoint",
+          "region",
+          "bucket",
+          "access_key"
+        ],
+        "properties": {
+          "access_key": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "p. ej. `https://s3.eu-west-1.amazonaws.com`."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Carpeta dentro del bucket; vacía, la raíz."
+          },
+          "region": {
+            "type": "string"
           }
         }
       },

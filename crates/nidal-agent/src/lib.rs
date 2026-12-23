@@ -18,6 +18,7 @@ pub mod qemu;
 pub mod qga;
 pub mod qmp;
 pub mod remote;
+pub mod s3;
 pub mod storage;
 pub mod systemd;
 pub mod upgrade;
@@ -34,8 +35,9 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo,
-    SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall, WatchdogState,
-    is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
+    S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall,
+    WatchdogState, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
+    validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -55,12 +57,18 @@ const TPM_INCOMING: &str = "tpm.state.incoming";
 /// Cuánto se espera a que el invitado suelte un disco o una tarjeta de red que se quita en caliente.
 const UNPLUG_WAIT: Duration = Duration::from_secs(20);
 
+/// De dónde se lee una copia: su carpeta y, si se bajó de un S3, la temporal que hay que conservar
+/// mientras se use. El avance que queda va por el canal.
+type OpenBackup = (PathBuf, Option<s3::Spool>, mpsc::Sender<Progress>);
+
 pub struct Agent {
     data_dir: PathBuf,
     run_dir: PathBuf,
     arp: arp::ArpTable,
     /// Lo pone el autocerco; sin él (nodo del control), `None`.
     watchdog: Mutex<Option<WatchdogState>>,
+    /// Almacenes S3 y sus claves: se los da el control y no se escriben en el disco.
+    s3: Mutex<HashMap<String, S3Store>>,
 }
 
 impl Agent {
@@ -70,6 +78,7 @@ impl Agent {
             run_dir,
             arp: arp::ArpTable::default(),
             watchdog: Mutex::new(None),
+            s3: Mutex::default(),
         }
     }
 
@@ -99,6 +108,95 @@ impl Agent {
     pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
         qga::thaw_leftovers(&self.run_dir);
         Ok(storage::cleanup_partials(&self.data_dir).await?)
+    }
+
+    fn s3_store(&self, name: &str) -> Option<S3Store> {
+        self.s3.lock().unwrap().get(name).cloned()
+    }
+
+    /// Sustitutos de los discos de la última copia de la tarea `job` que se subió a un S3.
+    fn s3_bases(&self, id: Uuid, job: Uuid) -> PathBuf {
+        self.vm_run_dir(id).join(format!("s3-{job}"))
+    }
+
+    /// Copia de la VM, encendida o apagada, en la carpeta `dir`.
+    async fn backup_to(
+        &self,
+        dir: &Path,
+        id: Uuid,
+        file: &str,
+        chain: Option<&BackupChain>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let r = if systemd::is_active(id).await? {
+            backup::live(
+                &storage::instance_dir(&self.data_dir, id),
+                dir,
+                self.qmp(id).await?,
+                &self.qga_sock(id),
+                &storage::vm_disks(&self.data_dir, id),
+                file,
+                chain,
+                progress,
+            )
+            .await
+        } else {
+            backup::offline(&self.data_dir, dir, id, file, progress).await
+        };
+        r.map_err(image_err)
+    }
+
+    async fn backup_to_s3(
+        &self,
+        s3: &S3Store,
+        id: Uuid,
+        file: &str,
+        chain: Option<&BackupChain>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let spool = s3::Spool::new(&self.data_dir)?;
+        let bases = chain.map(|c| self.s3_bases(id, c.job));
+        if let (Some(bases), Some(base)) = (&bases, chain.and_then(|c| c.base.as_deref())) {
+            s3::use_bases(bases, &spool.0, base).await?;
+        }
+        let made = backup::phase(&progress, 0, 50);
+        let size = self.backup_to(&spool.0, id, file, chain, made).await?;
+        let _ = progress
+            .send(Progress::Log("subiendo la copia".into()))
+            .await;
+        s3::upload(s3, &spool.0, file, &backup::phase(&progress, 50, 100)).await?;
+        // Sin ellos, la siguiente es completa.
+        if let Some(bases) = bases.filter(|_| self.vm_run_dir(id).exists())
+            && let Err(e) = s3::keep_bases(&spool.0, &bases, file).await
+        {
+            tracing::warn!("la próxima copia de {id} será completa: {e}");
+        }
+        Ok(size)
+    }
+
+    /// Deja a mano los ficheros `names` de una copia; con `chain`, también las copias en las que se
+    /// apoyan. Los de un S3 se bajan.
+    async fn open_backup(
+        &self,
+        store: &str,
+        names: Vec<String>,
+        chain: bool,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<OpenBackup> {
+        let Some(s3) = self.s3_store(store) else {
+            let dir = backup::store_dir(&self.data_dir, store).await?;
+            return Ok((dir, None, progress));
+        };
+        let spool = s3::Spool::new(&self.data_dir)?;
+        let _ = progress
+            .send(Progress::Log("bajando la copia".into()))
+            .await;
+        let down = backup::phase(&progress, 0, 50);
+        s3::download(&s3, &spool.0, names, chain, &down)
+            .await
+            .map_err(image_err)?;
+        let rest = backup::phase(&progress, 50, 100);
+        Ok((spool.0.clone(), Some(spool), rest))
     }
 
     async fn remove_run_dir(&self, id: Uuid) {
@@ -1023,23 +1121,11 @@ impl NodeApi for Agent {
         chain: Option<&BackupChain>,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
+        if let Some(s3) = self.s3_store(store) {
+            return self.backup_to_s3(&s3, id, file, chain, progress).await;
+        }
         let dir = backup::store_dir(&self.data_dir, store).await?;
-        let r = if systemd::is_active(id).await? {
-            backup::live(
-                &storage::instance_dir(&self.data_dir, id),
-                &dir,
-                self.qmp(id).await?,
-                &self.qga_sock(id),
-                &storage::vm_disks(&self.data_dir, id),
-                file,
-                chain,
-                progress,
-            )
-            .await
-        } else {
-            backup::offline(&self.data_dir, &dir, id, file, progress).await
-        };
-        r.map_err(image_err)
+        self.backup_to(&dir, id, file, chain, progress).await
     }
 
     async fn has_backup_base(
@@ -1051,11 +1137,22 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             return Ok(false);
         }
-        let dir = backup::store_dir(&self.data_dir, store).await?;
+        let s3 = self.s3_store(store);
+        let dir = match s3 {
+            Some(_) => self.s3_bases(id, chain.job),
+            None => backup::store_dir(&self.data_dir, store).await?,
+        };
         let blocks = self.qmp(id).await?.execute("query-block", None).await?;
-        Ok(storage::vm_disks(&self.data_dir, id)
+        let names: Vec<_> = storage::vm_disks(&self.data_dir, id)
             .into_iter()
-            .any(|slot| backup::base_of(&blocks, &dir, &format!("disk{slot}"), chain).is_some()))
+            .filter_map(|slot| backup::base_of(&blocks, &dir, &format!("disk{slot}"), chain))
+            .collect();
+        // Lo que hay en el nodo son sustitutos: las copias pueden haberse borrado del bucket.
+        Ok(!names.is_empty()
+            && match s3 {
+                Some(s3) => s3::all_there(&s3, &names).await?,
+                None => true,
+            })
     }
 
     async fn restore_backup(
@@ -1069,7 +1166,8 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de restaurar una copia");
         }
-        let dir = backup::store_dir(&self.data_dir, store).await?;
+        let names = backup::files(file);
+        let (dir, _spool, progress) = self.open_backup(store, names, true, progress).await?;
         backup::restore(&self.data_dir, &dir, id, file, data_disks, progress)
             .await
             .map_err(image_err)
@@ -1082,7 +1180,8 @@ impl NodeApi for Agent {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        let dir = backup::store_dir(&self.data_dir, store).await?;
+        let names = vec![file.to_owned()];
+        let (dir, _spool, progress) = self.open_backup(store, names, true, progress).await?;
         backup::to_image(&self.data_dir, &dir, file, name, progress)
             .await
             .map_err(image_err)
@@ -1095,13 +1194,17 @@ impl NodeApi for Agent {
         data_disks: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
-        let dir = backup::store_dir(&self.data_dir, store).await?;
+        let names = backup::files(file);
+        let (dir, _spool, progress) = self.open_backup(store, names, false, progress).await?;
         backup::verify(&dir, file, data_disks, progress)
             .await
             .map_err(image_err)
     }
 
     async fn delete_backup(&self, store: &str, file: &str) -> anyhow::Result<()> {
+        if let Some(s3) = self.s3_store(store) {
+            return Ok(s3::delete(&s3, file).await?);
+        }
         let dir = backup::store_dir(&self.data_dir, store).await?;
         Ok(backup::delete(&dir, file).await?)
     }
@@ -1113,7 +1216,22 @@ impl NodeApi for Agent {
     ) -> anyhow::Result<()> {
         backup::mount_store(&self.data_dir, name, server, export).await
     }
+    async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()> {
+        backup::check_store_name(name)?;
+        // El control lo repite en cada vuelta: solo se prueba lo que cambia.
+        if self.s3_store(name).as_ref() == Some(s3) {
+            return Ok(());
+        }
+        let errors = validate_s3(s3);
+        if let Some(e) = errors.first() {
+            bail!("{}: {}", e.field, e.message);
+        }
+        s3::check(s3).await?;
+        self.s3.lock().unwrap().insert(name.to_owned(), s3.clone());
+        Ok(())
+    }
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
+        self.s3.lock().unwrap().remove(name);
         backup::unmount_store(&self.data_dir, name).await
     }
 }
@@ -1868,6 +1986,110 @@ mod tests {
             agent.delete_backup("local", file).await.unwrap();
         }
         assert_eq!(std::fs::read_dir(data.join("backups")).unwrap().count(), 3);
+
+        // Lo mismo en un S3 (docs/fase42-plan.md), sin tener en el nodo la copia anterior.
+        if let Ok(endpoint) = std::env::var("NIDAL_TEST_S3") {
+            let mut s3 = S3Store {
+                target: nidal_common::S3Target {
+                    endpoint,
+                    region: "us-east-1".into(),
+                    bucket: "copias".into(),
+                    prefix: format!("prueba/{job}"),
+                    access_key: "clave".into(),
+                },
+                secret_key: "otra".into(),
+            };
+            let e = agent.set_s3_store("nube", &s3).await.unwrap_err();
+            assert!(format!("{e:#}").contains("SignatureDoesNotMatch"), "{e:#}");
+            s3.secret_key = "secreto-de-prueba".into();
+            agent.set_s3_store("nube", &s3).await.unwrap();
+            let progress = || {
+                let (tx, mut rx) = mpsc::channel(64);
+                tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                tx
+            };
+            let up = async |file: &str, base: Option<&str>| {
+                let chain = chain(base);
+                agent
+                    .backup(id, "nube", file, Some(&chain), progress())
+                    .await
+            };
+            let image = async |file: &str, name: &str| {
+                agent
+                    .backup_to_image("nube", file, name, progress())
+                    .await
+                    .unwrap();
+                sh(&format!(
+                    "qemu-img compare -U {} {}/images/{name}.qcow2 >/dev/null; echo $?",
+                    disk1.display(),
+                    data.display()
+                ))
+            };
+            let full = up("s1.qcow2", None).await.unwrap();
+            write("write -P 11 50M 1M").await;
+            write("write -z 30M 1M").await;
+            let base = chain(Some("s1.qcow2"));
+            assert!(agent.has_backup_base(id, "nube", &base).await.unwrap());
+            let size = up("s2.qcow2", Some("s1.qcow2")).await.unwrap();
+            assert!(size < full, "{size} < {full}");
+            assert_eq!(image("s2.disk1.qcow2", "desde-s2").await, "0");
+            write("write -P 12 60M 1M").await;
+            up("s3.qcow2", Some("s2.qcow2")).await.unwrap();
+            assert_eq!(image("s3.disk1.qcow2", "desde-s3").await, "0");
+            for file in ["s1.qcow2", "s2.qcow2", "s3.qcow2"] {
+                agent
+                    .verify_backup("nube", file, &[1], progress())
+                    .await
+                    .unwrap();
+            }
+            // Si no se puede subir, falla y no queda nada a medias; la siguiente es completa.
+            let good = s3.clone();
+            s3.secret_key = "caducada".into();
+            agent.s3.lock().unwrap().insert("nube".into(), s3);
+            up("mal.qcow2", Some("s3.qcow2")).await.unwrap_err();
+            agent.s3.lock().unwrap().insert("nube".into(), good);
+            up("s4.qcow2", Some("s3.qcow2")).await.unwrap();
+            // Restaurar la última de una cadena en la carpeta de otra VM.
+            let other = Uuid::new_v4();
+            let other_dir = storage::instance_dir(&data, other);
+            std::fs::create_dir_all(&other_dir).unwrap();
+            for file in ["s3.qcow2", "s4.qcow2"] {
+                agent
+                    .restore_backup(other, "nube", file, &[1], progress())
+                    .await
+                    .unwrap();
+                let same = format!(
+                    "qemu-img compare -U {} {}/disk1.qcow2 >/dev/null; echo $?",
+                    disk1.display(),
+                    other_dir.display()
+                );
+                assert_eq!(sh(&same), "0", "{file}");
+            }
+            std::fs::remove_dir_all(&other_dir).unwrap();
+            // Borrada del bucket: ni sirve de base ni pasa la comprobación.
+            agent.delete_backup("nube", "s4.qcow2").await.unwrap();
+            agent.delete_backup("nube", "s4.qcow2").await.unwrap();
+            let base = chain(Some("s4.qcow2"));
+            assert!(!agent.has_backup_base(id, "nube", &base).await.unwrap());
+            let e = agent.verify_backup("nube", "s4.qcow2", &[1], progress());
+            let e = e.await.unwrap_err();
+            assert!(
+                matches!(e.downcast_ref(), Some(nidal_common::ImageError::BadDisk(_))),
+                "{e:#}"
+            );
+            for file in ["s1.qcow2", "s2.qcow2", "s3.qcow2"] {
+                agent.delete_backup("nube", file).await.unwrap();
+            }
+            for name in ["desde-s2", "desde-s3"] {
+                agent.delete_image(name).await.unwrap();
+            }
+            agent.unmount_backup_store("nube").await.unwrap();
+            assert!(up("s5.qcow2", None).await.is_err(), "ya no hay almacén");
+            // Sin carpetas temporales olvidadas.
+            assert_eq!(std::fs::read_dir(data.join("backups")).unwrap().count(), 3);
+        } else {
+            eprintln!("sin NIDAL_TEST_S3: copias en S3 sin probar");
+        }
 
         // Clonado en caliente: los dos discos en una transacción, cada uno con su base.
         let copy = Uuid::new_v4();

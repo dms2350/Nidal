@@ -413,6 +413,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
             server,
             export,
         } => v(node.mount_backup_store(&name, &server, &export).await?)?,
+        Call::SetS3Store { name, s3 } => v(node.set_s3_store(&name, &s3).await?)?,
         Call::UnmountBackupStore(name) => v(node.unmount_backup_store(&name).await?)?,
     })
 }

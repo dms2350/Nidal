@@ -17,6 +17,13 @@
 	let sName = $state('');
 	let sServer = $state('');
 	let sExport = $state('');
+	let sKind = $state<'nfs' | 's3'>('nfs');
+	const noS3 = () => ({ endpoint: '', region: 'us-east-1', bucket: '', prefix: '', access_key: '', secret_key: '' });
+	let s3 = $state(noS3());
+	// Almacén S3 al que se le cambian las claves, en el mismo formulario.
+	let keysOf = $state<string | null>(null);
+	const S3_FIELDS = ['endpoint', 'region', 'bucket', 'prefix', 'access_key', 'secret_key'] as const;
+	const S3_LABEL = { endpoint: 'bk.endpoint', region: 'bk.region', bucket: 'bk.bucket', prefix: 'bk.prefix', access_key: 'bk.accessKey', secret_key: 'bk.secretKey' } as const;
 	let storeErr = $state<Record<string, string>>({});
 	// Copia que se está restaurando como VM nueva.
 	let fresh = $state<BackupView | null>(null);
@@ -129,14 +136,19 @@
 		e.preventDefault();
 		error = null;
 		storeErr = {};
+		busy = true;
 		try {
-			await api('POST', '/api/backup-stores', { name: sName, server: sServer, export: sExport });
+			if (keysOf) await api('PUT', `/api/backup-stores/${keysOf}/keys`, { access_key: s3.access_key, secret_key: s3.secret_key });
+			else await api('POST', '/api/backup-stores', sKind === 's3' ? { name: sName, s3 } : { name: sName, server: sServer, export: sExport });
 			sName = sServer = sExport = '';
+			s3 = noS3();
+			keysOf = null;
 			await load();
 		} catch (e) {
 			if (e instanceof ApiError && e.fields.length) storeErr = Object.fromEntries(e.fields.map((f) => [f.field, f.message]));
 			else error = errorText(e);
 		}
+		busy = false;
 	}
 
 	async function removeStore(s: BackupStore) {
@@ -237,7 +249,7 @@
 				<div>
 					<label for="new-store" class="mb-1 block text-sm">{t('bk.disksIn')}</label>
 					<select id="new-store" class="input" bind:value={newStore}>
-						{#each stores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+						{#each stores.filter((s) => !s.s3) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
 					</select>
 				</div>
 			{/if}
@@ -337,24 +349,40 @@
 		<h2 id="stores-h" class="mb-2">{t('bk.stores')}</h2>
 		<p class="mb-2 text-sm text-slate-600">{t('bk.storesHelp')}</p>
 		<table>
-			<thead><tr><th>{t('col.name')}</th><th>{t('bk.server')}</th><th>{t('bk.export')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+			<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('bk.where')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 			<tbody>
 				{#each stores as s (s.name)}
 					<tr>
 						<td>{s.name}</td>
-						{#if s.server}<td>{s.server}</td><td><code>{s.export}</code></td>{:else}<td colspan="2" class="text-sm text-slate-600">{t('bk.localStore')}</td>{/if}
-						<td>{#if s.server && can('Datastore.Allocate')}<button type="button" class="btn btn-danger" onclick={() => removeStore(s)}>{t('common.delete')}</button>{/if}</td>
+						{#if s.s3}<td>S3</td><td><code>{[s.s3.endpoint, s.s3.bucket, s.s3.prefix].filter(Boolean).join('/')}</code></td>{:else if s.server}<td>NFS</td><td><code>{s.server}:{s.export}</code></td>{:else}<td colspan="2" class="text-sm text-slate-600">{t('bk.localStore')}</td>{/if}
+						<td>{#if s.s3 && can('Datastore.Allocate')}<button type="button" class="btn mr-1" onclick={() => { keysOf = s.name; s3 = noS3(); storeErr = {}; }}>{t('bk.changeKeys')}</button> {/if}{#if s.name !== 'local' && can('Datastore.Allocate')}<button type="button" class="btn btn-danger" onclick={() => removeStore(s)}>{t('common.delete')}</button>{/if}</td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
 		{#if can('Datastore.Allocate')}
 			<form class="mt-4 grid gap-3 border-t border-slate-700 pt-4 sm:grid-cols-4 sm:items-end" onsubmit={addStore}>
+				{#if keysOf}<h3 class="font-medium sm:col-span-4">{t('bk.changeKeysOf', { name: keysOf })}</h3>{:else}
+				<div>
+					<label for="skind" class="mb-1 block text-sm font-medium">{t('bk.kind')}</label>
+					<select id="skind" class="input" bind:value={sKind}><option value="nfs">NFS</option><option value="s3">S3</option></select>
+				</div>
 				<div>
 					<label for="sname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
 					<input id="sname" class="input" bind:value={sName} placeholder="nas" aria-invalid={!!storeErr.name} />
 					{#if storeErr.name}<p class="mt-1 text-sm text-red-400">{storeErr.name}</p>{/if}
 				</div>
+				{/if}
+				{#if keysOf || sKind === 's3'}
+					{#each keysOf ? (['access_key', 'secret_key'] as const) : S3_FIELDS as f (f)}
+						<div>
+							<label for="s3-{f}" class="mb-1 block text-sm font-medium">{t(S3_LABEL[f])}</label>
+							<input id="s3-{f}" class="input" type={f === 'secret_key' ? 'password' : 'text'} autocomplete="off" bind:value={s3[f]} placeholder={f === 'endpoint' ? 'https://s3.eu-west-1.amazonaws.com' : undefined} aria-invalid={!!storeErr[f]} />
+						</div>
+					{/each}
+					<!-- Debajo y a lo ancho: el motivo que da el servicio puede ser largo. -->
+					{#each S3_FIELDS.filter((f) => storeErr[f]) as f (f)}<p class="text-sm text-red-400 sm:col-span-4">{t(S3_LABEL[f])}: {storeErr[f]}</p>{/each}
+				{:else}
 				<div>
 					<label for="sserver" class="mb-1 block text-sm font-medium">{t('bk.server')}</label>
 					<input id="sserver" class="input" bind:value={sServer} placeholder="192.168.1.5" aria-invalid={!!storeErr.server} />
@@ -365,7 +393,11 @@
 					<input id="sexport" class="input" bind:value={sExport} placeholder="/srv/nidal" aria-invalid={!!storeErr.export} />
 					{#if storeErr.export}<p class="mt-1 text-sm text-red-400">{storeErr.export}</p>{/if}
 				</div>
-				<div><button class="btn btn-primary">{t('bk.addStore')}</button></div>
+				{/if}
+				<div class="flex gap-2">
+					<button class="btn btn-primary" disabled={busy}>{busy && (keysOf || sKind === 's3') ? t('bk.testing') : keysOf ? t('common.save') : t('bk.addStore')}</button>
+					{#if keysOf}<button type="button" class="btn" onclick={() => { keysOf = null; s3 = noS3(); storeErr = {}; }}>{t('common.cancel')}</button>{/if}
+				</div>
 			</form>
 		{/if}
 	</section>

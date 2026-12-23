@@ -205,7 +205,7 @@ struct BackupRow {
     disk_gb: i64,
     /// JSON (`Vec<DataDiskView>`).
     data_disks: String,
-    /// Almacén donde está el fichero (`local` o un NFS).
+    /// Almacén donde está el fichero (`local`, un NFS o un S3).
     store: String,
     /// Nodo que la hizo: el único que tiene las copias del almacén `local`.
     node_id: String,
@@ -214,7 +214,7 @@ struct BackupRow {
 }
 
 impl BackupRow {
-    /// Nodo que tiene el fichero; los almacenes NFS los montan todos, así que basta el local.
+    /// Nodo que tiene el fichero; a los demás almacenes llegan todos, así que basta el local.
     fn home(&self) -> &str {
         if self.store == LOCAL {
             &self.node_id
@@ -244,7 +244,7 @@ async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
 }
 
 /// El nodo `id` del clúster, o 404.
-fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
+pub(crate) fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
     let node = s.nodes.read().unwrap().get(id).cloned();
     node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))
 }

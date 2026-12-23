@@ -62,7 +62,12 @@ jobs:
     needs: [check, web]
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common lvm2 thin-provisioning-tools
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common lvm2 thin-provisioning-tools rclone
+      - name: Servidor S3 de pruebas
+        run: |
+          mkdir -p /tmp/s3/copias
+          docker run -d -p 127.0.0.1:19000:8080 -v /tmp/s3:/data rclone/rclone:1.68.2 serve s3 --auth-key clave,secreto-de-prueba --addr :8080 /data
+          echo NIDAL_TEST_S3=http://127.0.0.1:19000 >> "$GITHUB_ENV"
       - name: Activar KVM para todos
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

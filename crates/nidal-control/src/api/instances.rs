@@ -100,15 +100,21 @@ async fn has_pool(node: &dyn nidal_common::NodeApi, pool: &str) -> bool {
     info.is_ok_and(|i| i.thin_pools.iter().any(|p| p.name == pool))
 }
 
-/// 404 si los discos de una VM del nodo `node_id` no pueden ir a `store`: ni es `local`, ni un almacén
-/// NFS, ni un pool de ese nodo.
+/// 404 si `store` no es `local`, ni un almacén, ni un pool del nodo `node_id`; 409 si es un S3, que no
+/// admite discos de VMs.
 pub(crate) async fn check_disk_store(
     s: &AppState,
     node_id: &str,
     store: &str,
 ) -> Result<(), ApiError> {
     if !is_thin_pool(store) {
-        return super::backups::check_store(s, store).await;
+        super::backups::check_store(s, store).await?;
+        if super::backup_stores::s3_store(s, store).await?.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "el almacén {store} es un S3: solo guarda copias"
+            )));
+        }
+        return Ok(());
     }
     let node = s.nodes.read().unwrap().get(node_id).cloned();
     match node {

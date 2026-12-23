@@ -165,6 +165,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backup-stores/{name}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["change_keys"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backups": {
         parameters: {
             query?: never;
@@ -1348,11 +1364,12 @@ export interface components {
             store?: string | null;
         };
         BackupStore: {
-            /** @description Ruta exportada, p. ej. `/srv/nidal`; `null` en `local`. */
+            /** @description Ruta exportada, p. ej. `/srv/nidal`; `null` en los demás. */
             export?: string | null;
             /** @description `local` o el nombre dado al crearlo. */
             name: string;
-            /** @description Servidor NFS (nombre o IP); `null` en `local`. */
+            s3?: components["schemas"]["S3Target"] | null;
+            /** @description Servidor NFS (nombre o IP); `null` en los demás. */
             server?: string | null;
         };
         BackupToVmRequest: {
@@ -1440,10 +1457,12 @@ export interface components {
             /** @description Nodo de destino (`GET /api/nodes`). */
             node: string;
         };
+        /** @description Un recurso NFS (`server` y `export`) o un bucket S3 (`s3`). */
         CreateBackupStore: {
-            export: string;
+            export?: string;
             name: string;
-            server: string;
+            s3?: components["schemas"]["S3Store"] | null;
+            server?: string;
         };
         CreateGroup: {
             name: string;
@@ -1979,6 +1998,23 @@ export interface components {
              * @description Cuándo arrancó (segundos Unix); `null` si está apagada.
              */
             started_at?: number | null;
+        };
+        S3Keys: {
+            access_key: string;
+            secret_key: string;
+        };
+        S3Store: components["schemas"]["S3Target"] & {
+            secret_key: string;
+        };
+        /** @description Bucket S3 donde guardar copias, sin la clave secreta: lo que enseña la API. */
+        S3Target: {
+            access_key: string;
+            bucket: string;
+            /** @description p. ej. `https://s3.eu-west-1.amazonaws.com`. */
+            endpoint: string;
+            /** @description Carpeta dentro del bucket; vacía, la raíz. */
+            prefix?: string;
+            region: string;
         };
         SaveImageRequest: {
             /** @description Nombre de la imagen qcow2 resultante. */
@@ -2550,7 +2586,7 @@ export interface operations {
                     "application/json": components["schemas"]["BackupStore"];
                 };
             };
-            /** @description Datos no válidos */
+            /** @description Datos no válidos, o no se puede escribir en el bucket */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2592,7 +2628,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Borrado (las copias del recurso NFS no se tocan) */
+            /** @description Borrado (lo que haya en el recurso NFS o en el bucket no se toca) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -2622,6 +2658,59 @@ export interface operations {
             };
             /** @description Es `local`, aún tiene copias registradas o discos de VMs */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Almacén S3 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["S3Keys"];
+            };
+        };
+        responses: {
+            /** @description Cambiadas */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Claves no válidas, o con ellas no se puede escribir en el bucket: siguen las de antes */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No hay un almacén S3 con ese nombre */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

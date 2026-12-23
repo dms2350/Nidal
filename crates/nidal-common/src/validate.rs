@@ -6,7 +6,7 @@ use serde::Serialize;
 use url::{Host, Url};
 use utoipa::ToSchema;
 
-use crate::{CreateInstanceRequest, Firmware, UpdateInstanceRequest};
+use crate::{CreateInstanceRequest, Firmware, S3Store, UpdateInstanceRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FieldError {
@@ -448,9 +448,96 @@ pub fn is_export(s: &str) -> bool {
             .all(|c| c.is_ascii_graphic() && !matches!(c, ',' | ':' | '\\'))
 }
 
+/// Errores de un almacén S3. Bucket y carpeta acaban en una ruta de `rclone`; lo demás, en su entorno.
+pub fn validate_s3(s3: &S3Store) -> Vec<FieldError> {
+    let t = &s3.target;
+    let word = |s: &str, extra: &[u8]| {
+        !s.is_empty()
+            && s.len() <= 200
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+    };
+    let key = |s: &str| !s.is_empty() && s.len() <= 500 && s.bytes().all(|c| c.is_ascii_graphic());
+    let endpoint = download_url(&t.endpoint, true)
+        .is_ok_and(|u| u.path() == "/" && u.query().is_none() && u.fragment().is_none());
+    let bucket = word(&t.bucket, b".-_") && !t.bucket.starts_with(['.', '-']);
+    let prefix = t.prefix.is_empty()
+        || t.prefix
+            .split('/')
+            .all(|p| word(p, b".-_") && !p.starts_with('.'));
+    [
+        (
+            endpoint,
+            "endpoint",
+            "URL http o https, sin ruta: el bucket va aparte",
+        ),
+        (
+            word(&t.region, b"-_"),
+            "region",
+            "letras, cifras y guiones; si el proveedor no usa regiones, `us-east-1`",
+        ),
+        (bucket, "bucket", "nombre de bucket no válido"),
+        (
+            prefix,
+            "prefix",
+            "carpetas de letras, cifras, puntos y guiones, sin barra al principio ni al final",
+        ),
+        (key(&t.access_key), "access_key", "falta o no es válida"),
+        (key(&s3.secret_key), "secret_key", "falta o no es válida"),
+    ]
+    .into_iter()
+    .filter(|(ok, ..)| !ok)
+    .map(|(_, field, message)| FieldError {
+        field,
+        message: message.into(),
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_s3_stores() {
+        let s3 = |endpoint: &str, bucket: &str, prefix: &str| S3Store {
+            target: crate::S3Target {
+                endpoint: endpoint.into(),
+                region: "eu-west-1".into(),
+                bucket: bucket.into(),
+                prefix: prefix.into(),
+                access_key: "AKIA".into(),
+            },
+            secret_key: "se/cre+to=".into(),
+        };
+        let fields = |s: S3Store| {
+            let errs = validate_s3(&s).into_iter().map(|e| e.field);
+            errs.collect::<Vec<_>>()
+        };
+        let aws = "https://s3.eu-west-1.amazonaws.com";
+        for ok in [
+            s3(aws, "mis-copias", ""),
+            s3("http://192.168.1.5:9000/", "copias", "casa/nidal"),
+        ] {
+            assert!(!format!("{ok:?}").contains("se/cre"));
+            assert!(fields(ok).is_empty());
+        }
+        for bad in [
+            "",
+            "s3.example.com",
+            "https://x.com/b",
+            "https://u:p@x.com",
+            "https://x.com?a",
+        ] {
+            assert_eq!(fields(s3(bad, "b", "")), ["endpoint"], "{bad}");
+        }
+        for bad in ["", "a/b", "a:b", "../b", "a b"] {
+            assert_eq!(fields(s3(aws, bad, "")), ["bucket"], "{bad}");
+        }
+        for bad in ["/a", "a/", "a//b", "../a", "a/../b", "a b"] {
+            assert_eq!(fields(s3(aws, "b", bad)), ["prefix"], "{bad}");
+        }
+    }
 
     #[test]
     fn validates_servers_and_exports() {

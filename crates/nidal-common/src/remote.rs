@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec,
-    LiveResize, NetworkSpec, Progress, ShutdownTimeout, SnapshotOp, VmFirewall,
+    LiveResize, NetworkSpec, Progress, S3Store, ShutdownTimeout, SnapshotOp, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -161,6 +161,11 @@ pub enum Call {
         name: String,
         server: String,
         export: String,
+    },
+    /// Nueva en la v0.42: un nodo anterior la rechaza.
+    SetS3Store {
+        name: String,
+        s3: S3Store,
     },
     UnmountBackupStore(String),
 }

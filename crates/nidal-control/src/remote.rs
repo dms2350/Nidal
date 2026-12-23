@@ -12,8 +12,9 @@ use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostInfo,
     IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize,
-    NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo, SnapshotOp, TASK_PATH,
-    Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo, S3Store, SnapshotOp,
+    TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery,
+    VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -429,6 +430,13 @@ impl NodeApi for RemoteNode {
             name: name.to_owned(),
             server: server.to_owned(),
             export: export.to_owned(),
+        })
+        .await
+    }
+    async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()> {
+        self.call(Call::SetS3Store {
+            name: name.to_owned(),
+            s3: s3.clone(),
         })
         .await
     }
