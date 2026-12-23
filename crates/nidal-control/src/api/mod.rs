@@ -599,6 +599,31 @@ mod tests {
         );
     }
 
+    /// El nodo de pruebas tiene 8 GiB: caben tres VMs de 2 GiB más lo que se guarda para el host.
+    #[tokio::test]
+    async fn a_vm_that_does_not_fit_in_memory_is_not_started() {
+        let app = TestApp::new().await;
+        for name in ["a", "b", "c"] {
+            let body = Some(create_body(Some(name)));
+            let (st, _) = app.call("POST", "/api/instances", body).await;
+            assert_eq!(st, StatusCode::CREATED);
+        }
+        let body = Some(create_body(Some("d")));
+        let (st, v) = app.call("POST", "/api/instances", body.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains("quedan 1536 MiB"), "{v}");
+        let grow = Some(json!({"memory_mb": 4096}));
+        let (st, _) = app.call("PATCH", "/api/instances/c", grow).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(app.node.live_resize.lock().unwrap().is_none());
+
+        app.call("POST", "/api/instances/a/stop", None).await;
+        let (st, _) = app.call("POST", "/api/instances", body).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (st, _) = app.call("POST", "/api/instances/a/start", None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
     #[tokio::test]
     async fn resources_grow_live_shrink_only_when_stopped_and_disk_only_grows() {
         let app = TestApp::new().await;

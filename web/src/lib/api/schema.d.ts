@@ -3501,7 +3501,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Nombre en uso o sin IPs libres */
+            /** @description Nombre en uso, sin IPs libres o sin memoria en el nodo */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4184,7 +4184,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes */
+            /** @description La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes o, en vivo, memoria */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4760,7 +4760,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Ya está en ejecución */
+            /** @description Ya está en ejecución o no queda memoria en el nodo */
             409: {
                 headers: {
                     [name: string]: unknown;

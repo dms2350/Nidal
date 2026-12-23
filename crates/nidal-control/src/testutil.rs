@@ -339,7 +339,7 @@ impl NodeApi for FakeNode {
             cpu_busy_ticks: 50 * n,
             cpu_total_ticks: 100 * n,
             mem_total: 8 << 30,
-            mem_available: 4 << 30,
+            mem_available: 6 << 30,
             disk_total: 100 << 30,
             disk_available: 60 << 30,
             load1: 0.5,

@@ -176,6 +176,10 @@
 		border-bottom: 1px solid var(--border);
 		white-space: nowrap;
 	}
+	/* Los diálogos de las acciones viven dentro de la celda. */
+	.table-wrap dialog {
+		white-space: normal;
+	}
 	.table-wrap tbody tr:hover {
 		background: var(--hover);
 	}

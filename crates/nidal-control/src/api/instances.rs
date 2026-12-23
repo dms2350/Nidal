@@ -777,8 +777,63 @@ async fn booted(s: &AppState, id: Uuid, current: &Instance) -> Result<(u32, u32)
     ))
 }
 
+/// RAM que se deja libre en un nodo: la que ya está libre y la del total que usa el sistema.
+const FREE_RESERVE_MB: u64 = 256;
+const HOST_RESERVE_MB: u64 = 512;
+
+/// MiB que aún caben en un nodo. QEMU ocupa la RAM poco a poco: la memoria disponible no cuenta la
+/// que una VM recién encendida todavía no ha tocado, y por eso se resta entera del total.
+fn free_memory_mb(host: &nidal_common::HostCounters, live_mb: u64) -> u64 {
+    let available = (host.mem_available >> 20).saturating_sub(FREE_RESERVE_MB);
+    let unassigned = (host.mem_total >> 20).saturating_sub(HOST_RESERVE_MB + live_mb);
+    available.min(unassigned)
+}
+
+/// 409 si al nodo no le quedan `need_mb`: sin memoria se cuelga el servidor entero, no solo la VM.
+/// El candado se mantiene hasta que la VM arranca, para que dos a la vez no cuenten la misma RAM.
+async fn reserve_memory(
+    s: &AppState,
+    node_id: &str,
+    need_mb: u32,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, ApiError> {
+    let guard = s
+        .locks
+        .lock(Uuid::parse_str(node_id).unwrap_or(Uuid::max()))
+        .await;
+    let node = s.nodes.read().unwrap().get(node_id).cloned();
+    let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {node_id} no existe")))?;
+    let live = node.list_live().await?;
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT id, COALESCE(booted_memory_mb, memory_mb) FROM instances")
+            .fetch_all(&s.pool)
+            .await?;
+    let live_mb = rows
+        .iter()
+        .filter(|(id, _)| Uuid::parse_str(id).is_ok_and(|id| live.contains(&id)))
+        .map(|(_, mb)| *mb as u64)
+        .sum();
+    let free = free_memory_mb(&node.host_sample().await?, live_mb);
+    if u64::from(need_mb) > free {
+        return Err(ApiError::Conflict(format!(
+            "no queda memoria en el nodo {}: hacen falta {need_mb} MiB y quedan {free} MiB libres. Apaga otra VM o baja la RAM de esta",
+            s.node_name(node_id).await
+        )));
+    }
+    Ok(guard)
+}
+
+async fn node_id_of(s: &AppState, id: Uuid) -> Result<String, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_one(&s.pool)
+            .await?,
+    )
+}
+
 /// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes.
 pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiError> {
+    let _memory = reserve_memory(s, &node_id_of(s, spec.id).await?, spec.memory_mb).await?;
     s.node_of(spec.id).await?.start(spec).await?;
     let sid = spec.id.to_string();
     sqlx::query!(
@@ -854,6 +909,12 @@ async fn update_resources(
             // shortcut: si falla a medias (p. ej. CPU sí, RAM no) la DB no cambia y el próximo
             // arranque vuelve a lo guardado; reintentar completa lo que faltó.
             if change != LiveResize::default() {
+                let _memory = match change.memory_mb {
+                    Some(mb) => {
+                        Some(reserve_memory(s, &node_id_of(s, id).await?, mb - b_mem).await?)
+                    }
+                    None => None,
+                };
                 s.node_of(id)
                     .await?
                     .resize_live(id, &change)
@@ -905,7 +966,7 @@ async fn update_resources(
     (status = 400, description = "Datos no válidos"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La imagen o el almacén no existen"),
-    (status = 409, description = "Nombre en uso o sin IPs libres"),
+    (status = 409, description = "Nombre en uso, sin IPs libres o sin memoria en el nodo"),
 ))]
 async fn create_instance(
     State(s): State<AppState>,
@@ -1106,7 +1167,7 @@ async fn create_instance(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "Ya está en ejecución"),
+    (status = 409, description = "Ya está en ejecución o no queda memoria en el nodo"),
 ))]
 async fn start_instance(
     State(s): State<AppState>,
@@ -1713,7 +1774,7 @@ struct MigrateRequest {
     (status = 202, body = TaskRef, description = "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La VM o el nodo no existen"),
-    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"),
+    (status = 409, description = "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes o, en vivo, memoria"),
 ))]
 /// Migración en frío: crea la VM en el destino, le copia discos y variables UEFI y la borra del
 /// origen. En vivo (`online`), el destino adopta los discos compartidos y recibe la RAM.
@@ -1778,6 +1839,10 @@ async fn migrate_instance(
     };
     let spec = load_spec(&s, id).await?;
     ensure_images(dest.as_ref(), &s.node_name(&req.node).await, &spec).await?;
+    if req.online {
+        // shortcut: se mira al pedirla, no al llegar la RAM; reservarla si se migran varias a la vez.
+        reserve_memory(&s, &req.node, spec.memory_mb).await?;
+    }
     let disks = crate::api::disks::data_disks(&s, Some(&sid))
         .await?
         .remove(&sid)
@@ -2061,6 +2126,20 @@ mod tests {
         );
         assert_eq!(pick_node(&f(&[("n3", 4), ("n2", 4)])), Some("n2"));
         assert_eq!(pick_node(&[]), None);
+    }
+
+    #[test]
+    fn free_memory_counts_what_running_vms_can_still_take() {
+        let host = |total: u64, available: u64| nidal_common::HostCounters {
+            mem_total: total << 20,
+            mem_available: available << 20,
+            ..Default::default()
+        };
+        // Recién encendidas: casi todo sigue "disponible", pero ya está comprometido.
+        assert_eq!(free_memory_mb(&host(4096, 3500), 3072), 512);
+        // Otros programas del host ocupan la memoria.
+        assert_eq!(free_memory_mb(&host(4096, 1000), 0), 744);
+        assert_eq!(free_memory_mb(&host(4096, 100), 8192), 0);
     }
 
     #[test]

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.38.1"
+    "version": "0.38.2"
   },
   "paths": {
     "/api/about": {
@@ -1160,7 +1160,7 @@
             "description": "La imagen o el almacén no existen"
           },
           "409": {
-            "description": "Nombre en uso o sin IPs libres"
+            "description": "Nombre en uso, sin IPs libres o sin memoria en el nodo"
           }
         }
       }
@@ -1815,7 +1815,7 @@
             "description": "La VM o el nodo no existen"
           },
           "409": {
-            "description": "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes"
+            "description": "La VM no está parada (en vivo: encendida y con discos compartidos), tiene instantáneas o clones enlazados, ya está en ese nodo o este no tiene sus imágenes o, en vivo, memoria"
           }
         }
       }
@@ -2355,7 +2355,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Ya está en ejecución"
+            "description": "Ya está en ejecución o no queda memoria en el nodo"
           }
         }
       }
