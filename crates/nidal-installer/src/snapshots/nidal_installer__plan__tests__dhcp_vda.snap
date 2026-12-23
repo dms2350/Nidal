@@ -5,7 +5,7 @@ expression: render(&p)
 [1/40] Borrando firmas del disco
   $ wipefs -a /dev/vda
 [2/40] Creando la tabla de particiones
-  $ sfdisk --wipe always /dev/vda
+  $ sfdisk --wipe always --wipe-partitions always /dev/vda
   stdin:
     label: gpt
     size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name=bios

@@ -146,9 +146,18 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
         Step {
             desc: "Creando la tabla de particiones".into(),
             kind: Kind::Run {
-                argv: ["sfdisk", "--wipe", "always", &d]
-                    .map(String::from)
-                    .to_vec(),
+                // Sin borrar también las firmas de cada partición, los restos de ZFS del final del disco
+                // sobreviven a mkfs en discos sin TRIM y blkid no da el UUID de la raíz.
+                argv: [
+                    "sfdisk",
+                    "--wipe",
+                    "always",
+                    "--wipe-partitions",
+                    "always",
+                    &d,
+                ]
+                .map(String::from)
+                .to_vec(),
                 env: vec![],
                 stdin: Some(Stdin::Plain(sfdisk_script())),
                 chroot: false,

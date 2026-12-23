@@ -234,7 +234,7 @@ Ola 7: T75
 - **Función:** `plan(answers: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step>`. Además, `part_path(disk, n)`, que añade una `p` si el nombre termina en dígito (nvme, mmcblk, loop).
 - **Pasos:**
   1. `wipefs -a <disk>`;
-  2. `sfdisk --wipe always <disk>` con un guion generado (`label: gpt` y las tres particiones del punto 4 de la sección 0);
+  2. `sfdisk --wipe always --wipe-partitions always <disk>` con un guion generado (`label: gpt` y las tres particiones del punto 4 de la sección 0);
   3. `udevadm settle`;
   4. `mkfs.vfat -F32 -n EFI p2` y `mkfs.ext4 -F -L nidal-root p3`;
   5. montar `p3` en `/target`;

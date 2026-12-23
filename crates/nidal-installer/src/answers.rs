@@ -173,10 +173,11 @@ pub fn validate_iface(s: &str) -> Result<(), String> {
     }
 }
 
-/// RFC 1123: etiquetas de 1 a 63 caracteres `[a-z0-9-]` sin guion al inicio ni al final; total <= 253.
+/// RFC 1123: etiquetas de 1 a 63 caracteres `[a-z0-9-]` sin guion al inicio ni al final; total <= 64
+/// (el máximo de Linux para el nombre del equipo).
 pub fn validate_hostname(s: &str) -> Result<(), String> {
-    if s.is_empty() || s.len() > 253 {
-        return Err("de 1 a 253 caracteres".into());
+    if s.is_empty() || s.len() > 64 {
+        return Err("de 1 a 64 caracteres".into());
     }
     for l in s.split('.') {
         let b = l.as_bytes();
@@ -332,7 +333,13 @@ mod tests {
 
     #[test]
     fn hostnames() {
-        for ok in ["nidal", "nidal-1.lan", "a.b.c", &"a".repeat(63)] {
+        for ok in [
+            "nidal",
+            "nidal-1.lan",
+            "a.b.c",
+            &"a".repeat(63),
+            &format!("{}.b", "a".repeat(62)),
+        ] {
             assert!(validate_hostname(ok).is_ok(), "{ok}");
         }
         for bad in [
@@ -344,13 +351,7 @@ mod tests {
             "A",
             "a_b",
             &"a".repeat(64),
-            &format!(
-                "{}.{}.{}.{}",
-                "a".repeat(63),
-                "b".repeat(63),
-                "c".repeat(63),
-                "d".repeat(63)
-            ),
+            &format!("{}.{}", "a".repeat(32), "b".repeat(32)),
         ] {
             assert!(validate_hostname(bad).is_err(), "{bad}");
         }
