@@ -25,7 +25,7 @@ use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
 use crate::perm::Priv;
-use crate::{reconcile, tasks};
+use crate::{db, reconcile, tasks};
 
 const DEFAULT_DISK_GB: u32 = 10;
 const DEFAULT_ISO_DISK_GB: u32 = 20;
@@ -1106,7 +1106,7 @@ async fn create_instance(
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
         let _creating = s.locks.lock(Uuid::nil()).await;
-        let mut tx = s.pool.begin().await?;
+        let mut tx = db::begin_write(&s.pool).await?;
         if sqlx::query_scalar!(
             "SELECT 1 AS \"x!: i64\" FROM instances WHERE project_id = ? AND name = ?",
             project,
@@ -1676,7 +1676,7 @@ async fn clone_instance(
     {
         // Como al crear: IPAM lee y luego escribe.
         let _creating = s.locks.lock(Uuid::nil()).await;
-        let mut tx = s.pool.begin().await?;
+        let mut tx = db::begin_write(&s.pool).await?;
         if sqlx::query_scalar::<_, i64>("SELECT 1 FROM instances WHERE project_id = ? AND name = ?")
             .bind(&project)
             .bind(&req.name)

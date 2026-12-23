@@ -125,11 +125,22 @@ async fn extract_vmdk(ova: &Path) -> Result<Partial, StorageError> {
         return Err(bad("la OVA no es un archivo tar válido"));
     }
     let names = String::from_utf8_lossy(&list.stdout);
-    // shortcut: solo el primer disco de la OVA; las de varios discos, cuando Nidal tenga varios discos por VM.
-    let member = names
+    let disks: Vec<&str> = names
         .lines()
-        .find(|m| m.to_ascii_lowercase().ends_with(".vmdk") && !m.split('/').any(|c| c == ".."))
-        .ok_or_else(|| bad("la OVA no contiene ningún disco .vmdk"))?;
+        .filter(|m| m.to_ascii_lowercase().ends_with(".vmdk") && !m.split('/').any(|c| c == ".."))
+        .collect();
+    let member = match disks[..] {
+        [] => return Err(bad("la OVA no contiene ningún disco .vmdk")),
+        [one] => one,
+        // Una imagen es un solo disco: quedarse con el primero perdería los demás sin avisar.
+        _ => {
+            return Err(bad(&format!(
+                "la OVA trae {} discos y una imagen es uno solo: extráelos (tar -xf) y sube cada .vmdk por separado ({})",
+                disks.len(),
+                disks[..disks.len().min(8)].join(", ")
+            )));
+        }
+    };
     if let Some(dir) = ova.parent() {
         ensure_space(dir, tokio::fs::metadata(ova).await?.len()).await?;
     }
@@ -281,6 +292,11 @@ mod tests {
             matches!(err, StorageError::Image(ImageError::BadDisk(_))),
             "{err}"
         );
+        // Con dos discos no se queda con el primero en silencio.
+        sh("cp disk.vmdk datos.vmdk && tar -cf dos.ova vm.ovf disk.vmdk datos.vmdk");
+        let t = up("dos.ova").await;
+        let err = import(&data, t, "dos", tx.clone()).await.unwrap_err();
+        assert!(err.to_string().contains("disk.vmdk, datos.vmdk"), "{err}");
         // Dos OVAs a la vez: cada una saca su disco a un fichero propio.
         let (a, b) = (up("vm.ova").await, up("vm.ova").await);
         let (a, b) = (Partial(staged(&data, a)), Partial(staged(&data, b)));

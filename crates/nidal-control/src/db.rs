@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use nidal_common::NetworkSpec;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 /// Abre (o crea) la base en `path` y aplica las migraciones pendientes.
 pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -34,6 +34,12 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     migrate(&pool).await?;
     harden(path)?;
     Ok(pool)
+}
+
+/// Transacción que lee y luego escribe. Con `begin`, si otra conexión escribe entre medias, SQLite
+/// falla en el acto («database is locked») sin esperar; así toma el turno de escritura al empezar.
+pub async fn begin_write(pool: &SqlitePool) -> Result<Transaction<'static, Sqlite>, sqlx::Error> {
+    pool.begin_with("BEGIN IMMEDIATE").await
 }
 
 /// Si la base ya existía y hay migraciones sin aplicar, la copia con `VACUUM INTO` a
@@ -330,6 +336,32 @@ mod tests {
         }
         assert_eq!(mode(&old), 0o700);
         assert_eq!(mode(&old.join("nidal-1-pre-v2.db")), 0o600);
+    }
+
+    /// Con `pool.begin()` la escritura de `tx` da «database is locked».
+    #[tokio::test]
+    async fn a_write_in_between_does_not_break_a_read_then_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = connect(&dir.path().join("nidal.db")).await.unwrap();
+        let insert =
+            "INSERT INTO users (id, username, password_hash, created_at) VALUES (?1, ?1, '', 0)";
+        let mut tx = begin_write(&pool).await.unwrap();
+        let _: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let other = tokio::spawn({
+            let pool = pool.clone();
+            async move { sqlx::query(insert).bind("otra").execute(&pool).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sqlx::query(insert)
+            .bind("tx")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        other.await.unwrap().unwrap();
     }
 
     #[tokio::test]

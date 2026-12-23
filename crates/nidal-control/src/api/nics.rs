@@ -22,7 +22,7 @@ use crate::api::instances::{
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
-use crate::reconcile;
+use crate::{db, reconcile};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -281,7 +281,7 @@ pub(crate) async fn insert_nic(
 
 async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView, ApiError> {
     let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
-    let mut tx = s.pool.begin().await?;
+    let mut tx = db::begin_write(&s.pool).await?;
     let (net_id, ip) = net_and_ip(&mut tx, &req.network).await?;
     let used: Vec<u8> = sqlx::query_scalar!(
         r#"SELECT slot AS "slot!: u8" FROM nics WHERE instance_id = ?"#,
@@ -363,7 +363,7 @@ async fn change(s: &AppState, id: Uuid, slot: u8, req: &ChangeNicRequest) -> Res
             "esta VM no tiene cloud-init que aplique la IP fija: configúrala dentro de la VM",
         ));
     }
-    let mut tx = s.pool.begin().await?;
+    let mut tx = db::begin_write(&s.pool).await?;
     let old: Row = sqlx::query_as(
         "SELECT network_id, ip, prefix, gateway FROM nics WHERE instance_id = ? AND slot = ?",
     )

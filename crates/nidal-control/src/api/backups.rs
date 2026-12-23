@@ -32,7 +32,7 @@ use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
 use crate::perm::Priv;
-use crate::{AppState, reconcile, tasks};
+use crate::{AppState, db, reconcile, tasks};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -925,7 +925,7 @@ async fn backup_to_vm(
     {
         // Como al crear: IPAM lee y luego escribe.
         let _creating = s.locks.lock(Uuid::nil()).await;
-        let mut tx = s.pool.begin().await?;
+        let mut tx = db::begin_write(&s.pool).await?;
         let taken: Option<i64> =
             sqlx::query_scalar("SELECT 1 FROM instances WHERE project_id = ? AND name = ?")
                 .bind(&project)

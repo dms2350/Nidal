@@ -90,6 +90,9 @@ async fn download_deb(
     Ok(())
 }
 
+/// Una actualización a la vez: la segunda borraría el paquete que descarga la primera.
+static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Descarga y comprueba el paquete de `version`, y lanza su instalación en segundo plano.
 /// Vuelve en cuanto apt arranca: el servicio se reiniciará solo con la versión nueva.
 pub async fn start(data_dir: &Path, version: &str) -> anyhow::Result<()> {
@@ -101,7 +104,8 @@ pub async fn start(data_dir: &Path, version: &str) -> anyhow::Result<()> {
     if !installed_from_deb().await {
         bail!("Nidal no está instalado con el paquete .deb: actualízalo como lo instalaste");
     }
-    if unit_active().await {
+    let starting = STARTING.try_lock();
+    if starting.is_err() || unit_active().await {
         bail!("ya hay una actualización en curso");
     }
 
