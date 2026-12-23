@@ -44,18 +44,23 @@
 			<img class="shot" src="../assets/screenshots/es/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas en vivo" width="1280" height="800" loading="lazy">
 			<img class="shot" src="../assets/screenshots/es/console.jpg" alt="Consola gráfica en el navegador con una VM Debian" width="1280" height="800" loading="lazy">
 		</div>
+		<p class="note">La interfaz está en español y en inglés, con modo claro y oscuro.</p>
 
 		<section id="funciones" aria-labelledby="funciones-h">
 			<h2 id="funciones-h">Qué hace</h2>
 			<div class="grid">
 				<div class="card"><h3>VMs que sobreviven a reinicios</h3><p>Crea, arranca, para, pausa y borra máquinas QEMU/KVM. Cada VM es su propia unidad de systemd: reiniciar Nidal nunca las apaga.</p></div>
-				<div class="card"><h3>Consolas en el navegador</h3><p>Consola serie y gráfica a través de la API autenticada. El puerto VNC nunca queda expuesto.</p></div>
-				<div class="card"><h3>Imágenes cloud o cualquier ISO</h3><p>Imágenes cloud con cloud-init (usuario, claves SSH, IP) o instalación desde una ISO, Windows incluido con virtio-win.</p></div>
-				<div class="card"><h3>Dos modos de red</h3><p>Una red interna con NAT donde cada VM recibe siempre la misma IP, o un puente a tu red local con IP fija opcional.</p></div>
-				<div class="card"><h3>Recursos en caliente</h3><p>Añade vCPU, RAM y disco sin apagar la VM.</p></div>
-				<div class="card"><h3>Actualizar con un botón</h3><p>El panel avisa de las versiones nuevas y las instala; antes comprueba el paquete contra los checksums de la release.</p></div>
-				<div class="card"><h3>Pensado para la API</h3><p>API REST con OpenAPI, tokens revocables y una CLI. Solo HTTPS, con intercambio de claves poscuántico.</p></div>
-				<div class="card"><h3>Métricas en vivo</h3><p>Gráficas de CPU, memoria, disco y red del host y de cada VM durante la última hora.</p></div>
+				<div class="card"><h3>Imágenes cloud o cualquier ISO</h3><p>Imágenes cloud con cloud-init (usuario, claves SSH, IP) o instalación desde una ISO, Windows incluido con virtio-win. También importa discos de VMware (OVA y VMDK).</p></div>
+				<div class="card"><h3>Consolas y métricas en el navegador</h3><p>Consola serie y gráfica sin exponer nunca el puerto VNC, y gráficas en vivo de CPU, memoria, disco y red del host y de cada VM.</p></div>
+				<div class="card"><h3>Hardware en caliente</h3><p>Con la VM encendida, añade vCPU, RAM, discos y tarjetas de red, agranda sus discos o pasa una tarjeta a otra red.</p></div>
+				<div class="card"><h3>Plantillas y clones</h3><p>Convierte una VM en plantilla y saca clones completos o enlazados. Un clon enlazado nace casi al instante y solo ocupa lo que escribe. También se clona una VM encendida.</p></div>
+				<div class="card"><h3>Instantáneas y copias</h3><p>Copias en caliente de la VM entera, a mano o programadas, completas o incrementales, en el disco local o en NFS. Nidal comprueba que no están dañadas y las restaura encima o como VM nueva.</p></div>
+				<div class="card"><h3>TPM y Secure Boot</h3><p>TPM 2.0 virtual y Secure Boot por VM. Las claves van con la VM en instantáneas, copias, clones y migraciones.</p></div>
+				<div class="card"><h3>Redes a tu medida</h3><p>Redes internas con NAT y DHCP, aisladas entre sí; puente a tu red local, con IP fija opcional; y redes VLAN.</p></div>
+				<div class="card"><h3>Cortafuegos</h3><p>Reglas de entrada y salida por VM, y reglas comunes para todo el centro de datos.</p></div>
+				<div class="card"><h3>Usuarios, grupos y cuotas</h3><p>Roles predefinidos o propios, para todo el nodo o para una sola VM. Cada persona ve solo lo suyo, y las cuotas ponen tope a CPU, RAM y disco.</p></div>
+				<div class="card"><h3>Varios nodos</h3><p>Gestiona varios servidores desde un panel y mueve VMs entre ellos. Con los discos en NFS hay migración en vivo y alta disponibilidad: son una vista previa, aún sin probar con varios servidores reales.</p></div>
+				<div class="card"><h3>API, avisos y actualizaciones</h3><p>API REST con OpenAPI, tokens revocables y CLI, solo por HTTPS. Avisa a un webhook si falla una tarea o cae un nodo, y se actualiza con un botón que antes comprueba el paquete.</p></div>
 			</div>
 		</section>
 
@@ -109,7 +114,7 @@
 				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
 				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
 				<div class="card"><h3>Fase 3 · siguiente</h3><p>Almacenamiento LVM-thin y varios proyectos.</p></div>
-				<div class="card"><h3>Fase 4 · en marcha</h3><p>Multinodo: varios servidores gestionados juntos desde un mismo panel. La v0.4.0 trae unir nodos, elegir nodo por VM y migración en frío; la v0.8.0, discos de VM en NFS y migración en vivo; la v0.9.0, alta disponibilidad básica; la v0.10.0, modelo de CPU por VM para migrar en vivo entre CPUs distintas; la v0.11.0, mover los discos de una VM entre la carpeta del nodo y un almacén NFS.</p></div>
+				<div class="card"><h3>Fase 4 · en marcha</h3><p>Varios servidores desde un mismo panel. Ya están la unión de nodos, la migración en frío y en vivo, los discos en NFS y la alta disponibilidad con cerco por watchdog. Falta probarlo con varios servidores reales y añadir más almacenamiento compartido.</p></div>
 			</div>
 		</section>
 

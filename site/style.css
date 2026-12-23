@@ -225,3 +225,39 @@ footer {
 		display: none;
 	}
 }
+
+/* En el móvil cada fila de la tabla se lee de arriba abajo: en columnas ensanchaba la página. */
+@media (max-width: 700px) {
+	thead {
+		display: none;
+	}
+	table,
+	tbody,
+	tr,
+	th,
+	td {
+		display: block;
+	}
+	tr {
+		padding: 10px 0;
+		border-bottom: 1px solid var(--border);
+	}
+	th,
+	td {
+		padding: 3px 14px;
+		border-bottom: 0;
+	}
+	td::before {
+		content: "Today: ";
+		color: var(--muted);
+	}
+	td:last-child::before {
+		content: "Next: ";
+	}
+	:lang(es) td::before {
+		content: "Hoy: ";
+	}
+	:lang(es) td:last-child::before {
+		content: "Próximamente: ";
+	}
+}

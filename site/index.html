@@ -50,13 +50,17 @@
 			<h2 id="features-h">What it does</h2>
 			<div class="grid">
 				<div class="card"><h3>VMs that survive restarts</h3><p>Create, start, stop, pause and delete QEMU/KVM machines. Each VM is its own systemd unit, so restarting Nidal never stops them.</p></div>
-				<div class="card"><h3>Consoles in the browser</h3><p>Serial and graphical consoles through the authenticated API. The VNC port is never exposed.</p></div>
-				<div class="card"><h3>Cloud images or any ISO</h3><p>Cloud images with cloud-init (user, SSH keys, IP), or install from an ISO, Windows included with virtio-win.</p></div>
-				<div class="card"><h3>Two network modes</h3><p>An internal NAT network where each VM always gets the same IP, or a bridge to your LAN with an optional fixed IP.</p></div>
-				<div class="card"><h3>Grow resources live</h3><p>Add vCPUs, RAM and disk while the VM keeps running.</p></div>
-				<div class="card"><h3>Upgrade with one button</h3><p>The web UI shows new releases and installs them; the package is checked against the release checksums first.</p></div>
-				<div class="card"><h3>API first</h3><p>REST API with OpenAPI, revocable tokens and a CLI. HTTPS only, with post-quantum key exchange.</p></div>
-				<div class="card"><h3>Live metrics</h3><p>CPU, memory, disk and network charts for the host and every VM, for the last hour.</p></div>
+				<div class="card"><h3>Cloud images or any ISO</h3><p>Cloud images with cloud-init (user, SSH keys, IP), or install from an ISO, Windows included with virtio-win. It also imports VMware disks (OVA and VMDK).</p></div>
+				<div class="card"><h3>Consoles and metrics in the browser</h3><p>Serial and graphical consoles that never expose the VNC port, and live CPU, memory, disk and network charts for the host and every VM.</p></div>
+				<div class="card"><h3>Hot-plug hardware</h3><p>While the VM runs, add vCPUs, RAM, disks and network cards, grow its disks or move a card to another network.</p></div>
+				<div class="card"><h3>Templates and clones</h3><p>Turn a VM into a template and make full or linked clones. A linked clone is ready almost at once and only takes up what it writes. You can also clone a running VM.</p></div>
+				<div class="card"><h3>Snapshots and backups</h3><p>Live backups of the whole VM, by hand or on a schedule, full or incremental, to the local disk or NFS. Nidal checks that they are not damaged and restores them in place or as a new VM.</p></div>
+				<div class="card"><h3>TPM and Secure Boot</h3><p>A virtual TPM 2.0 and Secure Boot per VM. The keys follow the VM in snapshots, backups, clones and migrations.</p></div>
+				<div class="card"><h3>Networks your way</h3><p>Internal networks with NAT and DHCP, isolated from each other; a bridge to your LAN, with an optional fixed IP; and VLAN networks.</p></div>
+				<div class="card"><h3>Firewall</h3><p>Inbound and outbound rules per VM, plus shared rules for the whole datacenter.</p></div>
+				<div class="card"><h3>Users, groups and quotas</h3><p>Built-in or custom roles, for the whole node or a single VM. People only see what is theirs, and quotas cap CPU, RAM and disk.</p></div>
+				<div class="card"><h3>Several nodes</h3><p>Manage several servers from one panel and move VMs between them. With disks on NFS there is live migration and high availability: a preview, not yet tested on several real servers.</p></div>
+				<div class="card"><h3>API, alerts and upgrades</h3><p>REST API with OpenAPI, revocable tokens and a CLI, over HTTPS only. It calls a webhook if a task fails or a node goes down, and upgrades with one button that checks the package first.</p></div>
 			</div>
 		</section>
 
@@ -110,7 +114,7 @@
 				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
 				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
 				<div class="card"><h3>Phase 3 · next</h3><p>LVM-thin storage and several projects.</p></div>
-				<div class="card"><h3>Phase 4 · in progress</h3><p>Multi-node: several servers managed together from one panel. v0.4.0 brings joining nodes, choosing a node per VM and cold migration; v0.8.0 adds VM disks on NFS and live migration; v0.9.0, basic high availability; v0.10.0, a CPU model per VM for live migration between different CPUs; v0.11.0, moving VM disks between the node folder and an NFS store.</p></div>
+				<div class="card"><h3>Phase 4 · in progress</h3><p>Several servers from one panel. Joining nodes, cold and live migration, disks on NFS and high availability with watchdog fencing are in. Still to come: testing on several real servers and more shared storage.</p></div>
 			</div>
 		</section>
 
