@@ -79,17 +79,22 @@ pub fn parse_df(s: &str) -> Option<(u64, u64)> {
     Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?))
 }
 
-/// Suma `rd_bytes`/`wr_bytes` de la entrada `disk0` de `query-blockstats`.
+/// Suma `rd_bytes`/`wr_bytes` de los discos de la VM (`disk0`, `disk1`...) en `query-blockstats`.
 pub fn parse_blockstats(v: &Value) -> Option<(u64, u64)> {
-    let disk = v
-        .as_array()?
+    v.as_array()?
         .iter()
-        .find(|d| d.get("device").and_then(Value::as_str) == Some("disk0"))?;
-    let stats = disk.get("stats")?;
-    Some((
-        stats.get("rd_bytes")?.as_u64()?,
-        stats.get("wr_bytes")?.as_u64()?,
-    ))
+        .filter(|d| {
+            let device = d.get("device").and_then(Value::as_str);
+            device.is_some_and(|n| n.starts_with("disk"))
+        })
+        .map(|d| {
+            let stats = d.get("stats")?;
+            Some((
+                stats.get("rd_bytes")?.as_u64()?,
+                stats.get("wr_bytes")?.as_u64()?,
+            ))
+        })
+        .reduce(|a, b| Some((a?.0 + b?.0, a?.1 + b?.1)))?
 }
 
 async fn read(path: &Path) -> anyhow::Result<String> {
@@ -134,7 +139,7 @@ pub async fn vm_counters(id: Uuid, blockstats: &Value) -> anyhow::Result<VmCount
         .await?
         .saturating_sub(cache);
     let (disk_rd_bytes, disk_wr_bytes) =
-        parse_blockstats(blockstats).context("query-blockstats sin la entrada disk0")?;
+        parse_blockstats(blockstats).context("query-blockstats sin discos")?;
     // Lo que el tap recibe es lo que la VM transmite, y al revés. Se suman todas sus tarjetas.
     let stats = Path::new("/sys/class/net")
         .join(tap_name(id))
@@ -275,14 +280,15 @@ mod tests {
     }
 
     #[test]
-    fn blockstats_picks_disk0() {
+    fn blockstats_adds_up_the_disks() {
         let v = json!([
             {"device": "seed0", "stats": {"rd_bytes": 1, "wr_bytes": 2}},
             {"device": "disk0", "node-name": "#block123",
              "stats": {"rd_bytes": 4096, "wr_bytes": 8192, "rd_operations": 3}},
             {"device": "cd0", "stats": {"rd_bytes": 9, "wr_bytes": 9}},
+            {"device": "disk1", "stats": {"rd_bytes": 4, "wr_bytes": 8}},
         ]);
-        assert_eq!(parse_blockstats(&v), Some((4096, 8192)));
+        assert_eq!(parse_blockstats(&v), Some((4100, 8200)));
         assert_eq!(parse_blockstats(&json!([])), None);
         assert_eq!(parse_blockstats(&json!({"x": 1})), None);
     }

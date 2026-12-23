@@ -4,6 +4,7 @@ use std::convert::Infallible;
 
 use axum::Json;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
 use tokio::sync::broadcast::error::RecvError;
@@ -57,33 +58,43 @@ async fn instance_metrics(
 ))]
 async fn metrics_stream(
     State(s): State<AppState>,
-    u: AuthUser,
+    _u: AuthUser,
+    headers: HeaderMap,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     // Se suscribe antes de responder: no se pierde la primera ronda.
     let rx = s.metrics.subscribe();
-    // Cada usuario ve el host solo con Sys.Audit, y solo las VMs que puede ver.
-    let full = u.can(Priv::SysAudit, None) && u.can(Priv::VmAudit, None);
-    let stream = futures_util::stream::unfold((rx, u), move |(mut rx, u)| async move {
-        loop {
-            match rx.recv().await {
-                Ok(snap) => {
-                    let ev = Event::default().event("metrics");
-                    let ev = if full {
-                        ev.json_data(&*snap)
-                    } else {
-                        let mut mine = (*snap).clone();
-                        if !u.can(Priv::SysAudit, None) {
-                            mine.host = None;
+    let stream = futures_util::stream::unfold((rx, headers), move |(mut rx, headers)| {
+        let pool = s.pool.clone();
+        async move {
+            loop {
+                match rx.recv().await {
+                    Ok(snap) => {
+                        // Los permisos de ahora, no los de cuando se abrió.
+                        let u = match AuthUser::from_headers(&pool, &headers).await {
+                            Ok(u) => u,
+                            Err(ApiError::Unauthorized) => return None,
+                            Err(_) => continue,
+                        };
+                        // Cada usuario ve el host solo con Sys.Audit, y solo las VMs que puede ver.
+                        let full = u.can(Priv::SysAudit, None) && u.can(Priv::VmAudit, None);
+                        let ev = Event::default().event("metrics");
+                        let ev = if full {
+                            ev.json_data(&*snap)
+                        } else {
+                            let mut mine = (*snap).clone();
+                            if !u.can(Priv::SysAudit, None) {
+                                mine.host = None;
+                            }
+                            mine.vms.retain(|id, _| u.can(Priv::VmAudit, Some(id)));
+                            ev.json_data(&mine)
+                        };
+                        if let Ok(ev) = ev {
+                            return Some((Ok(ev), (rx, headers)));
                         }
-                        mine.vms.retain(|id, _| u.can(Priv::VmAudit, Some(id)));
-                        ev.json_data(&mine)
-                    };
-                    if let Ok(ev) = ev {
-                        return Some((Ok(ev), (rx, u)));
                     }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return None,
                 }
-                Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return None,
             }
         }
     });

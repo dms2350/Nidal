@@ -133,7 +133,10 @@ async fn extract_vmdk(ova: &Path) -> Result<Partial, StorageError> {
     if let Some(dir) = ova.parent() {
         ensure_space(dir, tokio::fs::metadata(ova).await?.len()).await?;
     }
-    let out = Partial(ova.with_extension("disk"));
+    // `with_extension` quitaría `part-<token>`: todas las importaciones usarían el mismo fichero.
+    let mut out = ova.as_os_str().to_owned();
+    out.push(".disk");
+    let out = Partial(out.into());
     let file = std::fs::File::create(&out.0)?;
     // -O: el contenido va a la salida estándar, nunca a una ruta elegida por el archivo.
     let status = Command::new("tar")
@@ -278,6 +281,12 @@ mod tests {
             matches!(err, StorageError::Image(ImageError::BadDisk(_))),
             "{err}"
         );
+        // Dos OVAs a la vez: cada una saca su disco a un fichero propio.
+        let (a, b) = (up("vm.ova").await, up("vm.ova").await);
+        let (a, b) = (Partial(staged(&data, a)), Partial(staged(&data, b)));
+        let (disk_a, disk_b) = (extract_vmdk(&a.0).await, extract_vmdk(&b.0).await);
+        assert_ne!(disk_a.unwrap().0, disk_b.unwrap().0);
+        drop((a, b));
         let mut names: Vec<String> = std::fs::read_dir(data.join("images"))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

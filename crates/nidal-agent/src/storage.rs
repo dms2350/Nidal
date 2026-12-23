@@ -173,11 +173,15 @@ pub async fn list_images(data_dir: &Path) -> Result<Vec<ImageInfo>, StorageError
             let size_bytes = entry.metadata().await?.len();
             (file.to_owned(), size_bytes, ImageFormat::Iso)
         } else if let Some(name) = file.strip_suffix(".qcow2").filter(|n| !n.ends_with(".iso")) {
-            (
-                name.to_owned(),
-                virtual_size(&path).await?,
-                ImageFormat::Qcow2,
-            )
+            // Una a medio copiar a mano, o rota, no debe dejar al nodo sin las demás.
+            let size = match virtual_size(&path).await {
+                Ok(size) => size,
+                Err(e) => {
+                    tracing::warn!("{} no se puede leer y no sale: {e}", path.display());
+                    continue;
+                }
+            };
+            (name.to_owned(), size, ImageFormat::Qcow2)
         } else {
             continue;
         };
@@ -1677,6 +1681,21 @@ mod tests {
         for bad in ["../x", ".oculto", ""] {
             assert!(delete_image(tmp.path(), bad).await.is_err(), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_broken_image_does_not_hide_the_others() {
+        if !have_qemu_img() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        store_iso(tmp.path(), "a.iso", &fake_iso()[..], 1 << 20)
+            .await
+            .unwrap();
+        std::fs::write(tmp.path().join("images/rota.qcow2"), b"QFI\xfb\0\0\0\x09").unwrap();
+        let list = list_images(tmp.path()).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "a.iso");
     }
 
     #[tokio::test]

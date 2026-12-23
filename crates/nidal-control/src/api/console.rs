@@ -11,16 +11,20 @@ use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 use nidal_common::{ConsoleKind, ConsoleStream, ObservedState};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::timeout;
+use tokio::time::{Instant, interval_at, timeout};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::instances::resolve_as;
 use crate::AppState;
-use crate::auth::{AuthUser, now, same_origin};
+use crate::auth::{AuthUser, same_origin};
 use crate::error::ApiError;
 use crate::perm::Priv;
+
+/// Cada cuánto se comprueba que el cliente sigue ahí y que aún puede usar la consola; también lo
+/// que se espera a que un lado acepte datos.
+const CHECK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(console))
@@ -90,44 +94,63 @@ async fn console(
     };
     // Antes de la actualización: los errores salen como códigos HTTP y no como un cierre mudo.
     let stream = s.node_of(id).await?.open_console(id, kind).await?;
-    let deadline = user
-        .expires_at
-        .map(|t| Duration::from_secs(u64::try_from(t - now()).unwrap_or(0)));
     Ok(ws
         .protocols(["binary"])
         .max_message_size(1 << 20)
         .on_upgrade(move |socket| async move {
             let _guard = guard;
-            match deadline {
-                // La sesión por cookie caduca: la consola se corta con ella.
-                Some(d) => {
-                    let _ = timeout(d, pump(socket, stream)).await;
-                }
-                None => pump(socket, stream).await,
-            }
+            pump(socket, stream, &s, &headers, id).await;
         }))
 }
 
-/// Copia en ambos sentidos hasta que cualquiera de los dos lados cierra.
-async fn pump(mut socket: WebSocket, stream: Box<dyn ConsoleStream>) {
+/// ¿Puede seguir con la consola abierta quien la abrió con estas credenciales?
+async fn allowed(s: &AppState, headers: &HeaderMap, id: Uuid) -> bool {
+    match AuthUser::from_headers(&s.pool, headers).await {
+        Ok(u) => u.can(Priv::VmConsole, Some(&id.to_string())),
+        // Un fallo de la base no es una sesión cerrada.
+        Err(e) => !matches!(e, ApiError::Unauthorized),
+    }
+}
+
+/// Copia en ambos sentidos hasta que cualquiera de los dos lados cierra o se atasca, el cliente
+/// deja de responder (se quedó sin red) o pierde la sesión o el permiso.
+async fn pump(
+    mut socket: WebSocket,
+    stream: Box<dyn ConsoleStream>,
+    s: &AppState,
+    headers: &HeaderMap,
+    id: Uuid,
+) {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let mut buf = vec![0u8; 16 * 1024];
+    let mut check = interval_at(Instant::now() + CHECK, CHECK);
+    let mut alive = true;
     loop {
         tokio::select! {
+            _ = check.tick() => {
+                // El navegador responde solo a cada Ping.
+                let ping = Message::Ping(Default::default());
+                if !alive || !allowed(s, headers, id).await || !matches!(timeout(CHECK, socket.send(ping)).await, Ok(Ok(()))) {
+                    break;
+                }
+                alive = false;
+            }
             msg = socket.recv() => {
+                alive = true;
                 let data = match msg {
                     Some(Ok(Message::Binary(b))) => b,
                     Some(Ok(Message::Text(t))) => t.into(),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     _ => break,
                 };
-                if wr.write_all(&data).await.is_err() {
+                if !matches!(timeout(CHECK, wr.write_all(&data)).await, Ok(Ok(()))) {
                     break;
                 }
             }
             n = rd.read(&mut buf) => match n {
                 Ok(n) if n > 0 => {
-                    if socket.send(Message::Binary(buf[..n].to_vec().into())).await.is_err() {
+                    let data = Message::Binary(buf[..n].to_vec().into());
+                    if !matches!(timeout(CHECK, socket.send(data)).await, Ok(Ok(()))) {
                         break;
                     }
                 }
@@ -135,7 +158,7 @@ async fn pump(mut socket: WebSocket, stream: Box<dyn ConsoleStream>) {
             },
         }
     }
-    let _ = socket.send(Message::Close(None)).await;
+    let _ = timeout(CHECK, socket.send(Message::Close(None))).await;
 }
 
 #[cfg(test)]
@@ -273,6 +296,51 @@ mod tests {
             "la consola serie no se liberó: {:?}",
             second.err()
         );
+    }
+
+    #[tokio::test]
+    async fn a_client_that_vanishes_frees_the_serial_console() {
+        let app = TestApp::new().await;
+        vm(&app).await;
+        let addr = serve(&app).await;
+        // Conectado pero sin leer: no responde a los Ping, como un portátil sin red.
+        let _gone = connect(addr, "serial", &bearer()).await.unwrap();
+        for _ in 0..100 {
+            if connect(addr, "serial", &bearer()).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("la consola serie sigue en uso");
+    }
+
+    #[tokio::test]
+    async fn an_open_console_ends_with_the_permission() {
+        let app = TestApp::new().await;
+        vm(&app).await;
+        let addr = serve(&app).await;
+        let mut ws = connect(addr, "vnc", &bearer()).await.unwrap();
+        // Con permiso y respondiendo a los Ping sigue abierta varias comprobaciones.
+        let open = tokio::time::timeout(Duration::from_millis(3500), async {
+            while let Some(Ok(m)) = ws.next().await {
+                if m.is_close() {
+                    break;
+                }
+            }
+        });
+        assert!(open.await.is_err(), "se cortó sin motivo");
+        sqlx::query("UPDATE api_tokens SET revoked_at = 1")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let end = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(Ok(m)) = ws.next().await {
+                if m.is_close() {
+                    break;
+                }
+            }
+        });
+        assert!(end.await.is_ok(), "sigue abierta con el token revocado");
     }
 
     #[tokio::test]

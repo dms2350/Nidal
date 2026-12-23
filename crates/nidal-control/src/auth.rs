@@ -189,12 +189,11 @@ pub async fn load_grants(pool: &SqlitePool, user_id: &str) -> Result<Vec<Grant>,
         .collect())
 }
 
-impl FromRequestParts<AppState> for AuthUser {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let pool = &state.pool;
-        if let Some(h) = parts.headers.get(AUTHORIZATION) {
+impl AuthUser {
+    /// El usuario de las credenciales de `headers`, con los permisos que tiene ahora. Lo que se
+    /// queda abierto (consolas, métricas) lo repite: la sesión puede cerrarse o perder permisos.
+    pub async fn from_headers(pool: &SqlitePool, headers: &HeaderMap) -> Result<Self, ApiError> {
+        if let Some(h) = headers.get(AUTHORIZATION) {
             let token = h
                 .to_str()
                 .ok()
@@ -222,13 +221,8 @@ impl FromRequestParts<AppState> for AuthUser {
                 expires_at: None,
             });
         }
-        let jar = CookieJar::from_headers(&parts.headers);
+        let jar = CookieJar::from_headers(headers);
         let cookie = jar.get(SESSION_COOKIE).ok_or(ApiError::Unauthorized)?;
-        // CSRF: el navegador adjunta la cookie solo; el Bearer, no.
-        let safe = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
-        if !safe && !same_origin(&parts.headers, &parts.uri) {
-            return Err(ApiError::Forbidden("origen no permitido".into()));
-        }
         let hash = sha256_hex(cookie.value());
         let t = now();
         let row = sqlx::query!(
@@ -244,6 +238,21 @@ impl FromRequestParts<AppState> for AuthUser {
             user_id: row.user_id,
             expires_at: Some(row.expires_at),
         })
+    }
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let user = Self::from_headers(&state.pool, &parts.headers).await?;
+        // CSRF: el navegador adjunta la cookie solo; el Bearer, no.
+        let safe = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS)
+            || parts.headers.contains_key(AUTHORIZATION);
+        if !safe && !same_origin(&parts.headers, &parts.uri) {
+            return Err(ApiError::Forbidden("origen no permitido".into()));
+        }
+        Ok(user)
     }
 }
 

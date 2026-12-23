@@ -437,5 +437,16 @@ mod tests {
         let text = String::from_utf8(frame.to_vec()).unwrap();
         assert!(text.contains("event: metrics"), "{text}");
         assert!(text.contains(&id), "{text}");
+
+        // Con el token revocado el flujo se acaba.
+        sqlx::query("UPDATE api_tokens SET revoked_at = 1")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        collect_once(&app.state).await;
+        let next = futures_util::StreamExt::next(&mut body);
+        let end = timeout(Duration::from_secs(2), next).await;
+        assert!(end.expect("sigue abierto").is_none());
     }
 }

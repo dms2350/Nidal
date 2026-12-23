@@ -11,6 +11,7 @@ use nidal_common::{
     is_iso_name,
 };
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -19,6 +20,7 @@ use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::ha::BEAT_TIMEOUT;
 use crate::perm::Priv;
 use crate::{reconcile, tasks};
 
@@ -80,11 +82,17 @@ async fn fill_nodes(s: &AppState, images: &mut [ImageView]) {
     for (id, node) in s.all_nodes() {
         let names: Vec<String> = if id == "local" {
             images.iter().map(|i| i.name.clone()).collect()
+        } else if s.down.since(&id).is_some() {
+            continue;
         } else {
-            match node.list_images().await {
-                Ok(l) => l.into_iter().map(|i| i.name).collect(),
-                Err(e) => {
+            match timeout(BEAT_TIMEOUT, node.list_images()).await {
+                Ok(Ok(l)) => l.into_iter().map(|i| i.name).collect(),
+                Ok(Err(e)) => {
                     tracing::warn!("el nodo {id} no lista sus imágenes: {e:#}");
+                    continue;
+                }
+                Err(_) => {
+                    tracing::warn!("el nodo {id} no lista sus imágenes a tiempo");
                     continue;
                 }
             }
@@ -434,7 +442,7 @@ async fn delete_image(
             "la imagen {name} la usa una instancia"
         )));
     }
-    s.node.delete_image(&name).await.map_err(image_error)?;
+    // Primero la fila: la clave ajena la protege de una VM que se esté creando con ella.
     let project = DEFAULT_PROJECT_ID.to_string();
     sqlx::query!(
         "DELETE FROM images WHERE project_id = ? AND name = ?",
@@ -442,7 +450,27 @@ async fn delete_image(
         name
     )
     .execute(&s.pool)
-    .await?;
+    .await
+    .map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+            ApiError::Conflict(format!("la imagen {name} la usa una instancia"))
+        }
+        _ => e.into(),
+    })?;
+    s.node.delete_image(&name).await.map_err(image_error)?;
+    // También las copias de los demás nodos: si luego se sube otra con el mismo nombre, una VM con
+    // los discos en un NFS que pasara a ese nodo se apoyaría en la antigua y se estropearía.
+    // shortcut: un nodo caído conserva la suya; si pasa, comparar las imágenes antes de migrar.
+    for (id, node) in s.all_nodes() {
+        if id == "local" {
+            continue;
+        }
+        match timeout(BEAT_TIMEOUT, node.delete_image(&name)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!("el nodo {id} conserva la imagen {name}: {e:#}"),
+            Err(_) => tracing::warn!("el nodo {id} conserva la imagen {name}: no responde"),
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -683,5 +711,11 @@ mod tests {
             .map(|i| i["nodes"].clone())
             .collect();
         assert!(nodes.iter().all(|n| *n == json!(["local", "n2"])), "{list}");
+
+        // Al borrarla no queda en ningún nodo.
+        let (st, _) = app.call("DELETE", "/api/images/alpine.iso", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let left = other.images.lock().unwrap().clone();
+        assert!(left.iter().all(|i| i.name != "alpine.iso"), "{left:?}");
     }
 }
