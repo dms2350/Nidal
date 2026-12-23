@@ -424,8 +424,9 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
             .await?;
             let ip = vm.ip.as_deref().unwrap_or("dhcp");
             print!("{} {:?} ip={ip}", vm.name, vm.observed_state);
-            // Una VM desde ISO no tiene usuario ni claves: se entra por la consola.
-            if vm.image_format == ImageFormat::Qcow2 {
+            // Una VM desde ISO no tiene usuario ni claves: se entra por la consola. Y sin IP todavía
+            // (red puente) no hay adónde conectarse.
+            if vm.image_format == ImageFormat::Qcow2 && vm.ip.is_some() {
                 print!("\nssh {user}@{ip}");
             }
             println!();

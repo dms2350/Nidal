@@ -1337,6 +1337,68 @@ mod tests {
         assert_eq!(now["data_disks"], saved);
     }
 
+    /// Una lista de reservas leída antes de crear una VM no puede llegar al nodo después que la suya.
+    #[tokio::test]
+    async fn an_older_dhcp_list_does_not_overwrite_a_newer_one() {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        let app = TestApp::new().await;
+        app.node.slow_dhcp.store(true, Ordering::SeqCst);
+        let state = app.state.clone();
+        let old = tokio::spawn(async move { crate::reconcile::sync_dhcp(&state).await.unwrap() });
+        while app.node.slow_dhcp.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            app.node.release.notify_one();
+        };
+        let create = app.call("POST", "/api/instances", Some(create_body(Some("web"))));
+        let ((st, v), ()) = tokio::join!(create, release);
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        old.await.unwrap();
+        assert_eq!(app.node.dhcp.lock().unwrap().len(), 1);
+    }
+
+    /// La copia espera a la operación en curso y apunta el tamaño que deja; el disco del sistema
+    /// también cuenta para la cuota al restaurar.
+    #[tokio::test]
+    async fn a_backup_records_the_size_after_waiting() {
+        use std::time::Duration;
+        let app = TestApp::new().await;
+        let (_, vm) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let id = Uuid::parse_str(vm["id"].as_str().unwrap()).unwrap();
+        let old = vm["disk_gb"].as_i64().unwrap();
+        let resize = async |gb: i64| {
+            sqlx::query("UPDATE instances SET disk_gb = ?")
+                .bind(gb)
+                .execute(&app.state.pool)
+                .await
+                .unwrap()
+        };
+        let guard = app.state.locks.lock(id).await;
+        let (_, v) = post(&app, "backup", None).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        resize(old + 5).await;
+        drop(guard);
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        assert_eq!(list[0]["disk_gb"], json!(old + 5));
+
+        resize(old).await;
+        let (_, q) = app.call("GET", "/api/quota", None).await;
+        let used = q["used"]["disk_gb"].as_i64().unwrap();
+        let restore = format!("/api/backups/{}/restore", list[0]["id"].as_str().unwrap());
+        for (free, want) in [(4, StatusCode::CONFLICT), (5, StatusCode::ACCEPTED)] {
+            let quota = json!({ "disk_gb": used + free });
+            app.call("PUT", "/api/quota", Some(quota)).await;
+            assert_eq!(app.call("POST", &restore, None).await.0, want);
+        }
+    }
+
     /// Copias incrementales: cadena, vuelta a una completa, retención y borrado.
     #[tokio::test]
     async fn incremental_jobs_chain_their_backups() {

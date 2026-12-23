@@ -236,6 +236,9 @@ pub(crate) async fn sync_networks(s: &AppState) -> anyhow::Result<()> {
 /// Envía a cada nodo las reservas de DHCP de la red interna de sus VMs: una por NIC con IP.
 /// Un nodo que falla no impide enviar a los demás; se devuelve el último error.
 pub(crate) async fn sync_dhcp(s: &AppState) -> Result<(), ApiError> {
+    // Como en `sync_networks`: una lista leída antes de crear una VM le quitaría la reserva.
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = LOCK.lock().await;
     let project = DEFAULT_PROJECT_ID.to_string();
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT i.node_id, n.mac, n.ip, i.name

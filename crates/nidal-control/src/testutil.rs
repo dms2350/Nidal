@@ -54,6 +54,8 @@ pub struct FakeNode {
     pub fail_networks: AtomicBool,
     /// Últimas reservas de DHCP recibidas.
     pub dhcp: Mutex<Vec<DhcpHost>>,
+    /// El próximo `set_dhcp_hosts` espera a `release`.
+    pub slow_dhcp: AtomicBool,
     /// Último cortafuegos aplicado: (VM, número de reglas).
     pub firewall: Mutex<Vec<(Uuid, usize)>>,
     /// Último cambio en caliente recibido.
@@ -159,6 +161,9 @@ impl NodeApi for FakeNode {
 
     async fn set_dhcp_hosts(&self, hosts: &[DhcpHost]) -> anyhow::Result<()> {
         self.record("set_dhcp_hosts");
+        if self.slow_dhcp.swap(false, Ordering::SeqCst) {
+            self.release.notified().await;
+        }
         *guard(&self.dhcp) = hosts.to_vec();
         Ok(())
     }

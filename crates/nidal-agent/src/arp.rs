@@ -9,6 +9,9 @@ use std::sync::{Arc, Mutex};
 /// MAC (minúsculas, con `:`) → IPv4 vista por última vez.
 pub type ArpTable = Arc<Mutex<HashMap<String, Ipv4Addr>>>;
 
+/// Direcciones que se recuerdan. Una VM puede inventarse todas las MAC que quiera.
+const MAX_SEEN: usize = 4096;
+
 const ETH_P_ARP: u16 = 0x0806;
 const ETH_P_ALL: u16 = 0x0003;
 
@@ -32,6 +35,10 @@ pub fn parse(pkt: &[u8]) -> Option<(String, Ipv4Addr)> {
 /// reinicie, y pueden tardar mucho en volver a enviar un ARP.
 fn remember(table: &ArpTable, file: &Path, mac: String, ip: Ipv4Addr) {
     let mut t = table.lock().unwrap();
+    // Se empieza de cero: las VMs de verdad vuelven a salir en cuanto envían otro ARP.
+    if t.len() >= MAX_SEEN && !t.contains_key(&mac) {
+        t.clear();
+    }
     if t.insert(mac, ip) != Some(ip)
         && let Err(e) = std::fs::write(file, serde_json::json!(*t).to_string())
     {
@@ -241,6 +248,19 @@ mod tests {
         let ip = Ipv4Addr::new(192, 168, 1, 57);
         remember(&ArpTable::default(), &file, "52:54:00:aa:bb:0c".into(), ip);
         assert_eq!(load(&file).get("52:54:00:aa:bb:0c"), Some(&ip));
+    }
+
+    #[test]
+    fn invented_macs_do_not_grow_the_table_forever() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (table, ip) = (ArpTable::default(), Ipv4Addr::new(10, 0, 0, 1));
+        let full = (0..MAX_SEEN).map(|i| (i.to_string(), ip));
+        table.lock().unwrap().extend(full);
+        let see = |mac: &str| remember(&table, &tmp.path().join("arp.json"), mac.into(), ip);
+        see("0");
+        assert_eq!(table.lock().unwrap().len(), MAX_SEEN);
+        see("nueva");
+        assert_eq!(table.lock().unwrap().len(), 1);
     }
 
     #[test]

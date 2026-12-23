@@ -52,7 +52,7 @@
 		try {
 			[backups, jobs, vms, stores, nodes] = await Promise.all([
 				api<BackupView[]>('GET', '/api/backups'),
-				api<BackupJob[]>('GET', '/api/backup-jobs'),
+				can('Sys.Audit') ? api<BackupJob[]>('GET', '/api/backup-jobs') : [],
 				api<Instance[]>('GET', '/api/instances'),
 				api<BackupStore[]>('GET', '/api/backup-stores').catch(() => []),
 				api<NodeEntry[]>('GET', '/api/nodes').catch(() => [])
@@ -261,6 +261,7 @@
 	<p class="mt-2 text-xs text-slate-600">{t('bk.help')}</p>
 </section>
 
+{#if can('Sys.Audit')}
 <section class="card table-wrap mt-4" aria-labelledby="jobs-h">
 	<h2 id="jobs-h" class="mb-2">{t('taskKind.backup_job')}</h2>
 	<table>
@@ -343,6 +344,7 @@
 		</div>
 	</form>
 </section>
+{/if}
 
 {#if stores.length}
 	<section class="card table-wrap mt-4" aria-labelledby="stores-h">

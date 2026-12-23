@@ -15,6 +15,7 @@
 		type NodeView
 	} from '#lib/api/client.ts';
 	import { CPU_MODELS } from '#lib/format.ts';
+	import { can } from '#lib/session.svelte.ts';
 	import { buildRequest, DEFAULT_ISO_DISK_GB, suggestExtraIso, validateForm, type CreateForm } from '#lib/create.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
@@ -73,15 +74,18 @@
 		try {
 			const [imgs, node, nets] = await Promise.all([
 				api<ImageView[]>('GET', '/api/images'),
-				api<NodeView>('GET', '/api/node'),
+				// Sin Sys.Audit no se ve el nodo: queda el límite general de vCPU.
+				can('Sys.Audit') ? api<NodeView>('GET', '/api/node') : null,
 				api<NetworkView[]>('GET', '/api/networks')
 			]);
 			images = imgs;
-			hostCpus = node.info.cpus;
+			if (node) hostCpus = node.info.cpus;
 			networks = nets.filter((n) => n.available);
 			form.extraIso = suggestExtraIso(imgs);
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
+			// Otro nodo puede tener más CPUs que el local.
+			if (nodes.length > 1) hostCpus = 64;
 			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local' && !s.s3);
 			pools = await api<NodeThinPool[]>('GET', '/api/thin-pools').catch(() => []);
 		} catch (e) {

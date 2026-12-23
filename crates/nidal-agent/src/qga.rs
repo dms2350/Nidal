@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines, Take};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::task::JoinHandle;
@@ -20,6 +20,8 @@ const DEADLINE: Duration = Duration::from_secs(2);
 const FREEZE_DEADLINE: Duration = Duration::from_secs(30);
 const THAW_DEADLINE: Duration = Duration::from_secs(10);
 const THAW_ATTEMPTS: u32 = 60;
+/// Lo máximo que se lee del invitado por conexión: si no, uno malicioso llenaría la memoria del host.
+const MAX_BYTES: u64 = 1 << 20;
 /// Fichero junto al socket mientras el invitado puede estar congelado.
 const FROZEN_MARK: &str = "frozen";
 
@@ -36,14 +38,14 @@ async fn query(sock: &Path) -> Option<Vec<String>> {
 
 /// Conexión con el agente, ya sincronizada.
 struct Channel {
-    lines: Lines<BufReader<OwnedReadHalf>>,
+    lines: Lines<BufReader<Take<OwnedReadHalf>>>,
     w: OwnedWriteHalf,
 }
 
 impl Channel {
     async fn open(sock: &Path) -> Option<Self> {
         let (r, mut w) = UnixStream::connect(sock).await.ok()?.into_split();
-        let mut lines = BufReader::new(r).lines();
+        let mut lines = BufReader::new(r.take(MAX_BYTES)).lines();
         // Distinto en cada consulta: una respuesta de una consulta anterior no puede confundirse.
         let id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -229,6 +231,25 @@ mod tests {
         assert_eq!(guest_ips(&sock).await, None);
         assert!(t0.elapsed() < Duration::from_secs(3));
         assert_eq!(guest_ips(&tmp.path().join("no-existe")).await, None);
+    }
+
+    /// Un invitado que no para de enviar no puede llenar la memoria del host.
+    #[tokio::test]
+    async fn stops_reading_a_guest_that_floods_the_channel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join("qga.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let guest = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut sent = 0;
+            while s.write_all(&[b'x'; 4096]).await.is_ok() {
+                sent += 4096;
+            }
+            sent
+        });
+        assert_eq!(guest_ips(&sock).await, None);
+        // Con lo que quepa en el búfer del socket.
+        assert!(guest.await.unwrap() < 4 * MAX_BYTES);
     }
 
     /// Agente simulado que solo entiende de congelar. Apunta en `log` lo que le piden; con

@@ -293,6 +293,11 @@ pub async fn do_backup(
     progress: mpsc::Sender<Progress>,
 ) -> anyhow::Result<()> {
     let sid = id.to_string();
+    // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
+    // cambios de disco a medias; las demás acciones esperan a que acabe. Tampoco se borra la copia
+    // de la que parte esta (`delete_backup`) hasta que queda apuntada.
+    // Antes de leer nada: si espera a otra operación, esta puede cambiar el tamaño de los discos.
+    let _guard = s.locks.lock(id).await;
     let inst = sqlx::query!(
         r#"SELECT name AS "name!", vcpus AS "vcpus!", memory_mb AS "memory_mb!", disk_gb AS "disk_gb!"
            FROM instances WHERE id = ?"#,
@@ -308,10 +313,6 @@ pub async fn do_backup(
         local_time(created).2,
         &Uuid::new_v4().simple().to_string()[..6]
     );
-    // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
-    // cambios de disco a medias; las demás acciones esperan a que acabe. Tampoco se borra la copia
-    // de la que parte esta (`delete_backup`) hasta que queda apuntada.
-    let _guard = s.locks.lock(id).await;
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let disks = data_disks(s, Some(&sid))
         .await
@@ -758,10 +759,12 @@ async fn restore_backup(
     }
     u.require(Priv::VmBackup, Some(&svm))?;
     let guard = super::instances::lock_for_task(&s, vm).await?;
-    let vm_node: Option<String> = sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
-        .bind(&svm)
-        .fetch_optional(&s.pool)
-        .await?;
+    let (vm_node, disk_gb): (Option<String>, i64) =
+        sqlx::query_as("SELECT node_id, disk_gb FROM instances WHERE id = ?")
+            .bind(&svm)
+            .fetch_optional(&s.pool)
+            .await?
+            .ok_or_else(|| ApiError::NotFound(format!("no existe la VM {vm}")))?;
     if b.store == LOCAL && vm_node.as_deref().unwrap_or(LOCAL) != b.node_id {
         return Err(ApiError::Conflict(format!(
             "esta copia está en el almacén local del nodo {} y la VM ya no está en él",
@@ -779,13 +782,14 @@ async fn restore_backup(
     let disks = parse_disks(&b.data_disks)?;
     let current = data_disks(&s, Some(&sid)).await?.remove(&sid);
     let current = current.unwrap_or_default();
-    // Un disco que se quitó, o que ahora es más pequeño, vuelve a contar para la cuota.
+    // Un disco que se quitó, o que ahora es más pequeño, vuelve a contar para la cuota; también el
+    // del sistema, si antes se restauró una copia más antigua.
     let grows = |d: &DataDiskView| {
         let now = current.iter().find(|c| c.slot == d.slot);
         u64::from(d.size_gb.saturating_sub(now.map_or(0, |c| c.size_gb)))
     };
     let add = quota::Usage {
-        disk_gb: disks.iter().map(grows).sum(),
+        disk_gb: disks.iter().map(grows).sum::<u64>() + (b.disk_gb - disk_gb).max(0) as u64,
         ..Default::default()
     };
     quota::check(&s, add).await?;
