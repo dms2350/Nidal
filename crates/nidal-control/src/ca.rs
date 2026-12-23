@@ -42,6 +42,8 @@ impl ControlCa {
             .identity(reqwest::Identity::from_pem(
                 format!("{}{}", cert.pem(), key.serialize_pem()).as_bytes(),
             )?)
+            // Un nodo sin corriente no contesta: que no retenga el candado de sus VMs.
+            .connect_timeout(std::time::Duration::from_secs(5))
             .build()?;
         Ok(ControlCa {
             issuer,

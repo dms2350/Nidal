@@ -864,6 +864,20 @@ async fn reserve_memory(
     Ok(guard)
 }
 
+/// El candado de la VM para una tarea larga; 409 si otra operación la tiene ocupada. Se toma antes de
+/// comprobar nada y pasa a la tarea: lo comprobado (nodo, almacén, estado) sigue valiendo al empezar.
+pub(crate) async fn lock_for_task(
+    s: &AppState,
+    id: Uuid,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, ApiError> {
+    // La reconciliación la ocupa un instante: por eso se espera un poco.
+    tokio::time::timeout(Duration::from_secs(2), s.locks.lock(id))
+        .await
+        .map_err(|_| {
+            ApiError::Conflict("la VM tiene otra operación en curso: espera a que acabe".into())
+        })
+}
+
 async fn node_id_of(s: &AppState, id: Uuid) -> Result<String, ApiError> {
     Ok(
         sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
@@ -1428,6 +1442,7 @@ async fn save_image(
             req.name
         )));
     }
+    let guard = lock_for_task(&s, id).await?;
     let node = s.node_of(id).await?;
     if node.observe(id).await? != ObservedState::Stopped {
         return Err(ApiError::Conflict("la instancia debe estar parada".into()));
@@ -1441,7 +1456,7 @@ async fn save_image(
         move |progress| {
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
-                let _guard = state.locks.lock(id).await;
+                let _guard = guard;
                 node.clone_disk(id, &name, progress).await?;
                 reconcile::sync_images(&state)
                     .await
@@ -1483,6 +1498,7 @@ async fn move_store(
     u.require(Priv::DatastoreAllocate, None)?;
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
     let sid = id.to_string();
+    let guard = lock_for_task(&s, id).await?;
     let (current, ha, linked, node_id): (String, bool, bool, String) = sqlx::query_as(
         "SELECT store, ha, linked_to IS NOT NULL, COALESCE(node_id, 'local') FROM instances WHERE id = ?",
     )
@@ -1521,10 +1537,7 @@ async fn move_store(
         move |progress| {
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
-                let _guard = state.locks.lock(id).await;
-                ensure_no_clones(&state, id)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                let _guard = guard;
                 // Entre un pool y un NFS se pasa por el disco local: si falla el segundo tramo, los
                 // discos se quedan ahí y así consta.
                 let stop = is_thin_pool(&current) != is_thin_pool(&store)
@@ -1824,6 +1837,7 @@ async fn migrate_instance(
     let dest = s.nodes.read().unwrap().get(&req.node).cloned();
     let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {} no existe", req.node)))?;
     let sid = id.to_string();
+    let guard = lock_for_task(&s, id).await?;
     let current: String =
         sqlx::query_scalar("SELECT COALESCE(node_id, 'local') FROM instances WHERE id = ?")
             .bind(&sid)
@@ -1898,7 +1912,7 @@ async fn migrate_instance(
         move |progress| {
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
-                let _guard = state.locks.lock(id).await;
+                let _guard = guard;
                 if let Some(ip) = live {
                     let (src, dest) = (src.as_ref(), dest.as_ref());
                     return migrate_live(&state, src, dest, &spec, ip, &to, &progress).await;
@@ -1911,9 +1925,6 @@ async fn migrate_instance(
                         );
                         dest.adopt_instance(&spec).await?;
                     } else {
-                        ensure_no_clones(&state, id)
-                            .await
-                            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                         copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
                     }
                     // Los discos copiados viajan aplanados: ya no dependen de una plantilla.

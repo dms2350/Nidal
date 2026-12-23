@@ -78,15 +78,15 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         error!("almacenes de las VMs: {e:?}");
     }
     // En orden de arranque: al arrancar el host las VMs se encienden una tras otra en este orden.
-    let rows: Vec<(String, String, bool, String)> = sqlx::query_as(
-        "SELECT id, desired_state, autostart, node_id FROM instances
+    let rows: Vec<(String, String, bool, String, bool)> = sqlx::query_as(
+        "SELECT id, desired_state, autostart, node_id, ha FROM instances
          WHERE project_id = ? ORDER BY start_order, created_at",
     )
     .bind(DEFAULT_PROJECT_ID.to_string())
     .fetch_all(&s.pool)
     .await?;
     let mut known = HashSet::new();
-    for (id, desired, autostart, node_id) in rows {
+    for (id, desired, autostart, node_id, ha) in rows {
         let Ok(id) = Uuid::parse_str(&id) else {
             continue;
         };
@@ -94,7 +94,7 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         let result = match from_db::<DesiredState>(&desired) {
             Ok(desired) => {
                 let autostart = booted.contains(&node_id).then_some(autostart);
-                reconcile_one(s, id, desired, boot, autostart).await
+                reconcile_one(s, id, desired, boot, autostart, ha.then_some(&node_id)).await
             }
             Err(e) => Err(e),
         };
@@ -121,12 +121,14 @@ async fn start(s: &AppState, id: Uuid) -> Result<(), ApiError> {
 }
 
 /// `autostart`: `Some` solo si el host acaba de arrancar (si la VM tiene inicio automático).
+/// `ha_node`: el nodo de la VM, si tiene alta disponibilidad.
 async fn reconcile_one(
     s: &AppState,
     id: Uuid,
     desired: DesiredState,
     boot: bool,
     autostart: Option<bool>,
+    ha_node: Option<&String>,
 ) -> Result<(), ApiError> {
     // Una VM ocupada (copia en caliente, instantánea...) tiene el QMP en uso y se vería en error:
     // se mira en la siguiente vuelta.
@@ -136,6 +138,21 @@ async fn reconcile_one(
     let observed = s.node_of(id).await?.observe(id).await?;
     let mut new_desired = None;
     match (desired, observed, autostart) {
+        // El nodo contesta pero el latido aún no lo sabe: no está claro quién la apagó.
+        (DesiredState::Running, ObservedState::Stopped, _)
+            if ha_node.is_some_and(|n| s.down.since(n).is_some()) =>
+        {
+            return Ok(());
+        }
+        // La apagó el autocerco (o cayó con su nodo) y nadie la encendió en otro.
+        (DesiredState::Running, ObservedState::Stopped, _)
+            if ha_node.is_some_and(|n| s.down.fenced(n)) =>
+        {
+            info!(%id, "el nodo de la VM HA ha vuelto: se enciende otra vez");
+            let r = start(s, id).await;
+            history::record(s, id, None, "ha_recover", &r).await;
+            r?;
+        }
         (_, ObservedState::Stopped, Some(true)) => {
             info!(%id, "inicio automático al arrancar el host");
             let r = start(s, id).await;

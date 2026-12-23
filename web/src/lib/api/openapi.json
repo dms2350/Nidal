@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.42.3"
+    "version": "0.42.4"
   },
   "paths": {
     "/api/about": {
@@ -3152,7 +3152,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Ya había terminado"
+            "description": "Ya había terminado, o es de las que no se pueden dejar a medias (migrar en vivo, mover discos, restaurar, recuperar por HA)"
           }
         }
       }

@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.42.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.42.4).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.42.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.42.4-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -239,6 +239,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.42.1**: live backups and snapshots no longer get confused when the node disk is slow. If QEMU took more than 5 seconds to answer, Nidal gave up and then read that late answer as the answer to its next command, so it could skip the cleanup after a backup and get in the way of the following ones; a snapshot could also be reported as failed after having been made. Nidal now matches each answer with its command, and gives commands that write to the disks up to 2 minutes. With several nodes, upgrade them all.
 - **v0.42.2**: VMs with their disks on NFS start by themselves again after the host reboots, and a store that does not answer no longer holds Nidal back. When a host booted, Nidal tried to start its VMs before mounting the NFS stores, so the ones with disks there failed and stayed off; now it mounts the store first. If the NAS takes longer than the host to come up, those VMs still have to be started by hand. Also, a silent NAS or S3 bucket could delay the web interface by half a minute or more per store and node when Nidal started, and with several of them leave the secondary nodes without contact long enough to turn off their high availability VMs; stores now go on their own, and contact with the other nodes starts first. With several nodes, upgrade them all.
 - **v0.42.3**: moving the disks of a VM between stores can no longer leave it without them. Nidal deleted the source as soon as the copy ended, without waiting for it to be really written to the disk: a power cut in the next few seconds could lose the VM. Now it waits, also when restoring a backup or migrating a VM that is off. If the NAS fails right at the end, the VM stays where it was instead of being left without its folder. And between an LVM pool and an NFS store, which go through the local disk of the node, if the second leg fails (for example, because it does not fit) the VM is listed on the local disk, which is where its disks are, and you can try again. Moving disks may take a little longer. With several nodes, upgrade them all.
+- **v0.42.4**: two operations at once on the same VM can no longer delete it, and high availability is more dependable. If the migration of a stopped VM with its disks on the node was requested twice in a row, the second one started when the first ended, created the disks again on the destination and, on failing, deleted them; a live one could power off the VM that had just arrived. Now migrating, moving disks, restoring a backup or turning a VM into an image answer that the VM is busy if another operation is under way. With high availability: if a node loses contact just long enough to power off its VMs and comes back before they start elsewhere, they start on it again (they used to stay off); if a node can neither start a VM nor confirm that it let go of it, a third one is not tried, so that there are never two running; and a stuck node no longer delays contact with the others. Live migration, moving disks, restoring and automatic recovery can no longer be cancelled halfway, because the node kept working on the disks. Only the control node needs upgrading.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

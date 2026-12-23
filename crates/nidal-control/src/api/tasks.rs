@@ -159,7 +159,7 @@ async fn get_task(
     (status = 200, body = TaskView, description = "Cancelada: `failed` con error `cancelada`"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "Ya había terminado"),
+    (status = 409, description = "Ya había terminado, o es de las que no se pueden dejar a medias (migrar en vivo, mover discos, restaurar, recuperar por HA)"),
 ))]
 async fn cancel_task(
     State(s): State<AppState>,

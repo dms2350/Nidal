@@ -248,9 +248,29 @@ where
     Ok(id)
 }
 
+/// No se cancelan: el nodo seguiría trabajando en los discos o en la RAM de la VM con su candado ya
+/// suelto y la base de datos sin enterarse.
+const UNSTOPPABLE: [&str; 4] = [
+    "vm_migrate_live",
+    "vm_move_store",
+    "vm_ha_recover",
+    "restore",
+];
+
 /// Cancela una tarea en curso. `Ok(false)` si ya había terminado (la API lo traduce a 409).
 pub async fn cancel(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
     let (sid, t) = (id.to_string(), now());
+    let kind: Option<String> = sqlx::query_scalar(
+        "SELECT kind FROM tasks WHERE id = ? AND status IN ('queued', 'running')",
+    )
+    .bind(&sid)
+    .fetch_optional(&s.pool)
+    .await?;
+    if kind.is_some_and(|k| UNSTOPPABLE.contains(&k.as_str())) {
+        return Err(ApiError::Conflict(
+            "esta tarea no se puede cancelar: la VM quedaría a medias".into(),
+        ));
+    }
     // Primero la base de datos: el cierre normal de la tarea solo escribe si sigue `running`.
     let done = sqlx::query!(
         "UPDATE tasks SET status = 'failed', error = 'cancelada', finished_at = ? WHERE id = ? AND status IN ('queued', 'running')",
@@ -379,6 +399,24 @@ mod tests {
             (Some("backup"), Some("disco lleno"))
         );
         assert!(v["text"].as_str().unwrap().contains("vm1"));
+    }
+
+    /// Restaurar, migrar en vivo o mover discos no se dejan a medias.
+    #[tokio::test]
+    async fn a_task_on_the_disks_of_a_vm_cannot_be_cancelled() {
+        let app = TestApp::new().await;
+        for kind in UNSTOPPABLE {
+            let id = spawn(&app.state, None, kind, None, |_| {
+                Box::pin(std::future::pending())
+            })
+            .await
+            .unwrap();
+            let (st, _) = app
+                .call("POST", &format!("/api/tasks/{id}/cancel"), None)
+                .await;
+            assert_eq!(st, axum::http::StatusCode::CONFLICT);
+            assert_eq!(task(&app, id).await["status"], "running");
+        }
     }
 
     #[tokio::test]

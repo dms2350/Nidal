@@ -374,6 +374,51 @@ mod tests {
         assert!(other.calls().contains(&"start".to_owned()));
     }
 
+    /// Dos migraciones pedidas a la vez: la segunda no puede volver a crear los discos en el destino
+    /// (los borraría). Con la VM ocupada, las tareas sobre sus discos dan 409.
+    #[tokio::test]
+    async fn a_second_migration_does_not_touch_the_moved_disks() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), other.clone());
+        let (_, v) = app
+            .call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        app.node.set_state(id, ObservedState::Stopped);
+        let to = |n: &str| Some(json!({"node": n}));
+        let busy = app.state.locks.lock(id).await;
+        let store = Some(json!({"store": "local"}));
+        let (a, b) = tokio::join!(
+            post(&app, "migrate", to("n2")),
+            post(&app, "move-store", store)
+        );
+        assert_eq!((a.0, b.0), (StatusCode::CONFLICT, StatusCode::CONFLICT));
+        assert!(a.1.to_string().contains("otra operación"), "{}", a.1);
+        drop(busy);
+        let (a, b) = tokio::join!(
+            post(&app, "migrate", to("n2")),
+            post(&app, "migrate", to("n2"))
+        );
+        let mut got = [a.0, b.0];
+        got.sort();
+        assert_eq!(got, [StatusCode::ACCEPTED, StatusCode::CONFLICT]);
+        let first = if a.0 == StatusCode::ACCEPTED {
+            a.1
+        } else {
+            b.1
+        };
+        assert_eq!(finish(&app, &first).await["status"], "succeeded");
+        let created = other.calls();
+        let created = created.iter().filter(|c| *c == "create_instance").count();
+        assert_eq!(created, 1);
+    }
+
     #[tokio::test]
     async fn stop_timeout_is_409_until_forced() {
         let app = TestApp::new().await;

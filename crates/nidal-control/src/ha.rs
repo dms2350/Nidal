@@ -23,6 +23,12 @@ pub(crate) const BEAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// agente tarda menos.
 const ALERT_AFTER: i64 = 60;
 
+/// Silencio a partir del cual el nodo pudo cercarse: 60 s desde el último contacto, y el latido tarda
+/// hasta 15 en notar el corte.
+const FENCED_AFTER: i64 = 45;
+/// Plazo, desde que el nodo vuelve, para encenderle las VMs HA que apagó el autocerco.
+const RESTART_WITHIN: i64 = 300;
+
 /// Poco espacio libre: menos de la décima parte del disco o de la RAM, sin pasar de estos topes.
 const LOW_DISK_MAX: u64 = 20 << 30;
 const LOW_MEMORY_MAX: u64 = 1 << 30;
@@ -42,11 +48,19 @@ pub struct Down(
     /// Problemas de cada nodo, ya avisados por webhook si lo hay: (nodo, `node_down`,
     /// `watchdog_failed`, `disk_low`, `pool_low` o `memory_low`).
     Mutex<HashSet<(String, &'static str)>>,
+    /// Nodos que volvieron tras un silencio en el que pudo saltar su autocerco: id → cuándo.
+    Mutex<HashMap<String, i64>>,
 );
 
 impl Down {
     pub fn since(&self, node: &str) -> Option<i64> {
         self.0.lock().unwrap().get(node).copied()
+    }
+
+    /// ¿Pudo el autocerco del nodo apagar sus VMs HA hace poco?
+    pub(crate) fn fenced(&self, node: &str) -> bool {
+        let back = self.3.lock().unwrap().get(node).copied();
+        back.is_some_and(|at| now() - at < RESTART_WITHIN)
     }
 
     /// ¿Tiene el nodo el problema `problem`?
@@ -55,35 +69,43 @@ impl Down {
     }
 }
 
-/// Una vuelta del latido. El nodo local es el propio control: nunca se da por caído.
+/// Una vuelta del latido, a todos los nodos a la vez: uno atascado no puede dejar a los demás sin
+/// noticias del control, porque apagarían sus VMs HA.
 pub async fn beat(s: &AppState) {
-    for (id, node) in s.all_nodes() {
-        if id == "local" {
-            alert(s, &id, node.as_ref()).await;
-            continue;
-        }
-        let ok = matches!(
-            tokio::time::timeout(BEAT_TIMEOUT, node.list_live()).await,
-            Ok(Ok(_))
-        );
-        {
-            let mut down = s.down.0.lock().unwrap();
-            match (ok, down.contains_key(&id)) {
-                (true, true) => {
-                    down.remove(&id);
-                    info!(node = %id, "el nodo vuelve a responder");
+    let nodes = s.all_nodes().into_iter();
+    let beats = nodes.map(|(id, node)| async move { beat_one(s, &id, node.as_ref()).await });
+    futures_util::future::join_all(beats).await;
+}
+
+/// El nodo local es el propio control: nunca se da por caído.
+async fn beat_one(s: &AppState, id: &str, node: &dyn NodeApi) {
+    if id == "local" {
+        return alert(s, id, node).await;
+    }
+    let ok = matches!(
+        tokio::time::timeout(BEAT_TIMEOUT, node.list_live()).await,
+        Ok(Ok(_))
+    );
+    {
+        let mut down = s.down.0.lock().unwrap();
+        match (ok, down.get(id).copied()) {
+            (true, Some(since)) => {
+                if now() - since >= FENCED_AFTER {
+                    s.down.3.lock().unwrap().insert(id.to_owned(), now());
                 }
-                (false, false) => {
-                    down.insert(id.clone(), now());
-                    warn!(node = %id, "el nodo no responde");
-                }
-                _ => {}
+                down.remove(id);
+                info!(node = %id, "el nodo vuelve a responder");
             }
+            (false, None) => {
+                down.insert(id.to_owned(), now());
+                warn!(node = %id, "el nodo no responde");
+            }
+            _ => {}
         }
-        alert(s, &id, node.as_ref()).await;
-        if ok {
-            cleanup(s, &id, node.as_ref()).await;
-        }
+    }
+    alert(s, id, node).await;
+    if ok {
+        cleanup(s, id, node).await;
     }
 }
 
@@ -208,9 +230,23 @@ async fn cleanup(s: &AppState, node_id: &str, node: &dyn NodeApi) {
         let Ok(id) = Uuid::parse_str(&sid) else {
             continue;
         };
-        if let Err(e) = node.release_instance(id).await {
-            warn!(%id, node = %node_id, "limpieza HA: {e:#}");
+        // Ocupada: puede estar volviendo a este nodo.
+        let Some(_guard) = s.locks.try_lock(id) else {
             continue;
+        };
+        match lives_in(s, &sid, node_id).await {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(e) => return error!(node = %node_id, "limpieza HA: {e}"),
+        }
+        match tokio::time::timeout(BEAT_TIMEOUT, node.release_instance(id)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                warn!(%id, node = %node_id, "limpieza HA: {e:#}");
+                continue;
+            }
+            // Lo que tarde de más retrasa el siguiente latido: se sigue en la próxima vuelta.
+            Err(_) => return warn!(%id, node = %node_id, "limpieza HA: el nodo tarda en soltarla"),
         }
         info!(%id, node = %node_id, "limpieza HA: el nodo soltó la VM recuperada en otro");
         let r = sqlx::query("DELETE FROM ha_cleanup WHERE instance_id = ? AND node_id = ?")
@@ -233,6 +269,15 @@ async fn cleanup(s: &AppState, node_id: &str, node: &dyn NodeApi) {
     if let Err(e) = r {
         error!(node = %node_id, "limpieza HA: {e}");
     }
+}
+
+/// ¿Vive la VM en ese nodo?
+async fn lives_in(s: &AppState, id: &str, node: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM instances WHERE id = ? AND node_id = ?)")
+        .bind(id)
+        .bind(node)
+        .fetch_one(&s.pool)
+        .await
 }
 
 /// Sin respuesta durante este tiempo se recuperan sus VMs HA (D5): el doble del autocerco.
@@ -270,17 +315,24 @@ pub async fn recover(s: &AppState) {
             let Ok(id) = Uuid::parse_str(&sid) else {
                 continue;
             };
-            {
-                let mut tried = s.down.1.lock().unwrap();
-                if tried.get(&id).is_some_and(|&at| t - at < RETRY_AFTER) {
-                    continue;
-                }
-                tried.insert(id, t);
+            let tried = s.down.1.lock().unwrap().get(&id).copied();
+            if tried.is_some_and(|at| t - at < RETRY_AFTER) {
+                continue;
             }
-            // Ya hay una recuperación en curso de esta VM.
+            // Ocupada (otra recuperación, la reconciliación...): en la siguiente vuelta.
             let Some(guard) = s.locks.try_lock(id) else {
                 continue;
             };
+            // Otra recuperación pudo acabar desde la consulta: encenderla otra vez la duplicaría.
+            match lives_in(s, &sid, &node).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    error!(%id, "VM HA del nodo caído: {e}");
+                    continue;
+                }
+            }
+            s.down.1.lock().unwrap().insert(id, t);
             let (state, from) = (s.clone(), node.clone());
             let r = tasks::spawn(s, None, "vm_ha_recover", Some(&sid), move |_| {
                 Box::pin(async move {
@@ -347,24 +399,28 @@ async fn recover_one(s: &AppState, id: Uuid, from: &str) -> anyhow::Result<Strin
                 .execute(&s.pool)
         };
         set_node(to.clone()).await?;
-        match boot(s, &spec).await {
-            Ok(()) => {
-                info!(%id, from = %from, to = %to, "VM HA recuperada");
-                sqlx::query(
-                    "INSERT OR IGNORE INTO ha_cleanup (instance_id, node_id) VALUES (?, ?)",
-                )
-                .bind(&sid)
-                .bind(from)
-                .execute(&s.pool)
-                .await?;
-                return Ok(to);
-            }
-            Err(e) => {
-                warn!(%id, node = %to, "recuperación HA: arrancar: {e:?}");
+        let booted = boot(s, &spec).await;
+        if let Err(e) = &booted {
+            warn!(%id, node = %to, "recuperación HA: arrancar: {e:?}");
+            if node.release_instance(id).await.is_ok() {
                 set_node(from.to_owned()).await?;
-                let _ = node.release_instance(id).await;
+                continue;
             }
         }
+        // Encendida, o puede que sí: ese nodo no confirma que la haya soltado. Se queda en él, que
+        // encenderla en otro la duplicaría.
+        sqlx::query("INSERT OR IGNORE INTO ha_cleanup (instance_id, node_id) VALUES (?, ?)")
+            .bind(&sid)
+            .bind(from)
+            .execute(&s.pool)
+            .await?;
+        if booted.is_err() {
+            anyhow::bail!(
+                "la VM no arrancó en el nodo {to}, que tampoco confirma que la haya soltado"
+            );
+        }
+        info!(%id, from = %from, to = %to, "VM HA recuperada");
+        return Ok(to);
     }
     anyhow::bail!("ningún nodo en línea pudo encender la VM")
 }
@@ -386,6 +442,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use axum::http::StatusCode;
+    use nidal_common::ObservedState;
 
     use super::*;
     use crate::testutil::{FakeNode, TestApp};
@@ -425,6 +482,93 @@ mod tests {
         beat(&app.state).await;
         let (_, v) = app.call("GET", "/api/nodes", None).await;
         assert_eq!(online(&v), [("local".into(), true), ("n2".into(), true)]);
+    }
+
+    /// El autocerco apagó una VM HA y el nodo volvió: se enciende otra vez en él. Un apagado desde
+    /// dentro, sin corte, se respeta.
+    #[tokio::test]
+    async fn ha_vms_fenced_by_a_short_cut_start_again() {
+        let app = TestApp::new().await;
+        let id = ha_vm(&app, "n2").await;
+        let n2 = Arc::new(FakeNode::default());
+        app.state
+            .nodes
+            .write()
+            .unwrap()
+            .insert("n2".into(), n2.clone());
+        let round = async || {
+            crate::reconcile::reconcile(&app.state, false)
+                .await
+                .unwrap();
+            let desired: String = sqlx::query_scalar("SELECT desired_state FROM instances")
+                .fetch_one(&app.state.pool)
+                .await
+                .unwrap();
+            (n2.observe_state(id), desired)
+        };
+        n2.down.store(true, Ordering::SeqCst);
+        beat(&app.state).await;
+        let since = now() - FENCED_AFTER;
+        app.state.down.0.lock().unwrap().insert("n2".into(), since);
+        n2.down.store(false, Ordering::SeqCst);
+        // Contesta, pero el latido aún no lo sabe: no se da por apagada.
+        assert_eq!(round().await, (ObservedState::Stopped, "running".into()));
+        beat(&app.state).await;
+        assert_eq!(round().await, (ObservedState::Running, "running".into()));
+        app.state.down.3.lock().unwrap().clear();
+        n2.set_state(id, ObservedState::Stopped);
+        assert_eq!(round().await, (ObservedState::Stopped, "stopped".into()));
+    }
+
+    /// Si un nodo no arranca la VM ni confirma que la soltó, no se prueba en otro: podría estar
+    /// encendida.
+    #[tokio::test]
+    async fn recovery_stops_at_a_node_that_does_not_release() {
+        let app = TestApp::new().await;
+        let id = ha_vm(&app, "n2").await;
+        let (n2, n3) = (Arc::new(FakeNode::default()), Arc::new(FakeNode::default()));
+        for n in [&n2, &n3] {
+            n.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        }
+        n3.fail_start.store(true, Ordering::SeqCst);
+        n3.fail_release.store(true, Ordering::SeqCst);
+        {
+            let mut nodes = app.state.nodes.write().unwrap();
+            nodes.clear();
+            nodes.insert("n2".into(), n2.clone());
+            nodes.insert("n3".into(), n3.clone());
+        }
+        let node = async || -> String {
+            sqlx::query_scalar("SELECT node_id FROM instances")
+                .fetch_one(&app.state.pool)
+                .await
+                .unwrap()
+        };
+        assert!(recover_one(&app.state, id, "n2").await.is_err());
+        assert_eq!(node().await, "n3");
+        // Soltada, sí se devuelve al nodo de origen y se sigue probando.
+        n3.fail_release.store(false, Ordering::SeqCst);
+        sqlx::query("UPDATE instances SET node_id = 'n2'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        assert!(recover_one(&app.state, id, "n2").await.is_err());
+        assert_eq!(node().await, "n2");
+    }
+
+    /// VM HA encendida en el nodo `node`, con sus discos en un NFS.
+    async fn ha_vm(app: &TestApp, node: &str) -> Uuid {
+        let store = serde_json::json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        let body = serde_json::json!({"name": "web", "image": "debian-13", "vcpus": 1,
+            "memory_mb": 512, "ssh_keys": [crate::testutil::TEST_KEY], "store": "nas"});
+        let (_, v) = app.call("POST", "/api/instances", Some(body)).await;
+        sqlx::query("UPDATE instances SET node_id = ?, ha = 1, desired_state = 'running'")
+            .bind(node)
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        v["id"].as_str().unwrap().parse().unwrap()
     }
 
     /// Cada problema de un nodo se avisa una vez, y otra al arreglarse; un corte corto, nunca.

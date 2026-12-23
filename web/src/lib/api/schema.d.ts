@@ -5838,7 +5838,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Ya había terminado */
+            /** @description Ya había terminado, o es de las que no se pueden dejar a medias (migrar en vivo, mover discos, restaurar, recuperar por HA) */
             409: {
                 headers: {
                     [name: string]: unknown;

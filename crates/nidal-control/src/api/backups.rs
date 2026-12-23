@@ -311,8 +311,8 @@ pub async fn do_backup(
     // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
     // cambios de disco a medias; las demás acciones esperan a que acabe. Tampoco se borra la copia
     // de la que parte esta (`delete_backup`) hasta que queda apuntada.
-    let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let _guard = s.locks.lock(id).await;
+    let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let disks = data_disks(s, Some(&sid))
         .await
         .map_err(|e| anyhow::anyhow!("{e:?}"))?
@@ -757,6 +757,7 @@ async fn restore_backup(
         return Err(ApiError::NotFound("copia no encontrada".into()));
     }
     u.require(Priv::VmBackup, Some(&svm))?;
+    let guard = super::instances::lock_for_task(&s, vm).await?;
     let vm_node: Option<String> = sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
         .bind(&svm)
         .fetch_optional(&s.pool)
@@ -797,14 +798,8 @@ async fn restore_backup(
         move |progress| {
             Box::pin(async move {
                 // Mientras se restaura, nadie enciende la VM.
-                let _guard = state.locks.lock(vm).await;
+                let _guard = guard;
                 let r = async {
-                    if node.observe(vm).await? != ObservedState::Stopped {
-                        anyhow::bail!("apaga la VM antes de restaurar una copia");
-                    }
-                    super::instances::ensure_no_clones(&state, vm)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                     let slots: Vec<u8> = disks.iter().map(|d| d.slot).collect();
                     node.restore_backup(vm, &b.store, &b.file, &slots, progress)
                         .await?;

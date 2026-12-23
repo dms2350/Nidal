@@ -63,6 +63,8 @@ pub struct FakeNode {
     /// `observed_ips`: MAC → IP vista en la red.
     pub seen_ips: Mutex<HashMap<String, String>>,
     pub fail_start: AtomicBool,
+    /// `release_instance` falla.
+    pub fail_release: AtomicBool,
     /// `migration_status` da `failed`.
     pub fail_migration: AtomicBool,
     /// QEMU sabe qué cambió desde la copia anterior.
@@ -271,6 +273,10 @@ impl NodeApi for FakeNode {
 
     async fn release_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.record("release_instance");
+        anyhow::ensure!(
+            !self.fail_release.load(Ordering::SeqCst),
+            "fallo programado"
+        );
         guard(&self.vms).remove(&id);
         Ok(())
     }
