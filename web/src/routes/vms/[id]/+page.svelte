@@ -345,7 +345,16 @@
 				{#if runtime?.guest_agent}
 					{runtime.guest_ips.length ? runtime.guest_ips.join(', ') : t('vmd.noAddresses')}
 				{:else if alive}
-					<span class="text-slate-600">{t('vmd.install')} <code>qemu-guest-agent</code> {t('vmd.toSeeThem')}</span>
+					<details>
+						<summary class="cursor-pointer text-slate-600">{t('vmd.installAgent')}</summary>
+						<p class="mt-1 text-sm">{t('vmd.agentHelp')}</p>
+						<p class="mt-2 text-sm">Debian, Ubuntu</p>
+						<code class="block break-words select-all">sudo apt update && sudo apt install -y qemu-guest-agent && sudo systemctl start qemu-guest-agent</code>
+						<p class="mt-2 text-sm">Fedora, Rocky, AlmaLinux</p>
+						<code class="block break-words select-all">sudo dnf install -y qemu-guest-agent && sudo systemctl start qemu-guest-agent</code>
+						<p class="mt-2 text-sm">Windows</p>
+						<p class="text-sm">{t('vmd.agentWindows')} <code>guest-agent\qemu-ga-x86_64.msi</code></p>
+					</details>
 				{:else}—{/if}
 			</dd>
 		</dl>

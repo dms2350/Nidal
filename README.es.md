@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.38.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.38.3).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.38.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.38.3-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -219,6 +219,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.38.0**: avisos de los nodos. Con `NIDAL_NOTIFY_WEBHOOK` definido, el plano de control avisa ahora también cuando un nodo secundario lleva un minuto sin responder, cuando su watchdog (`NIDAL_WATCHDOG`) no se puede usar, y cuando cualquiera de las dos cosas se arregla; hasta ahora solo avisaba de las tareas fallidas. Cada problema se avisa una vez, y reiniciar o actualizar un nodo no lo dispara. El campo `event` es `node_down`, `node_up`, `watchdog_failed` o `watchdog_ok`, y `node` es el nombre del nodo. Si el plano de control se reinicia con el problema sin resolver, vuelve a avisar. El plano de control no puede avisar de su propia caída: vigílalo desde otra máquina.
 - **v0.38.1**: arreglos de la interfaz web tras recorrerla entera. **Importante:** al pasar de una VM a otra por el árbol, la ficha seguía unos segundos con la VM anterior, y sus botones y la pestaña Opciones actuaban sobre ella; ahora cambia al momento. Las gráficas de una VM que vive en otro nodo salían vacías. Crear una red mostraba un error aunque se creara bien. Los errores desaparecían solos a los pocos segundos, y «Forzar apagado» no pedía confirmación. Un usuario sin permiso para cambiar una VM ve los formularios desactivados y el permiso que le falta, y el nombre de los nodos en vez de su código. Los botones de las copias, antes fuera de la vista, van en una segunda línea, y las pantallas estrechas se ven sin desplazarse a los lados. Los errores del servidor nombran el nodo.
 - **v0.38.2**: una VM que no cabe en la memoria del nodo ya no se enciende. Hasta ahora Nidal la encendía igual y, si entre todas pedían más RAM de la que hay, el servidor entero dejaba de responder, con la web y SSH incluidos; pasaba, por ejemplo, al encender un clon junto a la original. Ahora dice cuánta hace falta y cuánta queda. Cuenta la RAM entera de las VMs encendidas, porque la van ocupando poco a poco, y guarda 512 MiB para el sistema. Vale al crear o encender una VM, en el arranque automático, al ampliar la RAM en caliente, en la migración en vivo y en la alta disponibilidad, que prueba con otro nodo. **Antes de actualizar:** si tus VMs suman más RAM que el nodo, seguirán en marcha, pero al reiniciar el host no arrancarán todas; bájales la RAM u ordena su arranque para que entren primero las importantes. Además, en la lista de VMs, el texto de las ventanas de borrar y forzar apagado ya no se sale.
+- **v0.38.3**: la IP de las VMs en tu red local (`lan` y redes VLAN) ya no se queda en «esperando tráfico de la VM» tras reiniciar o actualizar Nidal. Las IPs aprendidas se guardan y sobreviven al reinicio del servicio, y Nidal ve también los mensajes ARP que la VM envía solo al router, no únicamente los que van a toda la red. Al actualizar desde una versión anterior, la IP de una VM ya encendida aparece con su siguiente ARP. Además, la ficha de la VM enseña los comandos para instalar `qemu-guest-agent` en Debian, Ubuntu, Fedora y Windows. Con varios nodos, actualízalos todos.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: LVM-thin, varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

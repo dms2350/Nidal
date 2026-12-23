@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.38.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.38.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.38.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.38.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -231,6 +231,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.38.0**: node alerts. With `NIDAL_NOTIFY_WEBHOOK` set, the control plane now also tells you when a secondary node has not responded for a minute, when its watchdog (`NIDAL_WATCHDOG`) cannot be used, and when either is fixed; until now it only reported failed tasks. Each problem is reported once, and restarting or upgrading a node does not trigger an alert. The `event` field is `node_down`, `node_up`, `watchdog_failed` or `watchdog_ok`, and `node` is the node name. If the control plane restarts while a problem persists, it reports it again. The control plane does not report its own outage: watch it from another machine.
 - **v0.38.1**: web interface fixes after going through all of it. **Important:** when you moved from one VM to another in the tree, the page kept the previous VM for a few seconds, and its buttons and the Options tab acted on it; it now switches at once. Charts of a VM living on another node were empty. Creating a network showed an error even though it worked. Errors vanished on their own after a few seconds, and "Force stop" did not ask for confirmation. A user who may not change a VM now sees its forms disabled and the permission they lack, and node names instead of their codes. The backup buttons, previously out of view, sit on a second line, and narrow screens no longer scroll sideways. Server errors name the node.
 - **v0.38.2**: a VM that does not fit in the node memory is no longer started. Until now Nidal started it anyway and, if the VMs together asked for more RAM than there is, the whole server stopped responding, web UI and SSH included; for example, when starting a clone next to the original. Now it says how much is needed and how much is left. It counts the full RAM of the running VMs, because they take it up little by little, and keeps 512 MiB for the system. It applies when creating or starting a VM, on autostart, when adding RAM live, in live migration and in high availability, which tries another node. **Before upgrading:** if your VMs add up to more RAM than the node has, they keep running, but after a host reboot not all of them will start; lower their RAM or set the start order so the important ones go first. Also, in the VM list, the text of the delete and force-off dialogs no longer overflows.
+- **v0.38.3**: the IP of the VMs on your local network (`lan` and VLAN networks) no longer stays at "waiting for VM traffic" after restarting or upgrading Nidal. The learned IPs are saved and survive a service restart, and Nidal also sees the ARP messages a VM sends only to the router, not just the ones for the whole network. When upgrading from an earlier version, the IP of a VM that is already running shows up with its next ARP. Also, the VM page shows the commands to install `qemu-guest-agent` on Debian, Ubuntu, Fedora and Windows. With several nodes, upgrade them all.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: LVM-thin, several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

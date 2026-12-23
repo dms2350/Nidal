@@ -3,14 +3,14 @@
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// MAC (minúsculas, con `:`) → IPv4 vista por última vez.
-// shortcut: el mapa vive en memoria; tras reiniciar nidal-server queda vacío hasta el siguiente ARP
-// de cada VM. Si molesta, guardarlo en la DB.
 pub type ArpTable = Arc<Mutex<HashMap<String, Ipv4Addr>>>;
 
 const ETH_P_ARP: u16 = 0x0806;
+const ETH_P_ALL: u16 = 0x0003;
 
 /// Remitente de un paquete ARP Ethernet/IPv4 (cabecera ARP sin la de enlace), si es una IP útil.
 pub fn parse(pkt: &[u8]) -> Option<(String, Ipv4Addr)> {
@@ -28,29 +28,88 @@ pub fn parse(pkt: &[u8]) -> Option<(String, Ipv4Addr)> {
     (!ip.is_unspecified() && !ip.is_link_local() && !ip.is_broadcast()).then_some((mac, ip))
 }
 
-/// Hilo que llena `table` con los ARP de todas las interfaces. Necesita CAP_NET_RAW: sin ella
-/// solo lo registra y la web muestra «esperando tráfico de la VM».
-pub fn spawn(table: ArpTable) {
+/// Apunta la IP y, si cambia, guarda el mapa en `file`: las VMs siguen encendidas aunque Nidal se
+/// reinicie, y pueden tardar mucho en volver a enviar un ARP.
+fn remember(table: &ArpTable, file: &Path, mac: String, ip: Ipv4Addr) {
+    let mut t = table.lock().unwrap();
+    if t.insert(mac, ip) != Some(ip)
+        && let Err(e) = std::fs::write(file, serde_json::json!(*t).to_string())
+    {
+        tracing::warn!("no se pudieron guardar las IP vistas: {e}");
+    }
+}
+
+fn load(file: &Path) -> HashMap<String, Ipv4Addr> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Hilo que llena `table` con los ARP de todas las interfaces, a partir de lo guardado en `file`.
+/// Necesita CAP_NET_RAW: sin ella solo lo registra y la web muestra «esperando tráfico de la VM».
+pub fn spawn(table: ArpTable, file: PathBuf) {
+    *table.lock().unwrap() = load(&file);
     std::thread::Builder::new()
         .name("nidal-arp".into())
         .spawn(move || {
-            if let Err(e) = listen(&table) {
+            if let Err(e) = listen(&table, &file) {
                 tracing::warn!("no se pueden ver las IP de las VMs en modo puente: {e}");
             }
         })
         .ok();
 }
 
-fn listen(table: &ArpTable) -> std::io::Result<()> {
+fn listen(table: &ArpTable, file: &Path) -> std::io::Result<()> {
+    // Con ETH_P_ARP solo llegarían los ARP a todos: el puente se queda antes con los que una VM
+    // envía al router. ETH_P_ALL los ve en su tap; el filtro descarta el resto en el kernel.
     // SAFETY: llamadas libc con argumentos válidos; el descriptor se usa solo en este hilo.
     let fd = unsafe {
         libc::socket(
             libc::AF_PACKET,
             libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
-            i32::from(ETH_P_ARP.to_be()),
+            i32::from(ETH_P_ALL.to_be()),
         )
     };
     if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // A = protocolo del paquete; si es ARP se acepta entero y si no se descarta.
+    let ins = |code: u32, jf, k| libc::sock_filter {
+        code: code as u16,
+        jt: 0,
+        jf,
+        k,
+    };
+    let mut filter = [
+        ins(
+            libc::BPF_LD | libc::BPF_H | libc::BPF_ABS,
+            0,
+            (libc::SKF_AD_OFF + libc::SKF_AD_PROTOCOL) as u32,
+        ),
+        ins(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            1,
+            u32::from(ETH_P_ARP),
+        ),
+        ins(libc::BPF_RET | libc::BPF_K, 0, u32::MAX),
+        ins(libc::BPF_RET | libc::BPF_K, 0, 0),
+    ];
+    let prog = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    // SAFETY: `prog` y `filter` viven durante la llamada; el kernel copia el filtro.
+    let rc = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            (&raw const prog).cast(),
+            size_of_val(&prog) as libc::socklen_t,
+        )
+    };
+    if rc < 0 {
         return Err(std::io::Error::last_os_error());
     }
     let mut buf = [0u8; 128];
@@ -65,7 +124,7 @@ fn listen(table: &ArpTable) -> std::io::Result<()> {
             return Err(e);
         }
         if let Some((mac, ip)) = parse(&buf[..n as usize]) {
-            table.lock().unwrap().insert(mac, ip);
+            remember(table, file, mac, ip);
         }
     }
 }
@@ -104,7 +163,8 @@ mod tests {
         let route = String::from_utf8(route.stdout).unwrap();
         let gw: Ipv4Addr = route.split_whitespace().nth(2).unwrap().parse().unwrap();
         let table = ArpTable::default();
-        spawn(table.clone());
+        let tmp = tempfile::tempdir().unwrap();
+        spawn(table.clone(), tmp.path().join("arp.json"));
         std::thread::sleep(std::time::Duration::from_millis(200));
         Command::new("ip")
             .args(["neigh", "flush", "all"])
@@ -119,6 +179,68 @@ mod tests {
             table.lock().unwrap().values().any(|ip| *ip == gw),
             "{table:?}"
         );
+    }
+
+    /// Como root: una VM que solo contesta al router (un ARP que no va a todos) también se ve.
+    #[test]
+    #[ignore = "necesita root y red"]
+    fn hears_a_reply_that_the_bridge_forwards() {
+        let ip = |args: &str| {
+            std::process::Command::new("ip")
+                .args(args.split(' '))
+                .status()
+                .unwrap()
+        };
+        let clean = || {
+            for x in [
+                "netns del nidalvm",
+                "netns del nidalgw",
+                "link del nidalarp",
+            ] {
+                ip(x);
+            }
+        };
+        clean();
+        for x in [
+            "link add nidalarp type bridge",
+            "link set nidalarp up",
+            "netns add nidalvm",
+            "netns add nidalgw",
+        ] {
+            assert!(ip(x).success(), "{x}");
+        }
+        for (ns, addr) in [("nidalvm", "10.99.99.2/24"), ("nidalgw", "10.99.99.1/24")] {
+            for x in [
+                format!("link add {ns} type veth peer name eth0 netns {ns}"),
+                format!("link set {ns} master nidalarp up"),
+                format!("-n {ns} addr add {addr} dev eth0"),
+                format!("-n {ns} link set eth0 up"),
+            ] {
+                assert!(ip(&x).success(), "{x}");
+            }
+        }
+        let table = ArpTable::default();
+        let tmp = tempfile::tempdir().unwrap();
+        spawn(table.clone(), tmp.path().join("arp.json"));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        ip("netns exec nidalgw ping -c2 -W1 10.99.99.2");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        clean();
+        let vm = Ipv4Addr::new(10, 99, 99, 2);
+        assert!(
+            table.lock().unwrap().values().any(|i| *i == vm),
+            "{table:?}"
+        );
+    }
+
+    #[test]
+    fn learned_ips_survive_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("arp.json");
+        assert!(load(&file).is_empty());
+        let ip = Ipv4Addr::new(192, 168, 1, 57);
+        remember(&ArpTable::default(), &file, "52:54:00:aa:bb:0c".into(), ip);
+        assert_eq!(load(&file).get("52:54:00:aa:bb:0c"), Some(&ip));
     }
 
     #[test]

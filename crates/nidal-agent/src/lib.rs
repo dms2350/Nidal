@@ -74,7 +74,7 @@ impl Agent {
 
     /// Empieza a aprender las IP de las VMs en redes puente (`observed_ips`).
     pub fn watch_arp(&self) {
-        arp::spawn(self.arp.clone());
+        arp::spawn(self.arp.clone(), self.run_dir.join("arp.json"));
     }
 
     fn vm_run_dir(&self, id: Uuid) -> PathBuf {
