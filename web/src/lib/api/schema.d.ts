@@ -1629,6 +1629,8 @@ export interface components {
             nic_model?: components["schemas"]["NicModel"] | null;
             /** @description Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen. */
             node?: string | null;
+            /** @description Dar a la VM la hora local del nodo en vez de UTC, como espera Windows. Por defecto no. */
+            rtc_local?: boolean;
             /** @description Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no. */
             secure_boot?: boolean;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
@@ -1937,6 +1939,8 @@ export interface components {
             autostart: boolean;
             /** @description Devuelve al nodo la RAM que el invitado tiene libre. */
             balloon: boolean;
+            /** @description Orden de arranque; vacío, el disco del sistema y el CD 0. */
+            boot_order: string[];
             /** Format: int32 */
             booted_memory_mb?: number | null;
             /**
@@ -2007,6 +2011,8 @@ export interface components {
             observed_state: components["schemas"]["ObservedState"];
             /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */
             protection: boolean;
+            /** @description El reloj de la VM va en la hora local del nodo, no en UTC. */
+            rtc_local: boolean;
             /** @description Secure Boot. */
             secure_boot: boolean;
             /** Format: int32 */
@@ -2378,6 +2384,11 @@ export interface components {
             autostart?: boolean | null;
             /** @description Devolver al nodo la RAM que el invitado tiene libre; solo con la VM apagada. */
             balloon?: boolean | null;
+            /**
+             * @description Orden de arranque: `disk0` a `disk3`, `cd0`, `cd1` y `net0` a `net7`; los que falten van detrás.
+             *     Vacía, el de siempre (`disk0`, `cd0`). Solo con la VM apagada.
+             */
+            boot_order?: string[] | null;
             /** @description Modelo de CPU; solo con la VM apagada. */
             cpu?: string | null;
             /**
@@ -2395,10 +2406,14 @@ export interface components {
             ha?: boolean | null;
             /** Format: int32 */
             memory_mb?: number | null;
+            /** @description Nombre nuevo, en cualquier estado de la VM; el del sistema instalado no cambia. */
+            name?: string | null;
             /** @description Notas libres (cualquier estado de la VM). */
             notes?: string | null;
             /** @description Protección contra borrado. */
             protection?: boolean | null;
+            /** @description Dar a la VM la hora local del nodo en vez de UTC; solo con la VM apagada. */
+            rtc_local?: boolean | null;
             /** @description Secure Boot; solo con la VM apagada y con firmware UEFI. */
             secure_boot?: boolean | null;
             /**

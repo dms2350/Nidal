@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.47.5"
+    "version": "0.48.0"
   },
   "paths": {
     "/api/about": {
@@ -4483,6 +4483,10 @@
             ],
             "description": "Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen."
           },
+          "rtc_local": {
+            "type": "boolean",
+            "description": "Dar a la VM la hora local del nodo en vez de UTC, como espera Windows. Por defecto no."
+          },
           "secure_boot": {
             "type": "boolean",
             "description": "Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no."
@@ -5289,6 +5293,8 @@
           "secure_boot",
           "display",
           "balloon",
+          "rtc_local",
+          "boot_order",
           "usb",
           "template"
         ],
@@ -5299,6 +5305,13 @@
           "balloon": {
             "type": "boolean",
             "description": "Devuelve al nodo la RAM que el invitado tiene libre."
+          },
+          "boot_order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Orden de arranque; vacío, el disco del sistema y el CD 0."
           },
           "booted_memory_mb": {
             "type": [
@@ -5477,6 +5490,10 @@
           "protection": {
             "type": "boolean",
             "description": "Protegida contra borrado: no se puede borrar ni quitarle discos."
+          },
+          "rtc_local": {
+            "type": "boolean",
+            "description": "El reloj de la VM va en la hora local del nodo, no en UTC."
           },
           "secure_boot": {
             "type": "boolean",
@@ -6492,6 +6509,16 @@
             ],
             "description": "Devolver al nodo la RAM que el invitado tiene libre; solo con la VM apagada."
           },
+          "boot_order": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Orden de arranque: `disk0` a `disk3`, `cd0`, `cd1` y `net0` a `net7`; los que falten van detrás.\nVacía, el de siempre (`disk0`, `cd0`). Solo con la VM apagada."
+          },
           "cpu": {
             "type": [
               "string",
@@ -6543,6 +6570,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre nuevo, en cualquier estado de la VM; el del sistema instalado no cambia."
+          },
           "notes": {
             "type": [
               "string",
@@ -6556,6 +6590,13 @@
               "null"
             ],
             "description": "Protección contra borrado."
+          },
+          "rtc_local": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Dar a la VM la hora local del nodo en vez de UTC; solo con la VM apagada."
           },
           "secure_boot": {
             "type": [

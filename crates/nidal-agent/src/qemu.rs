@@ -44,6 +44,10 @@ pub struct QemuConfig {
     pub display: Display,
     /// Devolver al nodo la RAM libre del invitado.
     pub balloon: bool,
+    /// El reloj, en la hora local del host y no en UTC.
+    pub rtc_local: bool,
+    /// `InstanceSpec::boot_order`.
+    pub boot_order: Vec<String>,
     /// Discos de datos: (hueco 1 a 3, ruta, en su puerto PCIe), en el mismo bus que el del sistema.
     pub data_disks: Vec<(u8, PathBuf, bool)>,
     /// Las de los discos que no las llevan por defecto (`InstanceSpec::disk_options`).
@@ -155,6 +159,14 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             value: cfg.mac.clone(),
         });
     }
+    let boot = |device: String| {
+        let order = cfg.boot_order.iter().map(String::as_str);
+        let place = match cfg.boot_order.is_empty() {
+            true => ["disk0", "cd0"].into_iter().position(|d| d == device),
+            false => order.into_iter().position(|d| d == device),
+        };
+        place.map_or(String::new(), |n| format!(",bootindex={}", n + 1))
+    };
     let system = disk_options_at(&cfg.disk_options, 0);
     let seed = cfg.seed.as_deref().map(|p| path("seed", p)).transpose()?;
     let cdroms = [
@@ -233,16 +245,25 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-device".into(),
         // SATA: el AHCI integrado de q35; los puertos 0 y 1 son de los CD.
         match cfg.disk_bus {
-            DiskBus::Virtio => "virtio-blk-pci,drive=disk0,iothread=io0,bootindex=1".into(),
+            DiskBus::Virtio => format!(
+                "virtio-blk-pci,drive=disk0,iothread=io0{}",
+                boot("disk0".into())
+            ),
             DiskBus::Sata => format!(
-                "ide-hd,drive=disk0,bus=ide.2,bootindex=1{}",
+                "ide-hd,drive=disk0,bus=ide.2{}{}",
+                boot("disk0".into()),
                 sata_ssd(&system)
             ),
         },
         "-netdev".into(),
         format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
         "-device".into(),
-        format!("{},netdev=net0,mac={}", nic_device(cfg.nic_model), cfg.mac),
+        format!(
+            "{},netdev=net0,mac={}{}",
+            nic_device(cfg.nic_model),
+            cfg.mac,
+            boot("net0".into())
+        ),
         "-device".into(),
         "virtio-rng-pci".into(),
     ]
@@ -278,16 +299,17 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             });
         }
         let o = disk_options_at(&cfg.disk_options, *slot);
+        let first = boot(format!("disk{slot}"));
         a.extend([
             "-drive".into(),
             data_drive(*slot, p, &o)?,
             "-device".into(),
             match cfg.disk_bus {
                 DiskBus::Virtio if *port => {
-                    format!("virtio-blk-pci,id=data{slot},bus=hp{slot},drive=disk{slot},iothread=io{slot}")
+                    format!("virtio-blk-pci,id=data{slot},bus=hp{slot},drive=disk{slot},iothread=io{slot}{first}")
                 }
-                DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot},iothread=io{slot}"),
-                DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}{}", slot + 2, sata_ssd(&o)),
+                DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot},iothread=io{slot}{first}"),
+                DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}{first}{}", slot + 2, sata_ssd(&o)),
             },
         ]);
         if cfg.disk_bus == DiskBus::Virtio {
@@ -330,7 +352,11 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             "-netdev".into(),
             format!("tap,id=net{slot},ifname={tap},script=no,downscript=no"),
             "-device".into(),
-            format!("{}{port},netdev=net{slot},mac={mac}", nic_device(nic.model)),
+            format!(
+                "{}{port},netdev=net{slot},mac={mac}{}",
+                nic_device(nic.model),
+                boot(format!("net{slot}"))
+            ),
         ]);
     }
 
@@ -343,10 +369,10 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         ]);
     }
     // Dos unidades de CD, vacías o con medio. `format=raw` explícito: QEMU no debe adivinar el
-    // formato de un fichero subido por un usuario. El disco (bootindex=1) arranca antes que el CD.
+    // formato de un fichero subido por un usuario.
     for (n, iso) in cdroms.iter().enumerate() {
         let media = iso.map_or(String::new(), |p| format!(",file={p},format=raw"));
-        let boot = if n == 0 { ",bootindex=2" } else { "" };
+        let boot = boot(format!("cd{n}"));
         a.extend([
             "-drive".into(),
             format!("if=none,id=cd{n},media=cdrom,readonly=on{media}"),
@@ -385,6 +411,9 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             "tpm-crb,tpmdev=tpm0".into(),
         ]);
     }
+    if cfg.rtc_local {
+        a.extend(["-rtc".into(), "base=localtime".into()]);
+    }
     // El último, para no mover a los demás en el bus.
     if cfg.balloon {
         a.extend([
@@ -417,6 +446,8 @@ mod tests {
             nic_model: NicModel::Virtio,
             display: Display::Std,
             balloon: false,
+            rtc_local: false,
+            boot_order: vec![],
             data_disks: vec![],
             disk_options: vec![],
             extra_nics: vec![],
@@ -545,6 +576,37 @@ mod tests {
         let i = args.iter().position(|a| a == "-vnc").unwrap();
         assert_eq!(args[i + 1], "unix:/run/nidal/X/vnc.sock");
         assert_eq!(args.iter().filter(|a| *a == "-vnc").count(), 1);
+    }
+
+    #[test]
+    fn boot_order_and_local_time() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.data_disks = vec![(2, "/v/disk2.qcow2".into(), true)];
+        let index = |c: &QemuConfig| -> Vec<String> {
+            let args = qemu_args(c).unwrap();
+            let mut out: Vec<String> = args
+                .iter()
+                .filter_map(|a| {
+                    let (device, n) = a.split_once(",bootindex=")?;
+                    let id = device
+                        .split([','])
+                        .find_map(|p| p.strip_prefix("drive=").or(p.strip_prefix("netdev=")))?;
+                    Some(format!("{} {id}", n.split(',').next()?))
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        assert_eq!(index(&c), ["1 disk0", "2 cd0"]);
+        // El disco 3 ya no está: los demás siguen en su orden.
+        c.boot_order = ["net0", "disk3", "disk2", "cd1"].map(Into::into).into();
+        assert_eq!(index(&c), ["1 net0", "3 disk2", "4 cd1"]);
+        c.disk_bus = DiskBus::Sata;
+        assert_eq!(index(&c), ["1 net0", "3 disk2", "4 cd1"]);
+        let has_rtc = |c: &QemuConfig| qemu_args(c).unwrap().contains(&"base=localtime".into());
+        assert!(!has_rtc(&c));
+        c.rtc_local = true;
+        assert!(has_rtc(&c));
     }
 
     #[test]

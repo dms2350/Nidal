@@ -269,8 +269,8 @@ async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String,
     Ok(img.id)
 }
 
-/// Tarjeta gráfica, balón, límite de CPU y USB, como están en la DB.
-type Devices = (String, bool, Option<u32>, String);
+/// Tarjeta gráfica, balón, límite de CPU, USB, hora local y orden de arranque, como están en la DB.
+type Devices = (String, bool, Option<u32>, String, bool, String);
 
 async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
     let p = project();
@@ -316,15 +316,15 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         String,
         Devices,
     );
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String, String, bool, Option<u32>, String)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state, display, balloon, cpu_limit, usb FROM instances WHERE (? IS NULL OR id = ?)",
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String, String, bool, Option<u32>, String, bool, String)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state, display, balloon, cpu_limit, usb, rtc_local, boot_order FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state, display, balloon, limit, usb)| (id, (store, ha, cpu, template, base, tpm, sb, node, state, (display, balloon, limit, usb))))
+    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state, display, balloon, limit, usb, rtc, boot)| (id, (store, ha, cpu, template, base, tpm, sb, node, state, (display, balloon, limit, usb, rtc, boot))))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -366,7 +366,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                         false,
                         r.node.clone(),
                         r.observed,
-                        ("std".into(), false, None, "[]".into()),
+                        ("std".into(), false, None, "[]".into(), false, "[]".into()),
                     )
                 });
             let observed: ObservedState = from_db(&state)?;
@@ -391,7 +391,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 display: from_db(&devices.0)?,
                 balloon: devices.1,
                 cpu_limit: devices.2,
-                usb: parse_usb(&devices.3)?,
+                usb: parse_list(&devices.3)?,
+                rtc_local: devices.4,
+                boot_order: parse_list(&devices.5)?,
                 template,
                 linked_to: base
                     .map(|b| Uuid::parse_str(&b))
@@ -479,10 +481,13 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         bool,
         Option<u32>,
         String,
+        bool,
+        String,
     );
-    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb): Later =
+    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb, rtc_local, boot): Later =
         sqlx::query_as(
-            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb FROM instances WHERE id = ?",
+            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb, rtc_local, boot_order
+             FROM instances WHERE id = ?",
         )
         .bind(&sid)
         .fetch_one(&s.pool)
@@ -497,7 +502,9 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         display: from_db(&display)?,
         balloon,
         cpu_limit,
-        usb: parse_usb(&usb)?,
+        usb: parse_list(&usb)?,
+        rtc_local,
+        boot_order: parse_list(&boot)?,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -673,6 +680,16 @@ async fn update_instance(
     if let Some(on) = req.secure_boot {
         set_secure_boot(&s, id, on).await?;
     }
+    if let Some(name) = &req.name {
+        let r = rename(&s, id, name).await;
+        history::record(&s, id, Some(&u), "settings", &r).await;
+        r?;
+    }
+    if req.rtc_local.is_some() || req.boot_order.is_some() {
+        let r = set_boot(&s, id, req.rtc_local, req.boot_order.as_ref()).await;
+        history::record(&s, id, Some(&u), "settings", &r).await;
+        r?;
+    }
     if req.display.is_some() || req.balloon.is_some() {
         let r = set_devices(&s, id, req.display, req.balloon).await;
         history::record(&s, id, Some(&u), "resources", &r).await;
@@ -812,6 +829,60 @@ async fn set_secure_boot(s: &AppState, id: Uuid, on: bool) -> Result<(), ApiErro
     Ok(())
 }
 
+/// Solo cambia el nombre en Nidal: discos, tarjetas y unidad se llaman por el id de la VM.
+async fn rename(s: &AppState, id: Uuid, name: &str) -> Result<(), ApiError> {
+    let mut tx = db::begin_write(&s.pool).await?;
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM instances o JOIN instances i ON i.project_id = o.project_id
+                        WHERE i.id = ?1 AND o.id <> ?1 AND o.name = ?2)",
+    )
+    .bind(id.to_string())
+    .bind(name)
+    .fetch_one(&mut *tx)
+    .await?;
+    if taken {
+        return Err(ApiError::Conflict(format!(
+            "ya existe una instancia llamada {name}"
+        )));
+    }
+    sqlx::query("UPDATE instances SET name = ? WHERE id = ?")
+        .bind(name)
+        .bind(id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    // El DNS de la red interna da los nombres.
+    sync_dhcp_logged(s).await;
+    Ok(())
+}
+
+/// La hora local y el orden de arranque, solo con la VM apagada: QEMU los lee al arrancar.
+async fn set_boot(
+    s: &AppState,
+    id: Uuid,
+    rtc_local: Option<bool>,
+    order: Option<&Vec<String>>,
+) -> Result<(), ApiError> {
+    let vm = fetch_instance(s, id).await?;
+    let rtc_local = rtc_local.unwrap_or(vm.rtc_local);
+    let order = order.unwrap_or(&vm.boot_order);
+    if (rtc_local, order) == (vm.rtc_local, &vm.boot_order) {
+        return Ok(());
+    }
+    if vm.observed_state != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM para cambiar su reloj o el orden de arranque".into(),
+        ));
+    }
+    sqlx::query("UPDATE instances SET rtc_local = ?, boot_order = ? WHERE id = ?")
+        .bind(rtc_local)
+        .bind(serde_json::to_string(order).map_err(|e| ApiError::Internal(e.to_string()))?)
+        .bind(id.to_string())
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
 /// La tarjeta gráfica y el balón, solo con la VM apagada: son parte de su hardware.
 async fn set_devices(
     s: &AppState,
@@ -868,7 +939,7 @@ async fn set_cpu_limit(s: &AppState, id: Uuid, percent: Option<u32>) -> Result<(
     Ok(())
 }
 
-fn parse_usb(json: &str) -> Result<Vec<String>, ApiError> {
+fn parse_list(json: &str) -> Result<Vec<String>, ApiError> {
     serde_json::from_str(json).map_err(|e| ApiError::Internal(e.to_string()))
 }
 
@@ -905,7 +976,7 @@ async fn set_usb(s: &AppState, u: &AuthUser, id: Uuid, usb: &[String]) -> Result
         .fetch_all(&s.pool)
         .await?;
         for (name, theirs) in others {
-            if let Some(d) = parse_usb(&theirs)?.iter().find(|d| new.contains(d)) {
+            if let Some(d) = parse_list(&theirs)?.iter().find(|d| new.contains(d)) {
                 return Err(ApiError::Conflict(format!(
                     "la VM {name} ya usa el USB {d}"
                 )));
@@ -1395,7 +1466,7 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ?, tags = ?, start_order = ?, ha = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ?, tags = ?, start_order = ?, ha = ?, rtc_local = ? WHERE id = ?")
             .bind(&node_id)
             .bind(&store)
             .bind(req.cpu.as_deref().unwrap_or("host"))
@@ -1405,6 +1476,7 @@ async fn create_instance(
             .bind(&tags)
             .bind(req.start_order.unwrap_or(0))
             .bind(req.ha)
+            .bind(req.rtc_local)
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
@@ -2085,11 +2157,11 @@ async fn clone_instance(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, linked_to)
+                display, balloon, cpu_limit, rtc_local, boot_order, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, CASE WHEN ? THEN id ELSE linked_to END
+                display, balloon, cpu_limit, rtc_local, boot_order, CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
         .bind(&sid)

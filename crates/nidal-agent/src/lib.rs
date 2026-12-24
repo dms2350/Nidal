@@ -379,6 +379,8 @@ impl Agent {
             nic_model: spec.nic_model,
             display: spec.display,
             balloon: spec.balloon,
+            rtc_local: spec.rtc_local,
+            boot_order: spec.boot_order.clone(),
             data_disks: spec
                 .data_disks
                 .iter()
@@ -1493,6 +1495,8 @@ mod tests {
             balloon: false,
             cpu_limit: None,
             usb: vec![],
+            rtc_local: false,
+            boot_order: vec![],
             guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {
@@ -1732,6 +1736,8 @@ mod tests {
             balloon: true,
             cpu_limit: Some(150),
             usb: vec![],
+            rtc_local: false,
+            boot_order: vec![],
             guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {
@@ -2031,6 +2037,8 @@ mod tests {
             balloon: false,
             cpu_limit: None,
             usb: vec![],
+            rtc_local: false,
+            boot_order: vec![],
             guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {

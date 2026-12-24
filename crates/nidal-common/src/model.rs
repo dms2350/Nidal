@@ -126,12 +126,17 @@ pub struct CreateInstanceRequest {
     /// Tarjetas de red además de la principal: como mucho 7.
     #[serde(default)]
     pub extra_nics: Vec<AddNicRequest>,
+    /// Dar a la VM la hora local del nodo en vez de UTC, como espera Windows. Por defecto no.
+    #[serde(default)]
+    pub rtc_local: bool,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
 /// puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UpdateInstanceRequest {
+    /// Nombre nuevo, en cualquier estado de la VM; el del sistema instalado no cambia.
+    pub name: Option<String>,
     pub vcpus: Option<u32>,
     pub memory_mb: Option<u32>,
     /// Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
@@ -160,6 +165,11 @@ pub struct UpdateInstanceRequest {
     pub balloon: Option<bool>,
     /// Límite de CPU en % de un núcleo (150, núcleo y medio), de 10 a 6400; 0 lo quita. Cambia en marcha.
     pub cpu_limit: Option<u32>,
+    /// Dar a la VM la hora local del nodo en vez de UTC; solo con la VM apagada.
+    pub rtc_local: Option<bool>,
+    /// Orden de arranque: `disk0` a `disk3`, `cd0`, `cd1` y `net0` a `net7`; los que falten van detrás.
+    /// Vacía, el de siempre (`disk0`, `cd0`). Solo con la VM apagada.
+    pub boot_order: Option<Vec<String>>,
     /// Los USB del nodo que usa la VM, hasta 3: `fabricante:producto` (046d:c31c) o `bus-puerto` (1-2.3).
     /// Reemplaza la lista entera y cambia en marcha. Añadir uno exige también Sys.Modify.
     pub usb: Option<Vec<String>>,
@@ -239,6 +249,10 @@ pub struct Instance {
     pub balloon: bool,
     /// Límite de CPU en % de un núcleo; `null`, sin límite.
     pub cpu_limit: Option<u32>,
+    /// El reloj de la VM va en la hora local del nodo, no en UTC.
+    pub rtc_local: bool,
+    /// Orden de arranque; vacío, el disco del sistema y el CD 0.
+    pub boot_order: Vec<String>,
     /// USB del nodo que usa: `fabricante:producto` o `bus-puerto`.
     pub usb: Vec<String>,
     /// Plantilla: no se enciende; sirve de origen para clonar.
@@ -516,6 +530,10 @@ pub struct InstanceSpec {
     pub cpu_limit: Option<u32>,
     #[serde(default)]
     pub usb: Vec<String>,
+    #[serde(default)]
+    pub rtc_local: bool,
+    #[serde(default)]
+    pub boot_order: Vec<String>,
     /// cloud-init instala `qemu-guest-agent` en el primer arranque.
     #[serde(default)]
     pub guest_agent: bool,

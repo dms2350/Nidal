@@ -79,6 +79,8 @@ describe('buildRequest', () => {
 		expect(buildRequest({ ...base, store: 'nas' }).store).toBe('nas');
 		expect(buildRequest({ ...base, cpu: 'EPYC' }).cpu).toBe('EPYC');
 		expect(buildRequest({ ...base, tpm: true }).tpm).toBe(true);
+		expect(buildRequest({ ...base, os: 'windows' }).rtc_local).toBe(true);
+		expect(buildRequest(base).rtc_local).toBe(false);
 		expect(buildRequest({ ...base, secureBoot: true }).secure_boot).toBe(false);
 		expect(buildRequest({ ...base, secureBoot: true, firmware: 'uefi' }).secure_boot).toBe(true);
 		expect(buildRequest({ ...base, network: 'lan', ip: ' 192.168.1.50/24 ', gateway: '192.168.1.1' })).toMatchObject({

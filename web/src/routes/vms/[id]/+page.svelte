@@ -23,6 +23,7 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
 	import { NIC_MODELS, actionLabel, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
+	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
@@ -70,7 +71,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ autostart: boolean; start_order: number; protection: boolean; ha: boolean; template: boolean } | null>(null);
+	let settings = $state<{ name: string; rtc_local: boolean; autostart: boolean; start_order: number; protection: boolean; ha: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
 	/** Etiquetas y notas que se están editando; `null`: no se editan. */
 	let tagsDraft = $state<string | null>(null);
@@ -129,7 +130,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			loadError = null;
 			metrics.loadVm(vm.id);
-			settings ??= { autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, template: vm.template };
+			settings ??= { name: vm.name, rtc_local: vm.rtc_local, autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -150,6 +151,8 @@
 		try {
 			const s = settings!;
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, {
+				name: s.name,
+				rtc_local: s.rtc_local,
 				autostart: s.autostart,
 				start_order: s.start_order,
 				protection: s.protection,
@@ -164,7 +167,7 @@
 	}
 
 	/** Cambia un ajuste suelto desde la cabecera o el Resumen, sin tocar lo que haya a medio escribir en Opciones. */
-	async function patch(body: { tags: string[] } | { notes: string } | { template: boolean } | { ha: boolean }) {
+	async function patch(body: { tags: string[] } | { notes: string } | { template: boolean } | { ha: boolean } | { boot_order: string[] }) {
 		error = null;
 		try {
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, body);
@@ -379,6 +382,11 @@
 		<section class="card mt-4" aria-label={t('vmd.notesBoot')}>
 			<h2>{t('vmd.notesBoot')}</h2>
 			<form class="mt-2 grid gap-3" onsubmit={saveSettings}>
+				<div>
+					<label for="vm-name" class="mb-1 block text-sm">{t('col.name')}</label>
+					<input id="vm-name" class="input max-w-xs" bind:value={settings.name} required pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" aria-describedby="name-help" />
+					<p id="name-help" class="mt-1 text-xs text-slate-600">{t('vmd.nameHelp')}</p>
+				</div>
 				<div class="flex flex-wrap items-end gap-4">
 					<label class="flex items-center gap-2 text-sm">
 						<input type="checkbox" bind:checked={settings.autostart} /> {t('vmd.autostart')}
@@ -389,6 +397,10 @@
 					</div>
 				</div>
 				<p id="order-help" class="text-xs text-slate-600">{t('vmd.orderHelp')}</p>
+				<label class="flex items-center gap-2 text-sm">
+					<input type="checkbox" bind:checked={settings.rtc_local} disabled={vm.observed_state !== 'stopped'} aria-describedby="rtc-help" /> {t('vmd.rtcLocal')}
+				</label>
+				<p id="rtc-help" class="-mt-2 text-xs text-slate-600">{t('vmd.rtcLocalHelp')}</p>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.protection} aria-describedby="prot-help" /> {t('vmd.protection')}
 				</label>
@@ -407,6 +419,7 @@
 				</div>
 			</form>
 		</section>
+		<BootOrder {vm} save={(boot_order) => patch({ boot_order })} />
 	{/if}
 
 	{/if}

@@ -150,6 +150,8 @@ mod tests {
             balloon: false,
             cpu_limit: None,
             usb: vec![],
+            rtc_local: false,
+            boot_order: vec![],
             guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {

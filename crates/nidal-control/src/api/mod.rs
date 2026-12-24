@@ -2106,6 +2106,75 @@ mod tests {
         assert_eq!(v["cpu_limit"], Value::Null);
     }
 
+    /// El nombre cambia en cualquier estado; el reloj y el orden de arranque, con la VM apagada, y pasan
+    /// al clon y a la VM hecha desde una copia.
+    #[tokio::test]
+    async fn rename_clock_and_boot_order() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["rtc_local"] = json!(true);
+        let (_, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(v["rtc_local"], json!(true), "{v}");
+        app.call("POST", "/api/instances", Some(create_body(Some("otra"))))
+            .await;
+        let patch = async |vm: &str, b: Value| {
+            app.call("PATCH", &format!("/api/instances/{vm}"), Some(b))
+                .await
+        };
+        assert_eq!(
+            patch("web", json!({"name": "otra"})).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            patch("web", json!({"name": "Web"})).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let (st, v) = patch("web", json!({"name": "tienda"})).await;
+        assert_eq!((st, &v["name"]), (StatusCode::OK, &json!("tienda")));
+        assert_eq!(
+            app.call("GET", "/api/instances/web", None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        for b in [json!({"rtc_local": false}), json!({"boot_order": ["cd0"]})] {
+            assert_eq!(
+                patch("tienda", b).await.0,
+                StatusCode::CONFLICT,
+                "en marcha"
+            );
+        }
+        let act = async |what: &str, b: Option<Value>| {
+            app.call("POST", &format!("/api/instances/tienda/{what}"), b)
+                .await
+                .1
+        };
+        act("stop", Some(json!({"force": true}))).await;
+        let (st, v) = patch("tienda", json!({"boot_order": ["cd0", "disk0"]})).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        act("start", None).await;
+        let want = "start con reloj local true y orden cd0 disk0".to_owned();
+        assert!(app.node.calls().contains(&want), "{:?}", app.node.calls());
+        act("stop", Some(json!({"force": true}))).await;
+
+        let v = act("clone", Some(json!({"name": "c"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let v = act("backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, all) = app.call("GET", "/api/backups", None).await;
+        let url = format!("/api/backups/{}/instance", all[0]["id"].as_str().unwrap());
+        let (_, v) = app.call("POST", &url, Some(json!({"name": "r"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded", "{v}");
+        for name in ["c", "r"] {
+            let (_, v) = app
+                .call("GET", &format!("/api/instances/{name}"), None)
+                .await;
+            assert_eq!(
+                (&v["rtc_local"], &v["boot_order"]),
+                (&json!(true), &json!(["cd0", "disk0"])),
+                "{name}"
+            );
+        }
+    }
+
     /// Los USB del nodo: cambian en marcha, los da quien puede cambiar el nodo, y atan la VM a él.
     #[tokio::test]
     async fn usb_devices() {

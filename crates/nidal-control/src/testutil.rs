@@ -240,6 +240,13 @@ impl NodeApi for FakeNode {
                 spec.display, spec.balloon, spec.cpu_limit
             ));
         }
+        if spec.rtc_local || !spec.boot_order.is_empty() {
+            let order = spec.boot_order.join(" ");
+            self.record(&format!(
+                "start con reloj local {} y orden {order}",
+                spec.rtc_local
+            ));
+        }
         if !spec.usb.is_empty() {
             self.record(&format!("start con usb {}", spec.usb.join(" ")));
         }

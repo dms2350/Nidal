@@ -414,6 +414,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         tpm: false,
         secure_boot: false,
         guest_agent: Some(!args.no_guest_agent),
+        rtc_local: false,
         start: None,
         start_order: None,
         tags: vec![],

@@ -62,6 +62,27 @@ pub fn validate_cpu_limit(percent: u32) -> Result<(), FieldError> {
     })
 }
 
+const NAME_HELP: &str = "debe ser un hostname en minúsculas (a-z, 0-9, '-'), de 1 a 63 caracteres";
+
+fn boot_error(order: &[String]) -> Option<FieldError> {
+    let known = |d: &String| {
+        [("disk", MAX_DATA_DISKS), ("cd", 1), ("net", MAX_EXTRA_NICS)]
+            .iter()
+            .any(|(kind, last)| (0..=*last).any(|n| *d == format!("{kind}{n}")))
+    };
+    let message = if let Some(d) = order.iter().find(|d| !known(d)) {
+        format!("dispositivo de arranque no válido: {d:?}")
+    } else if (1..order.len()).any(|i| order[..i].contains(&order[i])) {
+        "un dispositivo de arranque está repetido".into()
+    } else {
+        return None;
+    };
+    Some(FieldError {
+        field: "boot_order",
+        message,
+    })
+}
+
 pub const MAX_USB: usize = 3;
 
 /// `fabricante:producto` (cuatro cifras hexadecimales cada uno) o `bus-puerto[.puerto…]`, como en sysfs.
@@ -277,10 +298,7 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     };
 
     if req.name.as_deref().is_some_and(|n| !is_hostname(n)) {
-        err(
-            "name",
-            "debe ser un hostname en minúsculas (a-z, 0-9, '-'), de 1 a 63 caracteres",
-        );
+        err("name", NAME_HELP);
     }
     if !is_image_name(&req.image) {
         err("image", "nombre de imagen no válido");
@@ -487,6 +505,13 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
     errs.extend(cpu_error(req.cpu.as_deref()));
     errs.extend(req.cpu_limit.and_then(|p| validate_cpu_limit(p).err()));
     errs.extend(req.usb.as_deref().and_then(usb_error));
+    errs.extend(req.boot_order.as_deref().and_then(boot_error));
+    if req.name.as_deref().is_some_and(|n| !is_hostname(n)) {
+        errs.push(FieldError {
+            field: "name",
+            message: NAME_HELP.into(),
+        });
+    }
     if req
         .notes
         .as_ref()
@@ -760,6 +785,7 @@ mod tests {
             store: None,
             cpu: None,
             tpm: false,
+            rtc_local: false,
             secure_boot: false,
             guest_agent: None,
             start: None,
@@ -1002,6 +1028,31 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(bad(r), ["cpu", "cpu_limit", "notes", "tags", "start_order"]);
+        for (field, r) in [
+            (
+                "name",
+                UpdateInstanceRequest {
+                    name: Some("Mal".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "boot_order",
+                UpdateInstanceRequest {
+                    boot_order: Some(vec!["disk4".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "boot_order",
+                UpdateInstanceRequest {
+                    boot_order: Some(vec!["cd0".into(), "cd0".into()]),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert_eq!(bad(r), [field]);
+        }
         for usb in [
             &["046d:c31c", "046d:c31c"][..],
             &["1-1", "1-2", "1-3", "1-4"],

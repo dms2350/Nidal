@@ -103,6 +103,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		store: f.store || null,
 		cpu: f.cpu,
 		tpm: f.tpm,
+		rtc_local: f.os.startsWith('windows'),
 		secure_boot: f.secureBoot && f.firmware === 'uefi',
 		tags: parseTags(f.tags),
 		autostart: f.autostart,
