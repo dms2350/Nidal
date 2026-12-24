@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.46.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.47.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.46.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.47.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -257,6 +257,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.46.1**: the Summary of a VM tells you more at a glance. The charts can now show the last day, week, month or year, with averages or peaks, and not only the last hour: Nidal stores the usage of each VM every 5 minutes in its own database, about 1,700 small rows per VM at most, and deletes what is no longer shown. The history starts when you upgrade, and the line breaks where the VM was off. It is also in the API (`GET /api/instances/{id}/metrics?period=week&max=true`). Above, two bars show the CPU and memory in use right now, and the notes are read and edited there; notes and tags are no longer in the Options tab. Only the control node needs upgrading.
 - **v0.46.2**: a more capable graphical console. "Send keys" has the ones your browser or system keeps for itself, such as the Windows key, Alt+Tab, Alt+F4 or Ctrl+Alt+F1 to F7. "Type text into the VM" types whatever you paste, for a long command or password, also on a login screen and with nothing installed inside; symbols only come out right if the VM uses the US English keyboard. "View only" keeps a slip of the mouse or keyboard from reaching the VM. The console can be opened in its own window, with only the screen and the power actions, and if it is cut off, for example by a reboot, it comes back by itself. Only the control node needs upgrading.
 - **v0.46.3**: hibernate. "Hibernate" saves the memory of a running VM next to its disks and powers it off, freeing its memory on the node; when you start it again it carries on where it was, with its programs open, even if the host was rebooted in between. It is on the page of the VM, in the right-click menu of the tree, in the actions on several VMs, in the API (`POST /api/instances/{id}/hibernate`) and in the CLI (`nidal vm hibernate`). It needs as much free disk space as the VM has memory; if saving fails, the VM keeps running. While hibernated, its disks and hardware cannot be changed, because the saved memory counts on them being as it left them; "Discard memory" leaves the VM off, as after a power cut. Backups and clones of a hibernated VM hold its disks, not the memory. A VM that was already running when you upgraded, or whose CPU, memory, disks or cards were changed while running, has to be rebooted once before it can hibernate. Upgrade the other nodes too: it does not work on VMs of a node with an older version.
+- **v0.47.0**: all the hardware of a VM in one table. The Hardware tab had a block for resources, another for CDs, another for disks and another for network cards, and the CPU model, the TPM and Secure Boot were in Options; now each piece is a row with its value and its "Edit" button, and disks and cards are added from the top. A CPU or memory change that waits for a reboot shows in its own row, and "Undo" drops it. What cannot be changed right now is greyed out and says why, for example because the VM has to be off. The API does not change. Only the control node needs upgrading.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

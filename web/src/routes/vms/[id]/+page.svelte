@@ -22,8 +22,7 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
-	import { CPU_MODELS, NIC_MODELS, actionLabel, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
-	import type { NicModel } from '#lib/api/client.ts';
+	import { NIC_MODELS, actionLabel, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
@@ -32,6 +31,7 @@
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
+	import VmHardware from '#lib/components/VmHardware.svelte';
 	import VncConsole from '#lib/components/VncConsole.svelte';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -44,14 +44,12 @@
 	let loadError = $state<string | null>(null);
 	let notFound = $state(false);
 	let console_ = $state<'serial' | 'vnc' | null>(null);
-	let picked = $state<[string, string]>(['', '']);
 	let tplName = $state('');
 	let cloneName = $state('');
 	let cloneNode = $state('');
 	let cloneLinked = $state(true);
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
-	let moveTo = $state('');
 	// Las pestañas (`?tab=`) salen en la segunda columna del menú; aquí solo en pantallas estrechas.
 	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id)));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
@@ -68,12 +66,11 @@
 		const p = TAB_PRIVS[tab];
 		return p && vm && !can(p, vm.id) ? p : null;
 	});
-	let editing = $state<{ vcpus: number; memory_mb: number; disk_gb: number } | null>(null);
 	let runtime = $state<RuntimeInfo>();
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; secure_boot: boolean; template: boolean } | null>(null);
+	let settings = $state<{ autostart: boolean; start_order: number; protection: boolean; ha: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
 	/** Etiquetas y notas que se están editando; `null`: no se editan. */
 	let tagsDraft = $state<string | null>(null);
@@ -95,9 +92,6 @@
 		)
 	);
 	let backupStore = $state('local');
-	let nicNet = $state('default');
-	let diskGb = $state(10);
-	let nicModel = $state<NicModel>('virtio');
 
 	let live = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let points = $derived(period === 'hour' ? live : history);
@@ -129,16 +123,13 @@
 	});
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
 	let hibernated = $derived(vm?.observed_state === 'hibernated');
-	/** Encendida, solo se conectan y quitan discos virtio. */
-	let disksLocked = $derived(hibernated || (alive && !(vm?.observed_state === 'running' && vm.disk_bus === 'virtio')));
-	let nicsLocked = $derived(vm?.observed_state === 'paused' || hibernated);
 
 	async function load() {
 		try {
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			loadError = null;
 			metrics.loadVm(vm.id);
-			settings ??= { autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, secure_boot: vm.secure_boot, template: vm.template };
+			settings ??= { autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -149,27 +140,6 @@
 		} catch (e) {
 			notFound = (e as { status?: number }).status === 404;
 			loadError = errorText(e);
-		}
-	}
-
-	async function setCdrom(slot: number, iso: string | null) {
-		error = null;
-		try {
-			vm = await api<Instance>('PUT', `/api/instances/${vm!.id}/cdroms/${slot}`, { iso });
-			picked[slot] = '';
-		} catch (e) {
-			error = errorText(e);
-		}
-	}
-
-	async function saveResources(e: SubmitEvent) {
-		e.preventDefault();
-		error = null;
-		try {
-			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, editing);
-			editing = null;
-		} catch (err) {
-			error = errorText(err);
 		}
 	}
 
@@ -184,9 +154,6 @@
 				start_order: s.start_order,
 				protection: s.protection,
 				ha: s.ha,
-				cpu: s.cpu,
-				tpm: s.tpm,
-				secure_boot: s.secure_boot,
 				template: s.template
 			});
 			savedSettings = true;
@@ -251,50 +218,6 @@
 		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`));
 	}
 
-	function addDisk(e: SubmitEvent) {
-		e.preventDefault();
-		snapAction(() => api('POST', `/api/instances/${vm!.id}/disks`, { size_gb: diskGb }));
-	}
-
-	function growDisk(slot: number, now: number) {
-		const answer = prompt(t('vmd.growPrompt', { slot, now }), String(now));
-		if (!answer) return;
-		if (!/^\d+$/.test(answer.trim())) return (error = t('common.needNumber'));
-		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/disks/${slot}`, { size_gb: Number(answer) }));
-	}
-
-	function removeDisk(slot: number) {
-		if (!confirm(t('vmd.confirmRemoveDisk', { slot, vm: vm!.name }))) return;
-		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/disks/${slot}`));
-	}
-
-	function addNic(e: SubmitEvent) {
-		e.preventDefault();
-		snapAction(() => api('POST', `/api/instances/${vm!.id}/nics`, { network: nicNet, model: nicModel }));
-	}
-
-	function removeNic(slot: number) {
-		if (!confirm(t('vmd.confirmRemoveNic', { slot, vm: vm!.name }))) return;
-		snapAction(() => api('DELETE', `/api/instances/${vm!.id}/nics/${slot}`));
-	}
-
-	function changeNic(slot: number, now: string, select: HTMLSelectElement) {
-		const network = select.value;
-		// El desplegable vuelve a la red actual hasta que el cambio esté hecho.
-		select.value = now;
-		if (!confirm(t('vmd.confirmChangeNic', { slot, vm: vm!.name, net: network }))) return;
-		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/nics/${slot}`, { network }));
-	}
-
-	function changeIp(e: SubmitEvent) {
-		e.preventDefault();
-		const form = new FormData(e.currentTarget as HTMLFormElement);
-		const text = (name: string) => String(form.get(name)).trim() || null;
-		const body = { network: vm!.network, ip: text('ip'), gateway: text('gateway') };
-		if (!confirm(t('vmd.confirmChangeIp', { vm: vm!.name, ip: body.ip ?? 'DHCP' }))) return;
-		snapAction(() => api('PATCH', `/api/instances/${vm!.id}/nics/0`, body));
-	}
-
 	async function backupNow() {
 		error = null;
 		snapBusy = true;
@@ -325,16 +248,6 @@
 				node: cloneNode || undefined,
 				linked: vm!.template && cloneLinked
 			});
-			await goto(`/tasks/${res.task_id}`);
-		} catch (err) {
-			error = errorText(err);
-		}
-	}
-
-	async function moveStore(e: SubmitEvent) {
-		e.preventDefault();
-		try {
-			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/move-store`, { store: moveTo });
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
@@ -388,7 +301,7 @@
 		{:else}
 			{#each vm.tags as tag (tag)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{tag}</span>{/each}
 			{#if can('VM.Config', vm.id)}
-				<button type="button" class="btn btn-sm" aria-label={t('vmd.editTags')} title={t('vmd.editTags')} onclick={() => (tagsDraft = vm!.tags.join(', '))}><Icon name="tag" size={14} />{#if !vm.tags.length}<span class="ml-1">{t('vmd.addTags')}</span>{/if}</button>
+				<button type="button" class="btn btn-sm inline-flex items-center" aria-label={t('vmd.editTags')} title={t('vmd.editTags')} onclick={() => (tagsDraft = vm!.tags.join(', '))}><Icon name="tag" size={14} />{#if !vm.tags.length}<span class="ml-1">{t('vmd.addTags')}</span>{/if}</button>
 			{/if}
 		{/if}
 	</div>
@@ -488,23 +401,6 @@
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
 				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
-				{#if vm.firmware === 'uefi'}
-					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" bind:checked={settings.secure_boot} disabled={vm.observed_state !== 'stopped'} aria-describedby="sb-help" /> {t('new.secureBoot')}
-					</label>
-					<p id="sb-help" class="-mt-2 text-xs text-slate-600">{t('new.secureBootHelp')}</p>
-				{/if}
-				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" bind:checked={settings.tpm} disabled={vm.observed_state !== 'stopped'} aria-describedby="tpm-help" /> {t('new.tpm')}
-				</label>
-				<p id="tpm-help" class="-mt-2 text-xs text-slate-600">{t('new.tpmHelp')}</p>
-				<div>
-					<label for="cpu" class="mb-1 block text-sm font-medium">{t('new.cpu')}</label>
-					<select id="cpu" class="input" bind:value={settings.cpu} disabled={vm.observed_state !== 'stopped'} aria-describedby="cpu-help">
-						{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}
-					</select>
-					<p id="cpu-help" class="mt-1 text-xs text-slate-600">{t('new.cpuHelp')}</p>
-				</div>
 				<div class="flex items-center gap-3">
 					<button class="btn btn-primary">{t('common.save')}</button>
 					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
@@ -515,40 +411,7 @@
 
 	{/if}
 	{#if tab === 'hardware'}
-	<section class="card mt-4" aria-label={t('bk.resources')}>
-		<h2>{t('bk.resources')}</h2>
-		{#if vm.observed_state !== 'stopped' && vm.observed_state !== 'running'}
-			<p class="text-sm text-slate-600">{t('vmd.resNeedState')}</p>
-		{:else if editing}
-			{@const live = vm.observed_state === 'running'}
-			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveResources}>
-				<div>
-					<label for="vcpus" class="mb-1 block text-sm">vCPU</label>
-					<input id="vcpus" type="number" class="input w-24" min="1" max="64" bind:value={editing.vcpus} required />
-				</div>
-				<div>
-					<label for="mem" class="mb-1 block text-sm">RAM (MiB)</label>
-					<input id="mem" type="number" class="input w-32" min="256" max="262144" step="128" bind:value={editing.memory_mb} required />
-				</div>
-				<div>
-					<label for="disk" class="mb-1 block text-sm">{t('vmd.diskGrow')}</label>
-					<input id="disk" type="number" class="input w-32" min={vm.disk_gb} max="2048" bind:value={editing.disk_gb} required />
-				</div>
-				<button class="btn btn-primary">{t('common.save')}</button>
-				<button type="button" class="btn" onclick={() => (editing = null)}>{t('common.cancel')}</button>
-			</form>
-			{#if live}
-				<p class="mt-2 text-sm text-slate-600">{t('vmd.hotplug')}</p>
-			{/if}
-			{#if editing.disk_gb > vm.disk_gb}
-				<p class="mt-2 text-sm">{t('vmd.growPartition')}</p>
-			{/if}
-		{:else}
-			<p class="mt-1 text-sm">{vm.vcpus} vCPU · {vm.memory_mb} MiB · {vm.disk_gb} GiB</p>
-			<button type="button" class="btn mt-2" onclick={() => (editing = { vcpus: vm!.vcpus, memory_mb: vm!.memory_mb, disk_gb: vm!.disk_gb })}>{t('vmd.editRes')}</button>
-		{/if}
-	</section>
-
+		<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />
 	{/if}
 	{#if tab === 'resumen'}
 	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}
@@ -617,121 +480,6 @@
 				{ label: t('vmd.sent'), color: 'sky', samples: pick(points, (p) => p.net_tx_bps) }
 			]} />
 		</div>
-	</section>
-
-	{/if}
-	{#if tab === 'hardware'}
-	<section class="card mt-4" aria-label={t('vmd.cdDrives')}>
-		<h2>{t('vmd.cdDrives')}</h2>
-		{#each [0, 1] as slot (slot)}
-			<div class="mt-2 flex flex-wrap items-end gap-2">
-				<span class="w-24 text-sm">CD {slot}: <strong>{vm.cdroms[slot] ?? t('vmd.empty')}</strong></span>
-				<div>
-					<label for="cd{slot}" class="sr-only">{t('vmd.isoFor', { slot })}</label>
-					<select id="cd{slot}" class="input" bind:value={picked[slot]}>
-						<option value="">{t('vmd.chooseIso')}</option>
-						{#each isos as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
-					</select>
-				</div>
-				<button type="button" class="btn" disabled={!picked[slot]} onclick={() => setCdrom(slot, picked[slot])}>{t('vmd.mount')}</button>
-				<button type="button" class="btn" disabled={!vm.cdroms[slot]} onclick={() => setCdrom(slot, null)}>{t('vmd.eject')}</button>
-			</div>
-		{/each}
-	</section>
-
-	<section class="card mt-4" aria-labelledby="disk-h">
-		<h2 id="disk-h">{t('nav.disks')}</h2>
-		<div class="overflow-x-auto"><table class="mt-2 w-full text-sm">
-			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('col.size')}</th><th>{t('task.kind')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
-			<tbody>
-				<tr><td>0</td><td>{vm.disk_gb} GiB</td><td>{t('vmd.systemDisk')}</td><td></td></tr>
-				{#each vm.data_disks as d (d.slot)}
-					<tr>
-						<td>{d.slot}</td><td>{d.size_gb} GiB</td><td>{t('vmd.dataDisk')}</td>
-						<td>
-							<button type="button" class="btn" disabled={snapBusy} onclick={() => growDisk(d.slot, d.size_gb)}>{t('action.disk_resize')}</button>
-							<button type="button" class="btn" disabled={disksLocked || snapBusy} onclick={() => removeDisk(d.slot)}>{t('users.remove')}</button>
-						</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table></div>
-		<p class="mt-2 text-sm text-slate-600">{t('vmd.dataDiskHelp')}</p>
-		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addDisk}>
-			<div>
-				<label for="disk-gb" class="block text-sm">{t('vmd.sizeGib')}</label>
-				<input id="disk-gb" class="input w-28" type="number" min="1" max="2048" required bind:value={diskGb} />
-			</div>
-			<button class="btn" disabled={disksLocked || snapBusy || vm.data_disks.length >= 3}>{t('action.disk_add')}</button>
-			{#if disksLocked}<p class="text-sm text-slate-600">{t('vmd.stopForDisks')}</p>{/if}
-		</form>
-		{#if moveTargets.length && can('Datastore.Allocate')}
-			<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={moveStore}>
-				<div>
-					<label for="move-store" class="block text-sm">{t('vmd.moveDisks')} ({t('vmd.nowIn', { store: vm.store === 'local' ? t('new.localDisk') : vm.store })})</label>
-					<select id="move-store" class="input" bind:value={moveTo} required>
-						<option value="" disabled>{t('vmd.chooseStore')}</option>
-						{#each moveTargets as s (s)}<option value={s}>{s === 'local' ? t('new.localDisk') : s}</option>{/each}
-					</select>
-				</div>
-				<button class="btn" disabled={alive || snapBusy || !moveTo}>{t('vmd.move')}</button>
-				<p class="w-full text-sm text-slate-600">{t(alive ? 'vmd.stopToMove' : 'vmd.moveHelp')}</p>
-			</form>
-		{/if}
-	</section>
-
-	<section class="card mt-4" aria-labelledby="nic-h">
-		<h2 id="nic-h">{t('vmd.nics')}</h2>
-		{#snippet nicNetwork(slot: number, now: string)}
-			<select class="input" aria-label={t('vmd.nicNetwork', { slot })} value={now} disabled={nicsLocked || snapBusy} onchange={(e) => changeNic(slot, now, e.currentTarget)}>
-				<option value={now}>{now}</option>
-				{#each networks.filter((n) => n.name !== now) as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
-			</select>
-		{/snippet}
-		<div class="overflow-x-auto"><table class="mt-2 w-full text-sm">
-			<thead><tr class="text-left text-slate-600"><th>{t('vmd.no')}</th><th>{t('new.network')}</th><th>{t('vmd.model')}</th><th>MAC</th><th>IP</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
-			<tbody>
-				<tr><td>0</td><td>{@render nicNetwork(0, vm.network)}</td><td>{NIC_MODELS[vm.nic_model]}</td><td class="font-mono">{vm.mac}</td><td>{formatIp(vm)}</td><td class="text-slate-600">{t('vmd.primary')}</td></tr>
-				{#each vm.extra_nics as n (n.slot)}
-					<tr>
-						<td>{n.slot}</td><td>{@render nicNetwork(n.slot, n.network)}</td><td>{NIC_MODELS[n.model]}</td><td class="font-mono">{n.mac}</td><td>{n.ip ?? t('vmd.byDhcp')}</td>
-						<td><button type="button" class="btn" disabled={nicsLocked || snapBusy} onclick={() => removeNic(n.slot)}>{t('users.remove')}</button></td>
-					</tr>
-				{/each}
-			</tbody>
-		</table></div>
-		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={addNic}>
-			<div>
-				<label for="nic-net" class="block text-sm">{t('new.network')}</label>
-				<select id="nic-net" class="input" bind:value={nicNet}>
-					{#each networks as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
-				</select>
-			</div>
-			<div>
-				<label for="nic-model" class="block text-sm">{t('vmd.model')}</label>
-				<select id="nic-model" class="input" bind:value={nicModel}>
-					{#each Object.entries(NIC_MODELS) as [v, label] (v)}<option value={v}>{label}</option>{/each}
-				</select>
-			</div>
-			<button class="btn" disabled={nicsLocked || snapBusy || vm.extra_nics.length >= 7}>{t('vmd.addNic')}</button>
-			{#if nicsLocked}<p class="text-sm text-slate-600">{t('vmd.stopForNics')}</p>{/if}
-		</form>
-		{#if network?.kind === 'bridge'}
-			{@const fixed = vm.ip_source === 'static'}
-			<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={changeIp}>
-				<div>
-					<label for="nic-ip" class="block text-sm">{t('vmd.fixedIp')}</label>
-					<input id="nic-ip" name="ip" class="input font-mono" placeholder="192.168.1.50/24" value={fixed ? `${vm.ip}/${vm.ip_prefix}` : ''} aria-describedby="nic-ip-help" />
-				</div>
-				<div>
-					<label for="nic-gw" class="block text-sm">{t('new.gateway')}</label>
-					<input id="nic-gw" name="gateway" class="input font-mono" placeholder="192.168.1.1" value={fixed ? vm.gateway : ''} />
-				</div>
-				<button class="btn" disabled={nicsLocked || snapBusy}>{t('common.save')}</button>
-				<p id="nic-ip-help" class="w-full text-sm text-slate-600">{t('vmd.fixedIpHelp')}</p>
-			</form>
-		{/if}
-		<p class="mt-2 text-sm text-slate-600">{t('vmd.nicsHelp')}</p>
 	</section>
 
 	{/if}

@@ -1,0 +1,280 @@
+<script lang="ts" module>
+	/** Lo que se edita o se añade en la ventana. */
+	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'add-disk' | 'add-nic' | 'move' } | { kind: 'cd' | 'disk' | 'nic'; slot: number };
+</script>
+
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { api, errorText, type ImageView, type Instance, type NetworkView, type NicModel } from '#lib/api/client.ts';
+	import { CPU_MODELS, NIC_MODELS, formatIp } from '#lib/format.ts';
+	import { t } from '#lib/i18n/index.svelte.ts';
+	import { can } from '#lib/session.svelte.ts';
+
+	let {
+		vm,
+		isos,
+		networks,
+		moveTargets,
+		onchange,
+		onerror
+	}: {
+		vm: Instance;
+		isos: ImageView[];
+		networks: NetworkView[];
+		/** Almacenes a los que se pueden llevar los discos. */
+		moveTargets: string[];
+		onchange: () => Promise<void>;
+		onerror: (message: string | null) => void;
+	} = $props();
+
+	let dialog = $state<HTMLDialogElement>();
+	let target = $state<Target | null>(null);
+	let busy = $state(false);
+	/** Dentro de la ventana: fuera, ella lo taparía. */
+	let error = $state<string | null>(null);
+	let number = $state(0);
+	let choice = $state('');
+	let on = $state(false);
+	let model = $state<NicModel>('virtio');
+	let ip = $state('');
+	let gateway = $state('');
+
+	const base = $derived(`/api/instances/${vm.id}`);
+	let st = $derived(vm.observed_state);
+	let off = $derived(st === 'stopped');
+	// Por qué no se puede cambiar ahora cada cosa; sin texto, se puede.
+	let noResources = $derived(off || st === 'running' ? undefined : t('vmd.resNeedState'));
+	let noFixed = $derived(off ? undefined : t('hw.needsOff'));
+	let noCd = $derived(st === 'hibernated' ? t('hw.hibernated') : undefined);
+	/** Encendida, solo se conectan y quitan discos virtio. */
+	let noDisks = $derived(off || (st === 'running' && vm.disk_bus === 'virtio') ? undefined : t('vmd.stopForDisks'));
+	let noNics = $derived(off || st === 'running' ? undefined : t('vmd.stopForNics'));
+	let store = $derived(vm.store === 'local' ? t('new.localDisk') : vm.store);
+	/** La red elegida es un puente: ahí la IP fija se pone a mano. */
+	let bridged = $derived(networks.find((n) => n.name === choice)?.kind === 'bridge');
+
+	const nics = $derived([
+		{ slot: 0, network: vm.network, model: vm.nic_model, mac: vm.mac, ip: formatIp(vm) },
+		...vm.extra_nics.map((n) => ({ ...n, ip: n.ip ?? t('vmd.byDhcp') }))
+	]);
+	const disks = $derived([{ slot: 0, size_gb: vm.disk_gb }, ...vm.data_disks]);
+
+	function open(x: Target) {
+		target = x;
+		error = null;
+		choice = ip = gateway = '';
+		if (x.kind === 'vcpus') number = vm.vcpus;
+		if (x.kind === 'memory') number = vm.memory_mb;
+		if (x.kind === 'cpu') choice = vm.cpu;
+		if (x.kind === 'secure_boot') on = vm.secure_boot;
+		if (x.kind === 'tpm') on = vm.tpm;
+		if (x.kind === 'cd') choice = vm.cdroms[x.slot] ?? '';
+		if (x.kind === 'disk') number = disks.find((d) => d.slot === x.slot)!.size_gb;
+		if (x.kind === 'nic') {
+			choice = nics.find((n) => n.slot === x.slot)!.network;
+			if (x.slot === 0 && vm.ip_source === 'static') {
+				ip = `${vm.ip}/${vm.ip_prefix}`;
+				gateway = vm.gateway ?? '';
+			}
+		}
+		if (x.kind === 'add-disk') number = 10;
+		if (x.kind === 'add-nic') {
+			choice = 'default';
+			model = 'virtio';
+		}
+		dialog?.showModal();
+	}
+
+	function request(x: Target): Promise<unknown> {
+		switch (x.kind) {
+			case 'vcpus':
+				return api('PATCH', base, { vcpus: number });
+			case 'memory':
+				return api('PATCH', base, { memory_mb: number });
+			case 'cpu':
+				return api('PATCH', base, { cpu: choice });
+			case 'secure_boot':
+			case 'tpm':
+				return api('PATCH', base, { [x.kind]: on });
+			case 'cd':
+				return api('PUT', `${base}/cdroms/${x.slot}`, { iso: choice || null });
+			case 'disk':
+				return x.slot === 0 ? api('PATCH', base, { disk_gb: number }) : api('PATCH', `${base}/disks/${x.slot}`, { size_gb: number });
+			case 'nic': {
+				const fixed = x.slot === 0 && bridged;
+				return api('PATCH', `${base}/nics/${x.slot}`, { network: choice, ip: (fixed && ip.trim()) || null, gateway: (fixed && gateway.trim()) || null });
+			}
+			case 'add-disk':
+				return api('POST', `${base}/disks`, { size_gb: number });
+			case 'add-nic':
+				return api('POST', `${base}/nics`, { network: choice, model });
+			case 'move':
+				return api<{ task_id: string }>('POST', `${base}/move-store`, { store: choice }).then((r) => goto(`/tasks/${r.task_id}`));
+		}
+	}
+
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		busy = true;
+		error = null;
+		onerror(null);
+		try {
+			await request(target!);
+			dialog?.close();
+			await onchange();
+		} catch (err) {
+			error = errorText(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** Lo que se hace desde la fila, sin ventana. */
+	async function act(run: () => Promise<unknown>) {
+		busy = true;
+		onerror(null);
+		try {
+			await run();
+			await onchange();
+		} catch (err) {
+			onerror(errorText(err));
+		} finally {
+			busy = false;
+		}
+	}
+
+	function title(x: Target): string {
+		switch (x.kind) {
+			case 'vcpus':
+				return 'vCPU';
+			case 'memory':
+				return t('dash.memory');
+			case 'cpu':
+				return t('new.cpu');
+			case 'secure_boot':
+				return t('new.secureBoot');
+			case 'tpm':
+				return t('new.tpm');
+			case 'cd':
+				return `CD ${x.slot}`;
+			case 'disk':
+				return t('hw.disk', { slot: x.slot });
+			case 'nic':
+				return t('hw.nic', { slot: x.slot });
+			case 'add-disk':
+				return t('action.disk_add');
+			case 'add-nic':
+				return t('vmd.addNic');
+			case 'move':
+				return t('vmd.moveDisks');
+		}
+	}
+</script>
+
+{#snippet row(x: Target, value: string, locked?: string, pending?: { value: string; undo: () => Promise<unknown> } | null, remove?: { locked?: string; ask: string; run: () => Promise<unknown> })}
+	<tr class="border-t border-slate-100">
+		<th scope="row" class="py-2 pr-4 text-left font-medium whitespace-nowrap">{title(x)}</th>
+		<td class="w-full py-2 pr-4">
+			{value}
+			{#if pending}
+				<span class="text-amber-800">→ {pending.value} {t('vmd.onReboot')}</span>
+				<button type="button" class="btn btn-sm ml-1" disabled={busy || !!noResources} onclick={() => act(pending.undo)}>{t('hw.undo')}</button>
+			{/if}
+		</td>
+		<td class="py-2 text-right whitespace-nowrap">
+			{#if remove}<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {title(x)}" title={remove.locked} disabled={busy || !!remove.locked} onclick={() => confirm(remove.ask) && act(remove.run)}>{t('users.remove')}</button>{/if}
+			<button type="button" class="btn btn-sm" aria-label="{t('common.edit')}: {title(x)}" title={locked} disabled={busy || !!locked} onclick={() => open(x)}>{t('common.edit')}</button>
+		</td>
+	</tr>
+{/snippet}
+
+<section class="card mt-4" aria-labelledby="hw-h">
+	<div class="flex flex-wrap items-center gap-2">
+		<h2 id="hw-h" class="mr-auto">{t('tab.hardware')}</h2>
+		<button type="button" class="btn btn-sm" title={noDisks} disabled={busy || !!noDisks || vm.data_disks.length >= 3} onclick={() => open({ kind: 'add-disk' })}>{t('action.disk_add')}</button>
+		<button type="button" class="btn btn-sm" title={noNics} disabled={busy || !!noNics || vm.extra_nics.length >= 7} onclick={() => open({ kind: 'add-nic' })}>{t('vmd.addNic')}</button>
+		{#if moveTargets.length && can('Datastore.Allocate')}
+			<button type="button" class="btn btn-sm" title={off ? undefined : t('vmd.stopToMove')} disabled={busy || !off} onclick={() => open({ kind: 'move' })}>{t('vmd.moveDisks')}</button>
+		{/if}
+	</div>
+	{#if st === 'hibernated'}<p class="mt-2 text-sm text-slate-600">{t('hw.hibernated')}</p>{/if}
+	<div class="mt-2 overflow-x-auto">
+		<table class="w-full text-sm">
+			<tbody>
+				{@render row({ kind: 'vcpus' }, String(vm.booted_vcpus ?? vm.vcpus), noResources, vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus ? { value: String(vm.vcpus), undo: () => api('PATCH', base, { vcpus: vm.booted_vcpus }) } : null)}
+				{@render row({ kind: 'memory' }, `${vm.booted_memory_mb ?? vm.memory_mb} MiB`, noResources, vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb ? { value: `${vm.memory_mb} MiB`, undo: () => api('PATCH', base, { memory_mb: vm.booted_memory_mb }) } : null)}
+				{@render row({ kind: 'cpu' }, vm.cpu, noFixed)}
+				<tr class="border-t border-slate-100"><th scope="row" class="py-2 pr-4 text-left font-medium">Firmware</th><td class="py-2">{vm.firmware.toUpperCase()}</td><td></td></tr>
+				{#if vm.firmware === 'uefi'}{@render row({ kind: 'secure_boot' }, t(vm.secure_boot ? 'common.yes' : 'common.no'), noFixed)}{/if}
+				{@render row({ kind: 'tpm' }, t(vm.tpm ? 'common.yes' : 'common.no'), noFixed)}
+				{#each vm.cdroms as iso, slot (slot)}
+					{@render row({ kind: 'cd', slot }, iso ?? t('vmd.empty'), noCd)}
+				{/each}
+				{#each disks as d (d.slot)}
+					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined)}
+				{/each}
+				{#each nics as n (n.slot)}
+					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
+				{/each}
+			</tbody>
+		</table>
+	</div>
+</section>
+
+<dialog bind:this={dialog} class="m-auto w-full max-w-md rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="hw-edit" onclose={() => (target = null)}>
+	{#if target}
+		{@const kind = target.kind}
+		<form class="grid gap-3 text-sm" onsubmit={save}>
+			<h2 id="hw-edit">{title(target)}</h2>
+			{#if error}<p class="text-red-800" role="alert">{error}</p>{/if}
+			{#if kind === 'vcpus'}
+				<label>vCPU<input type="number" class="input mt-1" min="1" max="64" required bind:value={number} /></label>
+				{#if st === 'running'}<p class="text-xs text-slate-600">{t('vmd.hotplug')}</p>{/if}
+			{:else if kind === 'memory'}
+				<label>RAM (MiB)<input type="number" class="input mt-1" min="256" max="262144" step="128" required bind:value={number} /></label>
+				{#if st === 'running'}<p class="text-xs text-slate-600">{t('vmd.hotplug')}</p>{/if}
+			{:else if kind === 'cpu'}
+				<label>{t('new.cpu')}<select class="input mt-1" bind:value={choice}>{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}</select></label>
+				<p class="text-xs text-slate-600">{t('new.cpuHelp')}</p>
+			{:else if kind === 'secure_boot' || kind === 'tpm'}
+				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={on} />{title(target)}</label>
+				<p class="text-xs text-slate-600">{t(kind === 'tpm' ? 'new.tpmHelp' : 'new.secureBootHelp')}</p>
+			{:else if kind === 'cd'}
+				<label>ISO
+					<select class="input mt-1" bind:value={choice}>
+						<option value="">{t('vmd.empty')}</option>
+						{#each isos as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
+					</select>
+				</label>
+			{:else if kind === 'disk' || kind === 'add-disk'}
+				<label>{t('vmd.sizeGib')}<input type="number" class="input mt-1" min={target.kind === 'disk' ? disks.find((d) => d.slot === (target as { slot: number }).slot)?.size_gb : 1} max="2048" required bind:value={number} /></label>
+				<p class="text-xs text-slate-600">{t('vmd.dataDiskHelp')}</p>
+			{:else if kind === 'nic' || kind === 'add-nic'}
+				<label>{t('new.network')}
+					<select class="input mt-1" bind:value={choice}>{#each networks as n (n.name)}<option value={n.name}>{n.name}</option>{/each}</select>
+				</label>
+				{#if kind === 'add-nic'}
+					<label>{t('vmd.model')}<select class="input mt-1" bind:value={model}>{#each Object.entries(NIC_MODELS) as [v, label] (v)}<option value={v}>{label}</option>{/each}</select></label>
+				{:else if (target as { slot: number }).slot === 0 && bridged}
+					<label>{t('vmd.fixedIp')}<input class="input mt-1 font-mono" placeholder="192.168.1.50/24" bind:value={ip} /></label>
+					<label>{t('new.gateway')}<input class="input mt-1 font-mono" placeholder="192.168.1.1" bind:value={gateway} /></label>
+					<p class="text-xs text-slate-600">{t('vmd.fixedIpHelp')}</p>
+				{/if}
+				{#if kind === 'nic'}<p>{t('hw.nicWarning')}</p>{/if}
+				<p class="text-xs text-slate-600">{t('vmd.nicsHelp')}</p>
+			{:else if kind === 'move'}
+				<label>{t('vmd.moveDisks')} ({t('vmd.nowIn', { store })})
+					<select class="input mt-1" bind:value={choice} required>
+						<option value="" disabled>{t('vmd.chooseStore')}</option>
+						{#each moveTargets as s (s)}<option value={s}>{s === 'local' ? t('new.localDisk') : s}</option>{/each}
+					</select>
+				</label>
+				<p class="text-xs text-slate-600">{t('vmd.moveHelp')}</p>
+			{/if}
+			<div class="flex justify-end gap-2">
+				<button type="button" class="btn" onclick={() => dialog?.close()}>{t('common.cancel')}</button>
+				<button class="btn btn-primary" disabled={busy}>{t(kind === 'move' ? 'vmd.move' : 'common.save')}</button>
+			</div>
+		</form>
+	{/if}
+</dialog>
