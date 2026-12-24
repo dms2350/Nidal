@@ -7,7 +7,7 @@ import { pool, type BulkAction } from '#lib/bulk.ts';
 const PARALLEL = 3;
 
 export type BulkOptions = {
-	/** Al apagar: cortar la corriente a la que no se apague a tiempo. */
+	/** Al apagar o reiniciar: cortar la corriente a la que no se apague a tiempo. */
 	force?: boolean;
 	/** Al migrar: nodo de destino. */
 	node?: string;
@@ -32,7 +32,7 @@ async function act(action: BulkAction, vm: Instance, { force, node }: BulkOption
 	try {
 		await api('POST', path);
 	} catch (e) {
-		if (action !== 'stop' || !force || !(e instanceof ApiError) || e.status !== 409) throw e;
+		if ((action !== 'stop' && action !== 'reboot') || !force || !(e instanceof ApiError) || e.status !== 409) throw e;
 		await api('POST', path, { force: true });
 	}
 }

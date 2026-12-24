@@ -14,7 +14,7 @@
 
 	let el = $state<HTMLElement>();
 	let h = $state(0);
-	const ACTIONS = ['start', 'resume', 'pause', 'stop'] as const;
+	const ACTIONS = ['start', 'resume', 'pause', 'stop', 'reboot', 'reset'] as const;
 	const item = 'block w-full rounded px-3 py-1.5 text-left text-sm hover:bg-slate-100 focus:bg-slate-100';
 	let title = $derived('vm' in target ? target.vm.name : t('tree.node', { name: target.node.name }));
 	let links = $derived.by((): [string, string][] => {
@@ -79,8 +79,8 @@
 					type="button"
 					class={item}
 					onclick={() => {
-						bulk.run(a, [vm]);
 						onclose();
+						if (a !== 'reset' || confirm(t('vm.confirmReset', { name: vm.name }))) bulk.run(a, [vm]);
 					}}>{t(`vm.${a}`)}</button
 				>
 			{/if}

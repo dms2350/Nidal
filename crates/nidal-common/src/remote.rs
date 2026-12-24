@@ -83,6 +83,7 @@ pub enum Call {
     Destroy(Uuid),
     Pause(Uuid),
     Resume(Uuid),
+    Reset(Uuid),
     DeleteInstance(Uuid),
     ReleaseInstance(Uuid),
     AdoptInstance(InstanceSpec),

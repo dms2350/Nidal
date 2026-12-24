@@ -272,6 +272,11 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn reset(&self, _id: Uuid) -> anyhow::Result<()> {
+        self.record("reset");
+        Ok(())
+    }
+
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.record("delete_instance");
         guard(&self.vms).remove(&id);

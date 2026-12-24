@@ -24,16 +24,18 @@ export const HELP = {
 		es: {
 			title: 'Máquinas virtuales',
 			body: [
-				'Marca varias para arrancarlas, apagarlas, pausarlas, reanudarlas o migrarlas a la vez. Solo cuentan las marcadas que están a la vista.',
+				'Marca varias para arrancarlas, apagarlas, reiniciarlas, pausarlas, reanudarlas o migrarlas a la vez. Solo cuentan las marcadas que están a la vista.',
 				'«Apagar» se lo pide al sistema de la VM, que tiene 30 segundos. «Forzar apagado» corta la corriente: lo que no se haya guardado se pierde.',
+				'«Reiniciar» apaga la VM y la enciende otra vez, y así aplica los cambios de CPU y memoria que esperaban. «Forzar reinicio» es el botón de reset: ni avisa al sistema ni aplica cambios.',
 				'En la ficha de cada VM están su consola, su hardware, sus instantáneas, sus copias y su historial.'
 			]
 		},
 		en: {
 			title: 'Virtual machines',
 			body: [
-				'Select several to start, shut down, pause, resume or migrate them at once. Only the selected ones in view count.',
+				'Select several to start, shut down, reboot, pause, resume or migrate them at once. Only the selected ones in view count.',
 				'"Shut down" asks the system inside the VM, which has 30 seconds. "Force stop" cuts the power: unsaved work is lost.',
+				'"Reboot" shuts the VM down and starts it again, which applies the CPU and memory changes that were waiting. "Force reset" is the reset button: it neither warns the system nor applies changes.',
 				'The page of each VM has its console, hardware, snapshots, backups and history.'
 			]
 		}

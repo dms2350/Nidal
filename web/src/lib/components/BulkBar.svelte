@@ -8,7 +8,7 @@
 	/** `chosen`: las marcadas que están a la vista; lo oculto por un filtro no se toca nunca. */
 	let { chosen, nodes, onrun }: { chosen: Instance[]; nodes: NodeEntry[]; onrun: () => void } = $props();
 
-	const POWER = ['start', 'stop', 'pause', 'resume'] as const;
+	const POWER = ['start', 'stop', 'reboot', 'pause', 'resume', 'reset'] as const;
 	let dialog = $state<HTMLDialogElement>();
 	let action = $state<BulkAction>('stop');
 	let force = $state(false);
@@ -24,7 +24,7 @@
 		onrun();
 	}
 	function ask(a: BulkAction) {
-		// Apagar, pausar y migrar se confirman con la lista delante; encender y reanudar no cortan nada.
+		// Lo demás se confirma con la lista delante; encender y reanudar no cortan nada.
 		if (a === 'start' || a === 'resume') return run(a);
 		action = a;
 		force = false;
@@ -69,12 +69,13 @@
 		{:else if action !== 'migrate' || target}
 			<p class="my-3 text-sm">{t('bulk.none')}</p>
 		{/if}
-		{#if action === 'stop'}
+		{#if action === 'reset'}<p class="mb-3 text-sm">{t('bulk.resetHelp')}</p>{/if}
+		{#if action === 'stop' || action === 'reboot'}
 			<label class="flex items-start gap-2 text-sm"><input type="checkbox" class="mt-1" bind:checked={force} />{t('bulk.force')}</label>
 		{/if}
 		<div class="mt-3 flex justify-end gap-2">
 			<button type="button" class="btn" onclick={() => dialog?.close()}>{t('common.cancel')}</button>
-			<button class="btn {force ? 'btn-danger' : 'btn-primary'}" disabled={!going.length}>{action === 'migrate' ? t('tab.migrate') : t(`vm.${action}`)} ({going.length})</button>
+			<button class="btn {force || action === 'reset' ? 'btn-danger' : 'btn-primary'}" disabled={!going.length}>{action === 'migrate' ? t('tab.migrate') : t(`vm.${action}`)} ({going.length})</button>
 		</div>
 	</form>
 </dialog>

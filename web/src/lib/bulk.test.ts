@@ -11,6 +11,10 @@ test('cada acción solo vale para las VMs que toca', () => {
 	expect(applies('stop', vm({ observed_state: 'running' }))).toBe(true);
 	expect(applies('stop', vm({}))).toBe(false);
 	expect(applies('resume', vm({ observed_state: 'paused' }))).toBe(true);
+	for (const a of ['reboot', 'reset'] as const) {
+		expect(applies(a, vm({ observed_state: 'running' }))).toBe(true);
+		expect(applies(a, vm({ observed_state: 'paused' }))).toBe(false);
+	}
 });
 
 test('migrar: a otro nodo, y encendida solo con discos compartidos', () => {

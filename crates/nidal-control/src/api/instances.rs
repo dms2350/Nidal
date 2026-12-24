@@ -40,6 +40,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(stop_instance))
         .routes(routes!(pause_instance))
         .routes(routes!(resume_instance))
+        .routes(routes!(reboot_instance))
+        .routes(routes!(reset_instance))
         .routes(routes!(set_cdrom))
         .routes(routes!(save_image))
         .routes(routes!(move_store))
@@ -1281,6 +1283,31 @@ struct StopRequest {
     force: bool,
 }
 
+/// Apaga la VM: por ACPI (409 si el invitado no lo hace a tiempo) o cortando la corriente.
+async fn power_off(s: &AppState, id: Uuid, force: bool) -> Result<(), ApiError> {
+    let node = s.node_of(id).await?;
+    if force {
+        return Ok(node.destroy(id).await?);
+    }
+    node.shutdown(id, STOP_TIMEOUT).await.map_err(|e| {
+        if e.downcast_ref::<ShutdownTimeout>().is_some() {
+            ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
+        } else {
+            e.into()
+        }
+    })
+}
+
+/// 409 si la VM no está en marcha: una pausada no atiende a un reinicio.
+async fn ensure_running(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    if s.node_of(id).await?.observe(id).await? != ObservedState::Running {
+        return Err(ApiError::Conflict(
+            "la VM no está en marcha: enciéndela o reanúdala".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[utoipa::path(post, path = "/api/instances/{id}/stop", params(("id" = String, Path, description = "UUID o nombre")),
     request_body = Option<StopRequest>, responses(
     (status = 200, body = Instance),
@@ -1298,15 +1325,7 @@ async fn stop_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
-        if force {
-            s.node_of(id).await?.destroy(id).await?;
-        } else if let Err(e) = s.node_of(id).await?.shutdown(id, STOP_TIMEOUT).await {
-            return Err(if e.downcast_ref::<ShutdownTimeout>().is_some() {
-                ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
-            } else {
-                e.into()
-            });
-        }
+        power_off(&s, id, force).await?;
         refresh(&s, id, Some(DesiredState::Stopped)).await
     }
     .await;
@@ -1356,6 +1375,81 @@ async fn resume_instance(
     }
     .await;
     history::record(&s, id, Some(&u), "resume", &r).await;
+    r?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+/// Apaga la VM y la vuelve a encender, así que aplica los cambios pendientes de CPU y RAM.
+#[utoipa::path(post, path = "/api/instances/{id}/reboot", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = Option<StopRequest>, responses(
+    (status = 200, body = Instance),
+    (status = 400, description = "La RAM pendiente no cabe en el nodo; la VM sigue en marcha"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "No está en marcha, o el invitado no se apagó en 30 s; usar force"),
+))]
+async fn reboot_instance(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+    body: Option<Json<StopRequest>>,
+) -> Result<Json<Instance>, ApiError> {
+    let force = body.is_some_and(|Json(b)| b.force);
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    let _guard = s.locks.lock(id).await;
+    let r = async {
+        ensure_running(&s, id).await?;
+        // Lo que puede impedir el arranque se mira antes de apagarla.
+        let spec = load_spec(&s, id).await?;
+        let (_, booted_mb) = booted(&s, id, &fetch_instance(&s, id).await?).await?;
+        if spec.memory_mb > booted_mb {
+            let extra = spec.memory_mb - booted_mb;
+            reserve_memory(&s, &node_id_of(&s, id).await?, extra)
+                .await
+                .map_err(|e| match e {
+                    // El 409 queda para «no se apagó», que se arregla con `force`.
+                    ApiError::Conflict(message) => ApiError::Validation(vec![FieldError {
+                        field: "memory_mb",
+                        message,
+                    }]),
+                    e => e,
+                })?;
+        }
+        power_off(&s, id, force).await?;
+        if let Err(e) = boot(&s, &spec).await {
+            // Quedó apagada: que la ficha lo diga ya, y que no se dé por encendida.
+            let _ = refresh(&s, id, Some(DesiredState::Stopped)).await;
+            return Err(e);
+        }
+        refresh(&s, id, Some(DesiredState::Running)).await
+    }
+    .await;
+    history::record(&s, id, Some(&u), "reboot", &r).await;
+    r?;
+    Ok(Json(fetch_instance(&s, id).await?))
+}
+
+/// Reinicio en seco, como el botón de reset. No aplica los cambios pendientes.
+#[utoipa::path(post, path = "/api/instances/{id}/reset", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = Instance),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "No está en marcha"),
+))]
+async fn reset_instance(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<Instance>, ApiError> {
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    let _guard = s.locks.lock(id).await;
+    let r = async {
+        ensure_running(&s, id).await?;
+        s.node_of(id).await?.reset(id).await?;
+        refresh(&s, id, None).await
+    }
+    .await;
+    history::record(&s, id, Some(&u), "reset", &r).await;
     r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }

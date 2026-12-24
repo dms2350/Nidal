@@ -195,6 +195,9 @@ impl NodeApi for RemoteNode {
     async fn resume(&self, id: Uuid) -> anyhow::Result<()> {
         self.call(Call::Resume(id)).await
     }
+    async fn reset(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::Reset(id)).await
+    }
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.call(Call::DeleteInstance(id)).await
     }

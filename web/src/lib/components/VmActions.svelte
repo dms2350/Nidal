@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { api, ApiError, errorText, type Instance } from '#lib/api/client.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -8,7 +9,8 @@
 		onchange,
 		ondeleted,
 		onerror,
-		compact = false
+		compact = false,
+		more
 	}: {
 		vm: Instance;
 		/** Tras una acción que cambia el estado: la página recarga. */
@@ -17,6 +19,8 @@
 		onerror: (message: string) => void;
 		/** En tablas: una acción principal y el resto en un menú. */
 		compact?: boolean;
+		/** En la ficha: lo que va en el menú «Más», delante de borrar. */
+		more?: Snippet;
 	} = $props();
 
 	let busy = $state(false);
@@ -24,6 +28,8 @@
 	let deleteDialog = $state<HTMLDialogElement>();
 	let menu = $state<HTMLDetailsElement>();
 	let menuPos = $state('');
+	/** La acción que se quedó esperando al invitado. */
+	let pending = $state<'stop' | 'reboot'>('stop');
 	let typed = $state('');
 
 	let st = $derived(vm.observed_state);
@@ -39,16 +45,18 @@
 			onchange();
 		} catch (e) {
 			// El invitado no se apagó a tiempo: se ofrece cortar la corriente.
-			if (action === 'stop' && e instanceof ApiError && e.status === 409) forceDialog?.showModal();
-			else onerror(errorText(e));
+			if ((action === 'stop' || action === 'reboot') && !body && e instanceof ApiError && e.status === 409) {
+				pending = action;
+				forceDialog?.showModal();
+			} else onerror(errorText(e));
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function forceStop() {
+	async function force(action: 'stop' | 'reboot') {
 		forceDialog?.close();
-		await run('stop', { force: true });
+		await run(action, { force: true });
 	}
 
 	async function remove() {
@@ -80,11 +88,18 @@
 
 {#snippet secondary()}
 	{#if power && st === 'running'}
+		<button type="button" class="btn btn-sm" disabled={busy} title={t('vm.rebootHelp')} onclick={() => run('reboot')}>{t('vm.reboot')}</button>
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>{t('vm.pause')}</button>
 	{/if}
 	{#if power && alive}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && forceStop()}>{t('vm.forceStop')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && force('stop')}>{t('vm.forceStop')}</button>
 	{/if}
+	{#if power && st === 'running'}
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmReset', { name: vm.name })) && run('reset')}>{t('vm.reset')}</button>
+	{/if}
+{/snippet}
+
+{#snippet remove_()}
 	{#if allocate && !vm.protection}
 		<button
 		type="button"
@@ -100,7 +115,9 @@
 
 <svelte:window
 	onclick={(e) => {
-		if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
+		// También al elegir algo de él.
+		const el = e.target as Element;
+		if (menu?.open && (!menu.contains(el) || el.closest('a, button'))) menu.open = false;
 	}}
 	onkeydown={(e) => {
 		if (e.key === 'Escape' && menu?.open) menu.open = false;
@@ -109,10 +126,7 @@
 	onresize={() => menu?.open && (menu.open = false)}
 />
 
-{#if compact}
-	<div class="flex items-center gap-1">
-		{@render primary()}
-		{#if power || allocate}
+{#snippet dropdown(label: string, name: string, items: Snippet)}
 		<details
 			bind:this={menu}
 			ontoggle={(e) => {
@@ -121,17 +135,26 @@
 				menuPos = `top:${r.bottom + 4}px;right:${window.innerWidth - r.right}px`;
 			}}
 		>
-			<summary class="btn btn-sm list-none" aria-label={t('vm.moreActions', { name: vm.name })}>⋯</summary>
-			<div style={menuPos} class="fixed z-10 flex w-40 flex-col gap-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg">
-				{@render secondary()}
+			<summary class="btn btn-sm list-none" aria-label={name}>{label}</summary>
+			<div style={menuPos} class="fixed z-10 flex w-52 flex-col gap-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg">
+				{@render items()}
 			</div>
 		</details>
-		{/if}
+{/snippet}
+
+{#snippet compactItems()}{@render secondary()}{@render remove_()}{/snippet}
+{#snippet moreItems()}{@render more?.()}{@render remove_()}{/snippet}
+
+{#if compact}
+	<div class="flex items-center gap-1">
+		{@render primary()}
+		{#if power || allocate}{@render dropdown('⋯', t('vm.moreActions', { name: vm.name }), compactItems)}{/if}
 	</div>
 {:else}
 	<div class="flex flex-wrap gap-1">
 		{@render primary()}
 		{@render secondary()}
+		{#if more || (allocate && !vm.protection)}{@render dropdown(`${t('vm.more')} ▾`, t('vm.moreActions', { name: vm.name }), moreItems)}{/if}
 	</div>
 {/if}
 
@@ -140,7 +163,7 @@
 	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vm.name })}</p>
 	<div class="flex justify-end gap-2">
 		<button type="button" class="btn" onclick={() => forceDialog?.close()}>{t('common.cancel')}</button>
-		<button type="button" class="btn btn-danger" onclick={forceStop}>{t('vm.force')}</button>
+		<button type="button" class="btn btn-danger" onclick={() => force(pending)}>{t('vm.force')}</button>
 	</div>
 </dialog>
 

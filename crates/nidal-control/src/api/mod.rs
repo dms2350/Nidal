@@ -178,6 +178,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reboot_applies_pending_changes_and_reset_does_not_stop_the_vm() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let patch = json!({"vcpus": 1, "memory_mb": 1024});
+        let (_, v) = app.call("PATCH", "/api/instances/web", Some(patch)).await;
+        assert_eq!((&v["vcpus"], &v["booted_vcpus"]), (&json!(1), &json!(2)));
+
+        let starts = || app.node.calls().iter().filter(|c| *c == "start").count();
+        let (st, v) = post(&app, "reset", None).await;
+        assert_eq!((st, &v["booted_vcpus"]), (StatusCode::OK, &json!(2)));
+        assert_eq!(starts(), 1);
+
+        // El invitado no se apaga: sigue en marcha, y con `force` se reinicia igualmente.
+        app.node.shutdown_times_out.store(true, SeqCst);
+        let (st, _) = post(&app, "reboot", None).await;
+        assert_eq!((st, starts()), (StatusCode::CONFLICT, 1));
+        let (st, v) = post(&app, "reboot", Some(json!({"force": true}))).await;
+        assert_eq!((st, starts()), (StatusCode::OK, 2));
+        assert_eq!(
+            (&v["booted_vcpus"], &v["booted_memory_mb"]),
+            (&json!(1), &json!(1024))
+        );
+        assert_eq!(v["desired_state"], "running");
+
+        // Si no vuelve a arrancar, consta como apagada.
+        app.node.shutdown_times_out.store(false, SeqCst);
+        app.node.fail_start.store(true, SeqCst);
+        let (st, _) = post(&app, "reboot", None).await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(
+            (&v["observed_state"], &v["desired_state"]),
+            (&json!("stopped"), &json!("stopped"))
+        );
+        for action in ["reboot", "reset"] {
+            let (st, _) = post(&app, action, None).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{action}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reboot_that_would_not_fit_leaves_the_vm_running() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        app.node
+            .full
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        sqlx::query("UPDATE instances SET memory_mb = 4096")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, v) = post(&app, "reboot", None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert_eq!(v["fields"][0]["field"], "memory_mb");
+        assert!(!app.node.calls().contains(&"shutdown".to_owned()));
+    }
+
+    #[tokio::test]
     async fn vm_actions_go_to_the_node_it_lives_on() {
         let app = TestApp::new().await;
         let (_, v) = app

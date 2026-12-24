@@ -101,6 +101,8 @@ pub trait NodeApi: Send + Sync {
     async fn destroy(&self, id: Uuid) -> anyhow::Result<()>;
     async fn pause(&self, id: Uuid) -> anyhow::Result<()>;
     async fn resume(&self, id: Uuid) -> anyhow::Result<()>;
+    /// Reinicio en seco, como el botón de reset: el invitado no se entera y QEMU sigue siendo el mismo.
+    async fn reset(&self, id: Uuid) -> anyhow::Result<()>;
     /// Borra los archivos de la instancia.
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()>;
     /// Para la VM y quita solo el enlace a sus discos del almacén compartido, sin borrarlos: el

@@ -624,6 +624,11 @@ impl NodeApi for Agent {
         Ok(())
     }
 
+    async fn reset(&self, id: Uuid) -> anyhow::Result<()> {
+        self.qmp_cmd(id, "system_reset").await.context("reset")?;
+        Ok(())
+    }
+
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.destroy(id).await?;
         Ok(storage::remove_instance_dir(&self.data_dir, id).await?)

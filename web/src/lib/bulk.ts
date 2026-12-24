@@ -1,7 +1,7 @@
 import type { Instance } from '#lib/api/client.ts';
 import { isSharedStore } from '#lib/format.ts';
 
-export type BulkAction = 'start' | 'stop' | 'pause' | 'resume' | 'migrate';
+export type BulkAction = 'start' | 'stop' | 'pause' | 'resume' | 'reboot' | 'reset' | 'migrate';
 
 /** ¿Tiene sentido la acción con la VM como está? Migrar necesita el nodo de destino. */
 export function applies(action: BulkAction, vm: Instance, target?: string): boolean {
@@ -11,6 +11,8 @@ export function applies(action: BulkAction, vm: Instance, target?: string): bool
 			return st === 'stopped' && !vm.template;
 		case 'stop':
 		case 'pause':
+		case 'reboot':
+		case 'reset':
 			return st === 'running';
 		case 'resume':
 			return st === 'paused';

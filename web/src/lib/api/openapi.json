@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.45.0"
+    "version": "0.46.0"
   },
   "paths": {
     "/api/about": {
@@ -2110,6 +2110,99 @@
           },
           "404": {
             "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/reboot": {
+      "post": {
+        "summary": "Apaga la VM y la vuelve a encender, así que aplica los cambios pendientes de CPU y RAM.",
+        "operationId": "reboot_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StopRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La RAM pendiente no cabe en el nodo; la VM sigue en marcha"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No está en marcha, o el invitado no se apagó en 30 s; usar force"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/reset": {
+      "post": {
+        "summary": "Reinicio en seco, como el botón de reset. No aplica los cambios pendientes.",
+        "operationId": "reset_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No está en marcha"
           }
         }
       }

@@ -26,6 +26,7 @@
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
@@ -72,6 +73,8 @@
 	// Copia editable: no la pisa la recarga de cada 5 s.
 	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; secure_boot: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
+	/** Etiquetas que se están editando en la cabecera; `null`: no se editan. */
+	let tagsDraft = $state<string | null>(null);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
 	let snapDesc = $state('');
@@ -160,6 +163,24 @@
 		} catch (err) {
 			error = errorText(err);
 		}
+	}
+
+	/** Cambia un ajuste suelto desde la cabecera, sin tocar lo que haya a medio escribir en Opciones. */
+	async function patch(body: { tags?: string[]; template?: boolean; ha?: boolean }) {
+		error = null;
+		try {
+			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, body);
+			if (settings) Object.assign(settings, body, body.tags && { tags: vm.tags.join(', ') });
+			return true;
+		} catch (err) {
+			error = errorText(err);
+			return false;
+		}
+	}
+
+	async function saveTags(e: SubmitEvent) {
+		e.preventDefault();
+		if (await patch({ tags: parseTags(tagsDraft!) })) tagsDraft = null;
 	}
 
 	/** Acción sobre las instantáneas; recarga la ficha al terminar. */
@@ -321,9 +342,30 @@
 	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
 		<h1>{vm.name}</h1>
 		<StateBadge state={vm.observed_state} />
-		{#each vm.tags as tag (tag)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{tag}</span>{/each}
+		{#if tagsDraft !== null}
+			<form class="flex flex-wrap items-center gap-2" onsubmit={saveTags}>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input class="input w-64" aria-label={t('vmd.tagsLabel')} title={t('vmd.tagsHelp')} placeholder="prod, web" autofocus bind:value={tagsDraft} onkeydown={(e) => e.key === 'Escape' && (tagsDraft = null)} />
+				<button class="btn btn-sm btn-primary">{t('common.save')}</button>
+				<button type="button" class="btn btn-sm" onclick={() => (tagsDraft = null)}>{t('common.cancel')}</button>
+			</form>
+		{:else}
+			{#each vm.tags as tag (tag)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{tag}</span>{/each}
+			{#if can('VM.Config', vm.id)}
+				<button type="button" class="btn btn-sm" aria-label={t('vmd.editTags')} title={t('vmd.editTags')} onclick={() => (tagsDraft = vm!.tags.join(', '))}><Icon name="tag" size={14} />{#if !vm.tags.length}<span class="ml-1">{t('vmd.addTags')}</span>{/if}</button>
+			{/if}
+		{/if}
 	</div>
-	<VmActions {vm} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
+	{#snippet more()}
+		{@const off = vm!.observed_state === 'stopped'}
+		{#if can('VM.Allocate')}<a class="btn btn-sm" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
+		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
+		{#if can('VM.Config', vm!.id)}
+			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vm!.name }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
+			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !isSharedStore(vm!.store)} title={off && isSharedStore(vm!.store) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
+		{/if}
+	{/snippet}
+	<VmActions {vm} more={can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
 	<div class="mt-4">
 		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:hidden">

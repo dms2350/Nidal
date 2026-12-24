@@ -74,6 +74,13 @@ enum VmCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Apagar y volver a encender: aplica los cambios pendientes.
+    Reboot {
+        vm: String,
+        /// Cortar la corriente en vez de apagado ACPI.
+        #[arg(long)]
+        force: bool,
+    },
     /// Migración en frío a otro nodo (la VM tiene que estar parada).
     Migrate {
         vm: String,
@@ -474,6 +481,13 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .json(&json!({"force": force}));
             check(req.send().await?).await?;
             println!("{vm}: detenida");
+        }
+        VmCmd::Reboot { vm, force } => {
+            let req = api
+                .req(Method::POST, &format!("{}/reboot", vm_path(&vm)?))
+                .json(&json!({"force": force}));
+            check(req.send().await?).await?;
+            println!("{vm}: reiniciada");
         }
         VmCmd::Migrate { vm, node } => {
             let req = api

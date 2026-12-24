@@ -98,6 +98,35 @@ grep -q 'e2e .*running' "$WORK/list.txt" || fail "la VM no figura como running"
 up2="$(ssh_vm cut -d. -f1 /proc/uptime)"
 [ "$up2" -ge "$up1" ] || fail "la VM se reinició (uptime $up1 -> $up2)"
 
+log "7b. reset y reboot"
+boot_id() { ssh_vm cat /proc/sys/kernel/random/boot_id; }
+qemu_pid() { systemctl show -P MainPID "nidal-vm-$(ls "$WORK/instances")"; }
+api() {
+  curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -X "$1" "$SERVER_URL/api/instances/e2e$2" "${@:3}" >/dev/null
+}
+# Espera a que la VM responda con un arranque distinto de $1.
+rebooted() {
+  for _ in $(seq 30); do
+    id="$(boot_id 2>/dev/null || true)"
+    [ -n "$id" ] && [ "$id" != "$1" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+b1="$(boot_id)"; p1="$(qemu_pid)"
+api PATCH "" -d '{"vcpus": 1}'
+ssh_vm sudo sync # es un corte en seco: lo que no esté en el disco se pierde, también las claves de SSH recién creadas
+api POST /reset
+rebooted "$b1" || fail "la VM no volvió tras reset"
+[ "$(qemu_pid)" = "$p1" ] || fail "reset cambió el proceso de QEMU"
+[ "$(ssh_vm nproc)" = 2 ] || fail "reset aplicó un cambio pendiente"
+b2="$(boot_id)"
+nidal vm reboot e2e
+rebooted "$b2" || fail "la VM no volvió tras reboot"
+[ "$(qemu_pid)" != "$p1" ] || fail "reboot no encendió la VM de nuevo"
+[ "$(ssh_vm nproc)" = 1 ] || fail "reboot no aplicó la vCPU pendiente"
+
 log "8. stop y start"
 nidal vm stop e2e
 ID="$(ls "$WORK/instances")"
