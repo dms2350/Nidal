@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { ageLabel, axisMax, chartPoints, timeWindow, type Sample } from '#lib/chart.ts';
+	import { ageLabel, axisMax, chartPoints, splitGaps, timeWindow, type Sample } from '#lib/chart.ts';
 	import { formatBytes, formatPct, formatRate } from '#lib/format.ts';
 
 	const COLORS = {
@@ -20,19 +20,28 @@
 		title,
 		series,
 		unit,
-		max
+		max,
+		range
 	}: {
 		title: string;
 		series: Series[];
 		unit: 'pct' | 'bytes' | 'rate';
 		/** Fija el máximo del eje (p. ej. la RAM de la VM); si no, se ajusta a los datos. */
 		max?: number;
+		/** Periodo entero, hasta ahora, con un punto cada `step` ms. Sin él, lo que haya de la última hora. */
+		range?: { span: number; step: number };
 	} = $props();
 
 	const W = 720;
 	const H = 120;
 	const fmt = (v: number) => (unit === 'pct' ? formatPct(v) : unit === 'bytes' ? formatBytes(v) : formatRate(v));
-	let win = $derived(timeWindow(series.map((s) => s.samples)));
+	let win = $derived.by(() => {
+		const samples = series.map((s) => s.samples);
+		if (!range) return timeWindow(samples);
+		// Se recalcula al llegar datos nuevos.
+		const end = Math.max(Date.now(), timeWindow(samples).end);
+		return { start: end - range.span, end };
+	});
 	let top = $derived(axisMax(series.flatMap((s) => s.samples.filter((p) => p.ts >= win.start).map((p) => p.v)), unit, max));
 	let last = (s: Series) => (s.samples.length ? fmt(s.samples[s.samples.length - 1].v) : t('chart.noData'));
 	let summary = $derived(series.map((s) => `${s.label} ${last(s)}`).join(', '));
@@ -62,15 +71,17 @@
 				<line x1="0" y1={H * g} x2={W} y2={H * g} class="stroke-slate-100" stroke-width="1" vector-effect="non-scaling-stroke" />
 			{/each}
 			{#each series as s (s.label)}
-				<polyline
-					points={chartPoints(s.samples, win, W, H, top)}
-					fill="none"
-					class={COLORS[s.color ?? 'teal'].stroke}
-					stroke-width="1.75"
-					stroke-linejoin="round"
-					stroke-linecap="round"
-					vector-effect="non-scaling-stroke"
-				/>
+				{#each range ? splitGaps(s.samples, range.step) : [s.samples] as segment, i (i)}
+					<polyline
+						points={chartPoints(segment, win, W, H, top)}
+						fill="none"
+						class={COLORS[s.color ?? 'teal'].stroke}
+						stroke-width="1.75"
+						stroke-linejoin="round"
+						stroke-linecap="round"
+						vector-effect="non-scaling-stroke"
+					/>
+				{/each}
 			{/each}
 		</svg>
 		<span class="pointer-events-none absolute top-1 left-1.5 text-[10px] text-slate-500">{fmt(top)}</span>

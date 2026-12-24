@@ -1,13 +1,14 @@
 //! Colector de métricas: toma contadores del nodo cada 5 s y guarda 1 h de historial en memoria.
 //!
-//! No hay base de series temporales: al reiniciar el servidor el historial empieza de cero.
+//! Al reiniciar el servidor esa hora empieza de cero. El uso de cada VM se resume además cada 5 min en
+//! la tabla `vm_metrics`, hasta un año (docs/fase46-plan.md).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nidal_common::{DEFAULT_PROJECT_ID, HostCounters, VmCounters};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval, timeout};
@@ -21,6 +22,43 @@ use crate::AppState;
 pub const HISTORY: usize = 720;
 const PERIOD: Duration = Duration::from_secs(5);
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Tramo más fino que se guarda, en segundos.
+const WINDOW: i64 = 300;
+const DAY: i64 = 86_400;
+
+/// Periodo de las gráficas de una VM.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Period {
+    #[default]
+    Hour,
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+impl Period {
+    /// Los que salen de la base.
+    const STORED: [Period; 4] = [Period::Day, Period::Week, Period::Month, Period::Year];
+
+    /// Segundos que abarca y los de cada punto: unos 350 puntos como mucho.
+    fn span_and_step(self) -> (i64, i64) {
+        match self {
+            Period::Hour => (3600, PERIOD.as_secs() as i64),
+            Period::Day => (DAY, WINDOW),
+            Period::Week => (7 * DAY, 1800),
+            Period::Month => (31 * DAY, 7200),
+            Period::Year => (366 * DAY, DAY),
+        }
+    }
+
+    /// Segundos que se conservan sus puntos. Los del día, dos: de ellos sale el punto diario del año.
+    fn keep(self) -> i64 {
+        self.span_and_step().0 + DAY
+    }
+}
 
 /// Tasas de una VM entre dos muestras.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, ToSchema)]
@@ -308,13 +346,144 @@ pub async fn collect_once(s: &AppState) {
     }
 }
 
+/// Medidas de un punto, en el orden de las columnas de `vm_metrics`.
+fn values(p: &Point) -> [f64; 6] {
+    [
+        p.cpu_pct,
+        p.mem_bytes as f64,
+        p.disk_rd_bps,
+        p.disk_wr_bps,
+        p.net_rx_bps,
+        p.net_tx_bps,
+    ]
+}
+
+/// Media y máximo de cada medida; `None` sin puntos.
+fn summarize(points: &[Point]) -> Option<([f64; 6], [f64; 6])> {
+    if points.is_empty() {
+        return None;
+    }
+    let (mut avg, mut max) = ([0.0; 6], [0.0_f64; 6]);
+    for v in points.iter().map(values) {
+        for i in 0..6 {
+            avg[i] += v[i] / points.len() as f64;
+            max[i] = max[i].max(v[i]);
+        }
+    }
+    Some((avg, max))
+}
+
+/// Guarda el tramo que empieza en `window` (segundos Unix), rehace los tramos mayores que lo contienen
+/// y borra lo que ya no enseña ninguna gráfica.
+async fn store_window(s: &AppState, window: i64) -> Result<(), sqlx::Error> {
+    let range = window * 1000..(window + WINDOW) * 1000;
+    let rows: Vec<_> = {
+        let st = s.metrics.state();
+        st.vms
+            .iter()
+            .filter_map(|(id, series)| {
+                let points: Vec<Point> = series
+                    .points
+                    .iter()
+                    .filter(|p| range.contains(&p.ts))
+                    .copied()
+                    .collect();
+                Some((id.to_string(), summarize(&points)?))
+            })
+            .collect()
+    };
+    let mut tx = s.pool.begin().await?;
+    for (id, (avg, max)) in rows {
+        // La VM puede haberse borrado desde la última ronda.
+        let mut q = sqlx::query(
+            "INSERT OR REPLACE INTO vm_metrics
+             SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM instances WHERE id = ?",
+        )
+        .bind(WINDOW)
+        .bind(window);
+        for v in avg.into_iter().chain(max) {
+            q = q.bind(v);
+        }
+        q.bind(id).execute(&mut *tx).await?;
+    }
+    for period in Period::STORED {
+        let (_, step) = period.span_and_step();
+        if step > WINDOW {
+            let bucket = window - window.rem_euclid(step);
+            sqlx::query(
+                "INSERT OR REPLACE INTO vm_metrics
+                 SELECT instance_id, ?1, ?2, avg(cpu), avg(mem), avg(disk_rd), avg(disk_wr), avg(net_rx), avg(net_tx),
+                        max(cpu_max), max(mem_max), max(disk_rd_max), max(disk_wr_max), max(net_rx_max), max(net_tx_max)
+                 FROM vm_metrics WHERE step = ?3 AND ts >= ?2 AND ts < ?2 + ?1 GROUP BY instance_id",
+            )
+            .bind(step)
+            .bind(bucket)
+            .bind(WINDOW)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("DELETE FROM vm_metrics WHERE step = ? AND ts < ?")
+            .bind(step)
+            .bind(window - period.keep())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+/// Los puntos guardados de una VM hasta `now` (segundos Unix): la media de cada tramo o su máximo.
+pub async fn stored_history(
+    s: &AppState,
+    id: Uuid,
+    period: Period,
+    max: bool,
+    now: i64,
+) -> Result<Vec<Point>, sqlx::Error> {
+    let (span, step) = period.span_and_step();
+    let columns = if max {
+        "cpu_max, mem_max, disk_rd_max, disk_wr_max, net_rx_max, net_tx_max"
+    } else {
+        "cpu, mem, disk_rd, disk_wr, net_rx, net_tx"
+    };
+    // Las columnas son una de las dos constantes de arriba.
+    let sql = format!(
+        "SELECT ts, {columns} FROM vm_metrics WHERE instance_id = ? AND step = ? AND ts >= ? ORDER BY ts"
+    );
+    let rows: Vec<(i64, f64, f64, f64, f64, f64, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id.to_string())
+        .bind(step)
+        .bind(now - span)
+        .fetch_all(&s.pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(ts, cpu, mem, rd, wr, rx, tx)| Point {
+            ts: ts * 1000,
+            cpu_pct: cpu,
+            mem_bytes: mem as u64,
+            disk_rd_bps: rd,
+            disk_wr_bps: wr,
+            net_rx_bps: rx,
+            net_tx_bps: tx,
+        })
+        .collect())
+}
+
 pub fn spawn_collector(s: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = interval(PERIOD);
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let window = || now_ms() / 1000 / WINDOW * WINDOW;
+        let mut current = window();
         loop {
             tick.tick().await;
             collect_once(&s).await;
+            if window() != current {
+                if let Err(e) = store_window(&s, current).await {
+                    warn!("historial de métricas: {e}");
+                }
+                current = window();
+            }
         }
     })
 }
@@ -415,6 +584,68 @@ mod tests {
         app.call("DELETE", "/api/instances/web", None).await;
         collect_once(&app.state).await;
         assert!(app.state.metrics.vm_history(uuid).is_empty());
+    }
+
+    #[tokio::test]
+    async fn usage_is_stored_in_growing_steps_and_old_points_go_away() {
+        let app = TestApp::new().await;
+        let id = running_vm(&app).await;
+        let uuid: Uuid = id.parse().unwrap();
+        // Medianoche: el primer tramo de todos los periodos.
+        let day0 = 20_000 * DAY;
+        let fill = |window: i64, cpus: [f64; 2]| {
+            let mut st = app.state.metrics.state();
+            let points = &mut st.vms.entry(uuid).or_default().points;
+            points.clear();
+            for (i, cpu_pct) in cpus.into_iter().enumerate() {
+                points.push_back(Point {
+                    ts: (window + i as i64 * 5) * 1000,
+                    cpu_pct,
+                    mem_bytes: 100,
+                    disk_rd_bps: 0.0,
+                    disk_wr_bps: 0.0,
+                    net_rx_bps: 0.0,
+                    net_tx_bps: 0.0,
+                });
+            }
+        };
+        fill(day0, [10.0, 30.0]);
+        store_window(&app.state, day0).await.unwrap();
+        fill(day0 + WINDOW, [50.0, 70.0]);
+        store_window(&app.state, day0 + WINDOW).await.unwrap();
+
+        let now = day0 + 2 * WINDOW;
+        let get = async |period, max| -> Vec<(i64, f64)> {
+            let points = stored_history(&app.state, uuid, period, max, now).await;
+            let short = |p: &Point| (p.ts / 1000 - day0, p.cpu_pct.round());
+            points.unwrap().iter().map(short).collect()
+        };
+        assert_eq!(get(Period::Day, false).await, [(0, 20.0), (WINDOW, 60.0)]);
+        assert_eq!(get(Period::Day, true).await, [(0, 30.0), (WINDOW, 70.0)]);
+        for period in [Period::Week, Period::Month, Period::Year] {
+            assert_eq!(get(period, false).await, [(0, 40.0)], "{period:?}");
+            assert_eq!(get(period, true).await, [(0, 70.0)], "{period:?}");
+        }
+
+        // Apagada no deja puntos; tres días después solo quedan los tramos largos.
+        app.state.metrics.state().vms.clear();
+        store_window(&app.state, day0 + 3 * DAY).await.unwrap();
+        assert!(get(Period::Day, false).await.is_empty());
+        assert_eq!(get(Period::Year, true).await, [(0, 70.0)]);
+
+        for (query, status) in [
+            ("?period=year&max=true", StatusCode::OK),
+            ("?period=siglo", StatusCode::BAD_REQUEST),
+        ] {
+            let path = format!("/api/instances/{id}/metrics{query}");
+            assert_eq!(app.call("GET", &path, None).await.0, status, "{query}");
+        }
+        app.call("DELETE", "/api/instances/web", None).await;
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM vm_metrics")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[tokio::test]

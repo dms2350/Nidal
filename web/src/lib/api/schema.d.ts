@@ -4390,7 +4390,15 @@ export interface operations {
     };
     instance_metrics: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description `hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada
+                 *     2 h; `year`, uno al día.
+                 */
+                period?: "hour" | "day" | "week" | "month" | "year";
+                /** @description El máximo de cada tramo en vez de la media. En la última hora no cambia nada. */
+                max?: boolean;
+            };
             header?: never;
             path: {
                 /** @description UUID o nombre */
@@ -4400,7 +4408,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Hasta 1 h, un punto cada 5 s */
+            /** @description Puntos del periodo, del más antiguo al más reciente */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4408,6 +4416,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Point"][];
                 };
+            };
+            /** @description Periodo no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Sin credenciales */
             401: {

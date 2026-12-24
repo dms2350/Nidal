@@ -3,19 +3,21 @@
 use std::convert::Infallible;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
+use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
+use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::instances::resolve_as;
 use crate::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
-use crate::metrics::{HostPoint, Point, Snapshot};
+use crate::metrics::{self, HostPoint, Period, Point, Snapshot};
 use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -37,8 +39,23 @@ async fn node_metrics(
     Ok(Json(s.metrics.host_history()))
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}/metrics", params(("id" = String, Path, description = "UUID o nombre")), responses(
-    (status = 200, body = Vec<Point>, description = "Hasta 1 h, un punto cada 5 s"),
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct HistoryQuery {
+    /// `hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada
+    /// 2 h; `year`, uno al día.
+    #[serde(default)]
+    #[param(inline)]
+    period: Period,
+    /// El máximo de cada tramo en vez de la media. En la última hora no cambia nada.
+    #[serde(default)]
+    max: bool,
+}
+
+#[utoipa::path(get, path = "/api/instances/{id}/metrics",
+    params(("id" = String, Path, description = "UUID o nombre"), HistoryQuery), responses(
+    (status = 200, body = Vec<Point>, description = "Puntos del periodo, del más antiguo al más reciente"),
+    (status = 400, description = "Periodo no válido"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
 ))]
@@ -46,9 +63,13 @@ async fn instance_metrics(
     State(s): State<AppState>,
     u: AuthUser,
     Path(key): Path<String>,
+    Query(q): Query<HistoryQuery>,
 ) -> Result<Json<Vec<Point>>, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
-    Ok(Json(s.metrics.vm_history(id)))
+    Ok(Json(match q.period {
+        Period::Hour => s.metrics.vm_history(id),
+        period => metrics::stored_history(&s, id, period, q.max, now()).await?,
+    }))
 }
 
 #[utoipa::path(get, path = "/api/metrics/stream", responses(

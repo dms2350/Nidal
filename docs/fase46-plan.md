@@ -26,3 +26,16 @@
 ## Pruebas
 
 API con `FakeNode`, lógica de la web, y reset y reboot con QEMU real en `tests/e2e-fase1.sh` (paso 7b). La web, sin mirar en el navegador.
+
+## Decisiones de la v0.46.1
+
+- **D6. El historial se guarda en la base de datos**, sin otro programa: cada 5 minutos, la media y el máximo de cada VM. De esos tramos salen otros de 30 minutos, 2 horas y un día. Se conservan lo justo para las gráficas (2 días, 8 días, 32 días y un año): unas 1.700 filas por VM.
+- **D7. La última hora sigue en memoria**, con un punto cada 5 segundos y en vivo. Si Nidal se reinicia, se pierde como mucho el tramo de 5 minutos en curso.
+- **D8. Los huecos se ven:** si la VM o Nidal estaban apagados, la línea se corta.
+- **D9. Las notas y las etiquetas salen de Opciones:** se leen y se editan en el Resumen y en la cabecera.
+
+## Fuera de la v0.46.1
+
+- Notas con formato (Markdown): haría falta otra dependencia; se respetan los saltos de línea.
+- Gráficas de espera por falta de CPU, disco o memoria (*pressure stall*): interesan más del host que de una VM; se verá con la página del nodo.
+- Periodos en las gráficas del nodo: van con la página del nodo.

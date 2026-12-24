@@ -8,6 +8,7 @@ import {
 	mergeSeries,
 	niceMax,
 	pick,
+	splitGaps,
 	timeWindow
 } from './chart';
 
@@ -42,6 +43,14 @@ describe('chartPoints', () => {
 		expect(chartPoints([s(0, -5), s(100, 99)], win, 100, 100, 10, 0)).toBe('0.0,100.0 100.0,0.0');
 		expect(chartPoints([s(-10, 1), s(10, 1)], win, 100, 10, 1, 0).split(' ')).toHaveLength(1);
 		expect(chartPoints([s(1, 1)], win, 100, 10, 0)).toBe('');
+	});
+});
+
+describe('splitGaps', () => {
+	it('corta donde falta un punto y repite los sueltos', () => {
+		const at = (segs: { ts: number }[][]) => segs.map((g) => g.map((p) => p.ts));
+		expect(at(splitGaps([s(0, 1), s(10, 1), s(20, 1), s(50, 1)], 10))).toEqual([[0, 10, 20], [50, 50]]);
+		expect(splitGaps([], 10)).toEqual([]);
 	});
 });
 

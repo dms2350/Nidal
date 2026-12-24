@@ -9,6 +9,15 @@ export interface Sample {
 export const MIN_WINDOW = 300_000; // el eje X cubre al menos 5 min (en ms)
 export const MAX_WINDOW = 3_600_000; // y crece hasta la hora que guarda el servidor
 
+/** Periodos de las gráficas que guarda el servidor: lo que abarcan y cada cuánto hay un punto, en ms. */
+export const PERIODS = {
+	day: { span: 86_400_000, step: 300_000 },
+	week: { span: 7 * 86_400_000, step: 1_800_000 },
+	month: { span: 31 * 86_400_000, step: 7_200_000 },
+	year: { span: 366 * 86_400_000, step: 86_400_000 }
+} as const;
+export type Period = 'hour' | keyof typeof PERIODS;
+
 /** Proyecta una lista de puntos del API a muestras de una de sus magnitudes. */
 export function pick<T extends { ts: number }>(points: T[], f: (p: T) => number): Sample[] {
 	return points.map((p) => ({ ts: p.ts, v: f(p) }));
@@ -44,6 +53,20 @@ export function chartPoints(
 		.join(' ');
 }
 
+/**
+ * Parte la serie donde faltan puntos (la VM o Nidal estaban apagados), para no unir con una línea lo que no
+ * se midió. Un punto suelto se repite: así el trazo pinta un punto.
+ */
+export function splitGaps(samples: Sample[], step: number): Sample[][] {
+	const out: Sample[][] = [];
+	for (const s of samples) {
+		const last = out.at(-1);
+		if (last && s.ts - last[last.length - 1].ts <= step * 1.5) last.push(s);
+		else out.push([s]);
+	}
+	return out.map((seg) => (seg.length === 1 ? [seg[0], seg[0]] : seg));
+}
+
 /** Máximo "redondo" del eje: 1, 2, 5 por una potencia de 10, con un mínimo para series planas. */
 export function niceMax(values: number[], floor = 1): number {
 	const m = Math.max(floor, ...values);
@@ -63,11 +86,13 @@ export function axisMax(values: number[], unit: 'pct' | 'bytes' | 'rate', fixed?
 	return unit === 'pct' ? Math.min(100, niceMax([m], 10)) : niceMax([m], 1024);
 }
 
-/** "ahora", "hace 45 s", "hace 5 min" (o en inglés). */
+/** "ahora", "hace 45 s", "hace 5 min", "hace 24 h", "hace 7 d" (o en inglés). */
 export function ageLabel(seconds: number): string {
 	const s = Math.round(seconds);
 	if (s <= 0) return t('chart.now');
-	return s < 90 ? t('chart.ago', { n: `${s} s` }) : t('chart.ago', { n: `${Math.round(s / 60)} min` });
+	const n =
+		s < 90 ? `${s} s` : s <= 5400 ? `${Math.round(s / 60)} min` : s <= 172_800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} d`;
+	return t('chart.ago', { n });
 }
 
 /** Añade un punto y descarta los más antiguos para no pasar de `cap`. No muta el original. */

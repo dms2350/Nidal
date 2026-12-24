@@ -16,18 +16,20 @@
 		type InstanceSnapshot,
 		type NetworkView,
 		type NodeEntry,
+		type Point,
 		type Priv,
 		type RuntimeInfo
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
-	import { pick } from '#lib/chart.ts';
-	import { CPU_MODELS, NIC_MODELS, actionLabel, formatBytes, formatIp, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
+	import { PERIODS, pick, type Period } from '#lib/chart.ts';
+	import { CPU_MODELS, NIC_MODELS, actionLabel, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import type { NicModel } from '#lib/api/client.ts';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
+	import UsageBar from '#lib/components/UsageBar.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
 	import VncConsole from '#lib/components/VncConsole.svelte';
@@ -71,10 +73,14 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ notes: string; tags: string; autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; secure_boot: boolean; template: boolean } | null>(null);
+	let settings = $state<{ autostart: boolean; start_order: number; protection: boolean; ha: boolean; cpu: string; tpm: boolean; secure_boot: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
-	/** Etiquetas que se están editando en la cabecera; `null`: no se editan. */
+	/** Etiquetas y notas que se están editando; `null`: no se editan. */
 	let tagsDraft = $state<string | null>(null);
+	let notesDraft = $state<string | null>(null);
+	let period = $state<Period>('hour');
+	let peaks = $state(false);
+	let history = $state.raw<Point[]>([]);
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
 	let snapDesc = $state('');
@@ -93,7 +99,34 @@
 	let diskGb = $state(10);
 	let nicModel = $state<NicModel>('virtio');
 
-	let points = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
+	let live = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
+	let points = $derived(period === 'hour' ? live : history);
+	let range = $derived(period === 'hour' ? undefined : PERIODS[period]);
+	/** Uso de ahora mismo; apagada, la última muestra ya no vale. */
+	let usage = $derived(vm?.observed_state === 'running' ? live.at(-1) : undefined);
+	let ramBytes = $derived((vm?.booted_memory_mb ?? vm?.memory_mb ?? 0) * 1024 * 1024);
+
+	// El historial que guarda el servidor crece cada 5 minutos: basta con pedirlo cada uno.
+	$effect(() => {
+		if (period === 'hour' || tab !== 'resumen') return;
+		const query = `period=${period}&max=${peaks}`;
+		let stale = false;
+		history = [];
+		const fetchHistory = async () => {
+			try {
+				const h = await api<Point[]>('GET', `/api/instances/${page.params.id}/metrics?${query}`);
+				if (!stale) history = h;
+			} catch (e) {
+				if (!stale) error = errorText(e);
+			}
+		};
+		fetchHistory();
+		const timer = setInterval(fetchHistory, 60_000);
+		return () => {
+			stale = true;
+			clearInterval(timer);
+		};
+	});
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
 	/** Encendida, solo se conectan y quitan discos virtio. */
 	let disksLocked = $derived(alive && !(vm?.observed_state === 'running' && vm.disk_bus === 'virtio'));
@@ -104,7 +137,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			loadError = null;
 			metrics.loadVm(vm.id);
-			settings ??= { notes: vm.notes, tags: vm.tags.join(', '), autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, secure_boot: vm.secure_boot, template: vm.template };
+			settings ??= { autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, cpu: vm.cpu, tpm: vm.tpm, secure_boot: vm.secure_boot, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -146,8 +179,6 @@
 		try {
 			const s = settings!;
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, {
-				notes: s.notes,
-				tags: parseTags(s.tags),
 				autostart: s.autostart,
 				start_order: s.start_order,
 				protection: s.protection,
@@ -157,7 +188,6 @@
 				secure_boot: s.secure_boot,
 				template: s.template
 			});
-			settings = { ...s, tags: vm.tags.join(', ') };
 			savedSettings = true;
 			load();
 		} catch (err) {
@@ -165,12 +195,12 @@
 		}
 	}
 
-	/** Cambia un ajuste suelto desde la cabecera, sin tocar lo que haya a medio escribir en Opciones. */
-	async function patch(body: { tags?: string[]; template?: boolean; ha?: boolean }) {
+	/** Cambia un ajuste suelto desde la cabecera o el Resumen, sin tocar lo que haya a medio escribir en Opciones. */
+	async function patch(body: { tags: string[] } | { notes: string } | { template: boolean } | { ha: boolean }) {
 		error = null;
 		try {
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, body);
-			if (settings) Object.assign(settings, body, body.tags && { tags: vm.tags.join(', ') });
+			if (settings && ('template' in body || 'ha' in body)) Object.assign(settings, body);
 			return true;
 		} catch (err) {
 			error = errorText(err);
@@ -181,6 +211,11 @@
 	async function saveTags(e: SubmitEvent) {
 		e.preventDefault();
 		if (await patch({ tags: parseTags(tagsDraft!) })) tagsDraft = null;
+	}
+
+	async function saveNotes(e: SubmitEvent) {
+		e.preventDefault();
+		if (await patch({ notes: notesDraft! })) notesDraft = null;
 	}
 
 	/** Acción sobre las instantáneas; recarga la ficha al terminar. */
@@ -375,6 +410,17 @@
 		</nav>
 		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0 [&>fieldset>section:first-child]:mt-0">
 	{#if tab === 'resumen'}
+	<section class="mt-4 grid gap-4 sm:grid-cols-2" aria-label={t('vmd.usage')}>
+		<div class="card">
+			<p class="mb-1 flex justify-between gap-2 text-sm"><span class="font-medium">{t('dash.cpuUse')}</span><span>{usage ? formatPct(usage.cpu_pct) : '—'} {t('vmd.ofVcpus', { n: vm.booted_vcpus ?? vm.vcpus })}</span></p>
+			<UsageBar pct={usage?.cpu_pct ?? 0} label={t('dash.cpuUse')} />
+		</div>
+		<div class="card">
+			<p class="mb-1 flex justify-between gap-2 text-sm"><span class="font-medium">{t('dash.memUse')}</span><span>{usage ? formatBytes(usage.mem_bytes) : '—'} {t('vmd.ofTotal', { total: formatBytes(ramBytes) })}</span></p>
+			<UsageBar pct={usage && ramBytes ? (usage.mem_bytes / ramBytes) * 100 : 0} label={t('dash.memUse')} />
+		</div>
+	</section>
+
 	<section class="card mt-4" aria-label={t('vmd.data')}>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{vm.network}</dd>
@@ -419,15 +465,6 @@
 		<section class="card mt-4" aria-label={t('vmd.notesBoot')}>
 			<h2>{t('vmd.notesBoot')}</h2>
 			<form class="mt-2 grid gap-3" onsubmit={saveSettings}>
-				<div>
-					<label for="notes" class="mb-1 block text-sm">{t('nav.notes')}</label>
-					<textarea id="notes" class="input h-24 w-full" maxlength="4000" bind:value={settings.notes}></textarea>
-				</div>
-				<div>
-					<label for="tags" class="mb-1 block text-sm">{t('vmd.tagsLabel')}</label>
-					<input id="tags" class="input w-full sm:w-96" placeholder="prod, web" bind:value={settings.tags} aria-describedby="tags-help" />
-					<p id="tags-help" class="mt-1 text-xs text-slate-600">{t('vmd.tagsHelp')}</p>
-				</div>
 				<div class="flex flex-wrap items-end gap-4">
 					<label class="flex items-center gap-2 text-sm">
 						<input type="checkbox" bind:checked={settings.autostart} /> {t('vmd.autostart')}
@@ -529,17 +566,52 @@
 		</section>
 	{/if}
 
+	<section class="card mt-4" aria-labelledby="notes-h">
+		<div class="flex items-center justify-between gap-2">
+			<h2 id="notes-h">{t('nav.notes')}</h2>
+			{#if notesDraft === null && can('VM.Config', vm.id)}<button type="button" class="btn btn-sm" onclick={() => (notesDraft = vm!.notes)}>{t('common.edit')}</button>{/if}
+		</div>
+		{#if notesDraft !== null}
+			<form class="mt-2 grid gap-2" onsubmit={saveNotes}>
+				<textarea class="input h-32 w-full" maxlength="4000" aria-labelledby="notes-h" bind:value={notesDraft}></textarea>
+				<div class="flex gap-2">
+					<button class="btn btn-sm btn-primary">{t('common.save')}</button>
+					<button type="button" class="btn btn-sm" onclick={() => (notesDraft = null)}>{t('common.cancel')}</button>
+				</div>
+			</form>
+		{:else if vm.notes}
+			<p class="mt-1 text-sm break-words whitespace-pre-wrap">{vm.notes}</p>
+		{:else}
+			<p class="mt-1 text-sm text-slate-600">{t('vmd.noNotes')}</p>
+		{/if}
+	</section>
+
+	<div class="mt-4 flex flex-wrap items-center gap-3 text-sm">
+		<label class="flex items-center gap-2">{t('vmd.period')}
+			<select class="input w-auto" bind:value={period}>
+				<option value="hour">{t('period.hour')}</option>
+				<option value="day">{t('period.day')}</option>
+				<option value="week">{t('period.week')}</option>
+				<option value="month">{t('period.month')}</option>
+				<option value="year">{t('period.year')}</option>
+			</select>
+		</label>
+		{#if period !== 'hour'}
+			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={peaks} /> {t('vmd.peaks')}</label>
+			{#if !history.length}<span class="text-slate-600">{t('vmd.noHistory')}</span>{/if}
+		{/if}
+	</div>
 	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label={t('vmd.metrics')}>
-		<div class="card"><Chart title="CPU" unit="pct" series={[{ label: 'CPU', samples: pick(points, (p) => p.cpu_pct) }]} /></div>
-		<div class="card"><Chart title={t('dash.memory')} unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: t('dash.used'), color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>
+		<div class="card"><Chart {range} title="CPU" unit="pct" series={[{ label: 'CPU', samples: pick(points, (p) => p.cpu_pct) }]} /></div>
+		<div class="card"><Chart {range} title={t('dash.memory')} unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: t('dash.used'), color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>
 		<div class="card">
-			<Chart title={t('col.disk')} unit="rate" series={[
+			<Chart {range} title={t('col.disk')} unit="rate" series={[
 				{ label: t('vmd.read'), samples: pick(points, (p) => p.disk_rd_bps) },
 				{ label: t('vmd.write'), color: 'amber', samples: pick(points, (p) => p.disk_wr_bps) }
 			]} />
 		</div>
 		<div class="card">
-			<Chart title={t('new.network')} unit="rate" series={[
+			<Chart {range} title={t('new.network')} unit="rate" series={[
 				{ label: t('vmd.received'), color: 'emerald', samples: pick(points, (p) => p.net_rx_bps) },
 				{ label: t('vmd.sent'), color: 'sky', samples: pick(points, (p) => p.net_tx_bps) }
 			]} />

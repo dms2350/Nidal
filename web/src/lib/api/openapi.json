@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.46.0"
+    "version": "0.46.1"
   },
   "paths": {
     "/api/about": {
@@ -1813,11 +1813,37 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada\n2 h; `year`, uno al día.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Periodo de las gráficas de una VM.",
+              "enum": [
+                "hour",
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "description": "El máximo de cada tramo en vez de la media. En la última hora no cambia nada.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Hasta 1 h, un punto cada 5 s",
+            "description": "Puntos del periodo, del más antiguo al más reciente",
             "content": {
               "application/json": {
                 "schema": {
@@ -1828,6 +1854,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Periodo no válido"
           },
           "401": {
             "description": "Sin credenciales"

@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.46.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.46.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.46.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.46.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -254,6 +254,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.44.3**: an events log, help and a tidier top bar. The bottom panel now has two tabs: recent tasks, with their start and end, and events, with every action on the VMs you can see, on which node, who did it and whether it failed (also in `GET /api/events`). Its height can be changed by dragging its edge, or with the arrow keys, and the browser remembers it. The "?" button opens the help for the section you are in. Account, language, theme and log out are now together in a menu under your user name, also on phones, where the language could not be changed. Only the control node needs upgrading.
 - **v0.45.0**: a more complete Create VM wizard. When installing from an ISO you say which system it is (Nidal guesses it from the name) and it sets the hardware that suits it: for Windows, a SATA disk and an e1000 NIC, which its installer recognizes without drivers, with the virtio-win ISO in the second CD if you have uploaded it; for Windows 11, also UEFI, Secure Boot and a TPM. You can add up to 3 data disks and 7 more network cards, tags, autostart and, with the disks on a shared store, high availability, and you can create the VM without starting it. The less common options (firmware, TPM, disk and NIC type, CPU model and start order) are now under "Show advanced options". The same is available in `POST /api/instances` with `start`, `start_order`, `tags`, `ha`, `data_disks` and `extra_nics`. Installing a real Windows 11 with these settings has not been tested yet. Only the control node needs upgrading.
 - **v0.46.0**: power and settings from the header of a VM. "Reboot" shuts the VM down and starts it again, which applies the CPU and memory changes that were waiting; if the system inside does not shut down in 30 seconds the VM keeps running and you can choose to cut the power, and if the pending memory does not fit in the node you are told before anything is stopped. "Force reset" is the reset button, for a system that hangs: unsaved work is lost. Both are also in the right-click menu of the tree and in the actions on several VMs, and in the API (`POST /api/instances/{id}/reboot`, with `{"force": true}` to cut the power, and `POST /api/instances/{id}/reset`); the CLI has `nidal vm reboot`. The new "More" menu gathers cloning, migrating, converting to a template, high availability and deleting, and tags are edited right there, next to the name. Upgrade the other nodes too: "Force reset" does not work on VMs of a node with an older version.
+- **v0.46.1**: the Summary of a VM tells you more at a glance. The charts can now show the last day, week, month or year, with averages or peaks, and not only the last hour: Nidal stores the usage of each VM every 5 minutes in its own database, about 1,700 small rows per VM at most, and deletes what is no longer shown. The history starts when you upgrade, and the line breaks where the VM was off. It is also in the API (`GET /api/instances/{id}/metrics?period=week&max=true`). Above, two bars show the CPU and memory in use right now, and the notes are read and edited there; notes and tags are no longer in the Options tab. Only the control node needs upgrading.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).
