@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { afterNavigate, goto } from '$app/navigation';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, type AboutView, type BackupStore, type Instance, type NetworkView, type NodeEntry } from '#lib/api/client.ts';
@@ -9,6 +9,8 @@
 	import { context, DC_MENU, isCurrent, nodeMenu, visible, vmTabs, type Item } from '#lib/menu.ts';
 	import Icon from './Icon.svelte';
 	import ResourceTree from './ResourceTree.svelte';
+	import SearchBox from './SearchBox.svelte';
+	import { searchRows } from '#lib/search.ts';
 	import LangSelect from './LangSelect.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -21,7 +23,6 @@
 	let stores = $state<BackupStore[]>([]);
 	let tree = $derived(buildTree(nodes, vms));
 	let update = $state(false);
-	let query = $state('');
 	// Solo por debajo de lg: en pantallas anchas las dos columnas están siempre a la vista.
 	let open = $state(false);
 
@@ -65,11 +66,6 @@
 		return vmTabs(nodes.length > 1 && can('VM.Allocate', id)).map(([tab, label, icon]) => ({ href: `/vms/${id}?tab=${tab}`, label, icon }));
 	});
 
-	function search(e: SubmitEvent) {
-		e.preventDefault();
-		goto(`/search?q=${encodeURIComponent(query)}`);
-	}
-
 	const link = 'flex items-center gap-2 rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
 	const cur = (href: string) => (isCurrent(href, page.url) ? 'page' : undefined);
 </script>
@@ -84,13 +80,7 @@
 		<span class="sr-only">{open ? t('nav.closeMenu') : t('nav.openMenu')}</span>
 	</button>
 	<a href="/" class="flex shrink-0 items-center gap-2 pr-2 text-lg font-semibold"><img src={logo} alt="" width="26" height="26" /><span class="max-sm:sr-only">Nidal</span></a>
-	<form role="search" class="hidden items-center sm:flex" onsubmit={search}>
-		<label class="relative">
-			<span class="sr-only">{t('nav.search')}</span>
-			<span class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-slate-500"><Icon name="search" size={14} /></span>
-			<input type="search" bind:value={query} placeholder={t('nav.search')} class="w-48 rounded border border-slate-300 bg-white py-1 pr-2 pl-7 text-sm md:w-64" />
-		</label>
-	</form>
+	<SearchBox find={(q) => searchRows(nodes, vms, q, networks, stores)} />
 	<a href="/search" class="rounded p-2 hover:bg-slate-100 sm:hidden" title={t('nav.search')}><Icon name="search" /><span class="sr-only">{t('nav.search')}</span></a>
 	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary whitespace-nowrap">{t('nav.createVm')}</a>{/if}
 	<div class="ml-auto flex items-center gap-2 text-sm">

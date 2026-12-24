@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { afterNavigate } from '$app/navigation';
-	import { api, errorText, type Instance, type NodeEntry } from '#lib/api/client.ts';
+	import { api, errorText, type BackupStore, type Instance, type NetworkView, type NodeEntry } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import { can } from '#lib/session.svelte.ts';
@@ -11,17 +11,21 @@
 
 	let nodes = $state<NodeEntry[]>([]);
 	let vms = $state<Instance[]>([]);
+	let networks = $state<NetworkView[]>([]);
+	let stores = $state<BackupStore[]>([]);
 	let q = $state('');
 	// La barra superior busca con `?q=`, también estando ya aquí.
 	afterNavigate(() => (q = page.url.searchParams.get('q') ?? ''));
 	let error = $state<string | null>(null);
-	let rows = $derived(searchRows(nodes, vms, q));
+	let rows = $derived(searchRows(nodes, vms, q, networks, stores));
 
 	onMount(async () => {
 		try {
-			[nodes, vms] = await Promise.all([
+			[nodes, vms, networks, stores] = await Promise.all([
 				can('Sys.Audit') ? api<NodeEntry[]>('GET', '/api/nodes') : Promise.resolve([]),
-				api<Instance[]>('GET', '/api/instances')
+				api<Instance[]>('GET', '/api/instances'),
+				api<NetworkView[]>('GET', '/api/networks'),
+				can('Datastore.Audit') ? api<BackupStore[]>('GET', '/api/backup-stores') : Promise.resolve([])
 			]);
 		} catch (e) {
 			error = errorText(e);
@@ -46,7 +50,7 @@
 		<tbody>
 			{#each rows as r (r.kind + r.id)}
 				<tr>
-					<td>{r.kind === 'node' ? t('col.node') : 'VM'}</td>
+					<td>{t(`search.kind.${r.kind}`)}</td>
 					<td><a class="link" href={r.href}>{r.name}</a></td>
 					<td>{r.node}</td>
 					{#if r.vm}
@@ -55,6 +59,8 @@
 						<td>{r.vm.memory_mb} MiB</td>
 						<td>{disk(r.vm)} GB</td>
 						<td>{r.vm.tags.join(', ')}</td>
+					{:else if r.kind !== 'node'}
+						<td colspan="5"></td>
 					{:else}
 						<td colspan="5" class="text-slate-500">{t(r.vms === 1 ? 'search.vm' : 'search.vms', { n: r.vms ?? 0 })}</td>
 					{/if}

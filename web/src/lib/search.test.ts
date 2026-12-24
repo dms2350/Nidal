@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Instance, NodeEntry } from '#lib/api/client.ts';
+import type { BackupStore, Instance, NetworkView, NodeEntry } from '#lib/api/client.ts';
 import { searchRows } from './search.ts';
 
 const vm = (name: string, node: string, tags: string[] = []) =>
@@ -12,6 +12,13 @@ describe('searchRows', () => {
 		const r = searchRows(nodes, vms, '');
 		expect(r.map((x) => `${x.kind}:${x.name}`)).toEqual(['node:local', 'node:rack2', 'vm:web', 'vm:db']);
 		expect(r[3].node).toBe('rack2');
+	});
+
+	it('también redes y almacenes', () => {
+		const nets = [{ name: 'lan' }] as NetworkView[];
+		const stores = [{ name: 'nas' }] as BackupStore[];
+		expect(searchRows([], [], 'na', nets, stores).map((x) => x.href)).toEqual(['/backups']);
+		expect(searchRows([], [], 'red', nets, stores).map((x) => x.name)).toEqual(['lan']);
 	});
 
 	it('filtra por etiqueta, nodo y tipo; todas las palabras', () => {

@@ -16,3 +16,23 @@ export function buildTree(nodes: NodeEntry[], vms: Instance[]): TreeNode[] {
 	// El nodo local primero; los demás por nombre.
 	return [...out.values()].sort((a, b) => (a.id === 'local' ? -1 : b.id === 'local' ? 1 : byName(a, b)));
 }
+
+export type TreeView = 'server' | 'folder' | 'tag';
+export type TreeSort = 'name' | 'state';
+
+const STATE_ORDER = ['error', 'running', 'paused', 'stopped'];
+
+/** Por nombre, o por estado (con error y en marcha primero) y dentro por nombre. */
+export function sortVms(vms: Instance[], by: TreeSort): Instance[] {
+	const rank = (v: Instance) => (by === 'state' ? STATE_ORDER.indexOf(v.observed_state) : 0);
+	return [...vms].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** Vista por etiqueta: una VM con varias sale en cada una; las que no tienen, en `untagged`. */
+export function byTag(vms: Instance[]): { tags: { tag: string; vms: Instance[] }[]; untagged: Instance[] } {
+	const names = [...new Set(vms.flatMap((v) => v.tags))].sort((a, b) => a.localeCompare(b));
+	return {
+		tags: names.map((tag) => ({ tag, vms: vms.filter((v) => v.tags.includes(tag)) })),
+		untagged: vms.filter((v) => !v.tags.length)
+	};
+}

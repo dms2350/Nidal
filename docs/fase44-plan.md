@@ -33,3 +33,10 @@ Es grande: se publica en varias versiones.
 Fuera de la 0.44.1: elegir el plazo de apagado (30 s fijos) y cuántas a la vez, filtrar por estado de HA, «Crear VM» en un nodo concreto desde su menú (irá con el asistente), Wake-on-LAN y terminal del nodo, y reiniciar o hibernar (irán con la ficha de la VM).
 
 Fuera de la 0.44.0: sumar los almacenes NFS y los pools LVM-thin (irá con la página de almacenamiento), elegir el número de columnas, contar las plantillas aparte y las gráficas de los demás nodos (irán con la ficha del nodo).
+
+## Decisiones de la 0.44.2
+
+- **D11. El árbol tiene tres vistas** (nodo, tipo y etiqueta) y dos órdenes. Una VM con varias etiquetas sale en cada una. La vista, el orden y las ramas plegadas se guardan en el navegador.
+- **D12. El buscador flotante usa los datos que el menú ya tiene cargados:** no hace peticiones al escribir. Enseña diez resultados y un enlace a todos.
+
+Fuera de la 0.44.2: vista por pool (Nidal no tiene pools) y la barrita de uso de los almacenes en el árbol (la API no da su espacio; irá con la página de almacenamiento).

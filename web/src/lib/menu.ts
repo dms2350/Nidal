@@ -7,7 +7,7 @@ export type Ctx = { kind: 'dc' } | { kind: 'node'; id: string } | { kind: 'vm'; 
 export type Icon =
 	| 'home' | 'search' | 'notes' | 'tasks' | 'server' | 'users' | 'shield' | 'disk' | 'backup'
 	| 'image' | 'net' | 'info' | 'vm' | 'console' | 'chip' | 'sliders' | 'camera' | 'history'
-	| 'move' | 'lock' | 'gauge';
+	| 'move' | 'lock' | 'gauge' | 'tag';
 
 // Lo que se usa de la URL (la de `page` es de solo lectura).
 type Loc = { pathname: string; searchParams: { get(k: string): string | null } };

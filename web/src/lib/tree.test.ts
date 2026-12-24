@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Instance, NodeEntry } from '#lib/api/client.ts';
-import { buildTree } from './tree.ts';
+import { buildTree, byTag, sortVms } from './tree.ts';
 
 const vm = (name: string, node: string) => ({ id: name, name, node, node_name: node }) as Instance;
 const node = (id: string, name: string) => ({ id, name, instances: 0 }) as NodeEntry;
@@ -16,5 +16,21 @@ describe('buildTree', () => {
 	it('sin lista de nodos usa los de las VMs', () => {
 		const t = buildTree([], [vm('a', 'n1'), vm('b', 'local')]);
 		expect(t.map((n) => n.id)).toEqual(['local', 'n1']);
+	});
+});
+
+describe('vistas del árbol', () => {
+	const v = (name: string, observed_state: string, tags: string[] = []) => ({ name, observed_state, tags }) as Instance;
+	const vms = [v('c', 'stopped', ['prod']), v('b', 'running', ['db', 'prod']), v('a', 'stopped')];
+
+	it('ordena por nombre o por estado', () => {
+		expect(sortVms(vms, 'name').map((x) => x.name)).toEqual(['a', 'b', 'c']);
+		expect(sortVms(vms, 'state').map((x) => x.name)).toEqual(['b', 'a', 'c']);
+	});
+
+	it('agrupa por etiqueta; con varias sale en cada una', () => {
+		const g = byTag(vms);
+		expect(g.tags.map((x) => [x.tag, x.vms.map((y) => y.name)])).toEqual([['db', ['b']], ['prod', ['c', 'b']]]);
+		expect(g.untagged.map((x) => x.name)).toEqual(['a']);
 	});
 });

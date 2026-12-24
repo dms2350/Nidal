@@ -23,7 +23,8 @@
 		history: 'M3 12a9 9 0 1 0 9-9 9 9 0 0 0-6.4 2.6L3 8M3 3v5h5M12 7v5l4 2',
 		move: 'M5 12h14M15 8l4 4-4 4M9 4L5 8l4 4',
 		lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
-		gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5'
+		gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5',
+		tag: 'M3 3h9l9 9-9 9-9-9zM7.5 7.5h.01'
 	};
 	let { name, size = 16 }: { name: Icon; size?: number } = $props();
 </script>
