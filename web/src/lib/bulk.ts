@@ -1,0 +1,30 @@
+import type { Instance } from '#lib/api/client.ts';
+import { isSharedStore } from '#lib/format.ts';
+
+export type BulkAction = 'start' | 'stop' | 'pause' | 'resume' | 'migrate';
+
+/** ¿Tiene sentido la acción con la VM como está? Migrar necesita el nodo de destino. */
+export function applies(action: BulkAction, vm: Instance, target?: string): boolean {
+	const st = vm.observed_state;
+	switch (action) {
+		case 'start':
+			return st === 'stopped' && !vm.template;
+		case 'stop':
+		case 'pause':
+			return st === 'running';
+		case 'resume':
+			return st === 'paused';
+		case 'migrate':
+			// Encendida solo se mueve si los dos nodos ven sus discos.
+			return !!target && vm.node !== target && (st === 'stopped' || (st === 'running' && isSharedStore(vm.store)));
+	}
+}
+
+/** Llama a `fn` con cada elemento, como mucho `limit` a la vez. `fn` no debe fallar. */
+export async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+	const queue = [...items];
+	const worker = async () => {
+		for (let item = queue.shift(); item !== undefined; item = queue.shift()) await fn(item);
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}

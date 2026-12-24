@@ -8,6 +8,7 @@
 	import { loadSession, session } from '#lib/session.svelte.ts';
 	import Nav from '#lib/components/Nav.svelte';
 	import UploadStatus from '#lib/components/UploadStatus.svelte';
+	import BulkStatus from '#lib/components/BulkStatus.svelte';
 	import TaskPanel from '#lib/components/TaskPanel.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import type { LayoutProps } from './$types';
@@ -43,6 +44,7 @@
 {/if}
 <div class={session.me ? 'pt-12 md:pb-48 lg:pl-[26rem]' : ''}>
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
+	{#if session.me}<BulkStatus />{/if}
 	<main id="main" class="mx-auto px-4 py-4 {wide ? '' : 'max-w-6xl'}">
 		{#if session.ready && (session.me || onLogin)}
 			<!-- Al pasar de una VM, nodo o tarea a otra la página se crea de nuevo: sin esto conservaría los datos y formularios de la anterior. -->

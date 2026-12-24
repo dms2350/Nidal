@@ -2,19 +2,32 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { api, errorText, type Instance } from '#lib/api/client.ts';
+	import { api, errorText, type Instance, type NodeEntry, type ObservedState } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatIp, formatPct } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
-	import StateBadge from '#lib/components/StateBadge.svelte';
+	import StateBadge, { dot, label } from '#lib/components/StateBadge.svelte';
+	import BulkBar from '#lib/components/BulkBar.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
 	import { can } from '#lib/session.svelte.ts';
 
 	let all = $state<Instance[]>([]);
 	// Desde el menú de un nodo (`?node=`) solo sus VMs.
 	let node = $derived(page.url.searchParams.get('node'));
-	let vms = $derived(node ? all.filter((v) => v.node === node) : all);
+	let here = $derived(node ? all.filter((v) => v.node === node) : all);
+	let text = $state('');
+	let status = $state('');
+	let tag = $state('');
+	let tags = $derived([...new Set(here.flatMap((v) => v.tags))].sort());
+	let vms = $derived(
+		here.filter((v) => (!text || v.name.includes(text.trim().toLowerCase())) && (!status || v.observed_state === status) && (!tag || v.tags.includes(tag)))
+	);
+	let marked = $state<Record<string, boolean>>({});
+	// Solo cuentan las que están a la vista: una marcada que un filtro oculta no recibe ninguna acción.
+	let chosen = $derived(vms.filter((v) => marked[v.id]));
+	let bulkable = $derived(all.some((v) => can('VM.PowerMgmt', v.id)));
+	let nodes = $state<NodeEntry[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	/** Fallo de la recarga periódica, aparte: si no, cada recarga borraría el error de la última acción. */
@@ -36,6 +49,7 @@
 	onMount(() => {
 		load();
 		const timer = setInterval(load, 5000);
+		if (can('Sys.Audit')) api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
 		metrics.start();
 		return () => {
 			clearInterval(timer);
@@ -51,22 +65,54 @@
 	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">{t('nav.createVm')}</a>{/if}
 </div>
 <ErrorBanner message={error ?? loadError} />
-{#if loaded && vms.length === 0}
+{#if loaded && here.length === 0}
 	<div class="card empty mt-3">
 		<p>{t('vms.empty')}</p>
 		{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">{t('nav.createVm')}</a>{/if}
 	</div>
-{:else}
+{:else if loaded}
+	<div class="mt-3 flex flex-wrap items-end gap-2">
+		<label class="text-sm">{t('col.name')}<input type="search" class="input mt-1" bind:value={text} /></label>
+		<label class="text-sm">
+			{t('col.state')}
+			<select class="input mt-1" bind:value={status}>
+				<option value="">{t('vms.any')}</option>
+				{#each Object.keys(dot) as s (s)}<option value={s}>{label(s as ObservedState)}</option>{/each}
+			</select>
+		</label>
+		{#if tags.length}
+			<label class="text-sm">
+				{t('vms.tag')}
+				<select class="input mt-1" bind:value={tag}>
+					<option value="">{t('vms.any')}</option>
+					{#each tags as x (x)}<option value={x}>{x}</option>{/each}
+				</select>
+			</label>
+		{/if}
+	</div>
+	{#if bulkable}<BulkBar {chosen} {nodes} onrun={() => (marked = {})} />{/if}
 	<div class="card table-wrap mt-3">
 		<table>
 			<thead>
 				<tr>
+					{#if bulkable}
+						<th class="w-8"
+							><input
+								type="checkbox"
+								aria-label={t('bulk.all')}
+								checked={chosen.length > 0 && chosen.length === vms.length}
+								indeterminate={chosen.length > 0 && chosen.length < vms.length}
+								onchange={(e) => (marked = e.currentTarget.checked ? Object.fromEntries(vms.map((v) => [v.id, true])) : {})}
+							/></th
+						>
+					{/if}
 					<th>{t('col.name')}</th><th>{t('col.state')}</th><th>IP</th><th>vCPU</th><th>RAM</th><th>{t('col.image')}</th>{#if multi}<th>{t('col.node')}</th>{/if}<th>CPU</th><th>{t('col.actions')}</th>
 				</tr>
 			</thead>
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
+						{#if bulkable}<td><input type="checkbox" aria-label={t('bulk.pick', { name: vm.name })} bind:checked={marked[vm.id]} /></td>{/if}
 						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as tag (tag)}<span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{tag}</span>{/each}</td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
@@ -83,6 +129,8 @@
 						</td>
 						<td><VmActions compact {vm} onchange={() => { error = null; load(); }} onerror={(m) => (error = m)} /></td>
 					</tr>
+				{:else}
+					<tr><td colspan="10" class="text-slate-600">{t('vms.noMatch')}</td></tr>
 				{/each}
 			</tbody>
 		</table>

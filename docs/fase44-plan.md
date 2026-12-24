@@ -23,4 +23,13 @@ Es grande: se publica en varias versiones.
 - **D5. Salud:** error si algún nodo no responde; aviso si a alguno le queda poco disco o memoria, o si hay VMs con error.
 - **D6. Todo el ancho en paneles y tablas;** las páginas con formularios siguen con un ancho máximo.
 
+## Decisiones de la 0.44.1
+
+- **D7. Las acciones en bloque están en la lista de VMs** (con filtros de nombre, estado y etiqueta), no en una ventana aparte. Ninguna VM empieza marcada, solo cuentan las marcadas que están a la vista y cada botón dice cuántas son.
+- **D8. Las lanza la web** con las rutas de siempre: tres a la vez, y las migraciones de una en una. Siguen al cambiar de página; cerrar o recargar la pestaña deja sin hacer las que falten, y el navegador avisa antes.
+- **D9. Cortar la corriente a la que no se apague es una casilla sin marcar.**
+- **D10. El menú del botón derecho no borra ni corta la corriente.** También se abre con el teclado (Mayús+F10).
+
+Fuera de la 0.44.1: elegir el plazo de apagado (30 s fijos) y cuántas a la vez, filtrar por estado de HA, «Crear VM» en un nodo concreto desde su menú (irá con el asistente), Wake-on-LAN y terminal del nodo, y reiniciar o hibernar (irán con la ficha de la VM).
+
 Fuera de la 0.44.0: sumar los almacenes NFS y los pools LVM-thin (irá con la página de almacenamiento), elegir el número de columnas, contar las plantillas aparte y las gráficas de los demás nodos (irán con la ficha del nodo).
