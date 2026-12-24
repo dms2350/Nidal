@@ -28,6 +28,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import PeriodPicker from '#lib/components/PeriodPicker.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
@@ -489,21 +490,7 @@
 		{/if}
 	</section>
 
-	<div class="mt-4 flex flex-wrap items-center gap-3 text-sm">
-		<label class="flex items-center gap-2">{t('vmd.period')}
-			<select class="input w-auto" bind:value={period}>
-				<option value="hour">{t('period.hour')}</option>
-				<option value="day">{t('period.day')}</option>
-				<option value="week">{t('period.week')}</option>
-				<option value="month">{t('period.month')}</option>
-				<option value="year">{t('period.year')}</option>
-			</select>
-		</label>
-		{#if period !== 'hour'}
-			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={peaks} /> {t('vmd.peaks')}</label>
-			{#if !history.length}<span class="text-slate-600">{t('vmd.noHistory')}</span>{/if}
-		{/if}
-	</div>
+	<PeriodPicker bind:period bind:peaks empty={!history.length} />
 	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label={t('vmd.metrics')}>
 		<div class="card"><Chart {range} title="CPU" unit="pct" series={[{ label: 'CPU', samples: pick(points, (p) => p.cpu_pct) }]} /></div>
 		<div class="card"><Chart {range} title={t('dash.memory')} unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: t('dash.used'), color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>

@@ -1,7 +1,7 @@
 //! Colector de métricas: toma contadores del nodo cada 5 s y guarda 1 h de historial en memoria.
 //!
-//! Al reiniciar el servidor esa hora empieza de cero. El uso de cada VM se resume además cada 5 min en
-//! la tabla `vm_metrics`, hasta un año (docs/fase46-plan.md).
+//! Al reiniciar el servidor esa hora empieza de cero. El uso de cada VM y de cada nodo se resume además
+//! cada 5 min en `vm_metrics` y `node_metrics`, hasta un año (docs/fase46-plan.md).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nidal_common::{DEFAULT_PROJECT_ID, HostCounters, VmCounters};
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval, timeout};
@@ -27,7 +28,7 @@ const SAMPLE_TIMEOUT: Duration = Duration::from_secs(2);
 const WINDOW: i64 = 300;
 const DAY: i64 = 86_400;
 
-/// Periodo de las gráficas de una VM.
+/// Periodo de las gráficas de una VM o de un nodo.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Period {
@@ -83,6 +84,23 @@ pub struct HostPoint {
     pub disk_used_bytes: u64,
     pub disk_total_bytes: u64,
     pub load1: f64,
+}
+
+/// Uso de un nodo, para sus gráficas.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, ToSchema)]
+pub struct NodePoint {
+    /// Milisegundos Unix.
+    pub ts: i64,
+    pub cpu_pct: f64,
+    /// Tiempo de CPU parado esperando al disco (0 a 100).
+    pub io_pct: f64,
+    pub load1: f64,
+    pub mem_bytes: u64,
+    pub swap_bytes: u64,
+    pub disk_bytes: u64,
+    /// De sus tarjetas físicas.
+    pub net_rx_bps: f64,
+    pub net_tx_bps: f64,
 }
 
 /// Último uso medido de un nodo.
@@ -155,6 +173,27 @@ pub fn host_point(prev: &HostCounters, cur: &HostCounters, ts: i64) -> Option<Ho
     })
 }
 
+/// `None` como `host_point`: sin intervalo, o si el host se reinició.
+fn node_point(prev: (i64, &HostCounters), cur: &HostCounters, ts: i64) -> Option<NodePoint> {
+    let (t0, prev) = prev;
+    let host = host_point(prev, cur, ts)?;
+    let ticks = (cur.cpu_total_ticks - prev.cpu_total_ticks) as f64;
+    let io = cur.iowait_ticks.saturating_sub(prev.iowait_ticks) as f64;
+    let secs = (ts - t0).max(1) as f64 / 1000.0;
+    let rate = |a: u64, b: u64| b.saturating_sub(a) as f64 / secs;
+    Some(NodePoint {
+        ts,
+        cpu_pct: host.cpu_pct,
+        io_pct: (io / ticks * 100.0).min(100.0),
+        load1: cur.load1,
+        mem_bytes: host.mem_used_bytes,
+        swap_bytes: cur.swap_total.saturating_sub(cur.swap_free),
+        disk_bytes: host.disk_used_bytes,
+        net_rx_bps: rate(prev.net_rx_bytes, cur.net_rx_bytes),
+        net_tx_bps: rate(prev.net_tx_bytes, cur.net_tx_bytes),
+    })
+}
+
 fn push<T>(ring: &mut VecDeque<T>, v: T) {
     if ring.len() == HISTORY {
         ring.pop_front();
@@ -170,13 +209,15 @@ struct VmSeries {
 
 #[derive(Default)]
 struct NodeSeries {
-    prev: Option<HostCounters>,
+    /// Con la hora de la muestra, en milisegundos Unix.
+    prev: Option<(i64, HostCounters)>,
     last: Option<NodeUsage>,
+    points: VecDeque<NodePoint>,
 }
 
 #[derive(Default)]
 struct State {
-    /// Por id de nodo; solo los que responden.
+    /// Por id de nodo. Uno que no responde conserva solo sus puntos.
     nodes: HashMap<String, NodeSeries>,
     host: VecDeque<HostPoint>,
     vms: HashMap<Uuid, VmSeries>,
@@ -212,6 +253,14 @@ impl Metrics {
     /// `None` hasta la segunda muestra del nodo, o si no responde.
     pub fn node_usage(&self, id: &str) -> Option<NodeUsage> {
         self.state().nodes.get(id)?.last
+    }
+
+    pub fn node_history(&self, id: &str) -> Vec<NodePoint> {
+        self.state()
+            .nodes
+            .get(id)
+            .map(|s| s.points.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     pub fn vm_history(&self, id: Uuid) -> Vec<Point> {
@@ -253,10 +302,8 @@ pub async fn collect_once(s: &AppState) {
         vcpus.insert(id, cpus);
         by_node.entry(node).or_default().insert(id);
     }
-    let nodes: Vec<_> = s
-        .nodes
-        .read()
-        .unwrap()
+    let all = s.nodes.read().unwrap().clone();
+    let nodes: Vec<_> = all
         .iter()
         .filter(|(id, _)| s.down.since(id).is_none())
         .map(|(id, n)| {
@@ -321,14 +368,23 @@ pub async fn collect_once(s: &AppState) {
                 snap.vms.insert(id.to_string(), p);
             }
         }
-        st.nodes.retain(|id, _| nodes.iter().any(|(n, ..)| n == id));
+        st.nodes.retain(|id, _| all.contains_key(id));
+        for (id, series) in st.nodes.iter_mut() {
+            if !nodes.iter().any(|(n, ..)| n == id) {
+                (series.prev, series.last) = (None, None);
+            }
+        }
         for ((id, ..), cur) in nodes.iter().zip(hosts) {
             let Some(cur) = cur else { continue };
             let series = st.nodes.entry(id.clone()).or_default();
-            let prev = series.prev.replace(cur);
-            let Some(point) = prev.and_then(|prev| host_point(&prev, &cur, ts)) else {
+            let prev = series.prev.replace((ts, cur));
+            let Some((t0, prev)) = prev else { continue };
+            let Some(point) = host_point(&prev, &cur, ts) else {
                 continue;
             };
+            if let Some(p) = node_point((t0, &prev), &cur, ts) {
+                push(&mut series.points, p);
+            }
             series.last = Some(NodeUsage {
                 point,
                 cpus: cur.cpus,
@@ -346,92 +402,194 @@ pub async fn collect_once(s: &AppState) {
     }
 }
 
-/// Medidas de un punto, en el orden de las columnas de `vm_metrics`.
-fn values(p: &Point) -> [f64; 6] {
-    [
-        p.cpu_pct,
-        p.mem_bytes as f64,
-        p.disk_rd_bps,
-        p.disk_wr_bps,
-        p.net_rx_bps,
-        p.net_tx_bps,
-    ]
+/// Tabla con el historial de las VMs o de los nodos: por cada columna, otra acabada en `_max`.
+struct Table {
+    name: &'static str,
+    key: &'static str,
+    /// Tabla de lo que se mide.
+    owner: &'static str,
+    columns: &'static [&'static str],
 }
 
-/// Media y máximo de cada medida; `None` sin puntos.
-fn summarize(points: &[Point]) -> Option<([f64; 6], [f64; 6])> {
-    if points.is_empty() {
-        return None;
+const VMS: Table = Table {
+    name: "vm_metrics",
+    key: "instance_id",
+    owner: "instances",
+    columns: &["cpu", "mem", "disk_rd", "disk_wr", "net_rx", "net_tx"],
+};
+
+const NODES: Table = Table {
+    name: "node_metrics",
+    key: "node_id",
+    owner: "nodes",
+    columns: &[
+        "cpu", "io", "load", "mem", "swap", "disk", "net_rx", "net_tx",
+    ],
+};
+
+/// Punto de una gráfica con sus medidas en el orden de las columnas de su tabla.
+trait Measured {
+    fn ts(&self) -> i64;
+    fn values(&self) -> Vec<f64>;
+}
+
+impl Measured for Point {
+    fn ts(&self) -> i64 {
+        self.ts
     }
-    let (mut avg, mut max) = ([0.0; 6], [0.0_f64; 6]);
-    for v in points.iter().map(values) {
-        for i in 0..6 {
-            avg[i] += v[i] / points.len() as f64;
-            max[i] = max[i].max(v[i]);
-        }
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.cpu_pct,
+            self.mem_bytes as f64,
+            self.disk_rd_bps,
+            self.disk_wr_bps,
+            self.net_rx_bps,
+            self.net_tx_bps,
+        ]
     }
-    Some((avg, max))
+}
+
+impl Measured for NodePoint {
+    fn ts(&self) -> i64 {
+        self.ts
+    }
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.cpu_pct,
+            self.io_pct,
+            self.load1,
+            self.mem_bytes as f64,
+            self.swap_bytes as f64,
+            self.disk_bytes as f64,
+            self.net_rx_bps,
+            self.net_tx_bps,
+        ]
+    }
+}
+
+/// Las medias de los puntos del tramo y, detrás, los máximos; `None` sin puntos.
+fn summarize<P: Measured>(points: &VecDeque<P>, range: &std::ops::Range<i64>) -> Option<Vec<f64>> {
+    let rows: Vec<_> = points
+        .iter()
+        .filter(|p| range.contains(&p.ts()))
+        .map(P::values)
+        .collect();
+    let columns = 0..rows.first()?.len();
+    let avg = |i: usize| rows.iter().map(|r| r[i]).sum::<f64>() / rows.len() as f64;
+    let max = |i: usize| rows.iter().map(|r| r[i]).fold(0.0, f64::max);
+    Some(columns.clone().map(avg).chain(columns.map(max)).collect())
 }
 
 /// Guarda el tramo que empieza en `window` (segundos Unix), rehace los tramos mayores que lo contienen
 /// y borra lo que ya no enseña ninguna gráfica.
 async fn store_window(s: &AppState, window: i64) -> Result<(), sqlx::Error> {
     let range = window * 1000..(window + WINDOW) * 1000;
-    let rows: Vec<_> = {
+    let (vms, nodes): (Vec<_>, Vec<_>) = {
         let st = s.metrics.state();
-        st.vms
-            .iter()
-            .filter_map(|(id, series)| {
-                let points: Vec<Point> = series
-                    .points
-                    .iter()
-                    .filter(|p| range.contains(&p.ts))
-                    .copied()
-                    .collect();
-                Some((id.to_string(), summarize(&points)?))
-            })
-            .collect()
+        let vms = st.vms.iter();
+        let vms = vms.filter_map(|(id, v)| Some((id.to_string(), summarize(&v.points, &range)?)));
+        let nodes = st.nodes.iter();
+        let nodes = nodes.filter_map(|(id, n)| Some((id.clone(), summarize(&n.points, &range)?)));
+        (vms.collect(), nodes.collect())
     };
     let mut tx = s.pool.begin().await?;
-    for (id, (avg, max)) in rows {
-        // La VM puede haberse borrado desde la última ronda.
-        let mut q = sqlx::query(
-            "INSERT OR REPLACE INTO vm_metrics
-             SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM instances WHERE id = ?",
-        )
-        .bind(WINDOW)
-        .bind(window);
-        for v in avg.into_iter().chain(max) {
+    store_rows(&mut tx, &VMS, window, vms).await?;
+    store_rows(&mut tx, &NODES, window, nodes).await?;
+    tx.commit().await
+}
+
+async fn store_rows(
+    tx: &mut sqlx::SqliteConnection,
+    table: &Table,
+    window: i64,
+    rows: Vec<(String, Vec<f64>)>,
+) -> Result<(), sqlx::Error> {
+    // Todo lo que entra en el SQL son las constantes de `Table`.
+    let Table {
+        name,
+        key,
+        owner,
+        columns,
+    } = table;
+    for (id, values) in rows {
+        // La VM o el nodo pueden haberse borrado desde la última ronda.
+        let marks = "?, ".repeat(values.len() + 1);
+        let sql =
+            format!("INSERT OR REPLACE INTO {name} SELECT id, {marks}? FROM {owner} WHERE id = ?");
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(WINDOW)
+            .bind(window);
+        for v in values {
             q = q.bind(v);
         }
         q.bind(id).execute(&mut *tx).await?;
     }
+    let avg = columns.iter().map(|c| format!("avg({c})"));
+    let max = columns.iter().map(|c| format!("max({c}_max)"));
+    let merged = avg.chain(max).collect::<Vec<_>>().join(", ");
     for period in Period::STORED {
         let (_, step) = period.span_and_step();
         if step > WINDOW {
             let bucket = window - window.rem_euclid(step);
-            sqlx::query(
-                "INSERT OR REPLACE INTO vm_metrics
-                 SELECT instance_id, ?1, ?2, avg(cpu), avg(mem), avg(disk_rd), avg(disk_wr), avg(net_rx), avg(net_tx),
-                        max(cpu_max), max(mem_max), max(disk_rd_max), max(disk_wr_max), max(net_rx_max), max(net_tx_max)
-                 FROM vm_metrics WHERE step = ?3 AND ts >= ?2 AND ts < ?2 + ?1 GROUP BY instance_id",
-            )
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT OR REPLACE INTO {name} SELECT {key}, ?1, ?2, {merged}
+                 FROM {name} WHERE step = ?3 AND ts >= ?2 AND ts < ?2 + ?1 GROUP BY {key}"
+            )))
             .bind(step)
             .bind(bucket)
             .bind(WINDOW)
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("DELETE FROM vm_metrics WHERE step = ? AND ts < ?")
-            .bind(step)
-            .bind(window - period.keep())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {name} WHERE step = ? AND ts < ?"
+        )))
+        .bind(step)
+        .bind(window - period.keep())
+        .execute(&mut *tx)
+        .await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
-/// Los puntos guardados de una VM hasta `now` (segundos Unix): la media de cada tramo o su máximo.
+/// Los puntos guardados de `id` hasta `now` (segundos Unix), en milisegundos y con sus medidas: la
+/// media de cada tramo o su máximo.
+async fn stored(
+    s: &AppState,
+    table: &Table,
+    id: &str,
+    period: Period,
+    max: bool,
+    now: i64,
+) -> Result<Vec<(i64, Vec<f64>)>, sqlx::Error> {
+    let (span, step) = period.span_and_step();
+    let suffix = if max { "_max" } else { "" };
+    let columns: String = table
+        .columns
+        .iter()
+        .map(|c| format!(", {c}{suffix}"))
+        .collect();
+    let sql = format!(
+        "SELECT ts{columns} FROM {} WHERE {} = ? AND step = ? AND ts >= ? ORDER BY ts",
+        table.name, table.key
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(step)
+        .bind(now - span)
+        .fetch_all(&s.pool)
+        .await?;
+    rows.iter()
+        .map(|r| {
+            let values = (1..=table.columns.len()).map(|i| r.try_get(i));
+            Ok((
+                r.try_get::<i64, _>(0)? * 1000,
+                values.collect::<Result<_, _>>()?,
+            ))
+        })
+        .collect()
+}
+
 pub async fn stored_history(
     s: &AppState,
     id: Uuid,
@@ -439,34 +597,39 @@ pub async fn stored_history(
     max: bool,
     now: i64,
 ) -> Result<Vec<Point>, sqlx::Error> {
-    let (span, step) = period.span_and_step();
-    let columns = if max {
-        "cpu_max, mem_max, disk_rd_max, disk_wr_max, net_rx_max, net_tx_max"
-    } else {
-        "cpu, mem, disk_rd, disk_wr, net_rx, net_tx"
+    let rows = stored(s, &VMS, &id.to_string(), period, max, now).await?;
+    let point = |(ts, v): (i64, Vec<f64>)| Point {
+        ts,
+        cpu_pct: v[0],
+        mem_bytes: v[1] as u64,
+        disk_rd_bps: v[2],
+        disk_wr_bps: v[3],
+        net_rx_bps: v[4],
+        net_tx_bps: v[5],
     };
-    // Las columnas son una de las dos constantes de arriba.
-    let sql = format!(
-        "SELECT ts, {columns} FROM vm_metrics WHERE instance_id = ? AND step = ? AND ts >= ? ORDER BY ts"
-    );
-    let rows: Vec<(i64, f64, f64, f64, f64, f64, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(id.to_string())
-        .bind(step)
-        .bind(now - span)
-        .fetch_all(&s.pool)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(ts, cpu, mem, rd, wr, rx, tx)| Point {
-            ts: ts * 1000,
-            cpu_pct: cpu,
-            mem_bytes: mem as u64,
-            disk_rd_bps: rd,
-            disk_wr_bps: wr,
-            net_rx_bps: rx,
-            net_tx_bps: tx,
-        })
-        .collect())
+    Ok(rows.into_iter().map(point).collect())
+}
+
+pub async fn stored_node_history(
+    s: &AppState,
+    id: &str,
+    period: Period,
+    max: bool,
+    now: i64,
+) -> Result<Vec<NodePoint>, sqlx::Error> {
+    let rows = stored(s, &NODES, id, period, max, now).await?;
+    let point = |(ts, v): (i64, Vec<f64>)| NodePoint {
+        ts,
+        cpu_pct: v[0],
+        io_pct: v[1],
+        load1: v[2],
+        mem_bytes: v[3] as u64,
+        swap_bytes: v[4] as u64,
+        disk_bytes: v[5] as u64,
+        net_rx_bps: v[6],
+        net_tx_bps: v[7],
+    };
+    Ok(rows.into_iter().map(point).collect())
 }
 
 pub fn spawn_collector(s: AppState) -> JoinHandle<()> {
@@ -541,6 +704,15 @@ mod tests {
         let p = host_point(&h(10, 100), &h(60, 200), 0).unwrap();
         assert!((p.cpu_pct - 50.0).abs() < 1e-9);
         assert_eq!((p.mem_used_bytes, p.disk_used_bytes), (60, 6));
+
+        // En 2 s, 100 ticks: 50 ocupados y 25 esperando al disco.
+        let mut cur = h(60, 200);
+        (cur.iowait_ticks, cur.net_rx_bytes) = (25, 4000);
+        (cur.swap_total, cur.swap_free) = (8, 5);
+        let p = node_point((1000, &h(10, 100)), &cur, 3000).unwrap();
+        assert_eq!((p.cpu_pct, p.io_pct, p.net_rx_bps), (50.0, 25.0, 2000.0));
+        assert_eq!((p.ts, p.mem_bytes, p.swap_bytes), (3000, 60, 3));
+        assert!(node_point((0, &h(5, 50)), &h(1, 10), 5).is_none());
     }
 
     #[test]
@@ -676,6 +848,24 @@ mod tests {
         assert_eq!((u.point.cpu_pct, u.cpus, u.uptime_secs), (50.0, 4, 3600));
         // La gráfica del centro de datos sigue siendo solo la del nodo local.
         assert_eq!(app.state.metrics.host_history().len(), 3);
+        // Sus gráficas, y lo que se guarda de ellas.
+        let path = "/api/nodes/n2/metrics";
+        let (st, v) = app.call("GET", path, None).await;
+        assert_eq!((st, v.as_array().map(Vec::len)), (StatusCode::OK, Some(1)));
+        assert_eq!(v[0]["cpu_pct"], 50.0);
+        let window = v[0]["ts"].as_i64().unwrap() / 1000 / WINDOW * WINDOW;
+        sqlx::query("INSERT INTO nodes (id, name, created_at) VALUES ('n2', 'dos', 0)")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        store_window(&app.state, window).await.unwrap();
+        for query in ["?period=day", "?period=year&max=true"] {
+            let (_, v) = app.call("GET", &format!("{path}{query}"), None).await;
+            assert_eq!(v[0]["cpu_pct"], 50.0, "{query}: {v}");
+            assert_eq!(v[0]["mem_bytes"].as_u64(), Some(u.point.mem_used_bytes));
+        }
+        let (st, _) = app.call("GET", "/api/nodes/n9/metrics", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
         app.state.nodes.write().unwrap().remove("n2");
         collect_once(&app.state).await;
         assert!(app.state.metrics.node_usage("n2").is_none());

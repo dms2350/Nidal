@@ -80,9 +80,10 @@ export function niceMax(values: number[], floor = 1): number {
  * con un 10 % de holgura, para que los valores bajos se vean y un pico no los aplaste; los
  * porcentajes nunca pasan de 100.
  */
-export function axisMax(values: number[], unit: 'pct' | 'bytes' | 'rate', fixed?: number): number {
+export function axisMax(values: number[], unit: 'pct' | 'bytes' | 'rate' | 'number', fixed?: number): number {
 	if (fixed && fixed > 0) return fixed;
 	const m = Math.max(0, ...values) * 1.1;
+	if (unit === 'number') return niceMax([m]);
 	return unit === 'pct' ? Math.min(100, niceMax([m], 10)) : niceMax([m], 1024);
 }
 

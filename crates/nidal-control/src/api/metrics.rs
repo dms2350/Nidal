@@ -17,12 +17,13 @@ use super::instances::resolve_as;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
-use crate::metrics::{self, HostPoint, Period, Point, Snapshot};
+use crate::metrics::{self, HostPoint, NodePoint, Period, Point, Snapshot};
 use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(node_metrics))
+        .routes(routes!(metrics_of_node))
         .routes(routes!(instance_metrics))
         .routes(routes!(metrics_stream))
 }
@@ -50,6 +51,31 @@ struct HistoryQuery {
     /// El máximo de cada tramo en vez de la media. En la última hora no cambia nada.
     #[serde(default)]
     max: bool,
+}
+
+/// Uso de un nodo cualquiera, para sus gráficas.
+#[utoipa::path(get, path = "/api/nodes/{id}/metrics",
+    params(("id" = String, Path, description = "Id del nodo"), HistoryQuery), responses(
+    (status = 200, body = Vec<NodePoint>, description = "Puntos del periodo, del más antiguo al más reciente"),
+    (status = 400, description = "Periodo no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+))]
+async fn metrics_of_node(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Result<Json<Vec<NodePoint>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    if !s.nodes.read().unwrap().contains_key(&id) {
+        return Err(ApiError::NotFound(format!("no existe el nodo {id}")));
+    }
+    Ok(Json(match q.period {
+        Period::Hour => s.metrics.node_history(&id),
+        period => metrics::stored_node_history(&s, &id, period, q.max, now()).await?,
+    }))
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}/metrics",

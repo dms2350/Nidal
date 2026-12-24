@@ -428,6 +428,9 @@ impl NodeApi for FakeNode {
             agent_version: "test".into(),
             watchdog: *guard(&self.watchdog),
             thin_pools: guard(&self.thin_pools).clone(),
+            cpu_model: "fake".into(),
+            sockets: 1,
+            uefi: Some(true),
         })
     }
 
@@ -444,6 +447,7 @@ impl NodeApi for FakeNode {
             load1: 0.5,
             cpus: 4,
             uptime_secs: 3600,
+            ..Default::default()
         })
     }
 

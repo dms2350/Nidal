@@ -256,6 +256,7 @@ mod tests {
             "sessions",
             "nodes",
             "node_tokens",
+            "node_metrics",
             "backup_stores",
             // Interna de la alta disponibilidad (una fila por VM recuperada y nodo caído).
             "ha_cleanup",

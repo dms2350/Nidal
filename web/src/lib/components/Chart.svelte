@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { t } from '#lib/i18n/index.svelte.ts';
+	import { i18n, t } from '#lib/i18n/index.svelte.ts';
 	import { ageLabel, axisMax, chartPoints, splitGaps, timeWindow, type Sample } from '#lib/chart.ts';
 	import { formatBytes, formatPct, formatRate } from '#lib/format.ts';
 
@@ -25,7 +25,7 @@
 	}: {
 		title: string;
 		series: Series[];
-		unit: 'pct' | 'bytes' | 'rate';
+		unit: 'pct' | 'bytes' | 'rate' | 'number';
 		/** Fija el máximo del eje (p. ej. la RAM de la VM); si no, se ajusta a los datos. */
 		max?: number;
 		/** Periodo entero, hasta ahora, con un punto cada `step` ms. Sin él, lo que haya de la última hora. */
@@ -34,7 +34,13 @@
 
 	const W = 720;
 	const H = 120;
-	const fmt = (v: number) => (unit === 'pct' ? formatPct(v) : unit === 'bytes' ? formatBytes(v) : formatRate(v));
+	const FORMAT = {
+		pct: formatPct,
+		bytes: formatBytes,
+		rate: formatRate,
+		number: (v: number) => v.toLocaleString(i18n.lang, { maximumFractionDigits: 2 })
+	};
+	const fmt = (v: number) => FORMAT[unit](v);
 	let win = $derived.by(() => {
 		const samples = series.map((s) => s.samples);
 		if (!range) return timeWindow(samples);

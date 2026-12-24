@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.48.5"
+    "version": "0.49.0"
   },
   "paths": {
     "/api/about": {
@@ -2052,7 +2052,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "description": "Periodo de las gráficas de una VM.",
+              "description": "Periodo de las gráficas de una VM o de un nodo.",
               "enum": [
                 "hour",
                 "day",
@@ -3240,6 +3240,76 @@
           },
           "500": {
             "description": "El nodo no responde"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/metrics": {
+      "get": {
+        "summary": "Uso de un nodo cualquiera, para sus gráficas.",
+        "operationId": "metrics_of_node",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada\n2 h; `year`, uno al día.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Periodo de las gráficas de una VM o de un nodo.",
+              "enum": [
+                "hour",
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "description": "El máximo de cada tramo en vez de la media. En la última hora no cambia nada.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Puntos del periodo, del más antiguo al más reciente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodePoint"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Periodo no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
           }
         }
       }
@@ -5315,7 +5385,21 @@
             "format": "int64",
             "minimum": 0
           },
+          "iowait_ticks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lo que sigue es 0 si su agente es anterior a la v0.49. Ticks esperando al disco.",
+            "minimum": 0
+          },
           "load1": {
+            "type": "number",
+            "format": "double"
+          },
+          "load15": {
+            "type": "number",
+            "format": "double"
+          },
+          "load5": {
             "type": "number",
             "format": "double"
           },
@@ -5325,6 +5409,27 @@
             "minimum": 0
           },
           "mem_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "net_rx_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes de sus tarjetas físicas.",
+            "minimum": 0
+          },
+          "net_tx_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "swap_free": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "swap_total": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
@@ -5350,6 +5455,10 @@
           "agent_version": {
             "type": "string"
           },
+          "cpu_model": {
+            "type": "string",
+            "description": "Modelo de la CPU; vacío si no se sabe o el agente es anterior a la v0.49."
+          },
           "cpus": {
             "type": "integer",
             "format": "int32",
@@ -5364,12 +5473,25 @@
           "qemu_version": {
             "type": "string"
           },
+          "sockets": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Zócalos con CPU; 0 si no se sabe.",
+            "minimum": 0
+          },
           "thin_pools": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ThinPool"
             },
             "description": "Pools de volúmenes finos de LVM activos; ninguno en un agente anterior a la v0.41."
+          },
+          "uefi": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Arrancó con UEFI; `false`, con BIOS; `null`, un agente anterior a la v0.49."
           },
           "watchdog": {
             "oneOf": [
@@ -6157,6 +6279,65 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "NodePoint": {
+        "type": "object",
+        "description": "Uso de un nodo, para sus gráficas.",
+        "required": [
+          "ts",
+          "cpu_pct",
+          "io_pct",
+          "load1",
+          "mem_bytes",
+          "swap_bytes",
+          "disk_bytes",
+          "net_rx_bps",
+          "net_tx_bps"
+        ],
+        "properties": {
+          "cpu_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "disk_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "io_pct": {
+            "type": "number",
+            "format": "double",
+            "description": "Tiempo de CPU parado esperando al disco (0 a 100)."
+          },
+          "load1": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "net_rx_bps": {
+            "type": "number",
+            "format": "double",
+            "description": "De sus tarjetas físicas."
+          },
+          "net_tx_bps": {
+            "type": "number",
+            "format": "double"
+          },
+          "swap_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milisegundos Unix."
           }
         }
       },

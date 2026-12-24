@@ -704,6 +704,22 @@ pub struct HostCounters {
     /// Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.
     #[serde(default)]
     pub uptime_secs: u64,
+    /// Lo que sigue es 0 si su agente es anterior a la v0.49. Ticks esperando al disco.
+    #[serde(default)]
+    pub iowait_ticks: u64,
+    #[serde(default)]
+    pub load5: f64,
+    #[serde(default)]
+    pub load15: f64,
+    #[serde(default)]
+    pub swap_total: u64,
+    #[serde(default)]
+    pub swap_free: u64,
+    /// Bytes de sus tarjetas físicas.
+    #[serde(default)]
+    pub net_rx_bytes: u64,
+    #[serde(default)]
+    pub net_tx_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -719,6 +735,15 @@ pub struct HostInfo {
     /// Pools de volúmenes finos de LVM activos; ninguno en un agente anterior a la v0.41.
     #[serde(default)]
     pub thin_pools: Vec<ThinPool>,
+    /// Modelo de la CPU; vacío si no se sabe o el agente es anterior a la v0.49.
+    #[serde(default)]
+    pub cpu_model: String,
+    /// Zócalos con CPU; 0 si no se sabe.
+    #[serde(default)]
+    pub sockets: u32,
+    /// Arrancó con UEFI; `false`, con BIOS; `null`, un agente anterior a la v0.49.
+    #[serde(default)]
+    pub uefi: Option<bool>,
 }
 
 /// Pool de volúmenes finos de LVM de un nodo.

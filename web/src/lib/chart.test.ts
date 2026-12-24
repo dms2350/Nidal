@@ -64,6 +64,7 @@ describe('axisMax', () => {
 		expect(axisMax([5], 'bytes')).toBe(2000);
 		expect(axisMax([2000], 'rate')).toBe(5000);
 		expect(axisMax([1], 'bytes', 4096)).toBe(4096);
+		expect(axisMax([0.2], 'number')).toBe(1);
 	});
 });
 

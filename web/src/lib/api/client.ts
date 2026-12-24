@@ -25,6 +25,7 @@ export type QuotaView = S['QuotaView'];
 export type FirewallRule = S['FirewallRule'];
 export type Point = S['Point'];
 export type HostPoint = S['HostPoint'];
+export type NodePoint = S['NodePoint'];
 export type Snapshot = S['Snapshot'];
 export type Me = S['Me'];
 export type CreateInstanceRequest = S['CreateInstanceRequest'];

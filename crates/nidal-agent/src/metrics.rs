@@ -28,8 +28,8 @@ pub fn parse_cpu_stat(s: &str) -> Option<u64> {
         .ok()
 }
 
-/// Primera línea de `/proc/stat`: `(ocupados, totales)` en ticks; `ocupados = total - idle - iowait`.
-pub fn parse_proc_stat(s: &str) -> Option<(u64, u64)> {
+/// Primera línea de `/proc/stat`: `(ocupados, totales, iowait)` en ticks; `ocupados = total - idle - iowait`.
+pub fn parse_proc_stat(s: &str) -> Option<(u64, u64, u64)> {
     let f: Vec<u64> = s
         .lines()
         .next()?
@@ -42,7 +42,7 @@ pub fn parse_proc_stat(s: &str) -> Option<(u64, u64)> {
         return None;
     }
     let total: u64 = f.iter().sum();
-    Some((total - f[3] - f[4], total))
+    Some((total - f[3] - f[4], total, f[4]))
 }
 
 /// Caché de ficheros recuperable de `memory.stat`: `file - shmem` (shmem cuenta en `file` pero no
@@ -58,19 +58,37 @@ pub fn parse_memory_stat_cache(s: &str) -> Option<u64> {
     Some(key("file")?.saturating_sub(key("shmem").unwrap_or(0)))
 }
 
+fn meminfo(s: &str, key: &str) -> Option<u64> {
+    let v = s
+        .lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?;
+    Some(v.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
+}
+
 /// `(MemTotal, MemAvailable)` en bytes.
 pub fn parse_meminfo(s: &str) -> Option<(u64, u64)> {
-    let kb = |key: &str| -> Option<u64> {
-        let v = s
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?;
-        Some(v.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
+    Some((meminfo(s, "MemTotal")?, meminfo(s, "MemAvailable")?))
+}
+
+/// Modelo y zócalos de `/proc/cpuinfo`; una VM puede no decir ninguno.
+pub fn parse_cpuinfo(s: &str) -> (String, u32) {
+    let values = |key: &'static str| {
+        s.lines().filter_map(move |l| {
+            let (k, v) = l.split_once(':')?;
+            (k.trim() == key).then(|| v.trim())
+        })
     };
-    Some((kb("MemTotal")?, kb("MemAvailable")?))
+    let model = values("model name").next().unwrap_or_default().to_owned();
+    let sockets: std::collections::HashSet<_> = values("physical id").collect();
+    (model, sockets.len() as u32)
 }
 
 pub fn parse_loadavg(s: &str) -> Option<f64> {
-    s.split_whitespace().next()?.parse().ok()
+    loads(s).next()
+}
+
+fn loads(s: &str) -> impl Iterator<Item = f64> {
+    s.split_whitespace().map_while(|n| n.parse().ok())
 }
 
 /// Salida de `df -B1 --output=size,avail`: cabecera y una línea `<size> <avail>`.
@@ -180,12 +198,30 @@ pub async fn disk_space(dir: &Path) -> anyhow::Result<(u64, u64)> {
     parse_df(&String::from_utf8_lossy(&out.stdout)).context("salida de df")
 }
 
+/// Bytes recibidos y enviados por las tarjetas físicas: los puentes y los taps los contarían otra vez.
+async fn host_net() -> std::io::Result<(u64, u64)> {
+    let (mut rx, mut tx) = (0, 0);
+    let mut nics = tokio::fs::read_dir("/sys/class/net").await?;
+    while let Some(nic) = nics.next_entry().await? {
+        let dir = nic.path();
+        if tokio::fs::try_exists(dir.join("device")).await? {
+            let stats = dir.join("statistics");
+            rx += read_u64(&stats.join("rx_bytes")).await.unwrap_or(0);
+            tx += read_u64(&stats.join("tx_bytes")).await.unwrap_or(0);
+        }
+    }
+    Ok((rx, tx))
+}
+
 pub async fn host_counters(data_dir: &Path) -> anyhow::Result<HostCounters> {
-    let (busy, total) =
+    let (busy, total, iowait_ticks) =
         parse_proc_stat(&read(Path::new("/proc/stat")).await?).context("/proc/stat")?;
-    let (mem_total, mem_available) =
-        parse_meminfo(&read(Path::new("/proc/meminfo")).await?).context("/proc/meminfo")?;
-    let load1 = parse_loadavg(&read(Path::new("/proc/loadavg")).await?).context("/proc/loadavg")?;
+    let mem = read(Path::new("/proc/meminfo")).await?;
+    let (mem_total, mem_available) = parse_meminfo(&mem).context("/proc/meminfo")?;
+    let load = read(Path::new("/proc/loadavg")).await?;
+    let mut load = loads(&load);
+    let load1 = load.next().context("/proc/loadavg")?;
+    let (net_rx_bytes, net_tx_bytes) = host_net().await.unwrap_or_default();
     let (disk_total, disk_available) = disk_space(data_dir).await?;
     Ok(HostCounters {
         cpu_busy_ticks: busy,
@@ -198,6 +234,13 @@ pub async fn host_counters(data_dir: &Path) -> anyhow::Result<HostCounters> {
         cpus: host_cpus(),
         uptime_secs: parse_loadavg(&read(Path::new("/proc/uptime")).await?)
             .context("/proc/uptime")? as u64,
+        iowait_ticks,
+        load5: load.next().unwrap_or(0.0),
+        load15: load.next().unwrap_or(0.0),
+        swap_total: meminfo(&mem, "SwapTotal").unwrap_or(0),
+        swap_free: meminfo(&mem, "SwapFree").unwrap_or(0),
+        net_rx_bytes,
+        net_tx_bytes,
     })
 }
 
@@ -225,6 +268,7 @@ async fn qemu_version() -> String {
 pub async fn host_info() -> anyhow::Result<HostInfo> {
     let trimmed =
         |p: &'static str| async move { read(Path::new(p)).await.map(|s| s.trim().to_owned()) };
+    let (cpu_model, sockets) = parse_cpuinfo(&read(Path::new("/proc/cpuinfo")).await?);
     Ok(HostInfo {
         hostname: trimmed("/proc/sys/kernel/hostname").await?,
         cpus: host_cpus(),
@@ -233,6 +277,9 @@ pub async fn host_info() -> anyhow::Result<HostInfo> {
         agent_version: VERSION.to_owned(),
         watchdog: None,
         thin_pools: crate::lvm::pools().await,
+        cpu_model,
+        sockets,
+        uefi: Some(Path::new("/sys/firmware/efi").exists()),
     })
 }
 
@@ -249,13 +296,27 @@ mod tests {
         assert_eq!(parse_cpu_stat("user_usec 1\n"), None);
         assert_eq!(parse_loadavg("0.52 0.40 0.31 1/234 5678\n"), Some(0.52));
         assert_eq!(parse_loadavg(""), None);
+        assert_eq!(
+            loads("0.52 0.40 0.31 1/234 5678\n").collect::<Vec<_>>(),
+            [0.52, 0.40, 0.31]
+        );
+    }
+
+    #[test]
+    fn cpuinfo_counts_sockets_not_cores() {
+        let core = |socket| {
+            format!("processor\t: 0\nmodel name\t: AMD EPYC 7302P\nphysical id\t: {socket}\n\n")
+        };
+        let two = [core(0), core(0), core(1)].concat();
+        assert_eq!(parse_cpuinfo(&two), ("AMD EPYC 7302P".into(), 2));
+        assert_eq!(parse_cpuinfo("processor : 0\n"), (String::new(), 0));
     }
 
     #[test]
     fn proc_stat_busy_is_total_minus_idle_and_iowait() {
         let s = "cpu  100 10 50 800 20 5 5 10 0 0\ncpu0 50 5 25 400 10 2 2 5 0 0\nintr 1\n";
         // total = 100+10+50+800+20+5+5+10 = 1000; busy = 1000 - 800 - 20
-        assert_eq!(parse_proc_stat(s), Some((180, 1000)));
+        assert_eq!(parse_proc_stat(s), Some((180, 1000, 20)));
         assert_eq!(parse_proc_stat("cpu0 1 2 3 4 5\n"), None);
         assert_eq!(parse_proc_stat("cpu  1 2 x\n"), None);
     }

@@ -1136,6 +1136,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Uso de un nodo cualquiera, para sus gráficas. */
+        get: operations["metrics_of_node"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/usb": {
         parameters: {
             query?: never;
@@ -1909,12 +1926,32 @@ export interface components {
             disk_available: number;
             /** Format: int64 */
             disk_total: number;
+            /**
+             * Format: int64
+             * @description Lo que sigue es 0 si su agente es anterior a la v0.49. Ticks esperando al disco.
+             */
+            iowait_ticks?: number;
             /** Format: double */
             load1: number;
+            /** Format: double */
+            load15?: number;
+            /** Format: double */
+            load5?: number;
             /** Format: int64 */
             mem_available: number;
             /** Format: int64 */
             mem_total: number;
+            /**
+             * Format: int64
+             * @description Bytes de sus tarjetas físicas.
+             */
+            net_rx_bytes?: number;
+            /** Format: int64 */
+            net_tx_bytes?: number;
+            /** Format: int64 */
+            swap_free?: number;
+            /** Format: int64 */
+            swap_total?: number;
             /**
              * Format: int64
              * @description Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.
@@ -1923,13 +1960,22 @@ export interface components {
         };
         HostInfo: {
             agent_version: string;
+            /** @description Modelo de la CPU; vacío si no se sabe o el agente es anterior a la v0.49. */
+            cpu_model?: string;
             /** Format: int32 */
             cpus: number;
             hostname: string;
             kernel: string;
             qemu_version: string;
+            /**
+             * Format: int32
+             * @description Zócalos con CPU; 0 si no se sabe.
+             */
+            sockets?: number;
             /** @description Pools de volúmenes finos de LVM activos; ninguno en un agente anterior a la v0.41. */
             thin_pools?: components["schemas"]["ThinPool"][];
+            /** @description Arrancó con UEFI; `false`, con BIOS; `null`, un agente anterior a la v0.49. */
+            uefi?: boolean | null;
             watchdog?: components["schemas"]["WatchdogState"] | null;
         };
         HostPoint: {
@@ -2215,6 +2261,36 @@ export interface components {
             /** @description URL del agente remoto; `null` en el nodo local. */
             url?: string | null;
             usage?: components["schemas"]["NodeUsage"] | null;
+        };
+        /** @description Uso de un nodo, para sus gráficas. */
+        NodePoint: {
+            /** Format: double */
+            cpu_pct: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /**
+             * Format: double
+             * @description Tiempo de CPU parado esperando al disco (0 a 100).
+             */
+            io_pct: number;
+            /** Format: double */
+            load1: number;
+            /** Format: int64 */
+            mem_bytes: number;
+            /**
+             * Format: double
+             * @description De sus tarjetas físicas.
+             */
+            net_rx_bps: number;
+            /** Format: double */
+            net_tx_bps: number;
+            /** Format: int64 */
+            swap_bytes: number;
+            /**
+             * Format: int64
+             * @description Milisegundos Unix.
+             */
+            ts: number;
         };
         NodeThinPool: components["schemas"]["ThinPool"] & {
             /** @description Id del nodo que lo tiene. */
@@ -6157,6 +6233,65 @@ export interface operations {
             };
             /** @description El nodo no responde */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    metrics_of_node: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada
+                 *     2 h; `year`, uno al día.
+                 */
+                period?: "hour" | "day" | "week" | "month" | "year";
+                /** @description El máximo de cada tramo en vez de la media. En la última hora no cambia nada. */
+                max?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Puntos del periodo, del más antiguo al más reciente */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePoint"][];
+                };
+            };
+            /** @description Periodo no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
