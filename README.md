@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.44.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.45.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.44.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.45.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -252,6 +252,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.44.1**: actions on several VMs at once, and a right-click menu in the tree. The VM list can be filtered by name, state and tag, and has checkboxes to start, shut down, pause, resume or migrate the selected VMs. None is selected to begin with, only the selected ones in view count, and each button says how many it affects. Shutting down, pausing and migrating show the list before doing it; shutting down can also cut the power to those that do not shut down in 30 seconds, if you tick it. Migrations go one at a time, and a running VM only moves if its disks are on a shared store. Progress and failures are shown at the top and stay there when you change pages; closing or reloading the tab drops the ones that have not started. Right-clicking a VM in the tree (or Shift+F10) offers its power actions and shortcuts to its console, snapshots, backups, cloning and migration. Only the control node needs upgrading.
 - **v0.44.2**: other ways to look at the resource tree, and search results as you type. The tree can be arranged by node, by type (nodes, virtual machines, templates, networks and stores) or by tag, with the VMs sorted by name or by state, and its branches can be folded; the browser remembers all of it. The search box at the top shows the matching VMs, nodes, networks and stores under it while you type, usable with the arrow keys, Enter still opens the full Search page, and that page now lists networks and stores too. Only the control node needs upgrading.
 - **v0.44.3**: an events log, help and a tidier top bar. The bottom panel now has two tabs: recent tasks, with their start and end, and events, with every action on the VMs you can see, on which node, who did it and whether it failed (also in `GET /api/events`). Its height can be changed by dragging its edge, or with the arrow keys, and the browser remembers it. The "?" button opens the help for the section you are in. Account, language, theme and log out are now together in a menu under your user name, also on phones, where the language could not be changed. Only the control node needs upgrading.
+- **v0.45.0**: a more complete Create VM wizard. When installing from an ISO you say which system it is (Nidal guesses it from the name) and it sets the hardware that suits it: for Windows, a SATA disk and an e1000 NIC, which its installer recognizes without drivers, with the virtio-win ISO in the second CD if you have uploaded it; for Windows 11, also UEFI, Secure Boot and a TPM. You can add up to 3 data disks and 7 more network cards, tags, autostart and, with the disks on a shared store, high availability, and you can create the VM without starting it. The less common options (firmware, TPM, disk and NIC type, CPU model and start order) are now under "Show advanced options". The same is available in `POST /api/instances` with `start`, `start_order`, `tags`, `ha`, `data_disks` and `extra_nics`. Installing a real Windows 11 with these settings has not been tested yet. Only the control node needs upgrading.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

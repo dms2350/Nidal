@@ -1492,6 +1492,8 @@ export interface components {
              *     `host`. Uno genérico permite migrar en vivo entre nodos con CPUs distintas.
              */
             cpu?: string | null;
+            /** @description Discos de datos, vacíos: como mucho 3. */
+            data_disks?: components["schemas"]["AddDiskRequest"][];
             disk_bus?: components["schemas"]["DiskBus"] | null;
             /**
              * Format: int32
@@ -1500,6 +1502,8 @@ export interface components {
             disk_gb?: number | null;
             /** @description ISO opcional para la segunda unidad de CD (p. ej. virtio-win). */
             extra_iso?: string | null;
+            /** @description Tarjetas de red además de la principal: como mucho 7. */
+            extra_nics?: components["schemas"]["AddNicRequest"][];
             firmware?: components["schemas"]["Firmware"] | null;
             gateway?: string | null;
             /**
@@ -1507,6 +1511,8 @@ export interface components {
              *     defecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta.
              */
             guest_agent?: boolean | null;
+            /** @description Alta disponibilidad; exige los discos en un almacén compartido (`store`). Por defecto no. */
+            ha?: boolean;
             image: string;
             /**
              * @description IP fija con prefijo (p. ej. `192.168.1.50/24`), solo en una red puente; con `gateway`.
@@ -1525,12 +1531,20 @@ export interface components {
             secure_boot?: boolean;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
+            /** @description Encenderla al terminar de crearla; por defecto sí. */
+            start?: boolean | null;
+            /**
+             * Format: int32
+             * @description Orden de arranque con el host: menor antes; por defecto 0.
+             */
+            start_order?: number | null;
             /**
              * @description Almacén NFS (`GET /api/backup-stores`) o pool de volúmenes finos del nodo
              *     (`GET /api/thin-pools`) donde guardar los discos; sin él, el disco local del nodo. Con
              *     discos compartidos (NFS) la VM se puede migrar sin copiarlos.
              */
             store?: string | null;
+            tags?: string[];
             /** @description TPM 2.0 virtual; por defecto no. */
             tpm?: boolean;
             /** @description Usuario de la VM; por defecto `nidal`. */

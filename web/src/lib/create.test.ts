@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRequest, suggestExtraIso, validateForm, type CreateForm } from './create';
+import { buildRequest, guessOs, osDefaults, suggestExtraIso, validateForm, type CreateForm } from './create';
 
 const base: CreateForm = {
 	source: 'cloud',
@@ -21,8 +21,48 @@ const base: CreateForm = {
 	cpu: 'host',
 	tpm: false,
 	secureBoot: false,
-	guestAgent: true
+	guestAgent: true,
+	os: 'linux',
+	tags: 'Prod, db',
+	autostart: true,
+	startOrder: 0,
+	ha: false,
+	start: true,
+	dataDisks: [],
+	extraNics: []
 };
+
+describe('sistema operativo', () => {
+	const isos = [{ name: 'virtio-win-0.1.iso', format: 'iso' }] as Parameters<typeof osDefaults>[1];
+
+	it('Windows 11 lleva UEFI, Secure Boot, TPM y el CD de drivers', () => {
+		expect(osDefaults('windows11', isos)).toMatchObject({ firmware: 'uefi', secureBoot: true, tpm: true, diskBus: 'sata', nicModel: 'e1000', extraIso: 'virtio-win-0.1.iso' });
+		expect(osDefaults('windows', [])).toMatchObject({ firmware: 'bios', tpm: false, extraIso: '' });
+		expect(osDefaults('linux', isos)).toMatchObject({ firmware: 'bios', diskBus: 'virtio', extraIso: '' });
+	});
+
+	it('se adivina por el nombre de la ISO', () => {
+		expect(guessOs('Win11_24H2_Spanish_x64.iso')).toBe('windows11');
+		expect(guessOs('windows-server-2022.iso')).toBe('windows');
+		expect(guessOs('virtio-win-0.1.iso')).toBe('linux');
+		expect(guessOs('debian-13.iso')).toBe('linux');
+		expect(guessOs('OPNsense-25.iso')).toBe('other');
+	});
+});
+
+describe('alta con discos, tarjetas y ajustes', () => {
+	it('los manda; HA solo con un almacén compartido', () => {
+		const f = { ...base, ha: true, dataDisks: [5], extraNics: [{ network: 'lan', model: 'e1000' as const }], start: false, startOrder: 2 };
+		expect(buildRequest(f)).toMatchObject({ tags: ['prod', 'db'], ha: false, data_disks: [{ size_gb: 5 }], extra_nics: [{ network: 'lan', model: 'e1000' }], start: false, start_order: 2 });
+		expect(buildRequest({ ...f, store: 'vg/pool' }).ha).toBe(false);
+		expect(buildRequest({ ...f, store: 'nas' }).ha).toBe(true);
+	});
+
+	it('avisa de lo que el servidor rechazaría', () => {
+		const bad = validateForm({ ...base, dataDisks: [null], tags: 'a_b', startOrder: -1 }, 8).map((e) => e.field);
+		expect(bad).toEqual(expect.arrayContaining(['data_disks', 'tags', 'start_order']));
+	});
+});
 
 describe('buildRequest', () => {
 	it('cloud: recorta y quita las claves vacías y no manda extra_iso', () => {

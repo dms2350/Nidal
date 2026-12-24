@@ -1095,10 +1095,16 @@ async fn create_instance(
         super::quota::Usage {
             vcpus: req.vcpus.into(),
             memory_mb: req.memory_mb.into(),
-            disk_gb: disk_gb.into(),
+            disk_gb: u64::from(disk_gb)
+                + req
+                    .data_disks
+                    .iter()
+                    .map(|d| u64::from(d.size_gb))
+                    .sum::<u64>(),
         },
     )
     .await?;
+    let tags = serde_json::to_string(&req.tags).map_err(|e| ApiError::Internal(e.to_string()))?;
     let node_id = choose_node(&s, &req).await?;
     let store = req.store.clone().unwrap_or_else(|| "local".into());
     check_disk_store(&s, &node_id, &store).await?;
@@ -1168,13 +1174,16 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ?, tags = ?, start_order = ?, ha = ? WHERE id = ?")
             .bind(&node_id)
             .bind(&store)
             .bind(req.cpu.as_deref().unwrap_or("host"))
             .bind(req.tpm)
             .bind(req.secure_boot)
             .bind(req.guest_agent.unwrap_or(true))
+            .bind(&tags)
+            .bind(req.start_order.unwrap_or(0))
+            .bind(req.ha)
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
@@ -1195,6 +1204,10 @@ async fn create_instance(
         )
         .execute(&mut *tx)
         .await?;
+        for (slot, nic) in (1..).zip(&req.extra_nics) {
+            let model = to_db(&nic.model);
+            super::nics::insert_nic(&mut tx, &sid, &nic.network, slot, &model, false).await?;
+        }
         tx.commit().await?;
     }
 
@@ -1202,9 +1215,16 @@ async fn create_instance(
     let started = async {
         let spec = load_spec(&s, id).await?;
         s.node_of(id).await?.create_instance(&spec).await?;
+        for disk in &req.data_disks {
+            super::disks::add(&s, id, disk.size_gb, false).await?;
+        }
         // Antes de arrancar: una VM de ISO pide DHCP nada más encenderse.
         sync_dhcp_logged(&s).await;
-        boot(&s, &spec).await?;
+        if !req.start.unwrap_or(true) {
+            return Ok(());
+        }
+        // Se vuelve a leer: la primera no llevaba los discos de datos.
+        boot(&s, &load_spec(&s, id).await?).await?;
         refresh(&s, id, Some(DesiredState::Running)).await
     }
     .await;

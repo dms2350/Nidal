@@ -130,7 +130,13 @@ async fn add_disk(
     Ok((StatusCode::CREATED, Json(r?)))
 }
 
-async fn add(s: &AppState, id: Uuid, size_gb: u32, live: bool) -> Result<DataDiskView, ApiError> {
+/// Crea el disco en el primer hueco libre. También la usa el alta de una VM.
+pub(crate) async fn add(
+    s: &AppState,
+    id: Uuid,
+    size_gb: u32,
+    live: bool,
+) -> Result<DataDiskView, ApiError> {
     let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
     let used: Vec<u8> = sqlx::query_scalar!(
         r#"SELECT slot AS "slot!: u8" FROM volumes WHERE instance_id = ?"#,

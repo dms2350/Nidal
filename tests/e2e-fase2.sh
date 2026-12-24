@@ -127,6 +127,21 @@ ID="$(echo "$vm" | jq -r .id)"
 banner="$( (sleep 2) | timeout 5 nc -U "$RUN_DIR/$ID/vnc.sock" | head -c 12)"
 [ "$banner" = "RFB 003.008" ] || fail "el VNC no habla RFB: '$banner'"
 
+log "6b. alta con disco de datos, segunda tarjeta y etiquetas, sin encender"
+body="$(jq -nc --arg iso "$ISO_NAME" '{image: $iso, vcpus: 1, memory_mb: 512, disk_gb: 2, name: "e2e-alta", start: false,
+  tags: ["prueba"], start_order: 2, data_disks: [{size_gb: 1}], extra_nics: [{network: "default", model: "e1000"}]}')"
+vm="$(jpost /api/instances "$body")"
+ID2="$(echo "$vm" | jq -r .id)"
+echo "$vm" | jq -e '.observed_state == "stopped" and .tags == ["prueba"] and .data_disks == [{slot: 1, size_gb: 1}]
+  and .extra_nics[0].model == "e1000"' >/dev/null || fail "el alta no es la pedida: $vm"
+[ "$(systemctl is-active "nidal-vm-$ID2" || true)" != active ] || fail "la VM se encendió sin pedirlo"
+expect "$(status -X POST "$SERVER_URL/api/instances/$ID2/start")" 200 "arranque de la VM con disco y tarjeta"
+[ "$(systemctl is-active "nidal-vm-$ID2" || true)" = active ] || fail "la VM no está encendida"
+ip -o link | grep -q "nv$(echo "$ID2" | tr -d - | cut -c1-12)1" || fail "no existe el tap de la segunda tarjeta"
+[ -s "$WORK/instances/$ID2/disk1.qcow2" ] || fail "no existe el disco de datos"
+expect "$(status -X DELETE "$SERVER_URL/api/instances/$ID2")" 204 "borrado de la VM"
+[ ! -e "$WORK/instances/$ID2" ] || fail "quedó el directorio de la instancia"
+
 log "7. métricas"
 # Cada ronda es de 5 s y una tasa necesita dos muestras: 20 s dan al menos dos puntos.
 api -N --max-time 20 "$SERVER_URL/api/metrics/stream" >"$WORK/sse.txt" 2>/dev/null || true  # curl sale con 28 al agotar el tiempo

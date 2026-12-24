@@ -1,7 +1,23 @@
 import type { CreateInstanceRequest, FieldError, ImageView, NicModel } from '#lib/api/client.ts';
+import { isSharedStore, parseTags } from '#lib/format.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 
+/** Sistema que se va a instalar desde una ISO: ajusta el resto del hardware. */
+export type Os = 'linux' | 'windows11' | 'windows' | 'other';
+
 export interface CreateForm {
+	os: Os;
+	/** Texto libre, como en la ficha: separadas por comas o espacios. */
+	tags: string;
+	autostart: boolean;
+	startOrder: number;
+	/** Solo cuenta con los discos en un almacén compartido. */
+	ha: boolean;
+	/** Encenderla al terminar de crearla. */
+	start: boolean;
+	/** Tamaños en GiB de los discos de datos. */
+	dataDisks: (number | null)[];
+	extraNics: { network: string; model: NicModel }[];
 	source: 'cloud' | 'iso';
 	image: string;
 	name: string;
@@ -33,6 +49,40 @@ export interface CreateForm {
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
+/** Los topes del servidor. */
+export const MAX_DATA_DISKS = 3;
+export const MAX_EXTRA_NICS = 7;
+
+/**
+ * Hardware con el que cada sistema se instala sin tocar nada. Windows no trae los drivers de virtio: usa
+ * SATA y e1000, y lleva la ISO de drivers, si la hay, en el segundo CD para ponerlos después.
+ */
+export function osDefaults(os: Os, images: Pick<ImageView, 'name' | 'format'>[]): Partial<CreateForm> {
+	const windows = os === 'windows' || os === 'windows11';
+	const base: Partial<CreateForm> = {
+		firmware: 'bios',
+		secureBoot: false,
+		tpm: false,
+		diskBus: windows ? 'sata' : 'virtio',
+		nicModel: windows ? 'e1000' : 'virtio',
+		extraIso: windows ? suggestExtraIso(images) : '',
+		vcpus: windows ? 2 : 1,
+		memoryMb: windows ? 4096 : 1024,
+		diskGb: windows ? 64 : DEFAULT_ISO_DISK_GB
+	};
+	if (os === 'windows11') return { ...base, firmware: 'uefi', secureBoot: true, tpm: true };
+	// Otros sistemas (BSD, uno antiguo…): lo que más compatible es.
+	if (os === 'other') return { ...base, diskBus: 'sata', nicModel: 'e1000' };
+	return base;
+}
+
+/** El sistema que sugiere el nombre de la ISO; sin pistas, Linux. */
+export function guessOs(iso: string): Os {
+	if (/win(dows)?[-_. ]?11|server[-_. ]?2025/i.test(iso)) return 'windows11';
+	if (/^win|windows|server[-_. ]?20\d\d/i.test(iso) && !/^virtio-win/i.test(iso)) return 'windows';
+	if (/bsd|opnsense|pfsense|solaris|omnios/i.test(iso)) return 'other';
+	return 'linux';
+}
 
 /** Petición a partir del formulario: con ISO no hay claves; con cloud se recortan y se quitan las vacías. */
 export function buildRequest(f: CreateForm): CreateInstanceRequest {
@@ -54,6 +104,13 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		cpu: f.cpu,
 		tpm: f.tpm,
 		secure_boot: f.secureBoot && f.firmware === 'uefi',
+		tags: parseTags(f.tags),
+		autostart: f.autostart,
+		start_order: f.startOrder,
+		ha: f.ha && !!f.store && isSharedStore(f.store),
+		start: f.start,
+		data_disks: f.dataDisks.map((size_gb) => ({ size_gb: size_gb ?? 0 })),
+		extra_nics: f.extraNics,
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {
@@ -81,6 +138,9 @@ export function validateForm(f: CreateForm, hostCpus: number): FieldError[] {
 	if (!Number.isInteger(f.memoryMb) || f.memoryMb < 256) bad('memory_mb', t('val.memory'));
 	if (f.diskGb !== null && (!Number.isInteger(f.diskGb) || f.diskGb < 1 || f.diskGb > 2048))
 		bad('disk_gb', t('val.disk'));
+	if (f.dataDisks.some((d) => d === null || !Number.isInteger(d) || d < 1 || d > 2048)) bad('data_disks', t('val.disk'));
+	if (!parseTags(f.tags).every((x) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(x))) bad('tags', t('val.tags'));
+	if (!Number.isInteger(f.startOrder) || f.startOrder < 0 || f.startOrder > 9999) bad('start_order', t('val.startOrder'));
 	const [ip, gw] = [f.ip.trim(), f.gateway.trim()];
 	if (ip && !(/^[^/]+\/([89]|[12]\d|30)$/.test(ip) && IPV4.test(ip.split('/')[0])))
 		bad('ip', t('val.ip'));

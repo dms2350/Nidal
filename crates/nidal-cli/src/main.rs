@@ -403,6 +403,12 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         tpm: false,
         secure_boot: false,
         guest_agent: Some(!args.no_guest_agent),
+        start: None,
+        start_order: None,
+        tags: vec![],
+        ha: false,
+        data_disks: vec![],
+        extra_nics: vec![],
     })
 }
 

@@ -6,7 +6,9 @@ use serde::Serialize;
 use url::{Host, Url};
 use utoipa::ToSchema;
 
-use crate::{CreateInstanceRequest, Firmware, S3Store, UpdateInstanceRequest};
+use crate::{
+    CreateInstanceRequest, Firmware, MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FieldError {
@@ -209,6 +211,31 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
         req.disk_gb,
     ));
     errs.extend(cpu_error(req.cpu.as_deref()));
+    errs.extend(settings_errors(Some(&req.tags), req.start_order));
+    if req.data_disks.len() > MAX_DATA_DISKS.into()
+        || !req
+            .data_disks
+            .iter()
+            .all(|d| (1..=2048).contains(&d.size_gb))
+    {
+        errs.push(FieldError {
+            field: "data_disks",
+            message: format!("como mucho {MAX_DATA_DISKS} discos de datos, de 1 a 2048 GiB"),
+        });
+    }
+    if req.extra_nics.len() > MAX_EXTRA_NICS.into() {
+        errs.push(FieldError {
+            field: "extra_nics",
+            message: format!("como mucho {MAX_EXTRA_NICS} tarjetas además de la principal"),
+        });
+    }
+    // Un pool LVM-thin o el disco local los ve un solo nodo.
+    if req.ha && !req.store.as_deref().is_some_and(is_shared_store) {
+        errs.push(FieldError {
+            field: "ha",
+            message: "la alta disponibilidad necesita los discos en un almacén compartido".into(),
+        });
+    }
 
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
@@ -330,6 +357,25 @@ pub fn is_snapshot_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+fn settings_errors(tags: Option<&Vec<String>>, start_order: Option<u32>) -> Vec<FieldError> {
+    let mut errs = Vec::new();
+    if tags.is_some_and(|tags| tags.len() > MAX_TAGS || !tags.iter().all(|t| is_tag(t))) {
+        errs.push(FieldError {
+            field: "tags",
+            message: format!(
+                "hasta {MAX_TAGS} etiquetas de minúsculas, dígitos y guiones (1-32 caracteres)"
+            ),
+        });
+    }
+    if start_order.is_some_and(|o| o > MAX_START_ORDER) {
+        errs.push(FieldError {
+            field: "start_order",
+            message: format!("entre 0 y {MAX_START_ORDER}"),
+        });
+    }
+    errs
+}
+
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
     let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
     errs.extend(cpu_error(req.cpu.as_deref()));
@@ -343,24 +389,7 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
             message: format!("como mucho {MAX_NOTES_CHARS} caracteres"),
         });
     }
-    if req
-        .tags
-        .as_ref()
-        .is_some_and(|tags| tags.len() > MAX_TAGS || !tags.iter().all(|t| is_tag(t)))
-    {
-        errs.push(FieldError {
-            field: "tags",
-            message: format!(
-                "hasta {MAX_TAGS} etiquetas de minúsculas, dígitos y guiones (1-32 caracteres)"
-            ),
-        });
-    }
-    if req.start_order.is_some_and(|o| o > MAX_START_ORDER) {
-        errs.push(FieldError {
-            field: "start_order",
-            message: format!("entre 0 y {MAX_START_ORDER}"),
-        });
-    }
+    errs.extend(settings_errors(req.tags.as_ref(), req.start_order));
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
@@ -497,6 +526,7 @@ pub fn validate_s3(s3: &S3Store) -> Vec<FieldError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AddDiskRequest, AddNicRequest};
 
     #[test]
     fn validates_s3_stores() {
@@ -582,7 +612,34 @@ mod tests {
             tpm: false,
             secure_boot: false,
             guest_agent: None,
+            start: None,
+            start_order: None,
+            tags: vec![],
+            ha: false,
+            data_disks: vec![],
+            extra_nics: vec![],
         }
+    }
+
+    #[test]
+    fn create_checks_disks_nics_tags_and_ha() {
+        let mut r = ok_req();
+        r.data_disks = vec![AddDiskRequest { size_gb: 5 }; 3];
+        r.tags = vec!["web".into()];
+        (r.store, r.ha) = (Some("nas".into()), true);
+        assert!(validate(&r).is_ok());
+        r.data_disks.push(AddDiskRequest { size_gb: 5 });
+        r.tags = vec!["Web".into()];
+        r.store = Some("vg/pool".into());
+        let nic = AddNicRequest {
+            network: "lan".into(),
+            model: Default::default(),
+        };
+        r.extra_nics = vec![nic; 8];
+        assert_eq!(fields(&r), ["tags", "data_disks", "extra_nics", "ha"]);
+        let mut r = ok_req();
+        r.data_disks = vec![AddDiskRequest { size_gb: 0 }];
+        assert_eq!(fields(&r), ["data_disks"]);
     }
 
     fn fields(r: &CreateInstanceRequest) -> Vec<&'static str> {

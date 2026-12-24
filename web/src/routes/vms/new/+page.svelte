@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { t } from '#lib/i18n/index.svelte.ts';
+	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import {
@@ -14,16 +14,20 @@
 		type NodeEntry,
 		type NodeView
 	} from '#lib/api/client.ts';
-	import { CPU_MODELS } from '#lib/format.ts';
+	import { CPU_MODELS, isSharedStore, NIC_MODELS, parseTags } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { buildRequest, DEFAULT_ISO_DISK_GB, suggestExtraIso, validateForm, type CreateForm } from '#lib/create.ts';
+	import { buildRequest, DEFAULT_ISO_DISK_GB, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, osDefaults, validateForm, type CreateForm, type Os } from '#lib/create.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, tpm: 1, secure_boot: 1, network: 1, node: 1, store: 1, cpu: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, tpm: 1, secure_boot: 1, network: 1, node: 1, store: 1, cpu: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2, tags: 1, start_order: 1, ha: 1, data_disks: 1, extra_nics: 1 };
+	// Campos que solo se ven en «Avanzado»: si el servidor rechaza uno, se abre.
+	const ADVANCED = ['firmware', 'secure_boot', 'tpm', 'cpu', 'start_order'];
+	const OS: [Os, Key][] = [['linux', 'new.osLinux'], ['windows11', 'new.osWin11'], ['windows', 'new.osWindows'], ['other', 'new.osOther']];
 
 	let step = $state(0);
+	let advanced = $state(false);
 	let images = $state<ImageView[]>([]);
 	let hostCpus = $state(64);
 	let networks = $state<NetworkView[]>([]);
@@ -57,7 +61,15 @@
 		cpu: 'host',
 		tpm: false,
 		secureBoot: false,
-		guestAgent: true
+		guestAgent: true,
+		os: 'linux',
+		tags: '',
+		autostart: true,
+		startOrder: 0,
+		ha: false,
+		start: true,
+		dataDisks: [],
+		extraNics: []
 	});
 	let network = $derived(networks.find((n) => n.name === form.network));
 
@@ -67,7 +79,7 @@
 	let problems = $derived(validateForm(form, hostCpus));
 	const problem = (f: string) => serverFields[f] ?? problems.find((p) => p.field === f)?.message;
 	let stepOk = $derived(
-		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway'].some((f) => problem(f)) : true
+		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway', 'data_disks', 'tags', 'start_order'].some((f) => problem(f)) : true
 	);
 
 	onMount(async () => {
@@ -81,7 +93,6 @@
 			images = imgs;
 			if (node) hostCpus = node.info.cpus;
 			networks = nets.filter((n) => n.available);
-			form.extraIso = suggestExtraIso(imgs);
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
 			// Otro nodo puede tener más CPUs que el local.
@@ -110,7 +121,13 @@
 	function setSource(source: 'cloud' | 'iso') {
 		form.source = source;
 		form.image = '';
-		form.diskGb = source === 'iso' ? DEFAULT_ISO_DISK_GB : null;
+		setOs('linux');
+		if (source === 'cloud') form.diskGb = null;
+	}
+
+	// Elegir el sistema pone su hardware; después se puede cambiar en «Avanzado».
+	function setOs(os: Os) {
+		Object.assign(form, { os }, osDefaults(os, images));
 	}
 
 	async function create() {
@@ -123,6 +140,7 @@
 		} catch (e) {
 			if (e instanceof ApiError && e.fields.length) {
 				serverFields = Object.fromEntries(e.fields.map((f) => [f.field, f.message]));
+				if (e.fields.some((f) => ADVANCED.includes(f.field))) advanced = true;
 				step = Math.min(...e.fields.map((f) => FIELD_STEP[f.field] ?? 3));
 			}
 			error = errorText(e);
@@ -160,7 +178,7 @@
 		</fieldset>
 		<div>
 			<label for="image" class="mb-1 block text-sm font-medium">{form.source === 'cloud' ? t('col.image') : 'ISO'}</label>
-			<select id="image" class="input" bind:value={form.image} aria-invalid={!!serverFields.image}>
+			<select id="image" class="input" bind:value={form.image} onchange={() => form.source === 'iso' && setOs(guessOs(form.image))} aria-invalid={!!serverFields.image}>
 				<option value="">{t('new.choose')}</option>
 				{#each choices as i (i.id)}<option value={i.name}>{i.name}</option>{/each}
 			</select>
@@ -171,6 +189,18 @@
 			{/if}
 			{#if serverFields.image}<p class="mt-1 text-sm text-red-800">{serverFields.image}</p>{/if}
 		</div>
+		{#if form.source === 'iso' && form.image}
+			<div>
+				<label for="os" class="mb-1 block text-sm font-medium">{t('new.os')}</label>
+				<select id="os" class="input" value={form.os} onchange={(e) => setOs(e.currentTarget.value as Os)} aria-describedby="os-help">
+					{#each OS as [id, name] (id)}<option value={id}>{t(name)}</option>{/each}
+				</select>
+				<p id="os-help" class="mt-1 text-sm text-slate-600">
+					{form.os === 'windows11' ? t('new.osWin11Help') : form.os === 'windows' ? t('new.osWindowsHelp') : t('new.osHelp')}
+					{#if form.os.startsWith('windows')}{form.extraIso ? t('new.driversYes', { name: form.extraIso }) : t('new.driversNo')}{/if}
+				</p>
+			</div>
+		{/if}
 	{:else if step === 1}
 		<div>
 			<label for="name" class="mb-1 block text-sm font-medium">{t('new.nameOpt')}</label>
@@ -193,44 +223,6 @@
 			<label for="disk" class="mb-1 block text-sm font-medium">{t('new.diskGib')}{form.source === 'cloud' ? t('new.diskDefault') : ''}</label>
 			<input id="disk" type="number" class="input" bind:value={form.diskGb} min="1" max="2048" aria-invalid={!!problem('disk_gb')} aria-describedby="disk-err" />
 			<p id="disk-err" class="mt-1 text-sm text-red-800">{problem('disk_gb') ?? ''}</p>
-		</div>
-		<div>
-			<label for="fw" class="mb-1 block text-sm font-medium">Firmware</label>
-			<select id="fw" class="input" bind:value={form.firmware}>
-				<option value="bios">BIOS</option>
-				<option value="uefi">UEFI</option>
-			</select>
-		</div>
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium">
-				<input type="checkbox" bind:checked={form.secureBoot} disabled={form.firmware !== 'uefi'} aria-describedby="sb-help" /> {t('new.secureBoot')}
-			</label>
-			<p id="sb-help" class="mt-1 text-sm text-slate-600">{t('new.secureBootHelp')}</p>
-		</div>
-		<div>
-			<label class="flex items-center gap-2 text-sm font-medium">
-				<input type="checkbox" bind:checked={form.tpm} aria-describedby="tpm-help" /> {t('new.tpm')}
-			</label>
-			<p id="tpm-help" class="mt-1 text-sm text-slate-600">{t('new.tpmHelp')}</p>
-		</div>
-		<div class="grid gap-2 sm:grid-cols-2">
-			<div>
-				<label for="bus" class="mb-1 block text-sm font-medium">{t('new.diskBus')}</label>
-				<select id="bus" class="input" bind:value={form.diskBus} aria-describedby="hw-help">
-					<option value="virtio">virtio ({t('new.recommended')})</option>
-					<option value="sata">SATA</option>
-				</select>
-			</div>
-			<div>
-				<label for="nic" class="mb-1 block text-sm font-medium">{t('new.nic')}</label>
-				<select id="nic" class="input" bind:value={form.nicModel} aria-describedby="hw-help">
-					<option value="virtio">virtio ({t('new.recommended')})</option>
-					<option value="e1000">Intel e1000</option>
-					<option value="e1000e">Intel e1000e</option>
-					<option value="vmxnet3">VMware vmxnet3</option>
-				</select>
-			</div>
-			<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">{t('new.hwHelp')}</p>
 		</div>
 		<div>
 			<label for="net" class="mb-1 block text-sm font-medium">{t('new.network')}</label>
@@ -267,14 +259,6 @@
 				{#if serverFields.store}<p class="mt-1 text-sm text-red-800">{serverFields.store}</p>{/if}
 			</div>
 		{/if}
-		<div>
-			<label for="cpu" class="mb-1 block text-sm font-medium">{t('new.cpu')}</label>
-			<select id="cpu" class="input" bind:value={form.cpu} aria-describedby="cpu-help">
-				{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}
-			</select>
-			<p id="cpu-help" class="mt-1 text-sm text-slate-600">{t('new.cpuHelp')}</p>
-			{#if serverFields.cpu}<p class="mt-1 text-sm text-red-800">{serverFields.cpu}</p>{/if}
-		</div>
 		{#if network?.kind === 'bridge'}
 			<fieldset class="grid gap-2 sm:grid-cols-2">
 				<legend class="mb-1 text-sm font-medium">{t('new.staticIp')}</legend>
@@ -290,6 +274,103 @@
 				</div>
 				<p class="text-sm text-slate-600 sm:col-span-2">{t('new.staticHelp')}</p>
 			</fieldset>
+		{/if}
+		<fieldset class="flex flex-col gap-2">
+			<legend class="mb-1 text-sm font-medium">{t('new.moreDisks')}</legend>
+			{#each form.dataDisks as _, i (i)}
+				<div class="flex items-center gap-2">
+					<input type="number" class="input" bind:value={form.dataDisks[i]} min="1" max="2048" aria-label={t('new.dataDisk', { n: i + 1 })} />
+					<button type="button" class="btn btn-sm" aria-label={t('new.removeDisk', { n: i + 1 })} onclick={() => form.dataDisks.splice(i, 1)}>✕</button>
+				</div>
+			{/each}
+			{#if problem('data_disks')}<p class="text-sm text-red-800">{problem('data_disks')}</p>{/if}
+			{#if form.dataDisks.length < MAX_DATA_DISKS}
+				<button type="button" class="btn btn-sm self-start" onclick={() => form.dataDisks.push(20)}>{t('new.addDisk')}</button>
+			{/if}
+		</fieldset>
+		<fieldset class="flex flex-col gap-2">
+			<legend class="mb-1 text-sm font-medium">{t('new.moreNics')}</legend>
+			{#each form.extraNics as nic, i (i)}
+				<div class="flex items-center gap-2">
+					<select class="input" bind:value={nic.network} aria-label={t('new.extraNic', { n: i + 2 })}>
+						{#each networks as n (n.name)}<option value={n.name}>{n.name}</option>{/each}
+					</select>
+					<select class="input" bind:value={nic.model} aria-label={t('new.extraNicModel', { n: i + 2 })}>
+						{#each Object.entries(NIC_MODELS) as [id, name] (id)}<option value={id}>{name}</option>{/each}
+					</select>
+					<button type="button" class="btn btn-sm" aria-label={t('new.removeNic', { n: i + 2 })} onclick={() => form.extraNics.splice(i, 1)}>✕</button>
+				</div>
+			{/each}
+			{#if serverFields.extra_nics}<p class="text-sm text-red-800">{serverFields.extra_nics}</p>{/if}
+			{#if form.extraNics.length < MAX_EXTRA_NICS && networks.length}
+				<button type="button" class="btn btn-sm self-start" onclick={() => form.extraNics.push({ network: networks[0].name, model: form.nicModel })}>{t('new.addNic')}</button>
+			{/if}
+		</fieldset>
+		<div>
+			<label for="tags" class="mb-1 block text-sm font-medium">{t('new.tags')}</label>
+			<input id="tags" class="input" bind:value={form.tags} placeholder={t('new.tagsPh')} aria-invalid={!!problem('tags')} aria-describedby="tags-err" />
+			<p id="tags-err" class="mt-1 text-sm text-red-800">{problem('tags') ?? ''}</p>
+		</div>
+		<label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" bind:checked={form.autostart} /> {t('new.autostart')}</label>
+		{#if form.store && isSharedStore(form.store)}
+			<div>
+				<label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" bind:checked={form.ha} aria-describedby="ha-help" /> {t('vmd.ha')}</label>
+				<p id="ha-help" class="mt-1 text-sm text-slate-600">{t('new.haHelp')}</p>
+			</div>
+		{/if}
+		<label class="flex items-center gap-2 border-t border-slate-200 pt-3 text-sm font-medium"><input type="checkbox" bind:checked={advanced} /> {t('new.advanced')}</label>
+		{#if advanced || problem('start_order')}
+			<div>
+				<label for="fw" class="mb-1 block text-sm font-medium">Firmware</label>
+				<select id="fw" class="input" bind:value={form.firmware}>
+					<option value="bios">BIOS</option>
+					<option value="uefi">UEFI</option>
+				</select>
+			</div>
+			<div>
+				<label class="flex items-center gap-2 text-sm font-medium">
+					<input type="checkbox" bind:checked={form.secureBoot} disabled={form.firmware !== 'uefi'} aria-describedby="sb-help" /> {t('new.secureBoot')}
+				</label>
+				<p id="sb-help" class="mt-1 text-sm text-slate-600">{t('new.secureBootHelp')}</p>
+			</div>
+			<div>
+				<label class="flex items-center gap-2 text-sm font-medium">
+					<input type="checkbox" bind:checked={form.tpm} aria-describedby="tpm-help" /> {t('new.tpm')}
+				</label>
+				<p id="tpm-help" class="mt-1 text-sm text-slate-600">{t('new.tpmHelp')}</p>
+			</div>
+			<div class="grid gap-2 sm:grid-cols-2">
+				<div>
+					<label for="bus" class="mb-1 block text-sm font-medium">{t('new.diskBus')}</label>
+					<select id="bus" class="input" bind:value={form.diskBus} aria-describedby="hw-help">
+						<option value="virtio">virtio ({t('new.recommended')})</option>
+						<option value="sata">SATA</option>
+					</select>
+				</div>
+				<div>
+					<label for="nic" class="mb-1 block text-sm font-medium">{t('new.nic')}</label>
+					<select id="nic" class="input" bind:value={form.nicModel} aria-describedby="hw-help">
+						<option value="virtio">virtio ({t('new.recommended')})</option>
+						<option value="e1000">Intel e1000</option>
+						<option value="e1000e">Intel e1000e</option>
+						<option value="vmxnet3">VMware vmxnet3</option>
+					</select>
+				</div>
+				<p id="hw-help" class="text-sm text-slate-600 sm:col-span-2">{t('new.hwHelp')}</p>
+			</div>
+			<div>
+				<label for="cpu" class="mb-1 block text-sm font-medium">{t('new.cpu')}</label>
+				<select id="cpu" class="input" bind:value={form.cpu} aria-describedby="cpu-help">
+					{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}
+				</select>
+				<p id="cpu-help" class="mt-1 text-sm text-slate-600">{t('new.cpuHelp')}</p>
+				{#if serverFields.cpu}<p class="mt-1 text-sm text-red-800">{serverFields.cpu}</p>{/if}
+			</div>
+			<div>
+				<label for="order" class="mb-1 block text-sm font-medium">{t('new.startOrder')}</label>
+				<input id="order" type="number" class="input" bind:value={form.startOrder} min="0" max="9999" aria-invalid={!!problem('start_order')} aria-describedby="order-help" />
+				<p id="order-help" class="mt-1 text-sm {problem('start_order') ? 'text-red-800' : 'text-slate-600'}">{problem('start_order') ?? t('new.startOrderHelp')}</p>
+			</div>
 		{/if}
 	{:else if step === 2}
 		{#if form.source === 'cloud'}
@@ -343,7 +424,12 @@
 			{:else}
 				<dt class="text-slate-600">{t('new.secondCdShort')}</dt><dd>{form.extraIso || t('new.noneLower')}</dd>
 			{/if}
+			{#if form.dataDisks.length}<dt class="text-slate-600">{t('new.moreDisks')}</dt><dd>{form.dataDisks.map((d) => `${d} GiB`).join(', ')}</dd>{/if}
+			{#if form.extraNics.length}<dt class="text-slate-600">{t('new.moreNics')}</dt><dd>{form.extraNics.map((n) => `${n.network} (${NIC_MODELS[n.model]})`).join(', ')}</dd>{/if}
+			{#if form.tags.trim()}<dt class="text-slate-600">{t('new.tags')}</dt><dd>{parseTags(form.tags).join(', ')}</dd>{/if}
+			<dt class="text-slate-600">{t('new.autostart')}</dt><dd>{form.autostart ? t('common.yes') : t('common.no')}{form.ha && form.store && isSharedStore(form.store) ? ' · HA' : ''}</dd>
 		</dl>
+		<label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" bind:checked={form.start} /> {t('new.startNow')}</label>
 		{#if problems.length}<p class="text-sm text-red-800">{t('new.fix')}: {problems.map((p) => p.message).join('; ')}</p>{/if}
 	{/if}
 

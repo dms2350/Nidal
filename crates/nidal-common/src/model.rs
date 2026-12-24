@@ -100,6 +100,23 @@ pub struct CreateInstanceRequest {
     /// defecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta.
     #[serde(default)]
     pub guest_agent: Option<bool>,
+    /// Encenderla al terminar de crearla; por defecto sí.
+    #[serde(default)]
+    pub start: Option<bool>,
+    /// Orden de arranque con el host: menor antes; por defecto 0.
+    #[serde(default)]
+    pub start_order: Option<u32>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Alta disponibilidad; exige los discos en un almacén compartido (`store`). Por defecto no.
+    #[serde(default)]
+    pub ha: bool,
+    /// Discos de datos, vacíos: como mucho 3.
+    #[serde(default)]
+    pub data_disks: Vec<AddDiskRequest>,
+    /// Tarjetas de red además de la principal: como mucho 7.
+    #[serde(default)]
+    pub extra_nics: Vec<AddNicRequest>,
 }
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
@@ -218,7 +235,7 @@ pub struct DataDiskView {
     pub size_gb: u32,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AddDiskRequest {
     /// 1 a 2048.
     pub size_gb: u32,
@@ -233,7 +250,7 @@ pub struct GrowDiskRequest {
 /// Como mucho 3 discos de datos: con SATA, el AHCI de q35 tiene 6 puertos (2 CD y el sistema).
 pub const MAX_DATA_DISKS: u8 = 3;
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AddNicRequest {
     /// Red: `default` (NAT) o `lan`.
     pub network: String,

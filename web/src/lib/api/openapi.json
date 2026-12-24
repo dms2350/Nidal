@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.44.3"
+    "version": "0.45.0"
   },
   "paths": {
     "/api/about": {
@@ -4055,6 +4055,13 @@
             ],
             "description": "Modelo de CPU (`GET`: uno de `host`, `qemu64`, `Nehalem`, `Haswell-noTSX`, `EPYC`); por defecto\n`host`. Uno genérico permite migrar en vivo entre nodos con CPUs distintas."
           },
+          "data_disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddDiskRequest"
+            },
+            "description": "Discos de datos, vacíos: como mucho 3."
+          },
           "disk_bus": {
             "oneOf": [
               {
@@ -4082,6 +4089,13 @@
             ],
             "description": "ISO opcional para la segunda unidad de CD (p. ej. virtio-win)."
           },
+          "extra_nics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddNicRequest"
+            },
+            "description": "Tarjetas de red además de la principal: como mucho 7."
+          },
           "firmware": {
             "oneOf": [
               {
@@ -4105,6 +4119,10 @@
               "null"
             ],
             "description": "Instalar `qemu-guest-agent` en el primer arranque, con cloud-init (necesita Internet); por\ndefecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta."
+          },
+          "ha": {
+            "type": "boolean",
+            "description": "Alta disponibilidad; exige los discos en un almacén compartido (`store`). Por defecto no."
           },
           "image": {
             "type": "string"
@@ -4163,12 +4181,34 @@
             },
             "description": "Con una imagen cloud deben venir claves; con una ISO se ignoran."
           },
+          "start": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Encenderla al terminar de crearla; por defecto sí."
+          },
+          "start_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Orden de arranque con el host: menor antes; por defecto 0.",
+            "minimum": 0
+          },
           "store": {
             "type": [
               "string",
               "null"
             ],
             "description": "Almacén NFS (`GET /api/backup-stores`) o pool de volúmenes finos del nodo\n(`GET /api/thin-pools`) donde guardar los discos; sin él, el disco local del nodo. Con\ndiscos compartidos (NFS) la VM se puede migrar sin copiarlos."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "tpm": {
             "type": "boolean",

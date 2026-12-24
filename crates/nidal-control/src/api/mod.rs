@@ -1050,6 +1050,47 @@ mod tests {
         assert_eq!(ev[0]["action"], "snapshot_delete");
     }
 
+    /// Discos, tarjetas y ajustes en el alta, sin encender; si algo falla no queda nada a medias.
+    #[tokio::test]
+    async fn create_with_disks_nics_and_settings() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("web"));
+        body["start"] = json!(false);
+        body["tags"] = json!(["prod"]);
+        body["start_order"] = json!(3);
+        body["data_disks"] = json!([{"size_gb": 5}, {"size_gb": 7}]);
+        body["extra_nics"] = json!([{"network": "nada"}]);
+        let (st, _) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (_, list) = app.call("GET", "/api/instances", None).await;
+        assert_eq!(list, json!([]));
+
+        body["extra_nics"] = json!([{"network": "default", "model": "e1000"}]);
+        let (st, vm) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::CREATED, "{vm}");
+        assert_eq!(vm["observed_state"], "stopped");
+        assert_eq!(
+            (&vm["tags"], &vm["start_order"]),
+            (&json!(["prod"]), &json!(3))
+        );
+        assert_eq!(
+            vm["data_disks"],
+            json!([{"slot": 1, "size_gb": 5}, {"slot": 2, "size_gb": 7}])
+        );
+        assert_eq!(vm["extra_nics"][0]["model"], "e1000");
+        assert_ne!(vm["extra_nics"][0]["ip"], vm["ip"]);
+        assert!(!app.node.calls().contains(&"start".to_owned()));
+        let (st, _) = post(&app, "start", None).await;
+        assert_eq!(st, StatusCode::OK);
+
+        // La cuota cuenta todos los discos: 10 + 12 que ya hay, y otros tantos no caben en 40.
+        app.call("PUT", "/api/quota", Some(json!({"disk_gb": 40})))
+            .await;
+        body["name"] = json!("otra");
+        let (st, _) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
     async fn finish(app: &TestApp, v: &Value) -> Value {
         let task = v["task_id"].as_str().expect("task_id").to_owned();
         for _ in 0..100 {
