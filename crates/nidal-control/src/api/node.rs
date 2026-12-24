@@ -8,8 +8,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, LogQuery, NodeApi, cidrs_overlap,
-    is_hostname, nat_bridge, parse_cidr4,
+    DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, LogQuery, NodeApi, PowerAction,
+    cidrs_overlap, is_hostname, nat_bridge, parse_cidr4,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -40,6 +40,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_services))
         .routes(routes!(restart_service))
         .routes(routes!(read_log))
+        .routes(routes!(power_node))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -248,6 +249,56 @@ async fn list_services(
     Ok(Json(find_node(&s, &id)?.services().await?))
 }
 
+/// 409 si hay alguna tarea en marcha, en cualquier nodo: una puede usar varios.
+async fn no_tasks(s: &AppState) -> Result<(), ApiError> {
+    let running: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE status IN ('queued', 'running')")
+            .fetch_one(&s.pool)
+            .await?;
+    if running > 0 {
+        return Err(ApiError::Conflict(
+            "hay tareas en marcha y se cortarían: espera a que acaben".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, ToSchema)]
+struct PowerRequest {
+    action: PowerAction,
+    /// Nombre del equipo (`info.hostname`), para no equivocarse de nodo.
+    hostname: String,
+}
+
+/// Reinicia o apaga el equipo. Antes se apagan sus VMs, cada una con su plazo.
+#[utoipa::path(post, path = "/api/nodes/{id}/power", params(("id" = String, Path, description = "Id del nodo")), request_body = PowerRequest, responses(
+    (status = 202, description = "Pedido; empieza un segundo después de contestar"),
+    (status = 400, description = "Ese no es el nombre del equipo"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Hay tareas en marcha que se cortarían, o el nodo lo rechazó"),
+))]
+async fn power_node(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<PowerRequest>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let node = find_node(&s, &id)?;
+    if req.hostname != node.host_info().await?.hostname {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "hostname",
+            message: "no es el nombre de este equipo".into(),
+        }]));
+    }
+    no_tasks(&s).await?;
+    let asked = node.power(req.action).await;
+    asked.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// Reinicia un servicio de Nidal. Las VMs siguen encendidas.
 #[utoipa::path(post, path = "/api/nodes/{id}/services/{name}/restart", params(
     ("id" = String, Path, description = "Id del nodo"),
@@ -266,16 +317,7 @@ async fn restart_service(
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::SysModify, None)?;
     let node = find_node(&s, &id)?;
-    // Una tarea puede usar varios nodos: cuentan todas.
-    let running: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE status IN ('queued', 'running')")
-            .fetch_one(&s.pool)
-            .await?;
-    if running > 0 {
-        return Err(ApiError::Conflict(
-            "hay tareas en marcha y se cortarían: espera a que acaben".into(),
-        ));
-    }
+    no_tasks(&s).await?;
     let restarted = node.restart_service(&name).await;
     restarted.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.49.2"
+    "version": "0.49.3"
   },
   "paths": {
     "/api/about": {
@@ -3436,6 +3436,53 @@
         }
       }
     },
+    "/api/nodes/{id}/power": {
+      "post": {
+        "summary": "Reinicia o apaga el equipo. Antes se apagan sus VMs, cada una con su plazo.",
+        "operationId": "power_node",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Pedido; empieza un segundo después de contestar"
+          },
+          "400": {
+            "description": "Ese no es el nombre del equipo"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Hay tareas en marcha que se cortarían, o el nodo lo rechazó"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/services": {
       "get": {
         "summary": "Servicios de Nidal en un nodo, sin los de cada VM.",
@@ -6838,6 +6885,30 @@
             "type": "integer",
             "format": "int64",
             "description": "Milisegundos Unix."
+          }
+        }
+      },
+      "PowerAction": {
+        "type": "string",
+        "description": "Qué hacer con el equipo entero.",
+        "enum": [
+          "reboot",
+          "shutdown"
+        ]
+      },
+      "PowerRequest": {
+        "type": "object",
+        "required": [
+          "action",
+          "hostname"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PowerAction"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Nombre del equipo (`info.hostname`), para no equivocarse de nodo."
           }
         }
       },

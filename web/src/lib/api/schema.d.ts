@@ -1187,6 +1187,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/power": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reinicia o apaga el equipo. Antes se apagan sus VMs, cada una con su plazo. */
+        post: operations["power_node"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/services": {
         parameters: {
             query?: never;
@@ -2472,6 +2489,16 @@ export interface components {
              * @description Milisegundos Unix.
              */
             ts: number;
+        };
+        /**
+         * @description Qué hacer con el equipo entero.
+         * @enum {string}
+         */
+        PowerAction: "reboot" | "shutdown";
+        PowerRequest: {
+            action: components["schemas"]["PowerAction"];
+            /** @description Nombre del equipo (`info.hostname`), para no equivocarse de nodo. */
+            hostname: string;
         };
         /**
          * @description Privilegio fino. Los de sistema, usuarios y almacenamiento solo cuentan si se asignan para todo
@@ -6557,6 +6584,66 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    power_node: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PowerRequest"];
+            };
+        };
+        responses: {
+            /** @description Pedido; empieza un segundo después de contestar */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ese no es el nombre del equipo */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hay tareas en marcha que se cortarían, o el nodo lo rechazó */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

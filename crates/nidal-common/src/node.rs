@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, ImageInfo,
-    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, ObservedState, Progress,
-    RuntimeInfo, Service, SnapshotOp, StopPlan, UsbDevice, VmCounters, VmFirewall,
+    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, ObservedState, PowerAction,
+    Progress, RuntimeInfo, Service, SnapshotOp, StopPlan, UsbDevice, VmCounters, VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -187,6 +187,8 @@ pub trait NodeApi: Send + Sync {
     async fn services(&self) -> anyhow::Result<Vec<Service>>;
     /// Reinicia uno de ellos sin tocar las VMs. El de Nidal se reinicia después de contestar.
     async fn restart_service(&self, name: &str) -> anyhow::Result<()>;
+    /// Reinicia o apaga el equipo después de contestar; antes, systemd apaga las VMs en su orden.
+    async fn power(&self, action: PowerAction) -> anyhow::Result<()>;
     /// Las últimas 500 líneas del registro del equipo que cumplen el filtro, en orden.
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>>;
     /// Deja una VM en marcha con esos USB del nodo y ninguno más. Parada, no hace nada: los conecta el

@@ -11,8 +11,9 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
     HostInfo, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery,
-    NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, S3Store, Service, ShutdownTimeout,
-    SnapshotOp, StaleRam, StopPlan, UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    NetworkSpec, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo, S3Store, Service,
+    ShutdownTimeout, SnapshotOp, StaleRam, StopPlan, UsbDevice, VmCounters, VmFirewall,
+    WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -577,6 +578,11 @@ impl NodeApi for FakeNode {
 
     async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
         self.record(&format!("restart_service {name}"));
+        Ok(())
+    }
+
+    async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
+        self.record(&format!("power {action:?}"));
         Ok(())
     }
 

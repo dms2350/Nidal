@@ -71,8 +71,8 @@ export const HELP = {
 		en: { title: 'Physical disks', body: ['The disks of the host, what they are used for and what they say about their health (S.M.A.R.T.). If one shows as "Failing", copy what you have on it and replace it as soon as you can.', 'Wear is the life an SSD has used up: at 100% it has written all the manufacturer guarantees. In the details, a lower value is worse, and when it reaches the threshold the disk is considered bad.'] }
 	},
 	system: {
-		es: { title: 'Sistema', body: ['Los servicios de Nidal en el equipo. Reiniciarlos no apaga ninguna VM, pero espera a que no haya tareas en marcha.', 'El registro es el del equipo: lo de Nidal y sus VMs o, si lo eliges, todo. Solo lo ve quien puede cambiar el nodo.'] },
-		en: { title: 'System', body: ['The Nidal services on the host. Restarting them does not shut down any VM, but it waits until no tasks are running.', 'The log is that of the host: Nidal and its VMs or, if you choose so, everything. Only those who can change the node see it.'] }
+		es: { title: 'Sistema', body: ['Los servicios de Nidal en el equipo. Reiniciarlos no apaga ninguna VM, pero espera a que no haya tareas en marcha.', 'El registro es el del equipo: lo de Nidal y sus VMs o, si lo eliges, todo. Solo lo ve quien puede cambiar el nodo.', 'Reiniciar o apagar el equipo apaga antes sus VMs, en su orden y con su plazo. Se confirma escribiendo el nombre del equipo.'] },
+		en: { title: 'System', body: ['The Nidal services on the host. Restarting them does not shut down any VM, but it waits until no tasks are running.', 'The log is that of the host: Nidal and its VMs or, if you choose so, everything. Only those who can change the node see it.', 'Rebooting or powering off the host shuts down its VMs first, in their order and with their time. You confirm it by typing the name of the host.'] }
 	},
 	users: {
 		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.'] },

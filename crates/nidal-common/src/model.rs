@@ -821,6 +821,14 @@ pub struct Service {
     pub restartable: bool,
 }
 
+/// Qué hacer con el equipo entero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerAction {
+    Reboot,
+    Shutdown,
+}
+
 /// Qué líneas del registro de un nodo se piden.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

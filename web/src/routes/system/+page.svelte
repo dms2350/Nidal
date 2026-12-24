@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { api, errorText, type LogEntry, type Service } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import NodePower from '#lib/components/NodePower.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -119,7 +120,10 @@
 
 <svelte:head><title>{t('nav.system')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">{t('nav.system')}</h1>
+<div class="mb-4 flex flex-wrap items-center gap-4">
+	<h1>{t('nav.system')}</h1>
+	{#if can('Sys.Modify')}{#key node}<NodePower {node} onerror={(m) => (error = m)} />{/key}{/if}
+</div>
 <ErrorBanner message={error} />
 
 <section class="card table-wrap mt-3" aria-labelledby="services-h">

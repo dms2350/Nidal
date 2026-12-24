@@ -431,6 +431,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::HostDisks => v(node.host_disks().await?)?,
         Call::Services => v(node.services().await?)?,
         Call::RestartService(name) => v(node.restart_service(&name).await?)?,
+        Call::Power(action) => v(node.power(action).await?)?,
         Call::Log(query) => v(node.log(&query).await?)?,
         Call::SetUsb { id, devices } => v(node.set_usb(id, &devices).await?)?,
         Call::SetStopPlan { id, plan } => v(node.set_stop_plan(id, plan).await?)?,

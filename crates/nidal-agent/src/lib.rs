@@ -40,10 +40,10 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostDisk, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, LogEntry,
     LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi,
-    ObservedState, Progress, RuntimeInfo, S3Store, SECURE_VARS, Service, ShutdownTimeout,
-    SnapshotOp, StopPlan, TPM_STATE, UsbDevice, VmCounters, VmFirewall, WatchdogState,
-    disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
-    validate_s3,
+    ObservedState, PowerAction, Progress, RuntimeInfo, S3Store, SECURE_VARS, Service,
+    ShutdownTimeout, SnapshotOp, StopPlan, TPM_STATE, UsbDevice, VmCounters, VmFirewall,
+    WatchdogState, disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file,
+    nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -1031,6 +1031,11 @@ impl NodeApi for Agent {
 
     async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
         services::restart(name).await
+    }
+
+    async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
+        services::power(action);
+        Ok(())
     }
 
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {

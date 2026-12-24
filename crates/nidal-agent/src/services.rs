@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::{ADMIN_PASSWORD_LOG, LogEntry, LogQuery, Service};
+use nidal_common::{ADMIN_PASSWORD_LOG, LogEntry, LogQuery, PowerAction, Service};
 use serde_json::Value;
 use tokio::process::Command;
 
@@ -77,19 +77,30 @@ pub async fn restart(name: &str) -> anyhow::Result<()> {
         run("systemctl", &["restart", name]).await?;
         return Ok(());
     }
-    // Es este mismo proceso: antes tiene que salir la respuesta.
-    tokio::spawn(async {
+    systemctl_later(vec!["restart", SERVER]);
+    Ok(())
+}
+
+pub fn power(action: PowerAction) {
+    let verb = match action {
+        PowerAction::Reboot => "reboot",
+        PowerAction::Shutdown => "poweroff",
+    };
+    tracing::warn!("{verb} del equipo pedido desde la API");
+    systemctl_later(vec![verb]);
+}
+
+/// Para órdenes que acaban con este mismo proceso: antes tiene que salir la respuesta.
+fn systemctl_later(args: Vec<&'static str>) {
+    tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let restart = Command::new("systemctl")
-            .args(["--no-block", "restart", SERVER])
-            .status();
+        let mut systemctl = Command::new("systemctl");
         // Sin código de salida lo cortó systemd al parar este servicio: es que ha funcionado.
-        match restart.await {
+        match systemctl.arg("--no-block").args(&args).status().await {
             Ok(s) if s.success() || s.code().is_none() => {}
-            r => tracing::error!("no se pudo reiniciar {SERVER}: {r:?}"),
+            r => tracing::error!("systemctl {} falló: {r:?}", args.join(" ")),
         }
     });
-    Ok(())
 }
 
 /// Quita los colores de terminal (`ESC [ … m`) que Nidal dejaba en el registro hasta la v0.49.1.

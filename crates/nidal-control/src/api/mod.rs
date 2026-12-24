@@ -2447,6 +2447,10 @@ mod tests {
         .unwrap();
         let (st, _) = app.call("POST", restart, None).await;
         assert_eq!(st, StatusCode::CONFLICT, "cortaría la copia");
+        let power = "/api/nodes/local/power";
+        let off = |name: &str| Some(json!({ "action": "shutdown", "hostname": name }));
+        let (st, _) = app.call("POST", power, off("fake")).await;
+        assert_eq!(st, StatusCode::CONFLICT, "cortaría la copia");
         sqlx::query("UPDATE tasks SET status = 'succeeded'")
             .execute(&app.pool)
             .await
@@ -2458,6 +2462,12 @@ mod tests {
             calls.last().unwrap(),
             "restart_service nidal-server.service"
         );
+        let (st, _) = app.call("POST", power, off("otro")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(app.node.calls().len(), calls.len(), "no llega al nodo");
+        let (st, _) = app.call("POST", power, off("fake")).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(app.node.calls().last().unwrap(), "power Shutdown");
 
         let log = "/api/nodes/local/log?unit=nidal-*&warnings=true&since=5";
         let (st, v) = app.call("GET", log, None).await;
@@ -2476,8 +2486,9 @@ mod tests {
             .call_as(&token, "GET", "/api/nodes/local/services", None)
             .await;
         assert_eq!(st, StatusCode::OK);
-        for (method, url) in [("GET", log), ("POST", restart)] {
-            let (st, _) = app.call_as(&token, method, url, None).await;
+        for (method, url) in [("GET", log), ("POST", restart), ("POST", power)] {
+            let body = off("fake").filter(|_| url == power);
+            let (st, _) = app.call_as(&token, method, url, body).await;
             assert_eq!(st, StatusCode::FORBIDDEN, "{method}");
         }
     }

@@ -12,9 +12,9 @@ use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
     IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize, LogEntry,
-    LogQuery, NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo, S3Store,
-    Service, SnapshotOp, StopPlan, TASK_PATH, Task, TaskLine, UploadQuery, UsbDevice, VM_FILE_PATH,
-    VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress, RemoteError, RuntimeInfo,
+    S3Store, Service, SnapshotOp, StopPlan, TASK_PATH, Task, TaskLine, UploadQuery, UsbDevice,
+    VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -334,6 +334,9 @@ impl NodeApi for RemoteNode {
     }
     async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
         self.call(Call::RestartService(name.to_owned())).await
+    }
+    async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
+        self.call(Call::Power(action)).await
     }
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
         self.call(Call::Log(query.clone())).await
