@@ -16,6 +16,35 @@ use nidal_agent::Agent;
 use nidal_control::{AppState, Limits, auth, db, metrics, reconcile};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
+use tracing_subscriber::registry::LookupSpan;
+
+/// Líneas para journald: empiezan por `<N>`, su prioridad, para que `journalctl -p` las distinga.
+struct Journal;
+
+impl<S, N> FormatEvent<S, N> for Journal
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> std::fmt::Result {
+        let priority = match *event.metadata().level() {
+            tracing::Level::ERROR => 3,
+            tracing::Level::WARN => 4,
+            tracing::Level::INFO => 6,
+            _ => 7,
+        };
+        write!(writer, "<{priority}>")?;
+        let plain = tracing_subscriber::fmt::format().without_time();
+        plain.format_event(ctx, writer, event)
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Servidor Nidal (control + agente)")]
@@ -104,9 +133,14 @@ async fn main() -> anyhow::Result<()> {
         );
         return Ok(());
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    let log = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()));
+    // journald ya pone la hora; los colores le hacen guardar cada línea como binario.
+    if std::env::var_os("JOURNAL_STREAM").is_some() {
+        log.with_ansi(false).event_format(Journal).init();
+    } else {
+        log.init();
+    }
     if cfg.stop_guests {
         return Agent::new(cfg.data_dir, cfg.run_dir).stop_guests().await;
     }

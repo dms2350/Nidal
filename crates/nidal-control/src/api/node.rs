@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, cidrs_overlap, is_hostname, nat_bridge,
-    parse_cidr4,
+    DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, LogQuery, NodeApi, cidrs_overlap,
+    is_hostname, nat_bridge, parse_cidr4,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -36,6 +37,9 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_thin_pools))
         .routes(routes!(list_usb))
         .routes(routes!(list_disks))
+        .routes(routes!(list_services))
+        .routes(routes!(restart_service))
+        .routes(routes!(read_log))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -204,9 +208,7 @@ async fn list_usb(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<nidal_common::UsbDevice>>, ApiError> {
     u.require(Priv::SysAudit, None)?;
-    let node = s.nodes.read().unwrap().get(&id).cloned();
-    let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))?;
-    Ok(Json(node.usb_devices().await?))
+    Ok(Json(find_node(&s, &id)?.usb_devices().await?))
 }
 
 /// Discos físicos de un nodo: en qué se usan y su salud.
@@ -222,9 +224,82 @@ async fn list_disks(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<nidal_common::HostDisk>>, ApiError> {
     u.require(Priv::SysAudit, None)?;
-    let node = s.nodes.read().unwrap().get(&id).cloned();
-    let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))?;
-    Ok(Json(node.host_disks().await?))
+    Ok(Json(find_node(&s, &id)?.host_disks().await?))
+}
+
+fn find_node(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
+    let node = s.nodes.read().unwrap().get(id).cloned();
+    node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))
+}
+
+/// Servicios de Nidal en un nodo, sin los de cada VM.
+#[utoipa::path(get, path = "/api/nodes/{id}/services", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = Vec<nidal_common::Service>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+))]
+async fn list_services(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<nidal_common::Service>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    Ok(Json(find_node(&s, &id)?.services().await?))
+}
+
+/// Reinicia un servicio de Nidal. Las VMs siguen encendidas.
+#[utoipa::path(post, path = "/api/nodes/{id}/services/{name}/restart", params(
+    ("id" = String, Path, description = "Id del nodo"),
+    ("name" = String, Path, description = "Unidad, como nidal-server.service"),
+), responses(
+    (status = 204, description = "Hecho; el propio Nidal se reinicia un segundo después de contestar"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe el nodo"),
+    (status = 409, description = "No se puede reiniciar, o hay tareas en marcha que se cortarían"),
+))]
+async fn restart_service(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path((id, name)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let node = find_node(&s, &id)?;
+    // Una tarea puede usar varios nodos: cuentan todas.
+    let running: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE status IN ('queued', 'running')")
+            .fetch_one(&s.pool)
+            .await?;
+    if running > 0 {
+        return Err(ApiError::Conflict(
+            "hay tareas en marcha y se cortarían: espera a que acaben".into(),
+        ));
+    }
+    let restarted = node.restart_service(&name).await;
+    restarted.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo.
+#[utoipa::path(get, path = "/api/nodes/{id}/log", params(("id" = String, Path, description = "Id del nodo"), LogQuery), responses(
+    (status = 200, body = Vec<nidal_common::LogEntry>, description = "Las últimas 500 líneas que cumplen el filtro, en orden"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "El nodo no pudo leerlo"),
+))]
+async fn read_log(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<LogQuery>,
+) -> Result<Json<Vec<nidal_common::LogEntry>>, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let lines = find_node(&s, &id)?.log(&q).await;
+    lines
+        .map(Json)
+        .map_err(|e| ApiError::Conflict(format!("{e:#}")))
 }
 
 /// Validez de un token para unir un nodo.

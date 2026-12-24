@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 /// Proyecto `default`, insertado por la migración inicial.
@@ -806,6 +806,46 @@ pub struct SmartValue {
     pub threshold: Option<u64>,
     pub raw: String,
     pub failing: bool,
+}
+
+/// Servicio de Nidal en un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Service {
+    /// Unidad de systemd.
+    pub name: String,
+    pub description: String,
+    /// El de systemd: `active`, `inactive`, `failed`...
+    pub state: String,
+    /// Desde cuándo está así (segundos Unix).
+    pub since: Option<i64>,
+    pub restartable: bool,
+}
+
+/// Qué líneas del registro de un nodo se piden.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LogQuery {
+    /// Unidad de systemd, con `*` si se quiere; sin ella, todo el equipo.
+    pub unit: Option<String>,
+    /// Solo avisos y errores.
+    #[serde(default)]
+    pub warnings: bool,
+    /// Desde este momento (segundos Unix).
+    pub since: Option<i64>,
+    /// Hasta este momento, incluido (segundos Unix).
+    pub until: Option<i64>,
+}
+
+/// Una línea del registro de un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LogEntry {
+    /// Segundos Unix.
+    pub at: i64,
+    /// La de syslog: hasta 3 es un error y 4 un aviso.
+    pub priority: u8,
+    /// Servicio de Nidal o programa que la escribió.
+    pub source: String,
+    pub message: String,
 }
 
 /// Dispositivo USB enchufado en un nodo.

@@ -1153,6 +1153,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo. */
+        get: operations["read_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/metrics": {
         parameters: {
             query?: never;
@@ -1164,6 +1181,40 @@ export interface paths {
         get: operations["metrics_of_node"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Servicios de Nidal en un nodo, sin los de cada VM. */
+        get: operations["list_services"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/services/{name}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reinicia un servicio de Nidal. Las VMs siguen encendidas. */
+        post: operations["restart_service"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2239,6 +2290,22 @@ export interface components {
             /** @description `null` en una red puente: la IP la da el DHCP de la red física. */
             ip?: string | null;
         };
+        /** @description Una línea del registro de un nodo. */
+        LogEntry: {
+            /**
+             * Format: int64
+             * @description Segundos Unix.
+             */
+            at: number;
+            message: string;
+            /**
+             * Format: int32
+             * @description La de syslog: hasta 3 es un error y 4 un aviso.
+             */
+            priority: number;
+            /** @description Servicio de Nidal o programa que la escribió. */
+            source: string;
+        };
         LoginRequest: {
             password: string;
             username: string;
@@ -2463,6 +2530,20 @@ export interface components {
         SaveImageRequest: {
             /** @description Nombre de la imagen qcow2 resultante. */
             name: string;
+        };
+        /** @description Servicio de Nidal en un nodo. */
+        Service: {
+            description: string;
+            /** @description Unidad de systemd. */
+            name: string;
+            restartable: boolean;
+            /**
+             * Format: int64
+             * @description Desde cuándo está así (segundos Unix).
+             */
+            since?: number | null;
+            /** @description El de systemd: `active`, `inactive`, `failed`... */
+            state: string;
         };
         SetPassword: {
             password: string;
@@ -6364,6 +6445,66 @@ export interface operations {
             };
         };
     };
+    read_log: {
+        parameters: {
+            query?: {
+                /** @description Unidad de systemd, con `*` si se quiere; sin ella, todo el equipo. */
+                unit?: string;
+                /** @description Solo avisos y errores. */
+                warnings?: boolean;
+                /** @description Desde este momento (segundos Unix). */
+                since?: number;
+                /** @description Hasta este momento, incluido (segundos Unix). */
+                until?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Las últimas 500 líneas que cumplen el filtro, en orden */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogEntry"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo leerlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     metrics_of_node: {
         parameters: {
             query?: {
@@ -6416,6 +6557,100 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_services: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restart_service: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Unidad, como nidal-server.service */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hecho; el propio Nidal se reinicia un segundo después de contestar */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el nodo */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se puede reiniciar, o hay tareas en marcha que se cortarían */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

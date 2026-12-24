@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.49.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.49.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.49.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.49.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -259,6 +259,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.48.5**: historial con filtros y permisos en la ficha de la VM. La pestaña Historial se puede filtrar por fechas, acción, persona y resultado, y dice lo que tardó cada acción; las que se hacen en segundo plano, como una copia o hibernar, enlazan a su tarea, con su registro. Las acciones anteriores a esta versión salen sin duración ni enlace. La pestaña nueva Permisos, para quien puede gestionar usuarios, enseña qué usuarios y grupos tienen un rol en esa VM, por ella misma o por tenerlo en todo el nodo, y permite dar y quitar los de la VM sin ir a Usuarios. También en la API (`GET /api/instances/{id}/events` con `since`, `until`, `action`, `user` y `failed`).
 - **v0.49.0**: el Resumen de cada nodo dice cómo está el equipo. Muestra el uso de CPU, la carga de los últimos 1, 5 y 15 minutos, la swap, cuánto lleva encendido, el modelo de CPU y si arrancó con UEFI o BIOS. Tiene además gráficas de CPU, espera de disco, carga, memoria, swap y red, de la última hora al último año, con la media o el máximo de cada tramo. Son de cada nodo, no solo del principal; el historial empieza a guardarse al actualizar. También en la API (`GET /api/nodes/{id}/metrics` con `period` y `max`). Actualiza también los demás nodos: de uno con una versión anterior no salen la espera de disco, la swap, la red ni el modelo de CPU.
 - **v0.49.1**: discos físicos con su salud. En el menú de cada nodo, «Discos físicos» muestra los discos del equipo: modelo, número de serie, tipo, tamaño y en qué se usan, o si están vacíos. Y también lo que dicen de su salud (S.M.A.R.T.): si avisan de que van a fallar, el desgaste de los SSD, la temperatura y el tiempo de uso, con todos los datos en «Detalles». Solo se miran: desde aquí no se cambia ni se borra nada. Un disco virtual, detrás de un RAID por hardware o dormido no dice su salud. También en la API (`GET /api/nodes/{id}/disks`). El paquete depende ahora de `smartmontools`. Actualiza también los demás nodos: uno con una versión anterior no puede dar esta lista.
+- **v0.49.2**: registro y servicios de Nidal en la web. En el menú de cada nodo, «Sistema» muestra los servicios de Nidal en ese equipo, cómo están y desde cuándo, y permite reiniciar Nidal o el DHCP de una red interna sin entrar por SSH: las VMs siguen encendidas, y si hay tareas en marcha se niega, porque las cortaría. Debajo está el registro del equipo, en directo o entre dos fechas: lo de Nidal y sus VMs, lo de un servicio o todo, y si quieres solo los avisos y errores. El registro solo lo ve quien puede cambiar el nodo, y la contraseña inicial de `admin` no sale en él. Además, `journalctl -u nidal-server` ya no lleva códigos de color y distingue los avisos y errores con `-p`; los de antes de esta versión no se distinguen. También en la API (`GET /api/nodes/{id}/services`, `POST /api/nodes/{id}/services/{name}/restart` y `GET /api/nodes/{id}/log`). Actualiza también los demás nodos: uno con una versión anterior no puede dar nada de esto.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

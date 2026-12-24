@@ -13,7 +13,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::{Json, response::IntoResponse};
 use axum_extra::extract::CookieJar;
-use nidal_common::{DEFAULT_PROJECT_ID, FieldError};
+use nidal_common::{ADMIN_PASSWORD_LOG, DEFAULT_PROJECT_ID, FieldError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -86,7 +86,7 @@ pub async fn bootstrap_admin(pool: &SqlitePool, password: Option<String>) -> any
         Some(p) => p,
         None => {
             let p = random_hex(12).map_err(|_| anyhow::anyhow!("sin entropía"))?;
-            warn!("usuario admin creado con contraseña aleatoria (se muestra una sola vez): {p}");
+            warn!("{ADMIN_PASSWORD_LOG} (se muestra una sola vez): {p}");
             p
         }
     };

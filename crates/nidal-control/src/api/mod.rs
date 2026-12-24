@@ -2430,6 +2430,58 @@ mod tests {
         assert_eq!(v["usb"], json!([]), "el clon no se lleva los USB");
     }
 
+    /// Reiniciar un servicio espera a que no haya tareas, y el registro es solo de quien cambia el nodo.
+    #[tokio::test]
+    async fn node_services_and_log() {
+        let app = TestApp::new().await;
+        let (st, v) = app.call("GET", "/api/nodes/local/services", None).await;
+        assert_eq!((st, &v[0]["restartable"]), (StatusCode::OK, &json!(true)));
+        let restart = "/api/nodes/local/services/nidal-server.service/restart";
+        sqlx::query(
+            "INSERT INTO tasks (id, project_id, kind, status, created_at)
+             VALUES ('t', ?, 'backup', 'running', 0)",
+        )
+        .bind(nidal_common::DEFAULT_PROJECT_ID.to_string())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let (st, _) = app.call("POST", restart, None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "cortaría la copia");
+        sqlx::query("UPDATE tasks SET status = 'succeeded'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, _) = app.call("POST", restart, None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let calls = app.node.calls();
+        assert_eq!(
+            calls.last().unwrap(),
+            "restart_service nidal-server.service"
+        );
+
+        let log = "/api/nodes/local/log?unit=nidal-*&warnings=true&since=5";
+        let (st, v) = app.call("GET", log, None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let line = v[0]["message"].as_str().unwrap();
+        assert!(line.contains("nidal-*") && line.contains("true"), "{line}");
+        let (st, _) = app.call("GET", "/api/nodes/nadie/log", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        let (id, token) = app.user_with_token("ana").await;
+        let grants = format!("/api/users/{id}/grants");
+        let auditor = json!({ "role": "Auditor", "vm": null });
+        let (st, v) = app.call("POST", &grants, Some(auditor)).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let (st, _) = app
+            .call_as(&token, "GET", "/api/nodes/local/services", None)
+            .await;
+        assert_eq!(st, StatusCode::OK);
+        for (method, url) in [("GET", log), ("POST", restart)] {
+            let (st, _) = app.call_as(&token, method, url, None).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{method}");
+        }
+    }
+
     /// Instalar el agente invitado: por defecto sí, se puede quitar y pasa al clon y a la VM nueva
     /// desde una copia; una copia anterior a la v0.40 no lo pide.
     #[tokio::test]

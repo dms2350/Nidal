@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.49.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.49.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.49.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.49.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -271,6 +271,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.48.5**: history filters, and permissions in the VM page. The History tab can be filtered by date, action, person and result, and tells how long each action took; those done in the background, such as a backup or hibernating, link to their task, with its log. Actions from before this version have no duration or link. The new Permissions tab, for those who can manage users, shows which users and groups have a role on that VM, given on the VM itself or on the whole node, and lets you give and remove the ones of the VM without going to Users. Also in the API (`GET /api/instances/{id}/events` with `since`, `until`, `action`, `user` and `failed`).
 - **v0.49.0**: the Summary of each node tells how the host is doing. It shows CPU usage, the load over the last 1, 5 and 15 minutes, swap, how long it has been up, the CPU model and whether it booted with UEFI or BIOS. It also has charts of CPU, disk wait, load, memory, swap and network, from the last hour to the last year, with the average or the peak of each interval. They exist for every node, not only the main one; history starts being saved when you upgrade. Also in the API (`GET /api/nodes/{id}/metrics` with `period` and `max`). Upgrade the other nodes too: one with an older version does not report disk wait, swap, network or CPU model.
 - **v0.49.1**: physical disks and their health. In the menu of each node, "Physical disks" shows the disks of the host: model, serial number, type, size and what they are used for, or whether they are empty. It also shows what they say about their health (S.M.A.R.T.): whether they warn that they are about to fail, the wear of SSDs, the temperature and the time in use, with every reading in "Details". It only looks: nothing is changed or erased from here. A virtual disk, one behind a hardware RAID or one that is asleep does not report its health. Also in the API (`GET /api/nodes/{id}/disks`). The package now depends on `smartmontools`. Upgrade the other nodes too: one with an older version cannot give this list.
+- **v0.49.2**: the log and the services of Nidal on the web. In the menu of each node, "System" shows the Nidal services on that host, how they are and since when, and lets you restart Nidal or the DHCP of an internal network without going in through SSH: the VMs keep running, and it refuses while tasks are running, because it would cut them. Below is the log of the host, live or between two dates: that of Nidal and its VMs, of one service or all of it, and only warnings and errors if you like. Only those who can change the node see the log, and the initial `admin` password is not shown in it. Also, `journalctl -u nidal-server` no longer has colour codes and tells warnings and errors apart with `-p`; those from before this version are not told apart. Also in the API (`GET /api/nodes/{id}/services`, `POST /api/nodes/{id}/services/{name}/restart` and `GET /api/nodes/{id}/log`). Upgrade the other nodes too: one with an older version cannot give any of this.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -28,6 +28,9 @@ use serde::{Deserialize, Serialize};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Así empieza la línea del registro con la contraseña inicial de `admin`: la web no la enseña.
+pub const ADMIN_PASSWORD_LOG: &str = "usuario admin creado con contraseña aleatoria";
+
 /// Respuesta de `GET /api/health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Health {

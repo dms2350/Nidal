@@ -83,6 +83,7 @@ export function nodeMenu(id: string): Item[] {
 		{ href: `/storage${q}`, label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' },
 		{ href: `/disks${q}`, label: 'nav.hostDisks', icon: 'gauge', need: 'Sys.Audit' },
 		{ href: `/network${q}`, label: 'nav.networks', icon: 'net' },
+		{ href: `/system${q}`, label: 'nav.system', icon: 'sliders', need: 'Sys.Audit' },
 		{ href: `/tasks${q}`, label: 'nav.tasks', icon: 'tasks' }
 	];
 }

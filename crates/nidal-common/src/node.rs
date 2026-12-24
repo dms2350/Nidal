@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, ImageInfo,
-    InstanceSpec, LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp,
-    StopPlan, UsbDevice, VmCounters, VmFirewall,
+    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, ObservedState, Progress,
+    RuntimeInfo, Service, SnapshotOp, StopPlan, UsbDevice, VmCounters, VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -183,6 +183,12 @@ pub trait NodeApi: Send + Sync {
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>>;
     /// Discos físicos, con su salud. Tarda lo que tarden en contestar, como mucho unos segundos.
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>>;
+    /// Servicios de Nidal en el nodo, sin los de cada VM.
+    async fn services(&self) -> anyhow::Result<Vec<Service>>;
+    /// Reinicia uno de ellos sin tocar las VMs. El de Nidal se reinicia después de contestar.
+    async fn restart_service(&self, name: &str) -> anyhow::Result<()>;
+    /// Las últimas 500 líneas del registro del equipo que cumplen el filtro, en orden.
+    async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>>;
     /// Deja una VM en marcha con esos USB del nodo y ninguno más. Parada, no hace nada: los conecta el
     /// arranque.
     async fn set_usb(&self, id: Uuid, devices: &[String]) -> anyhow::Result<()>;

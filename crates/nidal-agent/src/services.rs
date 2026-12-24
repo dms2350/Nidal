@@ -1,0 +1,220 @@
+//! Servicios de Nidal en el nodo (systemd) y el registro del equipo (journald).
+
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use nidal_common::{ADMIN_PASSWORD_LOG, LogEntry, LogQuery, Service};
+use serde_json::Value;
+use tokio::process::Command;
+
+const SERVER: &str = "nidal-server.service";
+/// Lo que se puede reiniciar sin tocar ninguna VM. Las unidades de las VMs no salen: tienen su ficha.
+const UNITS: [&str; 5] = [
+    SERVER,
+    "nidal-guests.service",
+    "nidal-upgrade.service",
+    "nidal-dhcp.service",
+    "nidal-dhcp-*.service",
+];
+const TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_LINES: &str = "500";
+/// En caracteres: una línea enorme no puede llenar la respuesta.
+const MAX_MESSAGE: usize = 4000;
+
+async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
+    let out = Command::new(program)
+        .args(args)
+        .env("LC_ALL", "C")
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(TIMEOUT, out)
+        .await
+        .with_context(|| format!("{program} no responde"))?
+        .with_context(|| format!("no se pudo ejecutar {program}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("{program} falló: {}", stderr.trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Bloques `Clave=valor` separados por una línea en blanco, uno por unidad.
+fn parse_show(out: &str) -> Vec<Service> {
+    let unit = |block: &str| {
+        let get = |key: &str| {
+            let mut lines = block.lines().filter_map(|l| l.split_once('='));
+            lines.find(|(k, _)| *k == key).map(|(_, v)| v.to_owned())
+        };
+        let name = get("Id")?;
+        (get("LoadState")? == "loaded").then_some(Service {
+            restartable: name == SERVER || name.starts_with("nidal-dhcp"),
+            description: get("Description").unwrap_or_default(),
+            state: get("ActiveState")?,
+            since: get("StateChangeTimestamp").and_then(|t| t.strip_prefix('@')?.parse().ok()),
+            name,
+        })
+    };
+    out.split("\n\n").filter_map(unit).collect()
+}
+
+pub async fn list() -> anyhow::Result<Vec<Service>> {
+    let props = "Id,Description,LoadState,ActiveState,StateChangeTimestamp";
+    let args = [&["show", "--timestamp=unix", "-p", props], &UNITS[..]].concat();
+    Ok(parse_show(&run("systemctl", &args).await?))
+}
+
+/// Reinicia uno de los de `list`; las VMs siguen encendidas.
+pub async fn restart(name: &str) -> anyhow::Result<()> {
+    if !list()
+        .await?
+        .iter()
+        .any(|s| s.name == name && s.restartable)
+    {
+        bail!("{name} no es un servicio que se pueda reiniciar");
+    }
+    tracing::info!("reinicio de {name} pedido desde la API");
+    if name != SERVER {
+        run("systemctl", &["restart", name]).await?;
+        return Ok(());
+    }
+    // Es este mismo proceso: antes tiene que salir la respuesta.
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let restart = Command::new("systemctl")
+            .args(["--no-block", "restart", SERVER])
+            .status();
+        // Sin código de salida lo cortó systemd al parar este servicio: es que ha funcionado.
+        match restart.await {
+            Ok(s) if s.success() || s.code().is_none() => {}
+            r => tracing::error!("no se pudo reiniciar {SERVER}: {r:?}"),
+        }
+    });
+    Ok(())
+}
+
+/// Quita los colores de terminal (`ESC [ … m`) que Nidal dejaba en el registro hasta la v0.49.1.
+fn plain(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |out, p| {
+        out + p.split_once('m').map_or(p, |(_, rest)| rest)
+    })
+}
+
+fn parse_entry(line: &str) -> Option<LogEntry> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let text = |key: &str| v[key].as_str().map(str::to_owned);
+    // Con bytes de control, journald da el mensaje como una lista de números.
+    let message = match &v["MESSAGE"] {
+        Value::Array(bytes) => {
+            let bytes: Vec<u8> = bytes
+                .iter()
+                .filter_map(|b| b.as_u64()?.try_into().ok())
+                .collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        m => m.as_str()?.to_owned(),
+    };
+    let mut message: String = plain(&message).chars().take(MAX_MESSAGE).collect();
+    if let Some(at) = message.find(ADMIN_PASSWORD_LOG) {
+        message.truncate(at + ADMIN_PASSWORD_LOG.len());
+    }
+    let unit = text("_SYSTEMD_UNIT").filter(|u| u.starts_with("nidal-"));
+    Some(LogEntry {
+        at: text("__REALTIME_TIMESTAMP")?.parse::<i64>().ok()? / 1_000_000,
+        priority: text("PRIORITY").and_then(|p| p.parse().ok()).unwrap_or(6),
+        source: unit
+            .map(|u| u.trim_end_matches(".service").to_owned())
+            .or_else(|| text("SYSLOG_IDENTIFIER"))
+            .unwrap_or_default(),
+        message,
+    })
+}
+
+fn log_args(q: &LogQuery) -> anyhow::Result<Vec<String>> {
+    let mut args: Vec<String> = ["--no-pager", "--all", "-o", "json", "-n", MAX_LINES]
+        .map(str::to_owned)
+        .to_vec();
+    if let Some(unit) = &q.unit {
+        let ok = |b: u8| b.is_ascii_alphanumeric() || b"@._:-*".contains(&b);
+        if unit.is_empty() || unit.len() > 128 || !unit.bytes().all(ok) {
+            bail!("nombre de servicio no válido");
+        }
+        args.push(format!("--unit={unit}"));
+    }
+    if q.warnings {
+        args.push("--priority=warning".into());
+    }
+    args.extend(q.since.map(|t| format!("--since=@{}", t.max(0))));
+    args.extend(q.until.map(|t| format!("--until=@{}", t.max(0))));
+    Ok(args)
+}
+
+/// Las últimas líneas que cumplen el filtro, de la más antigua a la más reciente.
+pub async fn log(q: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
+    let args = log_args(q)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run("journalctl", &args).await?;
+    Ok(out.lines().filter_map(parse_entry).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_the_units_and_which_can_be_restarted() {
+        let out = "Id=nidal-server.service\nDescription=Nidal = todo\nLoadState=loaded\n\
+                   ActiveState=active\nStateChangeTimestamp=@1797922251\n\n\
+                   Id=nidal-guests.service\nDescription=Apagado\nLoadState=loaded\n\
+                   ActiveState=inactive\nStateChangeTimestamp=\n\n\
+                   Id=nidal-upgrade.service\nLoadState=not-found\nActiveState=inactive\n";
+        let units = parse_show(out);
+        assert_eq!(units.len(), 2, "la que no existe no sale");
+        assert_eq!(units[0].description, "Nidal = todo");
+        assert_eq!(units[0].since, Some(1797922251));
+        assert!(units[0].restartable && !units[1].restartable);
+        assert_eq!(units[1].since, None);
+    }
+
+    #[test]
+    fn reads_journal_lines_without_colours_or_the_admin_password() {
+        let line = |message: Value, unit: &str| {
+            json!({ "__REALTIME_TIMESTAMP": "1798149222704911", "PRIORITY": "4", "MESSAGE": message,
+                "_SYSTEMD_UNIT": unit, "SYSLOG_IDENTIFIER": "programa" })
+            .to_string()
+        };
+        let old = "\x1b[33m WARN\x1b[0m ñu".as_bytes();
+        let e = parse_entry(&line(json!(old), "nidal-server.service")).unwrap();
+        assert_eq!((e.at, e.priority), (1798149222, 4));
+        assert_eq!(
+            (e.source.as_str(), e.message.as_str()),
+            ("nidal-server", " WARN ñu")
+        );
+
+        let secret = json!(format!(
+            "{ADMIN_PASSWORD_LOG} (se muestra una sola vez): 0a1b2c"
+        ));
+        let e = parse_entry(&line(secret, "init.scope")).unwrap();
+        assert_eq!(
+            (e.source.as_str(), e.message.as_str()),
+            ("programa", ADMIN_PASSWORD_LOG)
+        );
+        assert!(parse_entry("-- No entries --").is_none());
+    }
+
+    #[test]
+    fn only_a_unit_name_reaches_journalctl() {
+        let q = |unit: &str| LogQuery {
+            unit: Some(unit.into()),
+            since: Some(5),
+            ..Default::default()
+        };
+        let args = log_args(&q("nidal-*")).unwrap();
+        assert!(args.ends_with(&["--unit=nidal-*".into(), "--since=@5".into()]));
+        for bad in ["", "a b", "a\n", "../x", &"a".repeat(129)] {
+            assert!(log_args(&q(bad)).is_err(), "{bad:?}");
+        }
+    }
+}

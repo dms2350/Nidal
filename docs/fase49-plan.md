@@ -7,7 +7,7 @@
 
 - **v0.49.0. Resumen del nodo:** % de CPU, espera de disco, carga, swap, tiempo encendido, modelo de CPU, modo de arranque y gráficas por periodo.
 - **v0.49.1. Discos físicos con su salud.** Solo ver.
-- **v0.49.2. Registro y servicios de Nidal.** Pendiente.
+- **v0.49.2. Registro y servicios de Nidal.**
 - **v0.49.3. Reiniciar y apagar el equipo,** escribiendo su nombre. Pendiente.
 - **v0.49.4. DNS y zona horaria.** Pendiente.
 - **v0.49.5. Actualizaciones de Debian.** Pendiente.
@@ -43,6 +43,22 @@ Campos dejados fuera de la v0.49.1:
 - Avisar por webhook de un disco que falla: con las notificaciones (v0.52).
 - Discos detrás de un RAID por hardware: cada controladora se pregunta de una forma.
 
+## Decisiones de la v0.49.2
+
+- **D11. Una página, «Sistema»,** con los servicios y el registro. Ahí irán también la hora, el DNS y reiniciar el equipo.
+- **D12. Solo los servicios de Nidal.** Los de cada VM no salen: se manejan desde su ficha.
+- **D13. Reiniciar espera a que no haya tareas,** en ningún nodo: una copia o una migración a medias se cortaría.
+- **D14. El registro pide `Sys.Modify`,** no `Sys.Audit`: el de todo el equipo puede decir cosas que no son para quien solo mira. La contraseña inicial de `admin` se quita siempre.
+- **D15. Nidal escribe en journald con su prioridad y sin colores.** Antes, todo entraba como información, y filtrar por avisos no habría dado nada.
+- **D16. En directo es volver a preguntar cada 3 segundos,** sin otra conexión abierta.
+
+Campos dejados fuera de la v0.49.2:
+
+- Arrancar y parar servicios: parar Nidal dejaría la web sin forma de volver a arrancarlo.
+- Los demás servicios del equipo (SSH, hora, red): su registro sí se ve, en «Todo el equipo».
+- Buscar un texto: el navegador ya busca en las líneas que se ven.
+- «Mostrar solo los instalados»: los que no están no salen.
+
 ## Fuera, salvo que el usuario diga que sí
 
 - Terminal de root en la web.
@@ -51,3 +67,7 @@ Campos dejados fuera de la v0.49.1:
 ## Pruebas
 
 v0.49.0: en un navegador, con el equipo real de desarrollo: los datos del equipo, las cuatro gráficas, los periodos y el móvil. El guardado por tramos de un segundo nodo, con el nodo de pruebas. Sin probar: un equipo con varios zócalos o arrancado con UEFI, un nodo remoto real y las gráficas con días de historial.
+
+v0.49.1: en un navegador, con los discos del equipo de desarrollo y un `smartctl` de mentira que da los datos de un NVMe sano y de un SSD que falla; los nombres de los campos, comprobados en el código de smartmontools 7.4. Sin probar: discos reales con S.M.A.R.T., dormidos o por USB, y un nodo remoto real.
+
+v0.49.2: en un navegador, con Nidal como servicio de systemd: los filtros, el directo, que la contraseña inicial no sale, y reiniciar Nidal desde su propia página, que espera a que vuelva. Que con una tarea en marcha se niega y que un auditor no ve el registro, con el nodo de pruebas. Sin probar: con VMs encendidas durante el reinicio desde la web (reiniciar el servicio ya se probó en la v0.48.3) y un nodo remoto real.

@@ -10,9 +10,9 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
-    HostInfo, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
-    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, StaleRam, StopPlan,
-    UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    HostInfo, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery,
+    NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo, S3Store, Service, ShutdownTimeout,
+    SnapshotOp, StaleRam, StopPlan, UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -563,6 +563,30 @@ impl NodeApi for FakeNode {
         self.record(&format!("move_nic {slot} a {bridge}"));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
         Ok(())
+    }
+
+    async fn services(&self) -> anyhow::Result<Vec<Service>> {
+        Ok(vec![Service {
+            name: "nidal-server.service".into(),
+            description: "Nidal".into(),
+            state: "active".into(),
+            since: Some(1),
+            restartable: true,
+        }])
+    }
+
+    async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
+        self.record(&format!("restart_service {name}"));
+        Ok(())
+    }
+
+    async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
+        Ok(vec![LogEntry {
+            at: 1,
+            priority: 6,
+            source: "nidal-server".into(),
+            message: format!("{query:?}"),
+        }])
     }
 
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {

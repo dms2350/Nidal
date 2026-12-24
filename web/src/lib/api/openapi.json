@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.49.1"
+    "version": "0.49.2"
   },
   "paths": {
     "/api/about": {
@@ -3284,6 +3284,88 @@
         }
       }
     },
+    "/api/nodes/{id}/log": {
+      "get": {
+        "summary": "Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo.",
+        "operationId": "read_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unit",
+            "in": "query",
+            "description": "Unidad de systemd, con `*` si se quiere; sin ella, todo el equipo.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "warnings",
+            "in": "query",
+            "description": "Solo avisos y errores.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Desde este momento (segundos Unix).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Hasta este momento, incluido (segundos Unix).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Las últimas 500 líneas que cumplen el filtro, en orden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo leerlo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/metrics": {
       "get": {
         "summary": "Uso de un nodo cualquiera, para sus gráficas.",
@@ -3350,6 +3432,89 @@
           },
           "404": {
             "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/services": {
+      "get": {
+        "summary": "Servicios de Nidal en un nodo, sin los de cada VM.",
+        "operationId": "list_services",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Service"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/services/{name}/restart": {
+      "post": {
+        "summary": "Reinicia un servicio de Nidal. Las VMs siguen encendidas.",
+        "operationId": "restart_service",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Unidad, como nidal-server.service",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Hecho; el propio Nidal se reinicia un segundo después de contestar"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe el nodo"
+          },
+          "409": {
+            "description": "No se puede reiniciar, o hay tareas en marcha que se cortarían"
           }
         }
       }
@@ -6223,6 +6388,36 @@
           }
         }
       },
+      "LogEntry": {
+        "type": "object",
+        "description": "Una línea del registro de un nodo.",
+        "required": [
+          "at",
+          "priority",
+          "source",
+          "message"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos Unix."
+          },
+          "message": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "La de syslog: hasta 3 es un error y 4 un aviso.",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "Servicio de Nidal o programa que la escribió."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -6832,6 +7027,40 @@
           "name": {
             "type": "string",
             "description": "Nombre de la imagen qcow2 resultante."
+          }
+        }
+      },
+      "Service": {
+        "type": "object",
+        "description": "Servicio de Nidal en un nodo.",
+        "required": [
+          "name",
+          "description",
+          "state",
+          "restartable"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Unidad de systemd."
+          },
+          "restartable": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Desde cuándo está así (segundos Unix)."
+          },
+          "state": {
+            "type": "string",
+            "description": "El de systemd: `active`, `inactive`, `failed`..."
           }
         }
       },

@@ -22,6 +22,7 @@ pub mod qga;
 pub mod qmp;
 pub mod remote;
 pub mod s3;
+pub mod services;
 pub mod storage;
 pub mod systemd;
 pub mod upgrade;
@@ -37,11 +38,12 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
-    HostCounters, HostDisk, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize,
-    MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi,
-    ObservedState, Progress, RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp,
-    StopPlan, TPM_STATE, UsbDevice, VmCounters, VmFirewall, WatchdogState, disk_options_at,
-    is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
+    HostCounters, HostDisk, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, LogEntry,
+    LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi,
+    ObservedState, Progress, RuntimeInfo, S3Store, SECURE_VARS, Service, ShutdownTimeout,
+    SnapshotOp, StopPlan, TPM_STATE, UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
+    validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -1021,6 +1023,18 @@ impl NodeApi for Agent {
 
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {
         disks::list().await
+    }
+
+    async fn services(&self) -> anyhow::Result<Vec<Service>> {
+        services::list().await
+    }
+
+    async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
+        services::restart(name).await
+    }
+
+    async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
+        services::log(query).await
     }
 
     async fn set_usb(&self, id: Uuid, devices: &[String]) -> anyhow::Result<()> {
