@@ -977,6 +977,15 @@ mod tests {
             .collect();
         assert_eq!(actions, ["start", "settings", "create"]);
         assert_eq!(ev[0]["error"], "la instancia ya está en ejecución");
+        let (_, all) = app.call("GET", "/api/events", None).await;
+        assert_eq!(all.as_array().unwrap().len(), 3);
+        assert_eq!(all[0]["instance_name"], "web");
+        assert_eq!(all[0]["node"], "local");
+        assert_eq!(all[0]["error"], ev[0]["error"]);
+        // Quien no puede ver la VM no ve sus acciones.
+        let (_, token) = app.user_with_token("nadie").await;
+        let (st, none) = app.call_as(&token, "GET", "/api/events", None).await;
+        assert_eq!((st, none), (StatusCode::OK, json!([])));
         assert_eq!(ev[1]["user"], "admin");
         assert_eq!(ev[1]["error"], Value::Null);
 

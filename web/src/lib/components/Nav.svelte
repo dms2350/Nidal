@@ -11,8 +11,8 @@
 	import ResourceTree from './ResourceTree.svelte';
 	import SearchBox from './SearchBox.svelte';
 	import { searchRows } from '#lib/search.ts';
-	import LangSelect from './LangSelect.svelte';
-	import ThemeToggle from './ThemeToggle.svelte';
+	import UserMenu from './UserMenu.svelte';
+	import { helpHref } from '#lib/help.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
@@ -85,10 +85,8 @@
 	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary whitespace-nowrap">{t('nav.createVm')}</a>{/if}
 	<div class="ml-auto flex items-center gap-2 text-sm">
 		{#if update}<a href="/about" class="h-2 w-2 rounded-full bg-red-600" title={t('nav.about')}><span class="sr-only">{t('nav.newVersion')}</span></a>{/if}
-		<a href="/account" class="hidden max-w-40 truncate text-slate-600 underline-offset-2 hover:underline md:inline" title={t('nav.account')}>{username}</a>
-		<span class="hidden sm:contents"><LangSelect /></span>
-		<ThemeToggle />
-		<button type="button" onclick={onlogout} class="btn whitespace-nowrap">{t('nav.logout')}</button>
+		<a href={helpHref(page.url.pathname)} class="btn px-2" title={t('nav.help')}><span aria-hidden="true">?</span><span class="sr-only">{t('nav.help')}</span></a>
+		<UserMenu {username} {onlogout} />
 	</div>
 </header>
 

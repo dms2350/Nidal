@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.44.2"
+    "version": "0.44.3"
   },
   "paths": {
     "/api/about": {
@@ -654,6 +654,29 @@
           },
           "404": {
             "description": "No existe la copia"
+          }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "operationId": "list_all_events",
+        "responses": {
+          "200": {
+            "description": "Las 100 acciones más recientes sobre las VMs que puedes ver, de la última a la primera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
           }
         }
       }
@@ -4308,6 +4331,57 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "EventEntry": {
+        "type": "object",
+        "description": "Una acción sobre una VM, en el registro de todas.",
+        "required": [
+          "id",
+          "at",
+          "action",
+          "instance_id",
+          "instance_name",
+          "node"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos Unix."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` si salió bien."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Crece con cada entrada."
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string",
+            "description": "Nombre del nodo donde está ahora la VM."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` si la hizo Nidal solo."
           }
         }
       },

@@ -1,0 +1,112 @@
+import type { Lang } from '#lib/i18n/index.svelte.ts';
+
+type Text = Record<Lang, { title: string; body: string[] }>;
+
+/** Ayuda de cada sección, en el orden en que sale en `/help`. */
+export const HELP = {
+	summary: {
+		es: {
+			title: 'Resumen',
+			body: [
+				'La salud del conjunto y la suma de CPU, memoria y disco de datos de todos los nodos que responden. «Hay avisos» quiere decir que a algún nodo le queda poco disco o memoria, o que alguna VM está en error.',
+				'Las gráficas son del nodo de control: una muestra cada 5 segundos, la última hora.'
+			]
+		},
+		en: {
+			title: 'Summary',
+			body: [
+				'The health of the whole datacenter and the sum of CPU, memory and data disk of every node that responds. "There are warnings" means that a node is low on disk or memory, or that a VM is in error.',
+				'The charts are those of the control node: one sample every 5 seconds, for the last hour.'
+			]
+		}
+	},
+	vms: {
+		es: {
+			title: 'Máquinas virtuales',
+			body: [
+				'Marca varias para arrancarlas, apagarlas, pausarlas, reanudarlas o migrarlas a la vez. Solo cuentan las marcadas que están a la vista.',
+				'«Apagar» se lo pide al sistema de la VM, que tiene 30 segundos. «Forzar apagado» corta la corriente: lo que no se haya guardado se pierde.',
+				'En la ficha de cada VM están su consola, su hardware, sus instantáneas, sus copias y su historial.'
+			]
+		},
+		en: {
+			title: 'Virtual machines',
+			body: [
+				'Select several to start, shut down, pause, resume or migrate them at once. Only the selected ones in view count.',
+				'"Shut down" asks the system inside the VM, which has 30 seconds. "Force stop" cuts the power: unsaved work is lost.',
+				'The page of each VM has its console, hardware, snapshots, backups and history.'
+			]
+		}
+	},
+	create: {
+		es: {
+			title: 'Crear una VM',
+			body: [
+				'Desde una imagen cloud, Nidal deja puestos el usuario, tus claves SSH y la red. Desde una ISO, instalas el sistema tú, por la consola.',
+				'Para Windows sin los drivers de virtio, elige disco SATA y tarjeta e1000. Windows 11 pide UEFI, Secure Boot y TPM.'
+			]
+		},
+		en: {
+			title: 'Create a VM',
+			body: [
+				'From a cloud image, Nidal sets up the user, your SSH keys and the network. From an ISO, you install the system yourself, through the console.',
+				'For Windows without the virtio drivers, choose a SATA disk and an e1000 NIC. Windows 11 needs UEFI, Secure Boot and a TPM.'
+			]
+		}
+	},
+	tasks: {
+		es: { title: 'Tareas y eventos', body: ['Las tareas son las operaciones largas: descargas, copias, clonados o migraciones. Al abrir una se ve su registro, y muchas se pueden cancelar.', 'Los eventos del panel inferior son todas las acciones sobre las VMs que puedes ver, con quién las hizo. Si pone «Nidal», las hizo él solo.'] },
+		en: { title: 'Tasks and events', body: ['Tasks are the long operations: downloads, backups, clones or migrations. Opening one shows its log, and many can be cancelled.', 'The events in the bottom panel are all the actions on the VMs you can see, with who did them. If it says "Nidal", it did them by itself.'] }
+	},
+	nodes: {
+		es: { title: 'Nodos', body: ['«Unir un nodo» da una orden con un token de un solo uso, que caduca en una hora, para ejecutarla en el equipo nuevo.', 'Un nodo que no contesta sale en rojo con la hora desde la que calla. Sus VMs pueden seguir funcionando: lo que falta es el contacto.'] },
+		en: { title: 'Nodes', body: ['"Join a node" gives a command with a single-use token, valid for one hour, to run on the new machine.', 'A node that does not answer is shown in red with the time it went silent. Its VMs may still be running: what is missing is the contact.'] }
+	},
+	users: {
+		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.'] },
+		en: { title: 'Users, groups and roles', body: ['A role is a set of privileges. It is given to a user or a group, for everything or for a single VM, and members of a group add its roles to their own.', 'Using a VM needs at least VM.Audit. Only Administrator can manage users.'] }
+	},
+	quota: {
+		es: { title: 'Cuotas', body: ['Un tope a la CPU, la RAM y el disco que se pueden asignar entre todas las VMs, encendidas o no. Al llegar a él no se pueden crear ni agrandar más; reducir y borrar, siempre.'] },
+		en: { title: 'Quotas', body: ['A limit on the CPU, RAM and disk that can be assigned across all VMs, running or not. Once reached, no more can be created or enlarged; shrinking and deleting always work.'] }
+	},
+	firewall: {
+		es: { title: 'Cortafuegos', body: ['Estas reglas van delante de las propias de cada VM que tiene el cortafuegos activado, y gana la primera que coincide. Las de una sola VM, y activarlo, están en su ficha.'] },
+		en: { title: 'Firewall', body: ['These rules go before the own rules of each VM that has its firewall enabled, and the first match wins. Those of a single VM, and enabling it, are on its page.'] }
+	},
+	network: {
+		es: { title: 'Redes', body: ['Red interna: Nidal reparte las IPs y las VMs salen a Internet por el host. Cada nodo tiene la suya, así que dos VMs en nodos distintos no se ven por ella.', 'Red local (puente): las VMs son un equipo más de tu red física. Una VLAN va por ese mismo cable, y el switch tiene que llevarla etiquetada.'] },
+		en: { title: 'Networks', body: ['Internal network: Nidal hands out the IPs and VMs reach the Internet through the host. Each node has its own, so two VMs on different nodes do not see each other through it.', 'Local network (bridge): VMs are just another machine on your physical network. A VLAN uses that same cable, and the switch must carry it tagged.'] }
+	},
+	backups: {
+		es: { title: 'Copias', body: ['Se hacen con la VM encendida y guardan todos sus discos. Con el QEMU Guest Agent dentro de la VM salen más limpias: congela un instante sus sistemas de ficheros.', 'Una copia en el mismo host no te salva si se rompe el host: usa un almacén NFS o S3. Y comprueba las copias de vez en cuando.', 'Una copia se puede restaurar sobre su VM, apagada, o como una VM nueva.'] },
+		en: { title: 'Backups', body: ['They are made with the VM running and include all its disks. With the QEMU Guest Agent inside the VM they are cleaner: it freezes the filesystems for a moment.', 'A backup on the same host does not help if the host breaks: use an NFS or S3 store. And verify your backups now and then.', 'A backup can be restored over its VM, powered off, or as a new VM.'] }
+	},
+	images: {
+		es: { title: 'Imágenes', body: ['Las imágenes cloud son discos ya instalados de los que salen VMs nuevas; las ISOs se usan como CD. Cada nodo tiene las suyas.', 'También se puede importar un disco de otra plataforma, como un .vmdk o una OVA de un solo disco.'] },
+		en: { title: 'Images', body: ['Cloud images are already installed disks that new VMs come from; ISOs are used as CDs. Each node has its own.', 'You can also import a disk from another platform, such as a .vmdk or an OVA with a single disk.'] }
+	}
+} as const satisfies Record<string, Text>;
+
+export type HelpId = keyof typeof HELP;
+
+const PAGES: Record<string, HelpId> = {
+	'': 'summary',
+	vms: 'vms',
+	tasks: 'tasks',
+	nodes: 'nodes',
+	users: 'users',
+	account: 'users',
+	quota: 'quota',
+	firewall: 'firewall',
+	network: 'network',
+	backups: 'backups',
+	images: 'images'
+};
+
+/** Dirección de la ayuda de la página en la que se está; sin apartado propio, la ayuda entera. */
+export function helpHref(pathname: string): string {
+	const [, section, sub] = pathname.split('/');
+	const id = section === 'vms' && sub === 'new' ? 'create' : PAGES[section];
+	return id ? `/help#${id}` : '/help';
+}

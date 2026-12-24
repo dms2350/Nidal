@@ -40,3 +40,11 @@ Fuera de la 0.44.0: sumar los almacenes NFS y los pools LVM-thin (irá con la p�
 - **D12. El buscador flotante usa los datos que el menú ya tiene cargados:** no hace peticiones al escribir. Enseña diez resultados y un enlace a todos.
 
 Fuera de la 0.44.2: vista por pool (Nidal no tiene pools) y la barrita de uso de los almacenes en el árbol (la API no da su espacio; irá con la página de almacenamiento).
+
+## Decisiones de la 0.44.3
+
+- **D13. El registro de eventos sale del historial que ya se guardaba** de cada VM (`GET /api/events`, las 100 últimas de las VMs que cada uno puede ver). Al borrar una VM se borran las suyas.
+- **D14. La ayuda va dentro de Nidal**, corta y en los dos idiomas: no hace falta Internet.
+- **D15. El alto del panel, su pestaña y si está plegado se guardan en el navegador.**
+
+Fuera de la 0.44.3: eventos que no son de una VM (inicios de sesión, nodos, almacenes), gravedad y servicio de cada evento, el nodo de cada tarea, y ajustes de la consola y del Resumen (la consola irá con la ficha de la VM).

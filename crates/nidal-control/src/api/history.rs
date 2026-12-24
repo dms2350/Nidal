@@ -3,7 +3,9 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use nidal_common::{DEFAULT_PROJECT_ID, InstanceEvent, RuntimeInfo};
+use serde::Serialize;
 use tracing::error;
+use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -20,6 +22,7 @@ const HISTORY_LIMIT: i64 = 100;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_events))
+        .routes(routes!(list_all_events))
         .routes(routes!(get_runtime))
 }
 
@@ -81,6 +84,54 @@ async fn list_events(
         sid,
         HISTORY_LIMIT
     )
+    .fetch_all(&s.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+/// Una acción sobre una VM, en el registro de todas.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct EventEntry {
+    /// Crece con cada entrada.
+    pub id: i64,
+    /// Segundos Unix.
+    pub at: i64,
+    pub action: String,
+    pub instance_id: String,
+    pub instance_name: String,
+    /// Nombre del nodo donde está ahora la VM.
+    pub node: String,
+    /// `null` si la hizo Nidal solo.
+    pub user: Option<String>,
+    /// `null` si salió bien.
+    pub error: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/events", responses(
+    (status = 200, body = Vec<EventEntry>, description = "Las 100 acciones más recientes sobre las VMs que puedes ver, de la última a la primera"),
+    (status = 401, description = "Sin credenciales"),
+))]
+async fn list_all_events(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<EventEntry>>, ApiError> {
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM instances WHERE project_id = ?")
+        .bind(DEFAULT_PROJECT_ID.to_string())
+        .fetch_all(&s.pool)
+        .await?;
+    let mine: Vec<_> = ids
+        .into_iter()
+        .filter(|id| u.can(Priv::VmAudit, Some(id)))
+        .collect();
+    let rows = sqlx::query_as(
+        "SELECT e.id, e.at, e.action, e.instance_id, i.name AS instance_name,
+                COALESCE(n.name, i.node_id, 'local') AS node, u.username AS user, e.error
+         FROM instance_events e JOIN instances i ON i.id = e.instance_id
+              LEFT JOIN nodes n ON n.id = i.node_id LEFT JOIN users u ON u.id = e.user_id
+         WHERE e.instance_id IN (SELECT value FROM json_each(?)) ORDER BY e.id DESC LIMIT ?",
+    )
+    .bind(serde_json::json!(mine).to_string())
+    .bind(HISTORY_LIMIT)
     .fetch_all(&s.pool)
     .await?;
     Ok(Json(rows))

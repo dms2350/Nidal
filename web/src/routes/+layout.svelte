@@ -9,6 +9,7 @@
 	import Nav from '#lib/components/Nav.svelte';
 	import UploadStatus from '#lib/components/UploadStatus.svelte';
 	import BulkStatus from '#lib/components/BulkStatus.svelte';
+	import { panelSpace } from '#lib/stores/panel.svelte.ts';
 	import TaskPanel from '#lib/components/TaskPanel.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import type { LayoutProps } from './$types';
@@ -17,6 +18,8 @@
 	let onLogin = $derived(page.url.pathname === '/login');
 	// Los paneles y las tablas usan todo el ancho; los formularios, no: serían campos larguísimos.
 	let wide = $derived(/^\/(nodes(\/.*)?|vms|tasks|search|storage)?$/.test(page.url.pathname));
+
+	let withPanel = $derived(!page.url.pathname.startsWith('/tasks'));
 
 	setUnauthorizedHandler(() => {
 		session.me = null;
@@ -42,7 +45,7 @@
 {#if session.me}
 	<Nav username={session.me.username} onlogout={logout} />
 {/if}
-<div class={session.me ? 'pt-12 md:pb-48 lg:pl-[26rem]' : ''}>
+<div class={session.me ? 'pt-12 md:pb-[var(--panel)] lg:pl-[26rem]' : ''} style:--panel="{withPanel ? panelSpace() + 16 : 16}px">
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
 	{#if session.me}<BulkStatus />{/if}
 	<main id="main" class="mx-auto px-4 py-4 {wide ? '' : 'max-w-6xl'}">
@@ -54,4 +57,4 @@
 		{/if}
 	</main>
 </div>
-{#if session.me && !page.url.pathname.startsWith('/tasks')}<TaskPanel />{/if}
+{#if session.me && withPanel}<TaskPanel />{/if}

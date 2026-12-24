@@ -277,6 +277,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_all_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/firewall": {
         parameters: {
             query?: never;
@@ -1574,6 +1590,28 @@ export interface components {
             /** @description SHA-256 esperado (64 caracteres hexadecimales). */
             sha256?: string | null;
             url: string;
+        };
+        /** @description Una acción sobre una VM, en el registro de todas. */
+        EventEntry: {
+            action: string;
+            /**
+             * Format: int64
+             * @description Segundos Unix.
+             */
+            at: number;
+            /** @description `null` si salió bien. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description Crece con cada entrada.
+             */
+            id: number;
+            instance_id: string;
+            instance_name: string;
+            /** @description Nombre del nodo donde está ahora la VM. */
+            node: string;
+            /** @description `null` si la hizo Nidal solo. */
+            user?: string | null;
         };
         /** @description Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`). */
         ExtraNicView: {
@@ -3005,6 +3043,33 @@ export interface operations {
             };
             /** @description No existe la copia */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_all_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Las 100 acciones más recientes sobre las VMs que puedes ver, de la última a la primera */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventEntry"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
