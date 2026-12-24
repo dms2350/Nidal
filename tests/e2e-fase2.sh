@@ -132,7 +132,7 @@ body="$(jq -nc --arg iso "$ISO_NAME" '{image: $iso, vcpus: 1, memory_mb: 512, di
   tags: ["prueba"], start_order: 2, data_disks: [{size_gb: 1}], extra_nics: [{network: "default", model: "e1000"}]}')"
 vm="$(jpost /api/instances "$body")"
 ID2="$(echo "$vm" | jq -r .id)"
-echo "$vm" | jq -e '.observed_state == "stopped" and .tags == ["prueba"] and .data_disks == [{slot: 1, size_gb: 1}]
+echo "$vm" | jq -e '.observed_state == "stopped" and .tags == ["prueba"] and (.data_disks | map({slot, size_gb})) == [{slot: 1, size_gb: 1}]
   and .extra_nics[0].model == "e1000"' >/dev/null || fail "el alta no es la pedida: $vm"
 [ "$(systemctl is-active "nidal-vm-$ID2" || true)" != active ] || fail "la VM se encendió sin pedirlo"
 expect "$(status -X POST "$SERVER_URL/api/instances/$ID2/start")" 200 "arranque de la VM con disco y tarjeta"

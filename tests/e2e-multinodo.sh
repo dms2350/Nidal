@@ -330,7 +330,7 @@ if [ -n "$AGENTE" ]; then
   # Sin variables ni TPM, la VM arrancaría con unos nuevos: tienen que volver de la copia.
   rm "$WORK/instances/$ID/OVMF_VARS.ms.fd" "$WORK/instances/$ID/tpm.state"
   run_task "/api/backups/$BID/restore" '{}' 300
-  api "$SERVER_URL/api/instances/$ID" | jq -e '.data_disks == [{slot: 1, size_gb: 2}]' >/dev/null \
+  api "$SERVER_URL/api/instances/$ID" | jq -e '(.data_disks | map({slot, size_gb})) == [{slot: 1, size_gb: 2}]' >/dev/null \
     || fail "restaurar no devolvió el disco de datos"
   nidal vm start e2e-nodo
   wait_ssh 120 || fail "SSH no volvió tras restaurar la copia"
@@ -404,7 +404,7 @@ if [ -n "$AGENTE" ]; then
   nidal vm delete e2e-nodo
   run_task "/api/backups/$BID/instance" '{"name": "e2e-nodo"}' 300
   vm="$(api "$SERVER_URL/api/instances/e2e-nodo")"
-  echo "$vm" | jq -e --arg id "$ID" '.id != $id and .tpm and .secure_boot and .firmware == "uefi" and .data_disks == [{slot: 1, size_gb: 1}]' >/dev/null \
+  echo "$vm" | jq -e --arg id "$ID" '.id != $id and .tpm and .secure_boot and .firmware == "uefi" and (.data_disks | map({slot, size_gb})) == [{slot: 1, size_gb: 1}]' >/dev/null \
     || fail "la VM nueva no tiene la configuración de la copia: $vm"
   ID="$(echo "$vm" | jq -r .id)"
   IP="$(echo "$vm" | jq -r .ip)"
