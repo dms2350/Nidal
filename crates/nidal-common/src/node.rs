@@ -163,6 +163,9 @@ pub trait NodeApi: Send + Sync {
     /// Borra el disco de datos; con la VM en marcha espera antes a que el invitado lo suelte. Si no
     /// existe no es un error.
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
+    /// Pasa el disco de datos de `from` (VM y hueco) al hueco libre de `to`: dos VMs apagadas del mismo
+    /// almacén. No copia nada.
+    async fn give_data_disk(&self, from: (Uuid, u8), to: (Uuid, u8)) -> anyhow::Result<()>;
     /// Aplica las opciones que dice `spec` al disco `slot`; a una VM en marcha, solo los límites.
     async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()>;
     /// Límite de CPU de una VM en marcha, en % de un núcleo; `None` lo quita. Parada, no hace nada:

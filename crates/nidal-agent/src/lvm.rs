@@ -203,6 +203,29 @@ pub async fn grow(disk: &Path, size: u64) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// El volumen al que apunta `from`, en la carpeta de su VM, pasa a ser de la VM de la carpeta de `to`
+/// y se enlaza ahí. Se corte donde se corte, un enlace u otro lleva a los datos.
+pub async fn give(from: &Path, to: &Path) -> Result<(), StorageError> {
+    let vm = to.parent().unwrap_or(to);
+    let old = tokio::fs::read_link(from).await?;
+    let suffix = old.to_str().and_then(|n| n.rsplit('-').next());
+    let name = format!("{}{}", prefix(vm)?, suffix.unwrap_or_default());
+    let new = old.with_file_name(name);
+    tokio::fs::write(vm.join(VOLUMES), b"").await?;
+    tokio::fs::symlink(&new, to).await?;
+    sync(vm).await?;
+    if let Err(e) = lvm(
+        "lvrename",
+        &["-q".as_ref(), old.as_os_str(), new.as_os_str()],
+    )
+    .await
+    {
+        ignore_missing(tokio::fs::remove_file(to).await)?;
+        return Err(e);
+    }
+    Ok(tokio::fs::remove_file(from).await?)
+}
+
 /// Principio del nombre de los volúmenes de la VM de la carpeta `vm`. Va en una expresión regular de
 /// LVM y decide qué se borra: solo vale un UUID.
 fn prefix(vm: &Path) -> Result<String, StorageError> {

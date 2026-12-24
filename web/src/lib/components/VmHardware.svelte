@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	/** Lo que se edita o se añade en la ventana. */
-	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'move' } | { kind: 'cd' | 'disk' | 'nic'; slot: number };
+	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'move' } | { kind: 'cd' | 'disk' | 'give' | 'nic'; slot: number };
 </script>
 
 <script lang="ts">
@@ -44,6 +44,8 @@
 	/** Mbit/s en una tarjeta, % de un núcleo en la CPU; vacío, sin límite. */
 	let rate = $state<number | null>(null);
 	let mac = $state('');
+	/** VMs a las que se puede pasar un disco: las del mismo nodo y almacén. */
+	let peers = $state<Instance[]>([]);
 
 	const base = $derived(`/api/instances/${vm.id}`);
 	let st = $derived(vm.observed_state);
@@ -54,6 +56,7 @@
 	let noCd = $derived(st === 'hibernated' ? t('hw.hibernated') : undefined);
 	/** Encendida, solo se conectan y quitan discos virtio. */
 	let noDisks = $derived(off || (st === 'running' && vm.disk_bus === 'virtio') ? undefined : t('vmd.stopForDisks'));
+	let noGive = $derived(!off ? t('hw.needsOff') : vm.linked_to ? t('hw.giveLinked') : undefined);
 	let noNics = $derived(off || st === 'running' ? undefined : t('vmd.stopForNics'));
 	let store = $derived(vm.store === 'local' ? t('new.localDisk') : vm.store);
 	/** La red elegida es un puente: ahí la IP fija se pone a mano. */
@@ -109,6 +112,13 @@
 				gateway = vm.gateway ?? '';
 			}
 		}
+		if (x.kind === 'give') {
+			peers = [];
+			api<Instance[]>('GET', '/api/instances').then(
+				(all) => (peers = all.filter((v) => v.id !== vm.id && v.node === vm.node && v.store === vm.store)),
+				(e) => (error = errorText(e))
+			);
+		}
 		if (x.kind === 'add-disk') number = 10;
 		if (x.kind === 'add-nic') {
 			choice = 'default';
@@ -155,6 +165,8 @@
 					mac: off ? mac : null
 				});
 			}
+			case 'give':
+				return api('POST', `${base}/disks/${x.slot}/give`, { to: choice });
 			case 'add-disk':
 				return api('POST', `${base}/disks`, { size_gb: number });
 			case 'add-nic':
@@ -216,6 +228,8 @@
 				return `CD ${x.slot}`;
 			case 'disk':
 				return t('hw.disk', { slot: x.slot });
+			case 'give':
+				return t('hw.giveTitle', { slot: x.slot });
 			case 'nic':
 				return t('hw.nic', { slot: x.slot });
 			case 'add-disk':
@@ -228,7 +242,7 @@
 	}
 </script>
 
-{#snippet row(x: Target, value: string, locked?: string, pending?: { value: string; undo: () => Promise<unknown> } | null, remove?: { locked?: string; ask: string; run: () => Promise<unknown> })}
+{#snippet row(x: Target, value: string, locked?: string, pending?: { value: string; undo: () => Promise<unknown> } | null, remove?: { locked?: string; ask: string; run: () => Promise<unknown> }, give?: number)}
 	<tr class="border-t border-slate-100">
 		<th scope="row" class="py-2 pr-4 text-left font-medium whitespace-nowrap">{title(x)}</th>
 		<td class="w-full py-2 pr-4">
@@ -240,6 +254,7 @@
 		</td>
 		<td class="py-2 text-right whitespace-nowrap">
 			{#if remove}<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {title(x)}" title={remove.locked} disabled={busy || !!remove.locked} onclick={() => confirm(remove.ask) && act(remove.run)}>{t('users.remove')}</button>{/if}
+			{#if give}<button type="button" class="btn btn-sm" aria-label={t('hw.giveTitle', { slot: give })} title={noGive} disabled={busy || !!noGive} onclick={() => open({ kind: 'give', slot: give })}>{t('hw.give')}</button>{/if}
 			<button type="button" class="btn btn-sm" aria-label="{t('common.edit')}: {title(x)}" title={locked} disabled={busy || !!locked} onclick={() => open(x)}>{t('common.edit')}</button>
 		</td>
 	</tr>
@@ -271,7 +286,7 @@
 					{@render row({ kind: 'cd', slot }, iso ?? t('vmd.empty'), noCd)}
 				{/each}
 				{#each disks as d (d.slot)}
-					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}${diskNotes(d.options)}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined)}
+					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}${diskNotes(d.options)}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined, d.slot)}
 				{/each}
 				{#each nics as n (n.slot)}
 					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}${n.rate_mbit ? ` · ${n.rate_mbit} Mbit/s` : ''}${n.link_down ? ` · ${t('hw.unplugged')}` : ''}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
@@ -357,6 +372,17 @@
 					<p>{t('hw.nicWarning')}</p>
 				{/if}
 				<p class="text-xs text-slate-600">{t('vmd.nicsHelp')}</p>
+			{:else if kind === 'give'}
+				<label>{t('hw.giveTo')}
+					<select class="input mt-1" bind:value={choice} required>
+						<option value="" disabled>{t('hw.chooseVm')}</option>
+						{#each peers as v (v.id)}
+							{@const full = v.data_disks.length >= 3}
+							<option value={v.id} disabled={full || v.observed_state !== 'stopped'}>{v.name}{full ? ` (${t('hw.giveFull')})` : v.observed_state !== 'stopped' ? ` (${t('hw.giveOn')})` : ''}</option>
+						{/each}
+					</select>
+				</label>
+				<p class="text-xs text-slate-600">{t('hw.giveHelp')}</p>
 			{:else if kind === 'move'}
 				<label>{t('vmd.moveDisks')} ({t('vmd.nowIn', { store })})
 					<select class="input mt-1" bind:value={choice} required>
@@ -368,7 +394,7 @@
 			{/if}
 			<div class="flex justify-end gap-2">
 				<button type="button" class="btn" onclick={() => dialog?.close()}>{t('common.cancel')}</button>
-				<button class="btn btn-primary" disabled={busy}>{t(kind === 'move' ? 'vmd.move' : 'common.save')}</button>
+				<button class="btn btn-primary" disabled={busy}>{t(kind === 'move' ? 'vmd.move' : kind === 'give' ? 'hw.give' : 'common.save')}</button>
 			</div>
 		</form>
 	{/if}

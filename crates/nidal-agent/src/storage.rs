@@ -724,6 +724,23 @@ pub async fn unlink_instance_dir(data_dir: &Path, id: Uuid) -> Result<(), Storag
     }
 }
 
+/// Pasa el disco `from` de una VM a `to`, en la carpeta de otra del mismo almacén, sin copiarlo.
+pub async fn give_disk(from: &Path, to: &Path) -> Result<(), StorageError> {
+    // `rename` borraría el que hubiera. Sin seguir el enlace: un volumen inactivo también cuenta.
+    if tokio::fs::symlink_metadata(to).await.is_ok() {
+        return Err(std::io::Error::other(format!("{} ya existe", to.display())).into());
+    }
+    if tokio::fs::symlink_metadata(from).await?.is_symlink() {
+        lvm::give(from, to).await?;
+    } else {
+        tokio::fs::rename(from, to).await?;
+    }
+    for dir in [to.parent(), from.parent()].into_iter().flatten() {
+        sync(dir).await?;
+    }
+    Ok(())
+}
+
 /// Mueve los ficheros de una VM apagada a `shared/vms/<id>` (un almacén compartido montado) o,
 /// con `None`, a la carpeta local del nodo. Copia primero a un temporal y solo al final cambia el
 /// enlace y borra el origen: si la copia falla, la VM sigue intacta donde estaba. Los discos apoyados
@@ -1535,6 +1552,25 @@ mod tests {
         assert_eq!(std::fs::read(target.join("disk0.qcow2")).unwrap(), b"x");
         let left = std::fs::read_dir(data.join("instances")).unwrap().count();
         assert_eq!(left, 1, "sin temporales");
+    }
+
+    #[tokio::test]
+    async fn a_given_disk_changes_folder_and_never_replaces_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [a, b] = ["a", "b"].map(|d| tmp.path().join(d));
+        for dir in [&a, &b] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("disk1.qcow2"), dir.to_str().unwrap()).unwrap();
+        }
+        let from = a.join("disk1.qcow2");
+        assert!(give_disk(&from, &b.join("disk1.qcow2")).await.is_err());
+        give_disk(&from, &b.join("disk2.qcow2")).await.unwrap();
+        assert!(!from.exists());
+        for (disk, was) in [("disk1.qcow2", &b), ("disk2.qcow2", &a)] {
+            let text = std::fs::read_to_string(b.join(disk)).unwrap();
+            assert_eq!(text, was.to_str().unwrap());
+        }
+        assert!(give_disk(&from, &b.join("disk3.qcow2")).await.is_err());
     }
 
     #[tokio::test]

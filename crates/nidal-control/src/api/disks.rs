@@ -7,8 +7,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    AddDiskRequest, ChangeDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, DiskOptions, FieldError,
-    MAX_DATA_DISKS, ObservedState, validate_disk_options,
+    AddDiskRequest, ChangeDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, DiskBus, DiskOptions,
+    FieldError, GiveDiskRequest, MAX_DATA_DISKS, ObservedState, validate_disk_options,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::{from_db, load_spec, resolve_as};
+use crate::api::instances::{fetch_instance, from_db, load_spec, resolve_as};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -25,6 +25,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(add_disk))
         .routes(routes!(change_disk, remove_disk))
+        .routes(routes!(give_disk))
 }
 
 /// Opciones de cada disco, por id de VM y hueco. Sin macro: la columna es posterior a la caché de
@@ -156,6 +157,19 @@ async fn add_disk(
     Ok((StatusCode::CREATED, Json(r?)))
 }
 
+async fn free_slot(s: &AppState, id: Uuid) -> Result<u8, ApiError> {
+    let sid = id.to_string();
+    let used: Vec<u8> = sqlx::query_scalar!(
+        r#"SELECT slot AS "slot!: u8" FROM volumes WHERE instance_id = ?"#,
+        sid
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    (1..=MAX_DATA_DISKS)
+        .find(|n| !used.contains(n))
+        .ok_or_else(|| ApiError::Conflict(format!("como mucho {MAX_DATA_DISKS} discos de datos")))
+}
+
 /// Crea el disco en el primer hueco libre. También la usa el alta de una VM.
 pub(crate) async fn add(
     s: &AppState,
@@ -164,17 +178,7 @@ pub(crate) async fn add(
     live: bool,
 ) -> Result<DataDiskView, ApiError> {
     let (sid, project) = (id.to_string(), DEFAULT_PROJECT_ID.to_string());
-    let used: Vec<u8> = sqlx::query_scalar!(
-        r#"SELECT slot AS "slot!: u8" FROM volumes WHERE instance_id = ?"#,
-        sid
-    )
-    .fetch_all(&s.pool)
-    .await?;
-    let slot = (1..=MAX_DATA_DISKS)
-        .find(|n| !used.contains(n))
-        .ok_or_else(|| {
-            ApiError::Conflict(format!("como mucho {MAX_DATA_DISKS} discos de datos"))
-        })?;
+    let slot = free_slot(s, id).await?;
     super::quota::check(
         s,
         super::quota::Usage {
@@ -358,6 +362,94 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<(), ApiE
         .execute(&s.pool)
         .await?;
     Ok(())
+}
+
+#[utoipa::path(post, path = "/api/instances/{id}/disks/{slot}/give", params(
+    ("id" = String, Path, description = "UUID o nombre"),
+    ("slot" = u8, Path, description = "1 a 3; el disco del sistema (0) no se puede pasar"),
+), request_body = GiveDiskRequest, responses(
+    (status = 200, body = DataDiskView, description = "El disco, con sus datos, en el primer hueco libre de la otra VM"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta VM.Config en alguna de las dos"),
+    (status = 404, description = "No existe la VM o el disco"),
+    (status = 409, description = "Alguna no está apagada, están en otro nodo o almacén, la que lo da tiene instantáneas, protección o discos enlazados a una plantilla, la otra no tiene hueco, o su nodo es de una versión anterior a la 0.47.4"),
+))]
+async fn give_disk(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path((key, slot)): Path<(String, u8)>,
+    Json(req): Json<GiveDiskRequest>,
+) -> Result<Json<DataDiskView>, ApiError> {
+    let from = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let to = resolve_as(&s, &u, &req.to, Priv::VmConfig).await?;
+    if from == to {
+        return Err(ApiError::Conflict("el disco ya es de esa VM".into()));
+    }
+    // Siempre en el mismo orden: dos cambios cruzados no se esperan el uno al otro.
+    let _first = s.locks.lock(from.min(to)).await;
+    let _second = s.locks.lock(from.max(to)).await;
+    let r = give(&s, from, slot, to).await;
+    for id in [from, to] {
+        history::record(&s, id, Some(&u), "disk_give", &r).await;
+    }
+    Ok(Json(r?))
+}
+
+async fn give(s: &AppState, from: Uuid, slot: u8, to: Uuid) -> Result<DataDiskView, ApiError> {
+    let conflict = |m: &str| Err(ApiError::Conflict(m.into()));
+    if slot == 0 {
+        return conflict("el disco del sistema no se puede pasar a otra VM");
+    }
+    let mut disk = disk(s, from, slot).await?;
+    crate::api::instances::ensure_unprotected(s, from).await?;
+    crate::api::instances::ensure_no_clones(s, from).await?;
+    let (old, new) = (fetch_instance(s, from).await?, fetch_instance(s, to).await?);
+    // Sus discos pueden apoyarse en los de la plantilla, que solo se protege por este enlace.
+    if old.linked_to.is_some() {
+        return conflict(
+            "la VM es un clon enlazado: mueve antes sus discos a otro almacén, o clónala entera",
+        );
+    }
+    if (&old.node, &old.store) != (&new.node, &new.store) {
+        return conflict("las dos VMs tienen que estar en el mismo nodo y en el mismo almacén");
+    }
+    if super::snapshots::count(s, from).await? > 0 {
+        return conflict(
+            "borra las instantáneas de la VM antes de quitarle un disco: quedarían sin él",
+        );
+    }
+    let node = s.node_of(from).await?;
+    for id in [from, to] {
+        if node.observe(id).await? != ObservedState::Stopped {
+            return conflict("apaga las dos VMs para pasar un disco de una a otra");
+        }
+    }
+    let free = free_slot(s, to).await?;
+    // El modo SSD es solo de SATA.
+    disk.options.ssd &= new.disk_bus == DiskBus::Sata;
+    let options =
+        serde_json::to_string(&disk.options).map_err(|e| ApiError::Internal(e.to_string()))?;
+    node.give_data_disk((from, slot), (to, free))
+        .await
+        .map_err(node_error(true))?;
+    let saved = sqlx::query(
+        "UPDATE volumes SET instance_id = ?, slot = ?, path = ?, options = ?, fixed_pci = 0
+         WHERE instance_id = ? AND slot = ?",
+    )
+    .bind(to.to_string())
+    .bind(free)
+    .bind(format!("instances/{to}/disk{free}.qcow2"))
+    .bind(options)
+    .bind(from.to_string())
+    .bind(slot)
+    .execute(&s.pool)
+    .await;
+    if let Err(e) = saved {
+        node.give_data_disk((to, free), (from, slot)).await?;
+        return Err(e.into());
+    }
+    disk.slot = free;
+    Ok(disk)
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}/disks/{slot}", params(

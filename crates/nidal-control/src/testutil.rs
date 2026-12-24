@@ -489,6 +489,12 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn give_data_disk(&self, from: (Uuid, u8), to: (Uuid, u8)) -> anyhow::Result<()> {
+        self.record(&format!("give_data_disk {} a {}", from.1, to.1));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
     async fn delete_data_disk(&self, _id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.record(&format!("delete_data_disk {slot}"));
         Ok(())

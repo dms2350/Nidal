@@ -3320,6 +3320,113 @@ mod tests {
         );
     }
 
+    /// Un disco pasa a otra VM con sus opciones, al primer hueco libre, y solo entre VMs apagadas del
+    /// mismo nodo y almacén.
+    #[tokio::test]
+    async fn a_disk_goes_to_another_vm() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        for (name, bus) in [("a", "sata"), ("b", "virtio")] {
+            let mut body = create_body(Some(name));
+            body["disk_bus"] = json!(bus);
+            body["start"] = json!(false);
+            body["data_disks"] = json!([{"size_gb": 5}]);
+            let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+            assert_eq!(st, StatusCode::CREATED, "{v}");
+        }
+        let options = json!({"options": {"ssd": true, "read_mbps": 40, "backup": false}});
+        let (st, _) = app
+            .call("PATCH", "/api/instances/a/disks/1", Some(options))
+            .await;
+        assert_eq!(st, StatusCode::OK);
+        let give = async |slot: u8, to: &str| {
+            let url = format!("/api/instances/a/disks/{slot}/give");
+            app.call("POST", &url, Some(json!({ "to": to }))).await
+        };
+        for (slot, to, want) in [
+            (0, "b", StatusCode::CONFLICT),
+            (1, "a", StatusCode::CONFLICT),
+            (2, "b", StatusCode::NOT_FOUND),
+            (1, "nadie", StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(give(slot, to).await.0, want, "{slot} a {to}");
+        }
+        // Lo que lo impide en cada momento, y cómo se quita.
+        for (sql, undo) in [
+            (
+                "UPDATE instances SET protection = 1 WHERE name = 'a'",
+                "UPDATE instances SET protection = 0",
+            ),
+            (
+                "UPDATE instances SET store = 'nas' WHERE name = 'a'",
+                "UPDATE instances SET store = 'local'",
+            ),
+        ] {
+            let set = async |what: &'static str| {
+                sqlx::query(what).execute(&app.pool).await.unwrap();
+            };
+            set(sql).await;
+            assert_eq!(give(1, "b").await.0, StatusCode::CONFLICT, "{sql}");
+            set(undo).await;
+        }
+        for vm in ["a", "b"] {
+            app.call("POST", &format!("/api/instances/{vm}/start"), None)
+                .await;
+            assert_eq!(give(1, "b").await.0, StatusCode::CONFLICT, "{vm} encendida");
+            let force = Some(json!({"force": true}));
+            app.call("POST", &format!("/api/instances/{vm}/stop"), force)
+                .await;
+        }
+        app.call(
+            "POST",
+            "/api/instances/a/snapshots",
+            Some(json!({"name": "s"})),
+        )
+        .await;
+        assert_eq!(
+            give(1, "b").await.0,
+            StatusCode::CONFLICT,
+            "con instantáneas"
+        );
+        app.call("DELETE", "/api/instances/a/snapshots/s", None)
+            .await;
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        assert_eq!(give(1, "b").await.0, StatusCode::CONFLICT, "el nodo falla");
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        let (_, a) = app.call("GET", "/api/instances/a", None).await;
+        assert_eq!(a["data_disks"].as_array().unwrap().len(), 1);
+
+        let (st, v) = give(1, "b").await;
+        assert_eq!(
+            (st, &v["slot"], &v["size_gb"]),
+            (StatusCode::OK, &json!(2), &json!(5)),
+            "{v}"
+        );
+        assert_eq!(app.node.calls().last().unwrap(), "give_data_disk 1 a 2");
+        let (_, a) = app.call("GET", "/api/instances/a", None).await;
+        let (_, b) = app.call("GET", "/api/instances/b", None).await;
+        assert_eq!(a["data_disks"], json!([]));
+        let o = &b["data_disks"][1]["options"];
+        assert_eq!(
+            (&o["ssd"], &o["read_mbps"], &o["backup"]),
+            (&json!(false), &json!(40), &json!(false)),
+            "sin SSD, que es de SATA"
+        );
+        let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM volumes WHERE slot = 2")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            paths,
+            [format!(
+                "instances/{}/disk2.qcow2",
+                b["id"].as_str().unwrap()
+            )]
+        );
+        let (_, h) = app.call("GET", "/api/instances/b/events", None).await;
+        assert_eq!(h[0]["action"], "disk_give", "{h}");
+    }
+
     /// Opciones de disco: se guardan, llegan al nodo, vuelven atrás si falla y van en copias y clones.
     #[tokio::test]
     async fn disk_options() {

@@ -141,6 +141,11 @@ pub enum Call {
         spec: InstanceSpec,
         slot: u8,
     },
+    /// Nueva en la v0.47.4: un nodo anterior la rechaza.
+    GiveDataDisk {
+        from: (Uuid, u8),
+        to: (Uuid, u8),
+    },
     /// Nueva en la v0.47.3: un nodo anterior la rechaza.
     SetCpuLimit {
         id: Uuid,

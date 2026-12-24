@@ -335,6 +335,12 @@ pub struct AddDiskRequest {
     pub size_gb: u32,
 }
 
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct GiveDiskRequest {
+    /// UUID o nombre de la VM que se queda con el disco.
+    pub to: String,
+}
+
 /// Lo que falte no cambia.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct ChangeDiskRequest {

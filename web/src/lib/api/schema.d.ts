@@ -605,6 +605,22 @@ export interface paths {
         patch: operations["change_disk"];
         trace?: never;
     };
+    "/api/instances/{id}/disks/{slot}/give": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["give_disk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/events": {
         parameters: {
             query?: never;
@@ -1807,6 +1823,10 @@ export interface components {
         FwDirection: "in" | "out";
         /** @enum {string} */
         FwProto: "any" | "tcp" | "udp" | "icmp";
+        GiveDiskRequest: {
+            /** @description UUID o nombre de la VM que se queda con el disco. */
+            to: string;
+        };
         /** @description Rol asignado a un usuario. */
         GrantView: {
             /** Format: int64 */
@@ -4383,6 +4403,63 @@ export interface operations {
                 content?: never;
             };
             /** @description Al agrandar, VM con instantáneas o clones enlazados, o sin cuota; caché, espacio libre o SSD con la VM encendida, VM hibernada, o su nodo es de una versión anterior a la 0.47.2 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    give_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description 1 a 3; el disco del sistema (0) no se puede pasar */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GiveDiskRequest"];
+            };
+        };
+        responses: {
+            /** @description El disco, con sus datos, en el primer hueco libre de la otra VM */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataDiskView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta VM.Config en alguna de las dos */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM o el disco */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Alguna no está apagada, están en otro nodo o almacén, la que lo da tiene instantáneas, protección o discos enlazados a una plantilla, la otra no tiene hueco, o su nodo es de una versión anterior a la 0.47.4 */
             409: {
                 headers: {
                     [name: string]: unknown;

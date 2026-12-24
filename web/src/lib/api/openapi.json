@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.47.3"
+    "version": "0.47.4"
   },
   "paths": {
     "/api/about": {
@@ -1685,6 +1685,67 @@
           },
           "409": {
             "description": "Al agrandar, VM con instantáneas o clones enlazados, o sin cuota; caché, espacio libre o SSD con la VM encendida, VM hibernada, o su nodo es de una versión anterior a la 0.47.2"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/disks/{slot}/give": {
+      "post": {
+        "operationId": "give_disk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "description": "1 a 3; el disco del sistema (0) no se puede pasar",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiveDiskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "El disco, con sus datos, en el primer hueco libre de la otra VM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDiskView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta VM.Config en alguna de las dos"
+          },
+          "404": {
+            "description": "No existe la VM o el disco"
+          },
+          "409": {
+            "description": "Alguna no está apagada, están en otro nodo o almacén, la que lo da tiene instantáneas, protección o discos enlazados a una plantilla, la otra no tiene hueco, o su nodo es de una versión anterior a la 0.47.4"
           }
         }
       }
@@ -4864,6 +4925,18 @@
           "udp",
           "icmp"
         ]
+      },
+      "GiveDiskRequest": {
+        "type": "object",
+        "required": [
+          "to"
+        ],
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "UUID o nombre de la VM que se queda con el disco."
+          }
+        }
       },
       "GrantView": {
         "type": "object",

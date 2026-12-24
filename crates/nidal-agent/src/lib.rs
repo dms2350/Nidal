@@ -936,6 +936,17 @@ impl NodeApi for Agent {
         Ok(())
     }
 
+    async fn give_data_disk(&self, from: (Uuid, u8), to: (Uuid, u8)) -> anyhow::Result<()> {
+        let old = data_disk_path(&self.data_dir, from.0, from.1)?;
+        let new = data_disk_path(&self.data_dir, to.0, to.1)?;
+        for id in [from.0, to.0] {
+            if systemd::is_active(id).await? || self.has_saved_ram(id).await? {
+                bail!("las dos VMs tienen que estar apagadas");
+            }
+        }
+        Ok(storage::give_disk(&old, &new).await?)
+    }
+
     async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         if !systemd::is_active(spec.id).await? {
             return Ok(());
@@ -1580,6 +1591,18 @@ mod tests {
         agent.destroy(linked).await.unwrap();
         let (size, _) = agent.read_vm_file(linked, "disk1.qcow2").await.unwrap();
         assert!((64 << 20..200 << 20).contains(&size), "{size}");
+
+        // Un disco que pasa a otra VM es ya suyo: ni se pierde con la vieja ni sobra en la nueva.
+        assert!(io(&disk(copy, 1), "write -P 5 0 8M"));
+        assert!(agent.give_data_disk((copy, 1), (id, 1)).await.is_err());
+        agent.give_data_disk((copy, 1), (id, 3)).await.unwrap();
+        assert!(disk(copy, 1).symlink_metadata().is_err());
+        lvm::tidy(&storage::instance_dir(&data, id)).await;
+        let before: u32 = volumes().parse().unwrap();
+        // `copy` se queda con dos: el del sistema y el 2.
+        agent.delete_instance(copy).await.unwrap();
+        assert_eq!(volumes().parse::<u32>().unwrap(), before - 2);
+        assert!(io(&disk(id, 3), "read -P 5 0 8M"));
 
         for vm in [linked, copy, id] {
             agent.delete_instance(vm).await.unwrap();

@@ -9,7 +9,7 @@
 - **v0.47.1. Opciones de tarjeta.** Desconectar, límite de velocidad y MAC.
 - **v0.47.2. Opciones de disco.** Caché, *discard*, SSD, límites y excluir de la copia.
 - **v0.47.3. Límite de CPU, tarjeta gráfica y balón.**
-- **v0.47.4. Pasar un disco a otra VM.** Pendiente.
+- **v0.47.4. Pasar un disco a otra VM.**
 - **v0.47.5. USB.** Pendiente.
 
 ## Decisiones de la v0.47.0
@@ -43,7 +43,16 @@
 - **D18. El balón solo devuelve la memoria libre** (`free-page-reporting`). No hay memoria mínima ni reparto entre VMs: Nidal reserva toda la RAM de cada VM, así que nunca tiene que quitársela. Va el último en el bus, para no mover nada.
 - **D19. No se eligen al crear la VM,** sino después, en Hardware.
 
+## Decisiones de la v0.47.4
+
+- **D20. El disco cambia de carpeta, no se copia:** las dos VMs, paradas y en el mismo nodo y almacén. Para otro almacén u otro nodo, primero se mueve la VM.
+- **D21. Va al primer hueco libre** y con sus opciones; el modo SSD se pierde si la otra VM no usa SATA.
+- **D22. Un volumen fino cambia también de nombre,** porque el nombre dice de qué VM es y se borra con ella. El enlace nuevo se crea antes de cambiarlo: se corte donde se corte, uno de los dos lleva a los datos.
+- **D23. Un clon enlazado no da discos:** pueden apoyarse en los de su plantilla, que solo se protege mientras el clon existe.
+
 ## Fuera de la v0.47
+
+- Elegir el hueco al pasar un disco, y pasar el del sistema.
 
 - Memoria mínima, prioridad de memoria y de CPU, y KSM: con la RAM reservada entera no hacen falta en un nodo pequeño.
 - Las demás tarjetas gráficas, la memoria de vídeo y el portapapeles: la estándar llega a 2560×1600, y para pegar texto está «Escribir un texto» de la consola.
@@ -60,6 +69,8 @@
 - PCI y virtiofs: con el PC de laboratorio.
 
 ## Pruebas
+
+v0.47.4: con LVM real (`thin_pool_disks` del agente), los datos siguen al borrar la VM que dio el disco y no sobran volúmenes; con ficheros, prueba unitaria; y la ventana en un navegador, arrancando después la VM que lo recibe. Sin probar: con un NFS de verdad.
 
 v0.47.3: con QEMU real (`lifecycle` del agente), el límite al arrancar, en marcha y tras reiniciar; 150 MB que el invitado suelta y el nodo recupera; migrar e hibernar sin gráfica y con balón; y las tres filas en un navegador, con la VM en marcha y parada. Encontrado de paso, y anterior a esta versión: apagar a la fuerza una VM UEFI en el primer segundo de su primer arranque estropea sus variables UEFI, y ya no arranca. Sin probar: medir el límite con carga y un Windows con la gráfica VirtIO.
 

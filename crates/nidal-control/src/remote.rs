@@ -306,6 +306,9 @@ impl NodeApi for RemoteNode {
     async fn resize_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
         self.call(Call::ResizeDataDisk { id, slot, size_gb }).await
     }
+    async fn give_data_disk(&self, from: (Uuid, u8), to: (Uuid, u8)) -> anyhow::Result<()> {
+        self.call(Call::GiveDataDisk { from, to }).await
+    }
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
         self.call(Call::DeleteDataDisk { id, slot }).await
     }
