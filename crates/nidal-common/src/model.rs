@@ -733,31 +733,6 @@ pub enum Progress {
     Log(String),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn derived_names() {
-        let id = Uuid::parse_str("12345678-9abc-def0-1234-56789abcdef0").unwrap();
-        assert_eq!(tap_name(id), "nv123456789abc");
-        assert_eq!(tap_name(id).len(), 14);
-        assert_eq!(
-            unit_name(id),
-            "nidal-vm-12345678-9abc-def0-1234-56789abcdef0"
-        );
-    }
-
-    #[test]
-    fn states_serialize_lowercase() {
-        assert_eq!(serde_json::to_string(&Firmware::Uefi).unwrap(), "\"uefi\"");
-        assert_eq!(
-            serde_json::to_string(&ObservedState::Paused).unwrap(),
-            "\"paused\""
-        );
-    }
-}
-
 /// Cómo ve el invitado el disco: virtio (rápido, necesita drivers en Windows) o SATA (lo ve
 /// cualquier sistema; para discos importados de VMware sin drivers virtio).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
@@ -956,4 +931,29 @@ pub struct Firewall {
 pub struct VmFirewall {
     pub id: Uuid,
     pub rules: Vec<FirewallRule>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derived_names() {
+        let id = Uuid::parse_str("12345678-9abc-def0-1234-56789abcdef0").unwrap();
+        assert_eq!(tap_name(id), "nv123456789abc");
+        assert_eq!(tap_name(id).len(), 14);
+        assert_eq!(
+            unit_name(id),
+            "nidal-vm-12345678-9abc-def0-1234-56789abcdef0"
+        );
+    }
+
+    #[test]
+    fn states_serialize_lowercase() {
+        assert_eq!(serde_json::to_string(&Firmware::Uefi).unwrap(), "\"uefi\"");
+        assert_eq!(
+            serde_json::to_string(&ObservedState::Paused).unwrap(),
+            "\"paused\""
+        );
+    }
 }
