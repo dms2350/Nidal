@@ -428,6 +428,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::MoveNic { spec, slot } => v(node.move_nic(&spec, slot).await?)?,
         Call::WriteCloudInit { spec } => v(node.write_cloud_init(&spec).await?)?,
         Call::UsbDevices => v(node.usb_devices().await?)?,
+        Call::HostDisks => v(node.host_disks().await?)?,
         Call::SetUsb { id, devices } => v(node.set_usb(id, &devices).await?)?,
         Call::SetStopPlan { id, plan } => v(node.set_stop_plan(id, plan).await?)?,
         Call::SetCpuLimit { id, percent } => v(node.set_cpu_limit(id, percent).await?)?,

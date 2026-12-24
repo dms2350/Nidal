@@ -35,6 +35,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_volumes))
         .routes(routes!(list_thin_pools))
         .routes(routes!(list_usb))
+        .routes(routes!(list_disks))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -206,6 +207,24 @@ async fn list_usb(
     let node = s.nodes.read().unwrap().get(&id).cloned();
     let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))?;
     Ok(Json(node.usb_devices().await?))
+}
+
+/// Discos físicos de un nodo: en qué se usan y su salud.
+#[utoipa::path(get, path = "/api/nodes/{id}/disks", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = Vec<nidal_common::HostDisk>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+))]
+async fn list_disks(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<nidal_common::HostDisk>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let node = s.nodes.read().unwrap().get(&id).cloned();
+    let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))?;
+    Ok(Json(node.host_disks().await?))
 }
 
 /// Validez de un token para unir un nodo.

@@ -6,7 +6,7 @@
 ## Partes
 
 - **v0.49.0. Resumen del nodo:** % de CPU, espera de disco, carga, swap, tiempo encendido, modelo de CPU, modo de arranque y gráficas por periodo.
-- **v0.49.1. Discos físicos con su salud.** Solo ver. Pendiente.
+- **v0.49.1. Discos físicos con su salud.** Solo ver.
 - **v0.49.2. Registro y servicios de Nidal.** Pendiente.
 - **v0.49.3. Reiniciar y apagar el equipo,** escribiendo su nombre. Pendiente.
 - **v0.49.4. DNS y zona horaria.** Pendiente.
@@ -26,6 +26,22 @@ Campos dejados fuera de la v0.49.0:
 - Presión de CPU, disco y memoria (PSI): la carga y la espera de disco ya dicen si falta algo.
 - Lista de versiones de los paquetes: bastan Nidal, QEMU y el kernel.
 - Estado de los repositorios: con las actualizaciones de Debian.
+
+## Decisiones de la v0.49.1
+
+- **D6. Página propia en el menú del nodo,** «Discos físicos». «Discos» sigue siendo la de los discos de las VMs.
+- **D7. No se despierta un disco dormido** para mirarlo: ese no dice su salud hasta que se use.
+- **D8. Un disco que no contesta en 10 segundos sale sin salud,** y no deja sin ver los demás.
+- **D9. El desgaste es la vida gastada, en %.** Un NVMe la dice; en un SSD SATA se saca de los atributos cuyo valor es la vida que le queda, y si no tiene ninguno conocido, no sale.
+- **D10. Nada se guarda:** se lee al abrir la página.
+
+Campos dejados fuera de la v0.49.1:
+
+- Inicializar con GPT y borrar un disco: van con crear un almacén en un disco vacío (v0.50).
+- Listas de LVM, carpetas y ZFS: el uso de cada disco ya lo dice, y los almacenes tienen su versión (v0.50).
+- Las «flags» de cada atributo S.M.A.R.T.: no ayudan a decidir nada.
+- Avisar por webhook de un disco que falla: con las notificaciones (v0.52).
+- Discos detrás de un RAID por hardware: cada controladora se pregunta de una forma.
 
 ## Fuera, salvo que el usuario diga que sí
 

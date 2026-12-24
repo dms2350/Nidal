@@ -10,7 +10,7 @@ use anyhow::Context;
 use futures_util::TryStreamExt;
 use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
-    ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostInfo,
+    ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
     IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize,
     NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo, S3Store, SnapshotOp,
     StopPlan, TASK_PATH, Task, TaskLine, UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE,
@@ -325,6 +325,9 @@ impl NodeApi for RemoteNode {
     }
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
         self.call(Call::UsbDevices).await
+    }
+    async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {
+        self.call(Call::HostDisks).await
     }
     async fn set_usb(&self, id: Uuid, devices: &[String]) -> anyhow::Result<()> {
         let devices = devices.to_vec();

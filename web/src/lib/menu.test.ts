@@ -17,7 +17,7 @@ describe('menú', () => {
 		expect(labels).not.toContain('nav.permissions');
 		expect(labels).toContain('nav.storage');
 		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.storage')?.children?.map((i) => i.href)).toEqual(['/backups']);
-		expect(visible(nodeMenu('n1'), () => true)).toHaveLength(6);
+		expect(visible(nodeMenu('n1'), () => true)).toHaveLength(7);
 	});
 
 	it('marca el enlace activo', () => {

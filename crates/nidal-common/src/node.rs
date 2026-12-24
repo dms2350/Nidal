@@ -8,9 +8,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostInfo, ImageInfo, InstanceSpec,
-    LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp, StopPlan, UsbDevice,
-    VmCounters, VmFirewall,
+    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, ImageInfo,
+    InstanceSpec, LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp,
+    StopPlan, UsbDevice, VmCounters, VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -181,6 +181,8 @@ pub trait NodeApi: Send + Sync {
     /// Cómo apagar esta VM en marcha si se apaga el nodo. Parada, no hace nada.
     async fn set_stop_plan(&self, id: Uuid, plan: StopPlan) -> anyhow::Result<()>;
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>>;
+    /// Discos físicos, con su salud. Tarda lo que tarden en contestar, como mucho unos segundos.
+    async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>>;
     /// Deja una VM en marcha con esos USB del nodo y ninguno más. Parada, no hace nada: los conecta el
     /// arranque.
     async fn set_usb(&self, id: Uuid, devices: &[String]) -> anyhow::Result<()>;

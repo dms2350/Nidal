@@ -757,6 +757,57 @@ pub struct ThinPool {
     pub free: u64,
 }
 
+/// Disco físico de un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostDisk {
+    /// `/dev/sda`.
+    pub path: String,
+    pub model: Option<String>,
+    pub serial: Option<String>,
+    /// En bytes.
+    pub size: u64,
+    /// Gira: no es un SSD.
+    pub rotational: bool,
+    /// `sata`, `nvme`, `usb`...
+    pub bus: Option<String>,
+    /// Tabla de particiones: `gpt` o `dos`.
+    pub table: Option<String>,
+    /// Dónde está montado, `swap`, `LVM`, `RAID` o `ZFS`.
+    pub uses: Vec<String>,
+    /// Sin particiones ni datos reconocibles.
+    pub empty: bool,
+    /// `None` si no la dice: un disco virtual, tras un RAID por hardware o dormido.
+    pub health: Option<DiskHealth>,
+}
+
+/// Lo que un disco dice de sí mismo (S.M.A.R.T.).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DiskHealth {
+    /// `false`: el disco avisa de que falla o va a fallar.
+    pub passed: Option<bool>,
+    /// En °C.
+    pub temperature: Option<i64>,
+    /// Horas encendido.
+    pub hours: Option<u64>,
+    /// Vida gastada de un SSD, en %; puede pasar de 100.
+    pub wear_pct: Option<u64>,
+    pub values: Vec<SmartValue>,
+}
+
+/// Una línea de los datos S.M.A.R.T.; un NVMe solo tiene nombre y dato.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SmartValue {
+    pub id: Option<u8>,
+    pub name: String,
+    /// Normalizado por el fabricante: cuanto más bajo, peor.
+    pub value: Option<u64>,
+    pub worst: Option<u64>,
+    /// Con el valor igual o por debajo, el disco se da por malo.
+    pub threshold: Option<u64>,
+    pub raw: String,
+    pub failing: bool,
+}
+
 /// Dispositivo USB enchufado en un nodo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UsbDevice {

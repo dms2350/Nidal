@@ -1136,6 +1136,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discos físicos de un nodo: en qué se usan y su salud. */
+        get: operations["list_disks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/metrics": {
         parameters: {
             query?: never;
@@ -1752,6 +1769,27 @@ export interface components {
          * @enum {string}
          */
         DiskCache: "writeback" | "none" | "writethrough" | "directsync";
+        /** @description Lo que un disco dice de sí mismo (S.M.A.R.T.). */
+        DiskHealth: {
+            /**
+             * Format: int64
+             * @description Horas encendido.
+             */
+            hours?: number | null;
+            /** @description `false`: el disco avisa de que falla o va a fallar. */
+            passed?: boolean | null;
+            /**
+             * Format: int64
+             * @description En °C.
+             */
+            temperature?: number | null;
+            values: components["schemas"]["SmartValue"][];
+            /**
+             * Format: int64
+             * @description Vida gastada de un SSD, en %; puede pasar de 100.
+             */
+            wear_pct?: number | null;
+        };
         /** @description Opciones de un disco. Lo que falte, por defecto. */
         DiskOptions: {
             /**
@@ -1957,6 +1995,29 @@ export interface components {
              * @description Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.
              */
             uptime_secs?: number;
+        };
+        /** @description Disco físico de un nodo. */
+        HostDisk: {
+            /** @description `sata`, `nvme`, `usb`... */
+            bus?: string | null;
+            /** @description Sin particiones ni datos reconocibles. */
+            empty: boolean;
+            health?: components["schemas"]["DiskHealth"] | null;
+            model?: string | null;
+            /** @description `/dev/sda`. */
+            path: string;
+            /** @description Gira: no es un SSD. */
+            rotational: boolean;
+            serial?: string | null;
+            /**
+             * Format: int64
+             * @description En bytes.
+             */
+            size: number;
+            /** @description Tabla de particiones: `gpt` o `dos`. */
+            table?: string | null;
+            /** @description Dónde está montado, `swap`, `LVM`, `RAID` o `ZFS`. */
+            uses: string[];
         };
         HostInfo: {
             agent_version: string;
@@ -2405,6 +2466,26 @@ export interface components {
         };
         SetPassword: {
             password: string;
+        };
+        /** @description Una línea de los datos S.M.A.R.T.; un NVMe solo tiene nombre y dato. */
+        SmartValue: {
+            failing: boolean;
+            /** Format: int32 */
+            id?: number | null;
+            name: string;
+            raw: string;
+            /**
+             * Format: int64
+             * @description Con el valor igual o por debajo, el disco se da por malo.
+             */
+            threshold?: number | null;
+            /**
+             * Format: int64
+             * @description Normalizado por el fabricante: cuanto más bajo, peor.
+             */
+            value?: number | null;
+            /** Format: int64 */
+            worst?: number | null;
         };
         /** @description Lo que recibe cada cliente SSE. */
         Snapshot: {
@@ -6233,6 +6314,49 @@ export interface operations {
             };
             /** @description El nodo no responde */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_disks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDisk"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

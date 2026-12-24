@@ -2391,6 +2391,10 @@ mod tests {
         assert_eq!((st, &v[1]["in_use"]), (StatusCode::OK, &json!(true)), "{v}");
         let (st, _) = app.call("GET", "/api/nodes/nadie/usb", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, v) = app.call("GET", "/api/nodes/local/disks", None).await;
+        assert_eq!((st, &v[0]["path"]), (StatusCode::OK, &json!("/dev/sda")));
+        let (st, _) = app.call("GET", "/api/nodes/nadie/disks", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
 
         assert_eq!(patch("web", json!(["x"])).await.0, StatusCode::BAD_REQUEST);
         for used in ["1-3", "0781:5581"] {

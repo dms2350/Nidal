@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.49.0"
+    "version": "0.49.1"
   },
   "paths": {
     "/api/about": {
@@ -3244,6 +3244,46 @@
         }
       }
     },
+    "/api/nodes/{id}/disks": {
+      "get": {
+        "summary": "Discos físicos de un nodo: en qué se usan y su salud.",
+        "operationId": "list_disks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HostDisk"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/metrics": {
       "get": {
         "summary": "Uso de un nodo cualquiera, para sus gráficas.",
@@ -4967,6 +5007,54 @@
           "directsync"
         ]
       },
+      "DiskHealth": {
+        "type": "object",
+        "description": "Lo que un disco dice de sí mismo (S.M.A.R.T.).",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Horas encendido.",
+            "minimum": 0
+          },
+          "passed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false`: el disco avisa de que falla o va a fallar."
+          },
+          "temperature": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "En °C."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SmartValue"
+            }
+          },
+          "wear_pct": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Vida gastada de un SSD, en %; puede pasar de 100.",
+            "minimum": 0
+          }
+        }
+      },
       "DiskOptions": {
         "type": "object",
         "description": "Opciones de un disco. Lo que falte, por defecto.",
@@ -5439,6 +5527,81 @@
             "format": "int64",
             "description": "Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.",
             "minimum": 0
+          }
+        }
+      },
+      "HostDisk": {
+        "type": "object",
+        "description": "Disco físico de un nodo.",
+        "required": [
+          "path",
+          "size",
+          "rotational",
+          "uses",
+          "empty"
+        ],
+        "properties": {
+          "bus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sata`, `nvme`, `usb`..."
+          },
+          "empty": {
+            "type": "boolean",
+            "description": "Sin particiones ni datos reconocibles."
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiskHealth",
+                "description": "`None` si no la dice: un disco virtual, tras un RAID por hardware o dormido."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "`/dev/sda`."
+          },
+          "rotational": {
+            "type": "boolean",
+            "description": "Gira: no es un SSD."
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "En bytes.",
+            "minimum": 0
+          },
+          "table": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tabla de particiones: `gpt` o `dos`."
+          },
+          "uses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Dónde está montado, `swap`, `LVM`, `RAID` o `ZFS`."
           }
         }
       },
@@ -6680,6 +6843,60 @@
         "properties": {
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "SmartValue": {
+        "type": "object",
+        "description": "Una línea de los datos S.M.A.R.T.; un NVMe solo tiene nombre y dato.",
+        "required": [
+          "name",
+          "raw",
+          "failing"
+        ],
+        "properties": {
+          "failing": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Con el valor igual o por debajo, el disco se da por malo.",
+            "minimum": 0
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Normalizado por el fabricante: cuanto más bajo, peor.",
+            "minimum": 0
+          },
+          "worst": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

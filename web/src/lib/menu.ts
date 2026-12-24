@@ -81,6 +81,7 @@ export function nodeMenu(id: string): Item[] {
 		{ href: `/vms${q}`, label: 'nav.vms', icon: 'vm' },
 		{ href: `/images${q}`, label: 'nav.images', icon: 'image', need: 'Datastore.Audit' },
 		{ href: `/storage${q}`, label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' },
+		{ href: `/disks${q}`, label: 'nav.hostDisks', icon: 'gauge', need: 'Sys.Audit' },
 		{ href: `/network${q}`, label: 'nav.networks', icon: 'net' },
 		{ href: `/tasks${q}`, label: 'nav.tasks', icon: 'tasks' }
 	];

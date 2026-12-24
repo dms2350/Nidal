@@ -66,6 +66,10 @@ export const HELP = {
 		es: { title: 'Nodos', body: ['«Unir un nodo» da una orden con un token de un solo uso, que caduca en una hora, para ejecutarla en el equipo nuevo.', 'Un nodo que no contesta sale en rojo con la hora desde la que calla. Sus VMs pueden seguir funcionando: lo que falta es el contacto.'] },
 		en: { title: 'Nodes', body: ['"Join a node" gives a command with a single-use token, valid for one hour, to run on the new machine.', 'A node that does not answer is shown in red with the time it went silent. Its VMs may still be running: what is missing is the contact.'] }
 	},
+	disks: {
+		es: { title: 'Discos físicos', body: ['Los discos del equipo, en qué se usan y lo que dicen de su salud (S.M.A.R.T.). Si uno sale como «Falla», copia lo que tengas en él y cámbialo cuanto antes.', 'El desgaste es la vida gastada de un SSD: al 100 % ha escrito todo lo que el fabricante garantiza. En los detalles, un valor más bajo es peor, y al llegar al umbral el disco se da por malo.'] },
+		en: { title: 'Physical disks', body: ['The disks of the host, what they are used for and what they say about their health (S.M.A.R.T.). If one shows as "Failing", copy what you have on it and replace it as soon as you can.', 'Wear is the life an SSD has used up: at 100% it has written all the manufacturer guarantees. In the details, a lower value is worse, and when it reaches the threshold the disk is considered bad.'] }
+	},
 	users: {
 		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.'] },
 		en: { title: 'Users, groups and roles', body: ['A role is a set of privileges. It is given to a user or a group, for everything or for a single VM, and members of a group add its roles to their own.', 'Using a VM needs at least VM.Audit. Only Administrator can manage users.'] }
@@ -99,6 +103,7 @@ const PAGES: Record<string, HelpId> = {
 	vms: 'vms',
 	tasks: 'tasks',
 	nodes: 'nodes',
+	disks: 'disks',
 	users: 'users',
 	account: 'users',
 	quota: 'quota',

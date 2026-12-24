@@ -167,6 +167,8 @@ pub enum Call {
         id: Uuid,
         devices: Vec<String>,
     },
+    /// Nueva en la v0.49.1: un nodo anterior la rechaza.
+    HostDisks,
     /// Nueva en la v0.47.2: un nodo anterior la rechaza.
     SetDiskOptions {
         spec: InstanceSpec,

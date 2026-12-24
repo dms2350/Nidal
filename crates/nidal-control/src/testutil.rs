@@ -9,8 +9,8 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
-    BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
-    ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
+    BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
+    HostInfo, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
     ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, StaleRam, StopPlan,
     UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
@@ -563,6 +563,21 @@ impl NodeApi for FakeNode {
         self.record(&format!("move_nic {slot} a {bridge}"));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
         Ok(())
+    }
+
+    async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {
+        Ok(vec![HostDisk {
+            path: "/dev/sda".into(),
+            model: None,
+            serial: None,
+            size: 1 << 40,
+            rotational: true,
+            bus: None,
+            table: None,
+            uses: vec![],
+            empty: true,
+            health: None,
+        }])
     }
 
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
