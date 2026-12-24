@@ -7,8 +7,8 @@ use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::{
-    CreateInstanceRequest, DiskBus, DiskOptions, Firmware, MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store,
-    UpdateInstanceRequest,
+    CloudInit, CreateInstanceRequest, DiskBus, DiskOptions, Firmware, MAX_DATA_DISKS,
+    MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -288,6 +288,34 @@ fn is_ssh_key(s: &str) -> bool {
         && KEY_PREFIXES.iter().any(|p| s.starts_with(p))
 }
 
+fn cloud_errors(user: Option<&str>, ssh_keys: &[String]) -> Vec<FieldError> {
+    let mut errs = vec![];
+    if user.is_some_and(|u| u == "root" || !is_unix_user(u)) {
+        errs.push(FieldError {
+            field: "user",
+            message: "usuario de Unix no válido (y distinto de root)".into(),
+        });
+    }
+    if !ssh_keys.iter().all(|k| is_ssh_key(k)) {
+        errs.push(FieldError {
+            field: "ssh_keys",
+            message: "clave SSH no válida: una sola línea que empiece por ssh-ed25519, ssh-rsa, ecdsa-sha2- o sk-".into(),
+        });
+    }
+    errs
+}
+
+pub fn validate_cloud_init(c: &CloudInit) -> Result<(), Vec<FieldError>> {
+    let mut errs = cloud_errors(Some(&c.user), &c.ssh_keys);
+    if c.ssh_keys.is_empty() {
+        errs.push(FieldError {
+            field: "ssh_keys",
+            message: "hace falta al menos una clave SSH: es la forma de entrar en la VM".into(),
+        });
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
 pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     let mut errs = Vec::new();
     let mut err = |field, message: &str| {
@@ -303,13 +331,6 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     if !is_image_name(&req.image) {
         err("image", "nombre de imagen no válido");
     }
-    if req
-        .user
-        .as_deref()
-        .is_some_and(|u| u == "root" || !is_unix_user(u))
-    {
-        err("user", "usuario de Unix no válido (y distinto de root)");
-    }
     if req.secure_boot && req.firmware != Some(Firmware::Uefi) {
         err("secure_boot", "Secure Boot exige firmware UEFI");
     }
@@ -323,12 +344,7 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     if let Err(e) = validate_static_ip(req.ip.as_deref(), req.gateway.as_deref()) {
         err(e.field, &e.message);
     }
-    if !req.ssh_keys.iter().all(|k| is_ssh_key(k)) {
-        err(
-            "ssh_keys",
-            "clave SSH no válida: una sola línea que empiece por ssh-ed25519, ssh-rsa, ecdsa-sha2- o sk-",
-        );
-    }
+    errs.extend(cloud_errors(req.user.as_deref(), &req.ssh_keys));
     errs.extend(resource_errors(
         Some(req.vcpus),
         Some(req.memory_mb),

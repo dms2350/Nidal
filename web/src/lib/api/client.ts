@@ -3,6 +3,7 @@ import type { components } from './schema';
 
 type S = components['schemas'];
 export type Instance = S['Instance'];
+export type CloudInit = S['CloudInit'];
 export type ImageView = S['ImageView'];
 export type TaskView = S['TaskView'];
 export type NodeView = S['NodeView'];

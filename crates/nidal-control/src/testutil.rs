@@ -548,6 +548,16 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn write_cloud_init(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        self.record(&format!(
+            "write_cloud_init {} {}",
+            spec.user,
+            spec.ssh_keys.len()
+        ));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
     async fn set_cpu_limit(&self, _id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
         self.record(&format!("set_cpu_limit {percent:?}"));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");

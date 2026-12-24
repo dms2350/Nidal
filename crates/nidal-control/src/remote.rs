@@ -337,6 +337,10 @@ impl NodeApi for RemoteNode {
         let spec = spec.clone();
         self.call(Call::SetDiskOptions { spec, slot }).await
     }
+    async fn write_cloud_init(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        let spec = spec.clone();
+        self.call(Call::WriteCloudInit { spec }).await
+    }
     async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let spec = spec.clone();
         self.call(Call::SetNicOptions { spec, slot }).await

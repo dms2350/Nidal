@@ -7,10 +7,10 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display, FieldError,
-    Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec,
-    ObservedState, ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name,
-    is_shared_store, is_thin_pool, validate, validate_update,
+    CloudInit, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display,
+    FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB,
+    NicSpec, ObservedState, ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name,
+    is_shared_store, is_thin_pool, validate, validate_cloud_init, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_instances, create_instance))
         .routes(routes!(get_instance, update_instance, delete_instance))
+        .routes(routes!(get_cloud_init, set_cloud_init))
         .routes(routes!(start_instance))
         .routes(routes!(stop_instance))
         .routes(routes!(pause_instance))
@@ -709,6 +710,75 @@ async fn update_instance(
         set_template(&s, id, template).await?;
     }
     Ok(Json(fetch_instance(&s, id).await?))
+}
+
+#[utoipa::path(get, path = "/api/instances/{id}/cloud-init", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 200, body = CloudInit, description = "Sin claves, la VM no usa cloud-init"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+))]
+async fn get_cloud_init(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<Json<CloudInit>, ApiError> {
+    let spec = load_spec(&s, resolve_as(&s, &u, &key, Priv::VmAudit).await?).await?;
+    Ok(Json(CloudInit {
+        user: spec.user,
+        ssh_keys: spec.ssh_keys,
+    }))
+}
+
+/// Cambia el usuario y las claves en cualquier estado de la VM; el sistema los lee en su próximo
+/// arranque. Añade lo nuevo: no borra del sistema ni el usuario anterior ni las claves que ya tenía.
+#[utoipa::path(put, path = "/api/instances/{id}/cloud-init", params(("id" = String, Path, description = "UUID o nombre")),
+    request_body = CloudInit, responses(
+    (status = 200, body = CloudInit),
+    (status = 400, description = "Usuario o claves no válidos, o ninguna clave"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "La VM no usa cloud-init, o el nodo no pudo rehacer su disco"),
+))]
+async fn set_cloud_init(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+    Json(req): Json<CloudInit>,
+) -> Result<Json<CloudInit>, ApiError> {
+    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    validate_cloud_init(&req).map_err(ApiError::Validation)?;
+    let _guard = s.locks.lock(id).await;
+    let r = write_cloud_init(&s, id, &req).await;
+    history::record(&s, id, Some(&u), "settings", &r).await;
+    r?;
+    Ok(Json(req))
+}
+
+async fn write_cloud_init(s: &AppState, id: Uuid, new: &CloudInit) -> Result<(), ApiError> {
+    let old = load_spec(s, id).await?;
+    if !old.uses_cloud_init() {
+        return Err(ApiError::Conflict(
+            "esta VM no usa cloud-init: cambia sus usuarios y claves dentro de la VM".into(),
+        ));
+    }
+    if (&old.user, &old.ssh_keys) == (&new.user, &new.ssh_keys) {
+        return Ok(());
+    }
+    let mut spec = old.clone();
+    (spec.user, spec.ssh_keys) = (new.user.clone(), new.ssh_keys.clone());
+    let node = s.node_of(id).await?;
+    if let Err(e) = node.write_cloud_init(&spec).await {
+        // El nodo pudo escribirlo sin contestar a tiempo.
+        let _ = node.write_cloud_init(&old).await;
+        return Err(ApiError::Conflict(format!("{e:#}")));
+    }
+    sqlx::query("UPDATE instances SET cloud_user = ?, ssh_keys = ? WHERE id = ?")
+        .bind(&new.user)
+        .bind(serde_json::to_string(&new.ssh_keys).map_err(|e| ApiError::Internal(e.to_string()))?)
+        .bind(id.to_string())
+        .execute(&s.pool)
+        .await?;
+    Ok(())
 }
 
 /// HA solo con discos compartidos (D1) y con la VM apagada (D2): el agente lee la marca al

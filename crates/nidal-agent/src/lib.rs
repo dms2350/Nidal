@@ -1023,6 +1023,14 @@ impl NodeApi for Agent {
         Ok(())
     }
 
+    async fn write_cloud_init(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        if !spec.uses_cloud_init() {
+            bail!("la VM no tiene disco cloud-init");
+        }
+        let seed = storage::instance_dir(&self.data_dir, spec.id).join("seed.iso");
+        Ok(cloudinit::build_seed(spec, &seed).await?)
+    }
+
     async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let (_, options) = spec
             .nic_at(slot)

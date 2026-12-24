@@ -557,6 +557,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/cloud-init": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_cloud_init"];
+        /**
+         * Cambia el usuario y las claves en cualquier estado de la VM; el sistema los lee en su próximo
+         *     arranque. Añade lo nuevo: no borra del sistema ni el usuario anterior ni las claves que ya tenía.
+         */
+        put: operations["set_cloud_init"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/console/{kind}": {
         parameters: {
             query?: never;
@@ -1565,6 +1585,11 @@ export interface components {
              *     estén en un almacén compartido.
              */
             node?: string | null;
+        };
+        /** @description Usuario y claves que cloud-init pone en la VM. Sin claves, la VM no usa cloud-init. */
+        CloudInit: {
+            ssh_keys: string[];
+            user: string;
         };
         /**
          * @description Tipo de consola de una VM.
@@ -4246,6 +4271,97 @@ export interface operations {
                 content?: never;
             };
             /** @description La VM origen está en error o no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_cloud_init: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sin claves, la VM no usa cloud-init */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudInit"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_cloud_init: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudInit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudInit"];
+                };
+            };
+            /** @description Usuario o claves no válidos, o ninguna clave */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM no usa cloud-init, o el nodo no pudo rehacer su disco */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.48.0"
+    "version": "0.48.1"
   },
   "paths": {
     "/api/about": {
@@ -1493,6 +1493,88 @@
           },
           "409": {
             "description": "La VM origen está en error o no es una plantilla (enlazado), el nombre está en uso, no quedan IPs o, hacia otro nodo, los discos no son compartidos o le falta una imagen"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/cloud-init": {
+      "get": {
+        "operationId": "get_cloud_init",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sin claves, la VM no usa cloud-init",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudInit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia el usuario y las claves en cualquier estado de la VM; el sistema los lee en su próximo\narranque. Añade lo nuevo: no borra del sistema ni el usuario anterior ni las claves que ya tenía.",
+        "operationId": "set_cloud_init",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudInit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudInit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Usuario o claves no válidos, o ninguna clave"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "La VM no usa cloud-init, o el nodo no pudo rehacer su disco"
           }
         }
       }
@@ -4283,6 +4365,25 @@
               "null"
             ],
             "description": "Nodo donde nace (`GET /api/nodes`); sin él, el de la origen. Otro nodo exige que los discos\nestén en un almacén compartido."
+          }
+        }
+      },
+      "CloudInit": {
+        "type": "object",
+        "description": "Usuario y claves que cloud-init pone en la VM. Sin claves, la VM no usa cloud-init.",
+        "required": [
+          "user",
+          "ssh_keys"
+        ],
+        "properties": {
+          "ssh_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "user": {
+            "type": "string"
           }
         }
       },

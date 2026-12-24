@@ -2175,6 +2175,55 @@ mod tests {
         }
     }
 
+    /// Usuario y claves después de crear: el nodo rehace el disco cloud-init, también en marcha.
+    #[tokio::test]
+    async fn cloud_init_after_create() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let url = "/api/instances/web/cloud-init";
+        let (st, v) = app.call("GET", url, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v, json!({"user": "nidal", "ssh_keys": [TEST_KEY]}));
+        for (user, keys) in [
+            ("root", json!([TEST_KEY])),
+            ("ana", json!([])),
+            ("ana", json!(["clave"])),
+        ] {
+            let b = json!({"user": user, "ssh_keys": keys});
+            let (st, v) = app.call("PUT", url, Some(b)).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        }
+        let new = json!({"user": "ana", "ssh_keys": [TEST_KEY, "ssh-ed25519 BBBB otra"]});
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        let (st, _) = app.call("PUT", url, Some(new.clone())).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(app.call("GET", url, None).await.1["user"], "nidal");
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        let (st, v) = app.call("PUT", url, Some(new.clone())).await;
+        assert_eq!((st, &v), (StatusCode::OK, &new));
+        assert_eq!(app.call("GET", url, None).await.1, new);
+        let wrote = |app: &TestApp| {
+            let calls = app.node.calls();
+            calls
+                .iter()
+                .filter(|c| *c == "write_cloud_init ana 2")
+                .count()
+        };
+        let before = wrote(&app);
+        app.call("PUT", url, Some(new.clone())).await;
+        assert_eq!(wrote(&app), before, "sin cambios no hay nada que escribir");
+
+        // Un disco importado sin claves no tiene quien las aplique.
+        sqlx::query("UPDATE instances SET ssh_keys = '[]'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, _) = app.call("PUT", url, Some(new)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
     /// Los USB del nodo: cambian en marcha, los da quien puede cambiar el nodo, y atan la VM a él.
     #[tokio::test]
     async fn usb_devices() {

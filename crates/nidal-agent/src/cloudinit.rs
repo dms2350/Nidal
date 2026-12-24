@@ -7,6 +7,7 @@ use std::path::Path;
 
 use nidal_common::InstanceSpec;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,8 +35,37 @@ const NEW_MACHINE_ID: &str = "set -- /var/lib/cloud/instances/*; [ $# -gt 1 ] &&
      rm -f /etc/machine-id /var/lib/dbus/machine-id; systemd-machine-id-setup; \
      [ ! -d /var/lib/dbus ] || ln -s /etc/machine-id /var/lib/dbus/machine-id";
 
+/// Usuario y claves cambiados después del primer arranque, si no son los últimos que se aplicaron.
+/// cloud-init solo los mira en el primero, y repetir su módulo bloquearía la contraseña que el usuario
+/// se haya puesto: solo se usa para crear un usuario nuevo. Las claves se añaden; no quita ninguna.
+const UPDATE_USER: &str = r#"set -e
+last=/var/lib/cloud/instance/nidal-user; new=$1; u=$2; shift 2
+[ "$(cat $last 2>/dev/null)" != "$new" ] || exit 0
+if ! ls /var/lib/cloud/instance/sem/config_users* >/dev/null 2>&1; then :
+elif ! id "$u" >/dev/null 2>&1; then cloud-init single --name users-groups --frequency always
+else
+  h=$(getent passwd "$u" | cut -d: -f6); g=$(id -g "$u"); f=$h/.ssh/authorized_keys
+  [ -d "$h/.ssh" ] || install -d -m 700 -o "$u" -g "$g" "$h/.ssh"
+  [ -e "$f" ] || install -m 600 -o "$u" -g "$g" /dev/null "$f"
+  [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+  for k; do grep -qxF -e "$k" "$f" || printf '%s\n' "$k" >> "$f"; done
+  ! command -v restorecon >/dev/null || restorecon -R "$h/.ssh"
+fi
+echo "$new" > $last
+"#;
+
 pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
     let meta: Value = json!({ "instance-id": spec.id, "local-hostname": spec.name });
+    let who = serde_json::to_vec(&(&spec.user, &spec.ssh_keys))?;
+    let who: String = Sha256::digest(&who)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut update_user = ["sh", "-c", UPDATE_USER, "nidal-user"]
+        .map(String::from)
+        .to_vec();
+    update_user.extend([who, spec.user.clone()]);
+    update_user.extend(spec.ssh_keys.iter().cloned());
     let mut user: Value = json!({
         "users": [{
             "name": spec.user,
@@ -47,7 +77,10 @@ pub fn render(spec: &InstanceSpec) -> Result<Rendered, serde_json::Error> {
         "package_update": false,
         // La red del disco cloud-init se aplica en cada arranque, no solo en el primero: puede cambiar.
         "updates": { "network": { "when": ["boot-new-instance", "boot"] } },
-        "bootcmd": [["cloud-init-per", "instance", "nidal-machine-id", "sh", "-c", NEW_MACHINE_ID]],
+        "bootcmd": [
+            ["cloud-init-per", "instance", "nidal-machine-id", "sh", "-c", NEW_MACHINE_ID],
+            update_user,
+        ],
     });
     if spec.guest_agent {
         // Las imágenes cloud traen vacía la lista de paquetes.
@@ -199,6 +232,20 @@ mod tests {
         let off = user(false);
         assert_eq!(off["package_update"], false);
         assert!(off.get("packages").is_none() && off.get("runcmd").is_none());
+    }
+
+    #[test]
+    fn user_update_is_marked_by_its_contents() {
+        let cmd = |key: &str| -> Vec<String> {
+            let body = render(&spec(key)).unwrap().user_data;
+            let v: Value =
+                serde_json::from_str(body.strip_prefix("#cloud-config\n").unwrap()).unwrap();
+            serde_json::from_value(v["bootcmd"][1].clone()).unwrap()
+        };
+        let (a, b) = (cmd("ssh-ed25519 AAAA"), cmd("ssh-ed25519 BBBB"));
+        assert_ne!(a[4], b[4]);
+        assert_eq!(a, cmd("ssh-ed25519 AAAA"));
+        assert_eq!(a[5..], ["nidal", "ssh-ed25519 AAAA"]);
     }
 
     #[test]

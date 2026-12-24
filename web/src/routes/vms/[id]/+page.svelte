@@ -25,6 +25,7 @@
 	import { NIC_MODELS, actionLabel, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
+	import CloudInit from '#lib/components/CloudInit.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -420,6 +421,7 @@
 			</form>
 		</section>
 		<BootOrder {vm} save={(boot_order) => patch({ boot_order })} />
+		<CloudInit id={vm.id} onerror={(m) => (error = m)} />
 	{/if}
 
 	{/if}

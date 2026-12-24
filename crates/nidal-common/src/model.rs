@@ -184,6 +184,13 @@ impl UpdateInstanceRequest {
     }
 }
 
+/// Usuario y claves que cloud-init pone en la VM. Sin claves, la VM no usa cloud-init.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CloudInit {
+    pub user: String,
+    pub ssh_keys: Vec<String>,
+}
+
 /// Instancia tal como la devuelve la API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Instance {

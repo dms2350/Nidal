@@ -146,6 +146,10 @@ pub enum Call {
         from: (Uuid, u8),
         to: (Uuid, u8),
     },
+    /// Nueva en la v0.48.1: un nodo anterior la rechaza.
+    WriteCloudInit {
+        spec: InstanceSpec,
+    },
     /// Nueva en la v0.47.3: un nodo anterior la rechaza.
     SetCpuLimit {
         id: Uuid,
