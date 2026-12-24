@@ -30,7 +30,9 @@ describe('menú', () => {
 	});
 
 	it('Migrar solo con permiso', () => {
-		expect(vmTabs(false).map(([id]) => id)).not.toContain('migrar');
-		expect(vmTabs(true).map(([id]) => id)).toContain('migrar');
+		expect(vmTabs(false, true).map(([id]) => id)).not.toContain('migrar');
+		expect(vmTabs(true, false).map(([id]) => id)).toContain('migrar');
+		expect(vmTabs(true, false).map(([id]) => id)).not.toContain('permisos');
+		expect(vmTabs(false, true).map(([id]) => id)).toContain('permisos');
 	});
 });

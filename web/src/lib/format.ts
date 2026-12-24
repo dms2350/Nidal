@@ -81,6 +81,18 @@ function lookup(prefix: string, id: string): string {
 	return k in dicts.es ? t(k as Key) : id;
 }
 
+/** 850 → "0,9 s", 75000 → "1 min 15 s". */
+export function formatMs(ms: number | null | undefined): string {
+	if (ms == null) return '–';
+	const s = Math.round(ms / 1000);
+	if (ms < 10_000) return `${(ms / 1000).toLocaleString(i18n.lang, { maximumFractionDigits: 1 })} s`;
+	if (s < 60) return `${s} s`;
+	return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : formatUptime(s);
+}
+
+/** Acciones que puede tener el historial de una VM. */
+export const ACTIONS = Object.keys(dicts.es).filter((k) => k.startsWith('action.')).map((k) => k.slice(7));
+
 /** Nombre legible de una acción del historial. */
 export const actionLabel = (action: string) => lookup('action', action);
 

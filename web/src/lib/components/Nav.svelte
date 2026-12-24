@@ -63,7 +63,7 @@
 		if (ctx.kind === 'dc') return visible(DC_MENU, (p) => can(p));
 		if (ctx.kind === 'node') return visible(nodeMenu(ctx.id), (p) => can(p));
 		const id = ctx.id;
-		return vmTabs(nodes.length > 1 && can('VM.Allocate', id)).map(([tab, label, icon]) => ({ href: `/vms/${id}?tab=${tab}`, label, icon }));
+		return vmTabs(nodes.length > 1 && can('VM.Allocate', id), can('User.Modify')).map(([tab, label, icon]) => ({ href: `/vms/${id}?tab=${tab}`, label, icon }));
 	});
 
 	const link = 'flex items-center gap-2 rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';

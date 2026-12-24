@@ -9,7 +9,6 @@
 		errorText,
 		type ImageView,
 		type Instance,
-		type InstanceEvent,
 		type BackupStore,
 		type NodeThinPool,
 		type BackupView,
@@ -22,7 +21,7 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
-	import { NIC_MODELS, actionLabel, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
+	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import CloudInit from '#lib/components/CloudInit.svelte';
@@ -34,6 +33,8 @@
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
 	import VmHardware from '#lib/components/VmHardware.svelte';
+	import VmHistory from '#lib/components/VmHistory.svelte';
+	import VmPermissions from '#lib/components/VmPermissions.svelte';
 	import VncConsole from '#lib/components/VncConsole.svelte';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -53,7 +54,7 @@
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	// Las pestañas (`?tab=`) salen en la segunda columna del menú; aquí solo en pantallas estrechas.
-	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id)));
+	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id), can('User.Modify')));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
 	// Privilegio que falta para usar los formularios de la pestaña (`null`: ninguno). Quien decide es la API.
 	const TAB_PRIVS: Partial<Record<string, Priv>> = {
@@ -69,7 +70,6 @@
 		return p && vm && !can(p, vm.id) ? p : null;
 	});
 	let runtime = $state<RuntimeInfo>();
-	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
 	let settings = $state<{ name: string; rtc_local: boolean; autostart: boolean; start_order: number; start_delay: number; shutdown_timeout: number; protection: boolean; ha: boolean; template: boolean } | null>(null);
@@ -137,7 +137,6 @@
 			settings ??= { name: vm.name, rtc_local: vm.rtc_local, autostart: vm.autostart, start_order: vm.start_order, start_delay: vm.start_delay, shutdown_timeout: vm.shutdown_timeout, protection: vm.protection, ha: vm.ha, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
-			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
 			api<InstanceSnapshot[]>('GET', `/api/instances/${id}/snapshots`).then((x) => (snapshots = x), () => {});
 			api<BackupView[]>('GET', `/api/backups?instance=${id}`).then((x) => (backups = x), () => {});
 			// Puede tardar 2 s si el invitado no tiene Guest Agent: no bloquea el resto.
@@ -718,30 +717,10 @@
 
 	{/if}
 	{#if tab === 'historial'}
-	<section class="card mt-4" aria-label={t('tab.history')}>
-		<h2>{t('tab.history')}</h2>
-		{#if events.length}
-			<div class="mt-2 overflow-x-auto">
-				<table class="w-full text-left text-sm">
-					<thead class="text-slate-600">
-						<tr><th class="py-1 pr-4 font-normal">{t('bk.when')}</th><th class="py-1 pr-4 font-normal">{t('vmd.action')}</th><th class="py-1 pr-4 font-normal">{t('vmd.who')}</th><th class="py-1 font-normal">{t('vmd.result')}</th></tr>
-					</thead>
-					<tbody>
-						{#each events as e, i (i)}
-							<tr class="border-t border-slate-100">
-								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(e.at)}</td>
-								<td class="py-1 pr-4">{actionLabel(e.action)}</td>
-								<td class="py-1 pr-4">{e.user ?? 'Nidal'}</td>
-								<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}{t('vmd.ok')}{/if}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{:else}
-			<p class="mt-2 text-sm text-slate-600">{t('vmd.noEvents')}</p>
-		{/if}
-	</section>
+	<VmHistory id={vm.id} />
+	{/if}
+	{#if tab === 'permisos'}
+	<VmPermissions {vm} />
 	{/if}
 		</div>
 	</div>

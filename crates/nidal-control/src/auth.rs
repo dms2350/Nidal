@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -143,6 +143,8 @@ pub struct AuthUser {
     /// Caducidad de la sesión (segundos Unix); `None` con un token de API.
     pub expires_at: Option<i64>,
     pub grants: Vec<Grant>,
+    /// Cuándo llegó la petición: el historial dice lo que tardó.
+    pub since: Instant,
 }
 
 impl AuthUser {
@@ -219,6 +221,7 @@ impl AuthUser {
                 grants: load_grants(pool, &row.user_id).await?,
                 user_id: row.user_id,
                 expires_at: None,
+                since: Instant::now(),
             });
         }
         let jar = CookieJar::from_headers(headers);
@@ -237,6 +240,7 @@ impl AuthUser {
             grants: load_grants(pool, &row.user_id).await?,
             user_id: row.user_id,
             expires_at: Some(row.expires_at),
+            since: Instant::now(),
         })
     }
 }

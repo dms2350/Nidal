@@ -1298,6 +1298,46 @@ mod tests {
         assert!(v["error"].as_str().unwrap().contains("hardware"), "{v}");
     }
 
+    #[tokio::test]
+    async fn the_history_can_be_filtered_and_links_to_the_task() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let (_, task) = post(&app, "hibernate", None).await;
+        finish(&app, &task).await;
+        post(&app, "start", None).await;
+        // Hibernada ya no está: volver a una instantánea que no existe falla.
+        post(&app, "snapshots/nada/revert", None).await;
+        sqlx::query("UPDATE instance_events SET at = 1000, user_id = NULL WHERE action = 'create'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let events = async |query: &str| -> Vec<Value> {
+            let path = format!("/api/instances/web/events{query}");
+            let (st, v) = app.call("GET", &path, None).await;
+            assert_eq!(st, StatusCode::OK, "{v}");
+            v.as_array().unwrap().clone()
+        };
+        let actions = async |query: &str| -> Vec<String> {
+            let name = |e: &Value| e["action"].as_str().unwrap().to_owned();
+            events(query).await.iter().map(name).collect()
+        };
+        let all = ["snapshot_revert", "start", "hibernate", "create"];
+        assert_eq!(actions("").await, all);
+        assert_eq!(actions("?failed=true").await, all[..1]);
+        assert_eq!(actions("?failed=false").await, all[1..]);
+        assert_eq!(actions("?action=start").await, all[1..2]);
+        assert_eq!(actions("?since=1001").await, all[..3]);
+        assert_eq!(actions("?until=1000").await, all[3..]);
+        assert_eq!(actions("?user=ADM").await, all[..3]);
+        assert_eq!(actions("?user=nidal").await, all[3..]);
+
+        let list = events("").await;
+        assert_eq!(list[2]["task_id"], task["task_id"]);
+        assert_eq!(list[1]["task_id"], Value::Null);
+        assert!(list.iter().all(|e| e["ms"].is_i64()), "{list:?}");
+    }
+
     /// Discos, tarjetas y ajustes en el alta, sin encender; si algo falla no queda nada a medias.
     #[tokio::test]
     async fn create_with_disks_nics_and_settings() {

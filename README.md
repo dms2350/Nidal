@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.48.4).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.48.5).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.48.4-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.48.5-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -268,6 +268,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.48.2**: wait between VMs and time to shut down. In the Options tab of a VM, "Wait" is how many seconds pass, when the node boots, from the moment that VM starts until the next one in the start order does, for example to give a database time before the servers that use it. Highly available VMs do not wait. "Time to shut down" is how long Nidal waits for the system of the VM when you shut it down or reboot it, from 10 to 300 seconds (until now, always 30); "Force stop" can now be used during that time. Both are kept when cloning and when restoring a backup as a new VM. Also in the API (`PATCH /api/instances/{id}` with `start_delay` and `shutdown_timeout`).
 - **v0.48.3**: VMs shut down in order with the node. Until now, powering off or rebooting a node was a power cut for its VMs. Now Nidal asks each one to shut down and waits for its "Time to shut down" before cutting it. It goes in the opposite order to booting: the highest start order numbers first, and equal numbers at the same time. On a secondary node, highly available VMs shut down first and in under a minute, because another node is going to start them; a paused VM is cut. The node takes as long to power off as its VMs do, up to 30 minutes. Upgrading Nidal does not shut down any VM, and those already running when you upgrade are shut down properly too. Upgrade the other nodes too: one with an older version still cuts its VMs.
 - **v0.48.4**: snapshots with the memory of the VM. In the Snapshots tab of a running VM, "Save the memory too" also keeps what the VM had open. When you go back to it, the VM is left hibernated, and when started it carries on exactly where it was, with its programs running. The VM pauses while it is being saved, and the snapshot takes up to as much space as its memory. "Disks only" goes back without the memory, and it is the only option if you have changed the hardware of the VM since. It is not possible with USB devices of the node attached, or after changing the hardware live without rebooting the VM. You can also edit the description of a snapshot. In the API, `"ram": true` in `POST /api/instances/{id}/snapshots`, which answers with a task, `?ram=false` when going back, and `PATCH /api/instances/{id}/snapshots/{name}`. Also, a live backup no longer fails because QEMU takes more than 5 seconds to report progress when the disk is saturated. Upgrade the other nodes too: one with an older version refuses to save the memory.
+- **v0.48.5**: history filters, and permissions in the VM page. The History tab can be filtered by date, action, person and result, and tells how long each action took; those done in the background, such as a backup or hibernating, link to their task, with its log. Actions from before this version have no duration or link. The new Permissions tab, for those who can manage users, shows which users and groups have a role on that VM, given on the VM itself or on the whole node, and lets you give and remove the ones of the VM without going to Users. Also in the API (`GET /api/instances/{id}/events` with `since`, `until`, `action`, `user` and `failed`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

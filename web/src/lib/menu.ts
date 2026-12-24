@@ -24,14 +24,15 @@ export const VM_TABS = [
 	['instantaneas', 'tab.snapshots', 'camera'],
 	['copias', 'nav.backups', 'backup'],
 	['historial', 'tab.history', 'history'],
+	['permisos', 'nav.permissions', 'lock'],
 	['migrar', 'tab.migrate', 'move']
 ] as const satisfies readonly (readonly [string, Key, Icon])[];
 
 export type VmTab = (typeof VM_TABS)[number][0];
 
-/** La pestaña «Migrar» solo tiene sentido con más de un nodo y permiso para mover la VM. */
-export function vmTabs(canMigrate: boolean) {
-	return VM_TABS.filter(([id]) => id !== 'migrar' || canMigrate);
+/** «Migrar» solo tiene sentido con más de un nodo y permiso para mover la VM; «Permisos», con el de gestionar usuarios. */
+export function vmTabs(canMigrate: boolean, canGrant: boolean) {
+	return VM_TABS.filter(([id]) => (id !== 'migrar' || canMigrate) && (id !== 'permisos' || canGrant));
 }
 
 /** `/vms/<id>` es una VM, `/nodes/<id>` o cualquier página con `?node=` es un nodo; lo demás, el centro de datos. */

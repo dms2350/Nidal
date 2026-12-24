@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setLang } from './i18n/index.svelte.ts';
-import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatRate, formatUptime, parseTags, taskTarget } from './format';
+import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatMs, formatRate, formatUptime, parseTags, taskTarget } from './format';
 
 setLang('es');
 
@@ -48,6 +48,10 @@ describe('formatIp', () => {
 		expect(formatUptime(3 * 3600 + 5 * 60)).toBe('3 h 5 min');
 		expect(formatUptime(2 * 86400 + 3600 + 60)).toBe('2 d 1 h');
 		expect(formatUptime(-5)).toBe('0 min');
+	});
+
+	it('duración', () => {
+		expect([null, 0, 850, 12_400, 75_000, 3_700_000].map(formatMs)).toEqual(['–', '0 s', '0,9 s', '12 s', '1 min 15 s', '1 h 1 min']);
 	});
 
 	it('etiquetas y acciones', () => {

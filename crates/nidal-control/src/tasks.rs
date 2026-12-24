@@ -25,6 +25,11 @@ pub const MAX_LOG_BYTES: usize = 64 * 1024;
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 const FLUSH_PERCENT_STEP: u8 = 5;
 
+tokio::task_local! {
+    /// Tarea que se está ejecutando y cuándo empezó, para el historial de la VM.
+    pub static CURRENT: (Uuid, Instant);
+}
+
 pub type BoxFuture = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 
 /// Tareas en curso: lo que hace falta para abortarlas.
@@ -240,8 +245,9 @@ where
     let mut map = s.tasks.map();
     // El mapa queda bloqueado hasta insertar el AbortHandle: si el trabajo acaba al instante, su
     // `remove` espera y no deja una entrada huérfana.
+    let work = CURRENT.scope((id, Instant::now()), run(pool, id, fut, rx, notice));
     let handle = tokio::spawn(async move {
-        run(pool, id, fut, rx, notice).await;
+        work.await;
         registry.map().remove(&id);
     });
     map.insert(id, handle.abort_handle());

@@ -2076,6 +2076,13 @@ export interface components {
             at: number;
             /** @description `null` si salió bien. */
             error?: string | null;
+            /**
+             * Format: int64
+             * @description Lo que tardó, en milisegundos; `null` si no se sabe.
+             */
+            ms?: number | null;
+            /** @description Tarea que la hizo, si fue una y puedes verla: ahí está su registro. */
+            task_id?: string | null;
             /** @description `null` si la hizo Nidal solo (autoarranque, apagado desde el invitado). */
             user?: string | null;
         };
@@ -4664,7 +4671,18 @@ export interface operations {
     };
     list_events: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Desde este momento (segundos Unix). */
+                since?: number;
+                /** @description Hasta este momento, incluido (segundos Unix). */
+                until?: number;
+                /** @description Acción exacta, como `start` o `snapshot`. */
+                action?: string;
+                /** @description Parte del nombre de quien la hizo; las de Nidal solo cuentan como `Nidal`. */
+                user?: string;
+                /** @description `true`, solo las que fallaron; `false`, solo las que salieron bien. */
+                failed?: boolean;
+            };
             header?: never;
             path: {
                 /** @description UUID o nombre */
@@ -4674,7 +4692,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Las 100 acciones más recientes, de la última a la primera */
+            /** @description Las 100 acciones más recientes que cumplen el filtro, de la última a la primera */
             200: {
                 headers: {
                     [name: string]: unknown;

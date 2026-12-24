@@ -10,7 +10,7 @@
 - **v0.48.2. Espera entre VMs y plazo de apagado.**
 - **v0.48.3. Apagado ordenado con el nodo.** Hasta la v0.48.2, al apagar el nodo systemd terminaba QEMU y para la VM era un corte de corriente.
 - **v0.48.4. Instantáneas con RAM** y editar su descripción.
-- **v0.48.5. Historial con filtros, duración y detalle, y permisos en la ficha.** Pendiente.
+- **v0.48.5. Historial con filtros, duración y detalle, y permisos en la ficha.**
 
 ## Decisiones de la v0.48.0
 
@@ -62,6 +62,19 @@ Campos dejados fuera:
 
 Una actualización mayor de QEMU en el nodo puede impedir cargar una memoria antigua. La VM queda hibernada; se descarta la memoria y arranca con los discos de la instantánea.
 
+## Decisiones de la v0.48.5
+
+- **D21. Los filtros los aplica el servidor,** sobre todo el historial. Hacerlo en la web solo miraría las 100 últimas acciones.
+- **D22. La duración se cuenta desde que llega la petición,** o desde que empieza la tarea. Lo que hace Nidal solo no la lleva.
+- **D23. El detalle es el de la tarea,** que ya tenía página con su registro. Las acciones inmediatas no tienen más que contar que su error. El enlace solo sale si quien mira puede ver esa tarea.
+- **D24. La pestaña Permisos enseña también los roles de todo el nodo,** porque valen en la VM, pero se cambian en Usuarios.
+
+Campos dejados fuera:
+
+- Resultado «desconocido» o «aviso»: en Nidal una acción sale bien o falla.
+- Descargar el registro de una tarea: se puede copiar de su página.
+- Permisos para un token: en Nidal un token tiene los de su usuario. Va con la v0.54.
+
 ## Fuera de la v0.48
 
 - Monitor de QEMU: permite romper una VM.
@@ -80,3 +93,5 @@ v0.48.2: con QEMU real y en un navegador: un invitado que no atiende a la orden 
 v0.48.3: con QEMU real y un systemd completo dentro de un contenedor, que se apaga de verdad: tres Debian 13 (una con TPM), una VM sin sistema que no atiende y una en pausa. Paran en su orden, la que no atiende se corta a sus 10 s, el TPM dura lo que su VM, y reiniciar `nidal-server` y `nidal-guests` no apaga ninguna. Las unidades de VMs que ya estaban en marcha también toman el orden nuevo. Con la marca de alta disponibilidad y la de nodo secundario puestas a mano, esa VM se apaga la primera. Sin probar: un host físico, discos en un NFS y la recuperación en otro nodo tras un apagado.
 
 v0.48.4: con QEMU real, UEFI y TPM: la VM sigue tras la instantánea, volver dos veces a la misma devuelve la memoria y los discos de entonces, con otro hardware se niega sin cambiar nada, y una cortada a medias se limpia con la VM en marcha. En un navegador, el ciclo entero, y «Solo los discos» tras cambiar la RAM. Con los discos en LVM, volver y despertar una VM sin sistema. Sin probar: con los discos en un NFS, Windows, VMs con mucha memoria y un nodo remoto real.
+
+v0.48.5: con QEMU real y en un navegador: los cinco filtros del historial, la duración, abrir la tarea desde una hibernación, y dar y quitar un rol a un usuario y a un grupo desde la ficha.

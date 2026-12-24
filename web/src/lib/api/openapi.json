@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.48.4"
+    "version": "0.48.5"
   },
   "paths": {
     "/api/about": {
@@ -1844,11 +1844,58 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Desde este momento (segundos Unix).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Hasta este momento, incluido (segundos Unix).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "Acción exacta, como `start` o `snapshot`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Parte del nombre de quien la hizo; las de Nidal solo cuentan como `Nidal`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "failed",
+            "in": "query",
+            "description": "`true`, solo las que fallaron; `false`, solo las que salieron bien.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Las 100 acciones más recientes, de la última a la primera",
+            "description": "Las 100 acciones más recientes que cumplen el filtro, de la última a la primera",
             "content": {
               "application/json": {
                 "schema": {
@@ -5743,6 +5790,21 @@
               "null"
             ],
             "description": "`null` si salió bien."
+          },
+          "ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Lo que tardó, en milisegundos; `null` si no se sabe."
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tarea que la hizo, si fue una y puedes verla: ahí está su registro."
           },
           "user": {
             "type": [

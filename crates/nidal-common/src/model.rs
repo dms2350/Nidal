@@ -445,6 +445,10 @@ pub struct InstanceEvent {
     pub user: Option<String>,
     /// `null` si salió bien.
     pub error: Option<String>,
+    /// Lo que tardó, en milisegundos; `null` si no se sabe.
+    pub ms: Option<i64>,
+    /// Tarea que la hizo, si fue una y puedes verla: ahí está su registro.
+    pub task_id: Option<String>,
 }
 
 /// Origen de la IP de una instancia.
