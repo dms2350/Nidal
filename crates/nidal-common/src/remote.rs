@@ -11,7 +11,8 @@ use uuid::Uuid;
 
 use crate::{
     BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec,
-    LiveResize, NetworkSpec, Progress, S3Store, ShutdownTimeout, SnapshotOp, StopPlan, VmFirewall,
+    LiveResize, NetworkSpec, Progress, S3Store, ShutdownTimeout, SnapshotOp, StaleRam, StopPlan,
+    VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -187,6 +188,11 @@ pub enum Call {
         op: SnapshotOp,
         name: String,
     },
+    /// Nueva en la v0.48.4: un nodo anterior la rechaza.
+    RevertRam {
+        spec: InstanceSpec,
+        name: String,
+    },
     DeleteBackup {
         store: String,
         file: String,
@@ -253,6 +259,11 @@ pub enum Task {
         data_disks: Vec<u8>,
     },
     Hibernate(Box<InstanceSpec>),
+    /// Nueva en la v0.48.4: un nodo anterior la rechaza.
+    SnapshotRam {
+        spec: Box<InstanceSpec>,
+        name: String,
+    },
     CloneDisk {
         id: Uuid,
         image: String,
@@ -284,6 +295,7 @@ pub enum TaskLine {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RemoteError {
     ShutdownTimeout,
+    StaleRam,
     Image { error: ImageError },
     Other { message: String },
 }
@@ -292,6 +304,8 @@ impl From<&anyhow::Error> for RemoteError {
     fn from(e: &anyhow::Error) -> Self {
         if e.downcast_ref::<ShutdownTimeout>().is_some() {
             RemoteError::ShutdownTimeout
+        } else if e.downcast_ref::<StaleRam>().is_some() {
+            RemoteError::StaleRam
         } else if let Some(error) = e.downcast_ref::<ImageError>() {
             RemoteError::Image {
                 error: error.clone(),
@@ -308,6 +322,7 @@ impl From<RemoteError> for anyhow::Error {
     fn from(e: RemoteError) -> Self {
         match e {
             RemoteError::ShutdownTimeout => ShutdownTimeout.into(),
+            RemoteError::StaleRam => StaleRam.into(),
             RemoteError::Image { error } => error.into(),
             RemoteError::Other { message } => anyhow::anyhow!(message),
         }
@@ -339,6 +354,7 @@ mod tests {
             serde_json::from_str::<RemoteError>(&json).unwrap().into()
         };
         assert!(back(ShutdownTimeout.into()).is::<ShutdownTimeout>());
+        assert!(back(StaleRam.into()).is::<StaleRam>());
         let e = back(ImageError::BadDisk("roto".into()).into());
         assert_eq!(
             e.downcast_ref::<ImageError>(),

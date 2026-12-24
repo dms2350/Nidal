@@ -308,6 +308,45 @@ impl Agent {
         Ok(tokio::fs::remove_file(mark).await?)
     }
 
+    /// Instantánea de los discos de una VM encendida. Con `ram` ya está parada, así que no hay nada
+    /// que congelar, y se deja hecho el fichero de su RAM: sin acabar, delata que quedó a medias.
+    async fn snapshot_live(&self, id: Uuid, name: &str, ram: bool) -> anyhow::Result<()> {
+        let dir = storage::instance_dir(&self.data_dir, id);
+        let disks = storage::vm_disks(&self.data_dir, id);
+        for slot in &disks {
+            storage::room_for_snapshot(&dir.join(format!("disk{slot}.qcow2"))).await?;
+        }
+        storage::save_snapshot_state(&dir, name).await?;
+        // En una transacción: todos los discos del mismo instante, o ninguno.
+        let actions: Vec<_> = disks
+            .iter()
+            .map(|slot| {
+                serde_json::json!({
+                    "type": "blockdev-snapshot-internal-sync",
+                    "data": { "device": format!("disk{slot}"), "name": name }
+                })
+            })
+            .collect();
+        let args = serde_json::json!({ "actions": actions });
+        let done = async {
+            let mut qmp = self.qmp(id).await?;
+            let run = qmp.execute("transaction", Some(args));
+            if ram {
+                let state = storage::snapshot_state_dir(&dir, name);
+                hibernate::new_ram_file(&state.join(hibernate::RAM)).await?;
+                run.await?;
+            } else {
+                qga::with_frozen_fs(&self.qga_sock(id), run).await.0?;
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        if done.is_err() {
+            let _ = storage::drop_snapshot_state(&dir, name).await;
+        }
+        done
+    }
+
     /// `limits`: el tope de vCPU y de RAM (MiB) en caliente; sin él, lo que tenga el host.
     async fn do_start(
         &self,
@@ -637,6 +676,7 @@ impl NodeApi for Agent {
         }
         // De una hibernación que cortó un apagón.
         self.drop_saved_ram(spec.id).await?;
+        self.drop_partial_snapshots(spec.id).await?;
         if let Err(e) = self.do_start(spec, false, None).await {
             let _ = systemd::stop_unit(spec.id).await;
             return Err(e.context("no se pudo arrancar la instancia"));
@@ -1066,28 +1106,8 @@ impl NodeApi for Agent {
         let mut qmp = self.qmp(id).await?;
         match op {
             SnapshotOp::Create => {
-                let disks: Vec<_> = disks.collect();
-                for device in &disks {
-                    storage::room_for_snapshot(&dir.join(format!("{device}.qcow2"))).await?;
-                }
-                storage::save_snapshot_state(&dir, name).await?;
-                // En una transacción: todos los discos del mismo instante, o ninguno.
-                let actions: Vec<_> = disks
-                    .iter()
-                    .map(|device| {
-                        serde_json::json!({
-                            "type": "blockdev-snapshot-internal-sync",
-                            "data": { "device": device, "name": name }
-                        })
-                    })
-                    .collect();
-                let args = serde_json::json!({ "actions": actions });
-                let run = qmp.execute("transaction", Some(args));
-                let done = qga::with_frozen_fs(&self.qga_sock(id), run).await.0;
-                if done.is_err() {
-                    let _ = storage::drop_snapshot_state(&dir, name).await;
-                }
-                done?;
+                drop(qmp);
+                self.snapshot_live(id, name, false).await?;
             }
             SnapshotOp::Delete => {
                 let blocks = qmp.execute("query-block", None).await?;
@@ -1108,6 +1128,19 @@ impl NodeApi for Agent {
             SnapshotOp::Revert => bail!("apaga la VM antes de volver a una instantánea"),
         }
         Ok(())
+    }
+
+    async fn snapshot_ram(
+        &self,
+        spec: &InstanceSpec,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.take_ram_snapshot(spec, name, progress).await
+    }
+
+    async fn revert_ram(&self, spec: &InstanceSpec, name: &str) -> anyhow::Result<()> {
+        self.revert_ram_snapshot(spec, name).await
     }
 
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
@@ -1574,6 +1607,14 @@ mod tests {
 
         // Encendida: instantánea, disco nuevo, agrandar y clonar.
         agent.start(&vm).await.unwrap();
+        // Con la RAM: vuelve a los discos del pool y sigue.
+        agent.snapshot_ram(&vm, "ram", progress()).await.unwrap();
+        agent.destroy(id).await.unwrap();
+        assert!(io(&disk(id, 0), "write -P 7 0 8M"));
+        agent.revert_ram(&vm, "ram").await.unwrap();
+        assert!(io(&disk(id, 0), "read -P 1 0 560M"));
+        agent.wake(id).await.unwrap();
+        snapshot(SnapshotOp::Delete, "ram").await.unwrap();
         snapshot(SnapshotOp::Create, "viva").await.unwrap();
         agent.create_data_disk(id, 2, 1).await.unwrap();
         assert_eq!(volumes(), "3");
@@ -1928,6 +1969,50 @@ mod tests {
         assert_eq!(guest(tpm_and_boot), before);
         assert_eq!(guest("cat /dev/shm/x"), "en-memoria");
         assert!(!ram.exists() && !ram.with_extension("json").exists());
+
+        // Instantánea con RAM (docs/fase48-plan.md, D17 a D20): la VM sigue, y volver la deja en aquel momento.
+        agent
+            .snapshot_ram(&spec, "con-ram", tx.clone())
+            .await
+            .unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+        assert_eq!(guest(tpm_and_boot), before);
+        let saved = state
+            .with_file_name("snapshots")
+            .join("con-ram/hibernate.ram");
+        let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&saved).unwrap());
+        assert_eq!(mode & 0o777, 0o600);
+        // Dos veces: la primera vuelta no gasta la memoria guardada.
+        for _ in 0..2 {
+            assert_eq!(guest("cat /dev/shm/x"), "en-memoria");
+            guest("sudo touch /var/nueva && echo otra > /dev/shm/x && sudo sync");
+            agent.destroy(id).await.unwrap();
+            let mut other = spec.clone();
+            other.memory_mb += 1024;
+            let e = agent.revert_ram(&other, "con-ram").await.unwrap_err();
+            assert!(e.is::<nidal_common::StaleRam>(), "{e:#}");
+            assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);
+            // El nombre no lo ve el invitado.
+            other = spec.clone();
+            other.name = "otro-nombre".into();
+            agent.revert_ram(&other, "con-ram").await.unwrap();
+            assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Hibernated);
+            agent.wake(id).await.unwrap();
+            assert_eq!(guest(tpm_and_boot), before);
+            assert_eq!(guest("ls /var/nueva 2>/dev/null || echo no"), "no");
+        }
+        // Cortada a medias: la VM sigue y no quedan restos.
+        agent.pause(id).await.unwrap();
+        agent.snapshot_live(id, "cortada", true).await.unwrap();
+        agent.cleanup_partials().await.unwrap();
+        assert_eq!(guest("cat /dev/shm/x"), "en-memoria");
+        let blocks = agent.qmp_cmd(id, "query-block").await.unwrap().to_string();
+        assert!(blocks.contains("con-ram") && !blocks.contains("cortada"));
+        agent
+            .snapshot(id, SnapshotOp::Delete, "con-ram")
+            .await
+            .unwrap();
+        assert!(!saved.exists());
 
         // El agente se reinició a medias: sin la RAM entera, la VM sigue; con ella, queda hibernada.
         agent.pause(id).await.unwrap();

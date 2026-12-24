@@ -356,6 +356,21 @@ impl NodeApi for RemoteNode {
         let name = name.to_owned();
         self.call(Call::SnapshotDisks { id, op, name }).await
     }
+    async fn snapshot_ram(
+        &self,
+        spec: &InstanceSpec,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let (spec, name) = (Box::new(spec.clone()), name.to_owned());
+        self.task(Task::SnapshotRam { spec, name }, progress)
+            .await?;
+        Ok(())
+    }
+    async fn revert_ram(&self, spec: &InstanceSpec, name: &str) -> anyhow::Result<()> {
+        let (spec, name) = (spec.clone(), name.to_owned());
+        self.call(Call::RevertRam { spec, name }).await
+    }
     async fn stage_import(
         &self,
         data: Box<dyn AsyncRead + Send + Unpin>,

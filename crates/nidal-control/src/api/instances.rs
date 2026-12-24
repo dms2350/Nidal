@@ -1039,7 +1039,7 @@ fn parse_list(json: &str) -> Result<Vec<String>, ApiError> {
 }
 
 /// Los USB atan la VM a su nodo: ahí están enchufados.
-async fn ensure_no_usb(s: &AppState, id: Uuid, what: &str) -> Result<(), ApiError> {
+pub(crate) async fn ensure_no_usb(s: &AppState, id: Uuid, what: &str) -> Result<(), ApiError> {
     if load_spec(s, id).await?.usb.is_empty() {
         return Ok(());
     }
@@ -1715,7 +1715,7 @@ async fn power_off(s: &AppState, id: Uuid, force: bool) -> Result<(), ApiError> 
 }
 
 /// 409 si la VM no está en marcha: una pausada no atiende a un reinicio.
-async fn ensure_running(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+pub(crate) async fn ensure_running(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     if s.node_of(id).await?.observe(id).await? != ObservedState::Running {
         return Err(ApiError::Conflict(
             "la VM no está en marcha: enciéndela o reanúdala".into(),

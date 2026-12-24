@@ -250,8 +250,9 @@ where
 
 /// No se cancelan: el nodo seguiría trabajando en los discos o en la RAM de la VM con su candado ya
 /// suelto y la base de datos sin enterarse.
-const UNSTOPPABLE: [&str; 5] = [
+const UNSTOPPABLE: [&str; 6] = [
     "vm_hibernate",
+    "vm_snapshot",
     "vm_migrate_live",
     "vm_move_store",
     "vm_ha_recover",

@@ -823,6 +823,8 @@ pub struct InstanceSnapshot {
     pub created_at: i64,
     /// Se hizo con la VM encendida: sin Guest Agent, el disco queda como tras un corte de luz.
     pub vm_running: bool,
+    /// Lleva también la memoria: al volver, la VM sigue donde estaba.
+    pub ram: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -830,6 +832,9 @@ pub struct CreateSnapshotRequest {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Guarda también la memoria de la VM, que tiene que estar en marcha.
+    #[serde(default)]
+    pub ram: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]

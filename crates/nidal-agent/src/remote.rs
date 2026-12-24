@@ -252,6 +252,7 @@ async fn run_task(
             data_disks,
         } => node.verify_backup(&store, &file, &data_disks, p).await?,
         Task::Hibernate(spec) => node.hibernate(&spec, p).await?,
+        Task::SnapshotRam { spec, name } => node.snapshot_ram(&spec, &name, p).await?,
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,
         Task::MoveDisks { id, store } => node.move_disks(id, store.as_deref(), p).await?,
         Task::CloneVmFiles { src, id, linked } => node.clone_vm_files(src, id, linked, p).await?,
@@ -434,6 +435,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::SetNicOptions { spec, slot } => v(node.set_nic_options(&spec, slot).await?)?,
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::SnapshotDisks { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
+        Call::RevertRam { spec, name } => v(node.revert_ram(&spec, &name).await?)?,
         Call::DeleteBackup { store, file } => v(node.delete_backup(&store, &file).await?)?,
         Call::HasBackupBase { id, store, chain } => {
             v(node.has_backup_base(id, &store, &chain).await?)?

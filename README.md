@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.48.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.48.4).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -31,7 +31,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 
 | | Nidal today | Nidal next ([roadmap](#roadmap)) |
 |---|---|---|
-| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots of the whole VM (disks, UEFI variables and TPM), several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | — |
+| Virtual machines | KVM with web UI, API, CLI, consoles, live resources, snapshots of the whole VM (disks, UEFI variables, TPM and, if you want, memory), several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK) | — |
 | Storage | qcow2 disks, on the local disk, LVM-thin or NFS | More backends |
 | Networking | Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules | — |
 | Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, off-host NFS or S3 stores | Encryption |
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.48.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.48.4-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -267,6 +267,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.48.1**: user and SSH keys after creating the VM. In the Options tab of a VM created from a cloud image you can change the user and the SSH keys that cloud-init sets up, for example to let in another person or after losing a key. It can be done while the VM is running, and the system applies it on its next boot: it creates the user if it does not exist and adds the keys. It deletes nothing: a key or a user the VM already has is removed inside it. Clones are created with the new ones. A VM installed from an ISO, or created without keys, does not use cloud-init and does not have this. Also in the API (`GET` and `PUT /api/instances/{id}/cloud-init`). Upgrade the other nodes too: one with an older version rejects it.
 - **v0.48.2**: wait between VMs and time to shut down. In the Options tab of a VM, "Wait" is how many seconds pass, when the node boots, from the moment that VM starts until the next one in the start order does, for example to give a database time before the servers that use it. Highly available VMs do not wait. "Time to shut down" is how long Nidal waits for the system of the VM when you shut it down or reboot it, from 10 to 300 seconds (until now, always 30); "Force stop" can now be used during that time. Both are kept when cloning and when restoring a backup as a new VM. Also in the API (`PATCH /api/instances/{id}` with `start_delay` and `shutdown_timeout`).
 - **v0.48.3**: VMs shut down in order with the node. Until now, powering off or rebooting a node was a power cut for its VMs. Now Nidal asks each one to shut down and waits for its "Time to shut down" before cutting it. It goes in the opposite order to booting: the highest start order numbers first, and equal numbers at the same time. On a secondary node, highly available VMs shut down first and in under a minute, because another node is going to start them; a paused VM is cut. The node takes as long to power off as its VMs do, up to 30 minutes. Upgrading Nidal does not shut down any VM, and those already running when you upgrade are shut down properly too. Upgrade the other nodes too: one with an older version still cuts its VMs.
+- **v0.48.4**: snapshots with the memory of the VM. In the Snapshots tab of a running VM, "Save the memory too" also keeps what the VM had open. When you go back to it, the VM is left hibernated, and when started it carries on exactly where it was, with its programs running. The VM pauses while it is being saved, and the snapshot takes up to as much space as its memory. "Disks only" goes back without the memory, and it is the only option if you have changed the hardware of the VM since. It is not possible with USB devices of the node attached, or after changing the hardware live without rebooting the VM. You can also edit the description of a snapshot. In the API, `"ram": true` in `POST /api/instances/{id}/snapshots`, which answers with a task, `?ram=false` when going back, and `PATCH /api/instances/{id}/snapshots/{name}`. Also, a live backup no longer fails because QEMU takes more than 5 seconds to report progress when the disk is saturated. Upgrade the other nodes too: one with an older version refuses to save the memory.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

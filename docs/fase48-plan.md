@@ -9,7 +9,7 @@
 - **v0.48.1. Usuario y claves de cloud-init después de crear.**
 - **v0.48.2. Espera entre VMs y plazo de apagado.**
 - **v0.48.3. Apagado ordenado con el nodo.** Hasta la v0.48.2, al apagar el nodo systemd terminaba QEMU y para la VM era un corte de corriente.
-- **v0.48.4. Instantáneas con RAM** (pendiente) y editar su descripción (hecho).
+- **v0.48.4. Instantáneas con RAM** y editar su descripción.
 - **v0.48.5. Historial con filtros, duración y detalle, y permisos en la ficha.** Pendiente.
 
 ## Decisiones de la v0.48.0
@@ -48,6 +48,20 @@ Campos dejados fuera:
 - **D15. En un nodo secundario, las de alta disponibilidad van las primeras** y tienen lo que quede del minuto del autocerco: a los dos minutos otro nodo las enciende, y no puede haber dos escribiendo en el mismo disco. En el nodo del control nadie las recupera, y siguen el orden normal.
 - **D16. Una VM en pausa se corta.** No atiende a la orden, y reanudarla es peligroso: puede ser el destino de una migración a medias.
 
+## Decisiones de la v0.48.4
+
+- **D17. La VM se para mientras se guarda.** Hacerlo en marcha obliga a reescribir la memoria que cambia y a casar ese instante con el de los discos. Parada, se escribe una vez: primero la instantánea de los discos y después la RAM, porque al acabar de migrar QEMU ya no deja tocar los discos. Pase lo que pase, la VM sigue.
+- **D18. Volver la deja hibernada en aquel momento,** y encenderla es despertarla: se reutiliza todo lo de la v0.46.3. La RAM se enlaza, no se copia, y se puede volver las veces que haga falta.
+- **D19. Solo si el hardware es el de entonces.** Con otro, QEMU no puede cargar la memoria. Nidal lo comprueba antes de tocar los discos y ofrece «Solo los discos». El nombre, las claves o la red a la que va cada tarjeta sí pueden haber cambiado.
+- **D20. Sin su `hibernate.json`, está a medias:** la borra el agente al arrancar, o la VM al encenderse.
+
+Campos dejados fuera:
+
+- Árbol de instantáneas con «estás aquí»: Nidal no guarda de cuál sale cada una, y la lista por fecha basta.
+- Guardar la memoria marcado de entrada: ocupa mucho y para la VM; se elige.
+
+Una actualización mayor de QEMU en el nodo puede impedir cargar una memoria antigua. La VM queda hibernada; se descarta la memoria y arranca con los discos de la instantánea.
+
 ## Fuera de la v0.48
 
 - Monitor de QEMU: permite romper una VM.
@@ -64,3 +78,5 @@ v0.48.1: con QEMU real (Debian 13) y en un navegador: añadir una clave con la V
 v0.48.2: con QEMU real y en un navegador: un invitado que no atiende a la orden de apagado da el aviso a su plazo (10 s) y, con uno de 300 s, «Forzar apagado» lo corta al momento; tres VMs, la primera con 8 s de espera, se encienden en orden al simular un arranque del nodo (sin su marca en `/run`). Que la reconciliación no da por apagada a la que espera, y que no se enciende la que el usuario apagó mientras tanto, con el nodo de pruebas. Sin probar: el arranque de un nodo de verdad y cortar la espera en un nodo remoto.
 
 v0.48.3: con QEMU real y un systemd completo dentro de un contenedor, que se apaga de verdad: tres Debian 13 (una con TPM), una VM sin sistema que no atiende y una en pausa. Paran en su orden, la que no atiende se corta a sus 10 s, el TPM dura lo que su VM, y reiniciar `nidal-server` y `nidal-guests` no apaga ninguna. Las unidades de VMs que ya estaban en marcha también toman el orden nuevo. Con la marca de alta disponibilidad y la de nodo secundario puestas a mano, esa VM se apaga la primera. Sin probar: un host físico, discos en un NFS y la recuperación en otro nodo tras un apagado.
+
+v0.48.4: con QEMU real, UEFI y TPM: la VM sigue tras la instantánea, volver dos veces a la misma devuelve la memoria y los discos de entonces, con otro hardware se niega sin cambiar nada, y una cortada a medias se limpia con la VM en marcha. En un navegador, el ciclo entero, y «Solo los discos» tras cambiar la RAM. Con los discos en LVM, volver y despertar una VM sin sistema. Sin probar: con los discos en un NFS, Windows, VMs con mucha memoria y un nodo remoto real.

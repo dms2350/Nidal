@@ -30,7 +30,7 @@ pub const OVMF_CODE_SECURE: &str = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd";
 const OVMF_VARS_SECURE: &str = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd";
 
 /// En la carpeta de la VM: una subcarpeta por instantánea con sus variables UEFI y su TPM.
-const SNAPSHOTS_DIR: &str = "snapshots";
+pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";
 
 const GIB: u64 = 1 << 30;
 
@@ -566,8 +566,8 @@ pub(crate) async fn drop_snapshots(disk: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Variables UEFI y TPM de la instantánea `name`, en la carpeta `vm` de la VM.
-fn snapshot_state_dir(vm: &Path, name: &str) -> PathBuf {
+/// Variables UEFI, TPM y RAM de la instantánea `name`, en la carpeta `vm` de la VM.
+pub(crate) fn snapshot_state_dir(vm: &Path, name: &str) -> PathBuf {
     vm.join(SNAPSHOTS_DIR).join(name)
 }
 

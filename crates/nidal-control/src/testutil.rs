@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
     ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
-    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, StopPlan,
+    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, StaleRam, StopPlan,
     UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
@@ -201,6 +201,29 @@ impl NodeApi for FakeNode {
         if op == SnapshotOp::Revert && self.observe_state(id) != ObservedState::Stopped {
             anyhow::bail!("apaga la VM antes de volver a una instantánea");
         }
+        Ok(())
+    }
+
+    async fn snapshot_ram(
+        &self,
+        _spec: &InstanceSpec,
+        name: &str,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("snapshot_ram {name}"));
+        anyhow::ensure!(
+            !self.fail_migration.load(Ordering::SeqCst),
+            "fallo programado"
+        );
+        Ok(())
+    }
+
+    async fn revert_ram(&self, spec: &InstanceSpec, name: &str) -> anyhow::Result<()> {
+        self.record(&format!("revert_ram {name}"));
+        if spec.memory_mb == 4096 {
+            return Err(StaleRam.into());
+        }
+        guard(&self.vms).insert(spec.id, ObservedState::Hibernated);
         Ok(())
     }
 

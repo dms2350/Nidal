@@ -54,6 +54,13 @@ impl std::fmt::Debug for S3Store {
 #[error("el invitado no se apagó dentro del plazo")]
 pub struct ShutdownTimeout;
 
+/// El hardware de la VM cambió desde la instantánea (`NodeApi::revert_ram`); el control lo traduce a 409.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "el hardware de la VM ha cambiado desde la instantánea y su memoria ya no vale: vuelve solo a sus discos"
+)]
+pub struct StaleRam;
+
 /// Errores de imagen que el control traduce a códigos HTTP (se recuperan con `downcast_ref`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ImageError {
@@ -195,6 +202,16 @@ pub trait NodeApi: Send + Sync {
     /// Instantánea de todos los discos, las variables UEFI y el TPM: crear y borrar valen en caliente; volver, solo con la VM
     /// apagada. Volver y borrar actúan sobre los discos que la tienen.
     async fn snapshot(&self, id: Uuid, op: SnapshotOp, name: &str) -> anyhow::Result<()>;
+    /// Instantánea con la RAM de una VM en marcha, que se para mientras se escribe.
+    async fn snapshot_ram(
+        &self,
+        spec: &InstanceSpec,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
+    /// Vuelve a una instantánea con RAM: la VM, apagada, queda hibernada en aquel momento. `StaleRam`
+    /// si su hardware ya no es el de entonces; no cambia nada.
+    async fn revert_ram(&self, spec: &InstanceSpec, name: &str) -> anyhow::Result<()>;
     /// Recibe el fichero de un disco a importar (VMDK, OVA, VHDX...); devuelve su identificador.
     async fn stage_import(
         &self,

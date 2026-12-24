@@ -83,6 +83,7 @@
 	let snapshots = $state<InstanceSnapshot[]>([]);
 	let snapName = $state('');
 	let snapDesc = $state('');
+	let snapRam = $state(false);
 	let snapBusy = $state(false);
 	/** Instantánea cuya descripción se está editando. */
 	let snapEdit = $state<{ name: string; description: string } | null>(null);
@@ -211,8 +212,10 @@
 	function createSnapshot(e: SubmitEvent) {
 		e.preventDefault();
 		snapAction(async () => {
-			await api('POST', `/api/instances/${vm!.id}/snapshots`, { name: snapName, description: snapDesc });
+			const ram = snapRam && vm!.observed_state === 'running';
+			const res = await api<InstanceSnapshot | { task_id: string }>('POST', `/api/instances/${vm!.id}/snapshots`, { name: snapName, description: snapDesc, ram });
 			snapName = snapDesc = '';
+			if ('task_id' in res) await goto(`/tasks/${res.task_id}`);
 		});
 	}
 
@@ -225,9 +228,9 @@
 		});
 	}
 
-	function revertSnapshot(name: string) {
-		if (!confirm(t('vmd.confirmRevert', { vm: vm!.name, name }))) return;
-		snapAction(() => api('POST', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}/revert`));
+	function revertSnapshot(name: string, ram: boolean) {
+		if (!confirm(t('vmd.confirmRevert', { vm: vm!.name, name }) + (ram ? ` ${t('vmd.revertRamNote')}` : ''))) return;
+		snapAction(() => api('POST', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}/revert?ram=${ram}`));
 	}
 
 	function deleteSnapshot(name: string) {
@@ -536,7 +539,7 @@
 						{#each snapshots as sn (sn.name)}
 							<tr class="border-t border-slate-100">
 								<td class="py-1 pr-4 font-medium">{sn.name}</td>
-								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(sn.created_at)}{#if sn.vm_running}<span class="text-slate-600"> · {t('vmd.wantRunning')}</span>{/if}</td>
+								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(sn.created_at)}{#if sn.vm_running}<span class="text-slate-600"> · {t(sn.ram ? 'vmd.withRam' : 'vmd.wantRunning')}</span>{/if}</td>
 								<td class="py-1 pr-4">
 									{#if snapEdit?.name === sn.name}
 										<form class="flex flex-wrap gap-2" onsubmit={saveSnapDescription}>
@@ -549,7 +552,10 @@
 									{/if}
 								</td>
 								<td class="py-1 whitespace-nowrap">
-									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : undefined} onclick={() => revertSnapshot(sn.name)}>{t('vmd.revert')}</button>
+									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : undefined} onclick={() => revertSnapshot(sn.name, sn.ram)}>{t('vmd.revert')}</button>
+									{#if sn.ram}
+										<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : t('vmd.revertDisksHelp')} onclick={() => revertSnapshot(sn.name, false)}>{t('vmd.revertDisks')}</button>
+									{/if}
 									<button type="button" class="btn" disabled={snapBusy} aria-label={t('vmd.editSnap', { name: sn.name })} onclick={() => (snapEdit = { name: sn.name, description: sn.description })}>{t('common.edit')}</button>
 									<button type="button" class="btn" disabled={snapBusy} onclick={() => deleteSnapshot(sn.name)}>{t('common.delete')}</button>
 								</td>
@@ -570,6 +576,11 @@
 				<input id="snapdesc" class="input w-full" maxlength="500" bind:value={snapDesc} />
 			</div>
 			<button class="btn btn-primary" disabled={snapBusy || !snapName}>{t('action.snapshot')}</button>
+			<label class="flex w-full items-center gap-2 text-sm">
+				<input type="checkbox" bind:checked={snapRam} disabled={vm.observed_state !== 'running'} />
+				{t('vmd.snapRam')}
+			</label>
+			<p class="w-full text-xs text-slate-600">{t(vm.observed_state === 'running' ? 'vmd.snapRamHelp' : 'vmd.snapRamOff')}</p>
 		</form>
 	</section>
 

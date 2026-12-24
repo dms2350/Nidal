@@ -3,12 +3,15 @@
 //! Es una migración a un fichero. `hibernate.json` se escribe lo último y se borra justo antes de que
 //! la VM siga: mientras existe, los discos están como los dejó la RAM guardada. Reanudarla con unos
 //! discos que han cambiado los corrompería.
+//!
+//! Una instantánea con RAM guarda los mismos dos ficheros en su carpeta, y volver a ella deja la VM
+//! hibernada en aquel momento (docs/fase48-plan.md, D17 a D20). Sin el JSON, quedó a medias.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::{InstanceSpec, NodeApi, Progress};
+use nidal_common::{InstanceSpec, NodeApi, Progress, SnapshotOp, StaleRam, is_snapshot_name};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -17,7 +20,7 @@ use uuid::Uuid;
 use crate::qmp::QmpError;
 use crate::{Agent, qga, storage, systemd};
 
-const RAM: &str = "hibernate.ram";
+pub(crate) const RAM: &str = "hibernate.ram";
 const SAVED: &str = "hibernate.json";
 /// En el directorio de ejecución: con qué arrancó QEMU.
 const BOOTED: &str = "booted.json";
@@ -52,6 +55,36 @@ impl Booted {
             }
         }
     }
+
+    /// ¿Vale esta RAM para la VM como está ahora? Solo cuenta lo que ve el invitado.
+    fn fits(mut self, now: &InstanceSpec) -> bool {
+        // Los USB no se guardan con la RAM: si ahora tiene alguno, no vale.
+        let usb = std::mem::take(&mut self.spec.usb);
+        self.follow(now);
+        let same = InstanceSpec {
+            usb,
+            name: now.name.clone(),
+            user: now.user.clone(),
+            ssh_keys: now.ssh_keys.clone(),
+            guest_agent: now.guest_agent,
+            image: now.image.clone(),
+            store: now.store.clone(),
+            ha: now.ha,
+            ..self.spec
+        };
+        same == *now
+    }
+}
+
+/// Lleva todo lo que la VM tenía en memoria, también contraseñas: solo para root.
+pub(crate) async fn new_ram_file(path: &Path) -> std::io::Result<()> {
+    let mut new = tokio::fs::OpenOptions::new();
+    new.write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .await?;
+    Ok(())
 }
 
 async fn write_synced(path: &Path, data: &[u8]) -> anyhow::Result<()> {
@@ -66,8 +99,12 @@ async fn write_synced(path: &Path, data: &[u8]) -> anyhow::Result<()> {
 }
 
 impl Agent {
+    fn vm_dir(&self, id: Uuid) -> PathBuf {
+        storage::instance_dir(&self.data_dir, id)
+    }
+
     fn saved_file(&self, id: Uuid, name: &str) -> PathBuf {
-        storage::instance_dir(&self.data_dir, id).join(name)
+        self.vm_dir(id).join(name)
     }
 
     /// ¿Tiene la VM su RAM guardada? Con error si el almacén no contesta: suponer que no dejaría
@@ -100,11 +137,8 @@ impl Agent {
         Ok(storage::ignore_missing(tokio::fs::remove_file(path).await)?)
     }
 
-    pub(crate) async fn save_ram(
-        &self,
-        now: &InstanceSpec,
-        progress: mpsc::Sender<Progress>,
-    ) -> anyhow::Result<()> {
+    /// Con qué arrancó la VM, si su RAM se puede guardar y cabe.
+    async fn ready_to_save(&self, now: &InstanceSpec) -> anyhow::Result<Booted> {
         let id = now.id;
         if !systemd::is_active(id).await? {
             bail!("la VM no está en marcha");
@@ -112,7 +146,7 @@ impl Agent {
         let mut booted: Booted = match tokio::fs::read(self.vm_run_dir(id).join(BOOTED)).await {
             Ok(b) => serde_json::from_slice(&b)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
-                "a la VM se le cambió el hardware en marcha, o arrancó con una versión anterior de Nidal: reiníciala para poder hibernarla"
+                "a la VM se le cambió el hardware en marcha, o arrancó con una versión anterior de Nidal: reiníciala para poder guardar su memoria"
             ),
             Err(e) => return Err(e.into()),
         };
@@ -120,6 +154,16 @@ impl Agent {
         let dir = storage::instance_dir(&self.data_dir, id).canonicalize()?;
         let need = (u64::from(booted.spec.memory_mb) + DEVICES_MB) << 20;
         storage::ensure_space(&dir, need).await?;
+        Ok(booted)
+    }
+
+    pub(crate) async fn save_ram(
+        &self,
+        now: &InstanceSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let id = now.id;
+        let booted = self.ready_to_save(now).await?;
         if let Err(e) = self.write_ram(&booted, &progress).await {
             return Err(match self.undo_save(id).await {
                 Ok(()) => e.context("no se pudo hibernar; la VM sigue en marcha"),
@@ -137,13 +181,18 @@ impl Agent {
         let id = booted.spec.id;
         self.drop_saved_ram(id).await?;
         let ram = self.saved_file(id, RAM);
-        // Lleva todo lo que la VM tenía en memoria, también contraseñas: solo para root.
-        tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&ram)
-            .await?;
+        new_ram_file(&ram).await?;
+        self.dump_ram(id, &ram, progress).await?;
+        write_synced(&self.saved_file(id, SAVED), &serde_json::to_vec(booted)?).await
+    }
+
+    /// Para la VM y escribe su RAM en `ram`, que ya existe.
+    async fn dump_ram(
+        &self,
+        id: Uuid,
+        ram: &Path,
+        progress: &mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
         {
             let mut q = self.qmp(id).await?;
             q.execute(
@@ -157,8 +206,105 @@ impl Agent {
             started(q.execute("migrate", Some(json!({ "uri": uri }))).await)?;
         }
         self.follow_ram(id, Some(progress)).await?;
-        storage::sync(&ram).await?;
-        write_synced(&self.saved_file(id, SAVED), &serde_json::to_vec(booted)?).await
+        Ok(storage::sync(ram).await?)
+    }
+
+    /// Instantánea con la RAM. La VM se para mientras se escribe, y al final sigue en marcha.
+    pub(crate) async fn take_ram_snapshot(
+        &self,
+        now: &InstanceSpec,
+        name: &str,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        if !is_snapshot_name(name) {
+            bail!("nombre de instantánea no válido");
+        }
+        let id = now.id;
+        let booted = self.ready_to_save(now).await?;
+        let taken = async {
+            // Primero los discos: al acabar de migrar, QEMU ya no deja tocarlos.
+            self.qmp_cmd(id, "stop").await?;
+            self.snapshot_live(id, name, true).await?;
+            let dir = storage::snapshot_state_dir(&self.vm_dir(id), name);
+            self.dump_ram(id, &dir.join(RAM), &progress).await?;
+            write_synced(&dir.join(SAVED), &serde_json::to_vec(&booted)?).await
+        }
+        .await;
+        let back = self.undo_save(id).await;
+        let sock = self.qga_sock(id);
+        tokio::spawn(async move { qga::set_time(&sock).await });
+        let r = match (taken, back) {
+            (r, Ok(())) => r.context("la VM sigue en marcha, sin instantánea"),
+            (Ok(()), Err(e)) => Err(e.context("no se pudo reanudar la VM")),
+            (Err(e), Err(undo)) => Err(e.context(format!("no se pudo reanudar la VM: {undo:#}"))),
+        };
+        if r.is_err()
+            && let Err(e) = self.snapshot(id, SnapshotOp::Delete, name).await
+        {
+            tracing::error!(%id, "restos de la instantánea {name}: {e:#}");
+        }
+        r
+    }
+
+    /// Discos y RAM de la instantánea: la VM, apagada, queda hibernada en aquel momento.
+    pub(crate) async fn revert_ram_snapshot(
+        &self,
+        now: &InstanceSpec,
+        name: &str,
+    ) -> anyhow::Result<()> {
+        if !is_snapshot_name(name) {
+            bail!("nombre de instantánea no válido");
+        }
+        let id = now.id;
+        if systemd::is_active(id).await? || self.has_saved_ram(id).await? {
+            bail!("apaga la VM antes de volver a una instantánea");
+        }
+        let from = storage::snapshot_state_dir(&self.vm_dir(id), name);
+        let saved = tokio::fs::read(from.join(SAVED))
+            .await
+            .context("la instantánea no tiene la memoria de la VM")?;
+        let saved: Booted = serde_json::from_slice(&saved)?;
+        let (max_vcpus, max_memory_mb) = (saved.max_vcpus, saved.max_memory_mb);
+        if !saved.fits(now) {
+            return Err(StaleRam.into());
+        }
+        storage::snapshot(&self.data_dir, id, SnapshotOp::Revert, name).await?;
+        self.drop_saved_ram(id).await?;
+        // Nadie reescribe el fichero: al reanudar la VM solo se borra este nombre.
+        tokio::fs::hard_link(from.join(RAM), self.saved_file(id, RAM)).await?;
+        let booted = Booted {
+            spec: now.clone(),
+            max_vcpus,
+            max_memory_mb,
+        };
+        write_synced(&self.saved_file(id, SAVED), &serde_json::to_vec(&booted)?).await
+    }
+
+    /// Instantáneas con RAM que cortó un reinicio o un apagón.
+    async fn partial_snapshots(&self, id: Uuid) -> anyhow::Result<Vec<String>> {
+        let mut dir = match tokio::fs::read_dir(self.vm_dir(id).join(storage::SNAPSHOTS_DIR)).await
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            dir => dir?,
+        };
+        let mut names = vec![];
+        while let Some(entry) = dir.next_entry().await? {
+            let path = entry.path();
+            if tokio::fs::try_exists(path.join(RAM)).await?
+                && !tokio::fs::try_exists(path.join(SAVED)).await?
+            {
+                names.extend(entry.file_name().into_string());
+            }
+        }
+        Ok(names)
+    }
+
+    pub(crate) async fn drop_partial_snapshots(&self, id: Uuid) -> anyhow::Result<()> {
+        for name in self.partial_snapshots(id).await? {
+            tracing::warn!(%id, "se borra la instantánea {name}, que quedó a medias");
+            self.snapshot(id, SnapshotOp::Delete, &name).await?;
+        }
+        Ok(())
     }
 
     /// La VM sigue donde estaba, sin RAM guardada.
@@ -262,10 +408,13 @@ impl Agent {
             let r = async {
                 if self.has_saved_ram(id).await? {
                     self.destroy(id).await
-                } else if tokio::fs::try_exists(self.saved_file(id, RAM)).await? {
-                    self.undo_save(id).await
                 } else {
-                    Ok(())
+                    if tokio::fs::try_exists(self.saved_file(id, RAM)).await?
+                        || !self.partial_snapshots(id).await?.is_empty()
+                    {
+                        self.undo_save(id).await?;
+                    }
+                    self.drop_partial_snapshots(id).await
                 }
             };
             if let Err(e) = r.await {

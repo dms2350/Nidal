@@ -1238,6 +1238,66 @@ mod tests {
         assert_eq!(ev[0]["action"], "snapshot_delete");
     }
 
+    #[tokio::test]
+    async fn a_snapshot_with_memory_leaves_the_vm_hibernated_when_reverted() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let body = |name: &str| Some(json!({"name": name, "ram": true}));
+        let list = async || {
+            app.call("GET", "/api/instances/web/snapshots", None)
+                .await
+                .1
+        };
+
+        // Si falla no se apunta, y la VM sigue en marcha.
+        app.node.fail_migration.store(true, SeqCst);
+        let (st, v) = post(&app, "snapshots", body("viva")).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        assert_eq!(finish(&app, &v).await["status"], "failed");
+        assert_eq!(list().await, json!([]));
+
+        app.node.fail_migration.store(false, SeqCst);
+        let (_, v) = post(&app, "snapshots", body("viva")).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert_eq!(list().await[0]["ram"], true);
+        let (st, _) = post(&app, "snapshots", body("viva")).await;
+        assert_eq!(st, StatusCode::CONFLICT, "nombre repetido");
+
+        let state = async || {
+            let (_, v) = app.call("GET", "/api/instances/web", None).await;
+            v["observed_state"].as_str().unwrap().to_owned()
+        };
+        let revert =
+            async |query: &str| post(&app, &format!("snapshots/viva/revert{query}"), None).await;
+        assert_eq!(state().await, "running");
+        assert_eq!(revert("").await.0, StatusCode::CONFLICT);
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, _) = post(&app, "snapshots", body("apagada")).await;
+        assert_eq!(
+            st,
+            StatusCode::CONFLICT,
+            "apagada no hay memoria que guardar"
+        );
+
+        assert_eq!(revert("?ram=false").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(state().await, "stopped");
+        assert_eq!(revert("").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(state().await, "hibernated");
+        post(&app, "start", None).await;
+        assert!(app.node.calls().contains(&"wake".to_owned()));
+
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        sqlx::query("UPDATE instances SET memory_mb = 4096")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (st, v) = revert("").await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v["error"].as_str().unwrap().contains("hardware"), "{v}");
+    }
+
     /// Discos, tarjetas y ajustes en el alta, sin encender; si algo falla no queda nada a medias.
     #[tokio::test]
     async fn create_with_disks_nics_and_settings() {

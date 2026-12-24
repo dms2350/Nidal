@@ -1702,6 +1702,8 @@ export interface components {
         CreateSnapshotRequest: {
             description?: string;
             name: string;
+            /** @description Guarda también la memoria de la VM, que tiene que estar en marcha. */
+            ram?: boolean;
         };
         CreateToken: {
             name: string;
@@ -2083,6 +2085,8 @@ export interface components {
             created_at: number;
             description: string;
             name: string;
+            /** @description Lleva también la memoria: al volver, la VM sigue donde estaba. */
+            ram: boolean;
             /** @description Se hizo con la VM encendida: sin Guest Agent, el disco queda como tras un corte de luz. */
             vm_running: boolean;
         };
@@ -5442,6 +5446,15 @@ export interface operations {
                     "application/json": components["schemas"]["InstanceSnapshot"];
                 };
             };
+            /** @description Con `ram`: tarea `vm_snapshot` en curso. La VM se para mientras se guarda su memoria y después sigue, también si falla */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
             /** @description Nombre o descripción no válidos */
             400: {
                 headers: {
@@ -5463,7 +5476,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Ya hay una instantánea con ese nombre */
+            /** @description Ya hay una instantánea con ese nombre; o, con `ram`, la VM no está en marcha, usa USB del nodo o tiene otra operación en curso */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5559,7 +5572,13 @@ export interface operations {
     };
     revert_snapshot: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Con `false`, de una instantánea con memoria solo vuelven los discos: la VM queda apagada, como
+                 *     tras un corte de luz.
+                 */
+                ram?: boolean;
+            };
             header?: never;
             path: {
                 /** @description UUID o nombre */
@@ -5571,7 +5590,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Los discos, las variables UEFI y el TPM vuelven al estado de la instantánea; lo posterior se pierde. Lo que no lleve (las anteriores a la v0.32, solo los discos) no cambia. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia */
+            /** @description Los discos, las variables UEFI y el TPM vuelven al estado de la instantánea (si lleva la memoria, la VM queda hibernada: al encenderla sigue donde estaba); lo posterior se pierde. Lo que no lleve (las anteriores a la v0.32, solo los discos) no cambia. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -5592,7 +5611,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La VM no está apagada */
+            /** @description La VM no está apagada, o su hardware ya no es el de la memoria guardada */
             409: {
                 headers: {
                     [name: string]: unknown;

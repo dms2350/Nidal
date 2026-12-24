@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.48.3"
+    "version": "0.48.4"
   },
   "paths": {
     "/api/about": {
@@ -2606,6 +2606,16 @@
               }
             }
           },
+          "202": {
+            "description": "Con `ram`: tarea `vm_snapshot` en curso. La VM se para mientras se guarda su memoria y después sigue, también si falla",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Nombre o descripción no válidos"
           },
@@ -2616,7 +2626,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Ya hay una instantánea con ese nombre"
+            "description": "Ya hay una instantánea con ese nombre; o, con `ram`, la VM no está en marcha, usa USB del nodo o tiene otra operación en curso"
           }
         }
       }
@@ -2725,11 +2735,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "ram",
+            "in": "query",
+            "description": "Con `false`, de una instantánea con memoria solo vuelven los discos: la VM queda apagada, como\ntras un corte de luz.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "Los discos, las variables UEFI y el TPM vuelven al estado de la instantánea; lo posterior se pierde. Lo que no lleve (las anteriores a la v0.32, solo los discos) no cambia. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia"
+            "description": "Los discos, las variables UEFI y el TPM vuelven al estado de la instantánea (si lleva la memoria, la VM queda hibernada: al encenderla sigue donde estaba); lo posterior se pierde. Lo que no lleve (las anteriores a la v0.32, solo los discos) no cambia. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia"
           },
           "401": {
             "description": "Sin credenciales"
@@ -2738,7 +2757,7 @@
             "description": "No existe la VM o la instantánea"
           },
           "409": {
-            "description": "La VM no está apagada"
+            "description": "La VM no está apagada, o su hardware ya no es el de la memoria guardada"
           }
         }
       }
@@ -4750,6 +4769,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "ram": {
+            "type": "boolean",
+            "description": "Guarda también la memoria de la VM, que tiene que estar en marcha."
           }
         }
       },
@@ -5737,7 +5760,8 @@
           "name",
           "description",
           "created_at",
-          "vm_running"
+          "vm_running",
+          "ram"
         ],
         "properties": {
           "created_at": {
@@ -5749,6 +5773,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "ram": {
+            "type": "boolean",
+            "description": "Lleva también la memoria: al volver, la VM sigue donde estaba."
           },
           "vm_running": {
             "type": "boolean",

@@ -18,7 +18,8 @@ const DISK_OP_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn time_limit(cmd: &str) -> Duration {
     match cmd {
-        "transaction" | "blockdev-snapshot-delete-internal-sync" => DISK_OP_TIMEOUT,
+        // `query-jobs`: con el disco saturado por la copia, QEMU tarda en contestar.
+        "transaction" | "blockdev-snapshot-delete-internal-sync" | "query-jobs" => DISK_OP_TIMEOUT,
         _ => OP_TIMEOUT,
     }
 }
