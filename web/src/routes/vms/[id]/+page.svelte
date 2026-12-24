@@ -72,7 +72,7 @@
 	let events = $state<InstanceEvent[]>([]);
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
-	let settings = $state<{ name: string; rtc_local: boolean; autostart: boolean; start_order: number; protection: boolean; ha: boolean; template: boolean } | null>(null);
+	let settings = $state<{ name: string; rtc_local: boolean; autostart: boolean; start_order: number; start_delay: number; shutdown_timeout: number; protection: boolean; ha: boolean; template: boolean } | null>(null);
 	let savedSettings = $state(false);
 	/** Etiquetas y notas que se están editando; `null`: no se editan. */
 	let tagsDraft = $state<string | null>(null);
@@ -131,7 +131,7 @@
 			vm = await api<Instance>('GET', `/api/instances/${page.params.id}`);
 			loadError = null;
 			metrics.loadVm(vm.id);
-			settings ??= { name: vm.name, rtc_local: vm.rtc_local, autostart: vm.autostart, start_order: vm.start_order, protection: vm.protection, ha: vm.ha, template: vm.template };
+			settings ??= { name: vm.name, rtc_local: vm.rtc_local, autostart: vm.autostart, start_order: vm.start_order, start_delay: vm.start_delay, shutdown_timeout: vm.shutdown_timeout, protection: vm.protection, ha: vm.ha, template: vm.template };
 			now = Date.now() / 1000;
 			const id = vm.id;
 			api<InstanceEvent[]>('GET', `/api/instances/${id}/events`).then((e) => (events = e), () => {});
@@ -156,6 +156,8 @@
 				rtc_local: s.rtc_local,
 				autostart: s.autostart,
 				start_order: s.start_order,
+				start_delay: s.start_delay,
+				shutdown_timeout: s.shutdown_timeout,
 				protection: s.protection,
 				ha: s.ha,
 				template: s.template
@@ -396,8 +398,17 @@
 						<label for="order" class="mb-1 block text-sm">{t('vmd.order')}</label>
 						<input id="order" type="number" class="input w-24" min="0" max="9999" bind:value={settings.start_order} disabled={!settings.autostart} aria-describedby="order-help" />
 					</div>
+					<div>
+						<label for="delay" class="mb-1 block text-sm">{t('vmd.delay')}</label>
+						<input id="delay" type="number" class="input w-24" min="0" max="3600" required bind:value={settings.start_delay} disabled={!settings.autostart} aria-describedby="order-help" />
+					</div>
 				</div>
 				<p id="order-help" class="text-xs text-slate-600">{t('vmd.orderHelp')}</p>
+				<div>
+					<label for="stop-timeout" class="mb-1 block text-sm">{t('vmd.stopTimeout')}</label>
+					<input id="stop-timeout" type="number" class="input w-24" min="10" max="300" required bind:value={settings.shutdown_timeout} aria-describedby="stop-help" />
+					<p id="stop-help" class="mt-1 text-xs text-slate-600">{t('vmd.stopHelp')}</p>
+				</div>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.rtc_local} disabled={vm.observed_state !== 'stopped'} aria-describedby="rtc-help" /> {t('vmd.rtcLocal')}
 				</label>

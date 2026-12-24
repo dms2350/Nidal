@@ -2040,6 +2040,16 @@ export interface components {
             rtc_local: boolean;
             /** @description Secure Boot. */
             secure_boot: boolean;
+            /**
+             * Format: int32
+             * @description Segundos que tiene el sistema de la VM para apagarse.
+             */
+            shutdown_timeout: number;
+            /**
+             * Format: int32
+             * @description Segundos de espera, al arrancar el host, antes de encender la siguiente.
+             */
+            start_delay: number;
             /** Format: int32 */
             start_order: number;
             /** @description Almacén de sus discos: `local` (el disco del nodo) o un NFS compartido. */
@@ -2441,6 +2451,17 @@ export interface components {
             rtc_local?: boolean | null;
             /** @description Secure Boot; solo con la VM apagada y con firmware UEFI. */
             secure_boot?: boolean | null;
+            /**
+             * Format: int32
+             * @description Segundos que tiene el sistema de la VM para apagarse cuando se le pide; de 10 a 300.
+             */
+            shutdown_timeout?: number | null;
+            /**
+             * Format: int32
+             * @description Al arrancar el host, segundos que se espera desde que se enciende esta VM hasta encender la
+             *     siguiente del mismo nodo; de 0 a 3600.
+             */
+            start_delay?: number | null;
             /**
              * Format: int32
              * @description Orden de arranque con el host: menor antes.
@@ -5177,7 +5198,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No está en marcha, o el invitado no se apagó en 30 s; usar force */
+            /** @description No está en marcha, o el invitado no se apagó en su plazo (`shutdown_timeout`); usar force */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5610,7 +5631,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description El invitado no se apagó en 30 s, o la VM está hibernada; usar force */
+            /** @description El invitado no se apagó en su plazo (`shutdown_timeout`), o la VM está hibernada; usar force */
             409: {
                 headers: {
                     [name: string]: unknown;

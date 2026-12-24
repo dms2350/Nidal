@@ -101,6 +101,10 @@ pub struct AppState {
     pub ca: Option<Arc<ca::ControlCa>>,
     /// Nodos remotos que no responden al latido (alta disponibilidad).
     pub down: Arc<ha::Down>,
+    /// VMs que se encenderán cuando pase la espera de la anterior.
+    pub delayed: Arc<Mutex<HashSet<Uuid>>>,
+    /// VMs a las que se está esperando para apagarse: avisar corta la espera y la corriente.
+    pub stopping: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Notify>>>>,
 }
 
 impl AppState {
@@ -123,6 +127,8 @@ impl AppState {
             notify_webhook: None,
             ca: None,
             down: Arc::default(),
+            delayed: Arc::default(),
+            stopping: Arc::default(),
         }
     }
 

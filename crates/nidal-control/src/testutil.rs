@@ -261,8 +261,17 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
-    async fn shutdown(&self, id: Uuid, _timeout: Duration) -> anyhow::Result<()> {
+    async fn shutdown(&self, id: Uuid, timeout: Duration) -> anyhow::Result<()> {
         self.record("shutdown");
+        // Un invitado que no atiende: como el agente, espera hasta el plazo o hasta que se corte.
+        if timeout > Duration::from_secs(30) {
+            let end = tokio::time::Instant::now() + timeout;
+            while self.observe_state(id) != ObservedState::Stopped {
+                anyhow::ensure!(tokio::time::Instant::now() < end, ShutdownTimeout);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            return Ok(());
+        }
         if self.shutdown_times_out.load(Ordering::SeqCst) {
             return Err(ShutdownTimeout.into());
         }

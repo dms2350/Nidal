@@ -2,12 +2,13 @@
 //!
 //! Vive en el control (escribe la DB) usando la observación del agente.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use nidal_common::{DEFAULT_PROJECT_ID, DesiredState, DhcpHost, ObservedState};
 use sqlx::AssertSqlSafe;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -81,15 +82,20 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         }
     }
     // En orden de arranque: al arrancar el host las VMs se encienden una tras otra en este orden.
-    let rows: Vec<(String, String, bool, String, bool, String, bool)> = sqlx::query_as(
-        "SELECT id, desired_state, autostart, node_id, ha, store, waiting_store IS NOT NULL FROM instances
+    type Vm = (String, String, bool, String, bool, String, bool, u32);
+    let rows: Vec<Vm> = sqlx::query_as(
+        "SELECT id, desired_state, autostart, node_id, ha, store, waiting_store IS NOT NULL, start_delay FROM instances
          WHERE project_id = ? ORDER BY start_order, created_at",
     )
     .bind(DEFAULT_PROJECT_ID.to_string())
     .fetch_all(&s.pool)
     .await?;
     let mut known = HashSet::new();
-    for (id, desired, autostart, node_id, ha, store, waiting) in rows {
+    // Por nodo, lo que suman las esperas de las VMs que van delante.
+    let mut waits: HashMap<String, u32> = HashMap::new();
+    let mut queues: HashMap<String, Vec<(Uuid, u32)>> = HashMap::new();
+    let booted_at = Instant::now();
+    for (id, desired, autostart, node_id, ha, store, waiting, delay) in rows {
         let Ok(id) = Uuid::parse_str(&id) else {
             continue;
         };
@@ -104,8 +110,23 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
             {
                 wait_for_store(s, id, &node_id, &store).await
             }
+            Ok(_) if s.delayed.lock().unwrap().contains(&id) => keep_delayed(s, id).await,
             Ok(desired) => {
                 let autostart = booted.contains(&node_id).then_some(autostart);
+                if autostart == Some(true) {
+                    let wait = waits.entry(node_id.clone()).or_default();
+                    let mine = *wait;
+                    *wait = mine.saturating_add(delay);
+                    // La alta disponibilidad no espera a nadie.
+                    if mine > 0 && !ha {
+                        match delay_start(s, id).await {
+                            Ok(true) => queues.entry(node_id).or_default().push((id, mine)),
+                            Ok(false) => {}
+                            Err(e) => error!(%id, "encendido con espera: {e:?}"),
+                        }
+                        continue;
+                    }
+                }
                 reconcile_one(s, id, desired, boot, autostart, ha.then_some(&node_id)).await
             }
             Err(e) => Err(e),
@@ -113,6 +134,9 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         if let Err(e) = result {
             error!(%id, "reconciliación de la instancia: {e:?}");
         }
+    }
+    for queue in queues.into_values() {
+        tokio::spawn(start_queue(s.clone(), booted_at, queue));
     }
 
     for (node_id, node) in s.all_nodes() {
@@ -130,6 +154,72 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
 
 async fn start(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     crate::api::instances::boot(s, &load_spec(s, id).await?).await
+}
+
+/// Apunta que la VM se encenderá cuando le toque; `false` si ya está en marcha. Si Nidal se reinicia
+/// antes, la enciende al volver, como a cualquiera que deba estarlo.
+async fn delay_start(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
+    let _guard = lock_for_task(s, id).await?;
+    let off = s.node_of(id).await?.observe(id).await?.is_off();
+    refresh(s, id, off.then_some(DesiredState::Running)).await?;
+    if off {
+        s.delayed.lock().unwrap().insert(id);
+    }
+    Ok(off)
+}
+
+/// Enciende una tras otra las VMs de un nodo, cada una a los segundos de `from` que le tocan.
+async fn start_queue(s: AppState, from: Instant, queue: Vec<(Uuid, u32)>) {
+    for (id, secs) in queue {
+        tokio::time::sleep_until(from + Duration::from_secs(secs.into())).await;
+        let _guard = s.locks.lock(id).await;
+        info!(%id, "inicio automático tras {secs} s de espera");
+        if let Err(e) = start_delayed(&s, id).await {
+            error!(%id, "encendido tras la espera: {e:?}");
+        }
+        s.delayed.lock().unwrap().remove(&id);
+    }
+}
+
+async fn start_delayed(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    // Durante la espera, el usuario pudo encenderla, apagarla, borrarla o quitarle el inicio automático.
+    let valid: Option<bool> = sqlx::query_scalar(
+        "SELECT autostart FROM instances WHERE id = ? AND desired_state = 'running'",
+    )
+    .bind(id.to_string())
+    .fetch_optional(&s.pool)
+    .await?;
+    let Some(valid) = valid else {
+        return Ok(());
+    };
+    if !s.node_of(id).await?.observe(id).await?.is_off() {
+        return Ok(());
+    }
+    if !valid {
+        return refresh(s, id, Some(DesiredState::Stopped)).await;
+    }
+    start_once(s, id).await
+}
+
+/// Está apagada porque espera su turno, no porque la apagara el invitado.
+async fn keep_delayed(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let Some(_guard) = s.locks.try_lock(id) else {
+        return Ok(());
+    };
+    refresh(s, id, None).await
+}
+
+/// Un solo intento: si falla, consta como apagada.
+async fn start_once(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let r = start(s, id).await;
+    history::record(s, id, None, "autostart", &r).await;
+    let desired = if r.is_ok() {
+        DesiredState::Running
+    } else {
+        DesiredState::Stopped
+    };
+    refresh(s, id, Some(desired)).await?;
+    r
 }
 
 /// El host acaba de arrancar y el NFS con los discos de la VM no se pudo montar: la encenderá
@@ -226,16 +316,8 @@ async fn start_one_waiting(s: &AppState, id: Uuid) -> Result<(), ApiError> {
         return Ok(());
     }
     info!(%id, "el almacén de la VM ya responde: inicio automático");
-    let r = start(s, id).await;
-    history::record(s, id, None, "autostart", &r).await;
-    // Un solo intento, como al arrancar el host: si falla ahora, no es por el almacén.
-    let desired = if r.is_ok() {
-        DesiredState::Running
-    } else {
-        DesiredState::Stopped
-    };
-    refresh(s, id, Some(desired)).await?;
-    r
+    // Si falla ahora, no es por el almacén.
+    start_once(s, id).await
 }
 
 /// `autostart`: `Some` solo si el host acaba de arrancar (si la VM tiene inicio automático).
@@ -742,6 +824,53 @@ mod tests {
             assert_eq!(states(&app, id).await, ("stopped".into(), "stopped".into()));
         }
         let (_, ev) = app.call("GET", "/api/instances/moved/events", None).await;
+        assert!(!ev.to_string().contains("guest_shutdown"), "{ev}");
+    }
+
+    /// `a` pide esperar 1 s tras ella: `b` y `c` se encienden después, sin que una vuelta de la
+    /// reconciliación las dé por apagadas; `off`, que se apagó durante la espera, no.
+    #[tokio::test]
+    async fn vms_wait_their_turn_after_a_host_boot() {
+        let app = TestApp::new().await;
+        for (i, name) in ["a", "b", "c", "off", "manual"].into_iter().enumerate() {
+            let id = create(&app, name).await;
+            app.node.set_state(id, ObservedState::Stopped);
+            let body = json!({"start_order": i, "start_delay": u8::from(name == "a")});
+            app.call("PATCH", &format!("/api/instances/{name}"), Some(body))
+                .await;
+        }
+        app.node.started.lock().unwrap().clear();
+        app.node.host_booted.store(true, SeqCst);
+        reconcile(&app.state, true).await.unwrap();
+        assert_eq!(started(&app), ["a"]);
+        reconcile(&app.state, false).await.unwrap();
+        let (_, b) = app.call("GET", "/api/instances/b", None).await;
+        assert_eq!(
+            (&b["desired_state"], &b["observed_state"]),
+            (&json!("running"), &json!("stopped"))
+        );
+        app.call("POST", "/api/instances/off/stop", None).await;
+        let off = json!({"autostart": false});
+        app.call("PATCH", "/api/instances/manual", Some(off)).await;
+        for _ in 0..100 {
+            if app.state.delayed.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(started(&app), ["a", "b", "c"]);
+        reconcile(&app.state, false).await.unwrap();
+        for (name, state) in [("b", "running"), ("off", "stopped"), ("manual", "stopped")] {
+            let (_, v) = app
+                .call("GET", &format!("/api/instances/{name}"), None)
+                .await;
+            assert_eq!(
+                (&v["desired_state"], &v["observed_state"]),
+                (&json!(state), &json!(state)),
+                "{name}"
+            );
+        }
+        let (_, ev) = app.call("GET", "/api/instances/manual/events", None).await;
         assert!(!ev.to_string().contains("guest_shutdown"), "{ev}");
     }
 

@@ -27,6 +27,8 @@
 	} = $props();
 
 	let busy = $state(false);
+	/** Se espera a que el sistema de la VM se apague: se puede cortar la espera. */
+	let waiting = $state(false);
 	let forceDialog = $state<HTMLDialogElement>();
 	let deleteDialog = $state<HTMLDialogElement>();
 	let menu = $state<HTMLDetailsElement>();
@@ -43,6 +45,7 @@
 
 	async function run(action: string, body?: unknown) {
 		busy = true;
+		waiting = (action === 'stop' || action === 'reboot') && !body;
 		try {
 			await api('POST', path(action), body);
 			onchange();
@@ -53,7 +56,7 @@
 				forceDialog?.showModal();
 			} else onerror(errorText(e));
 		} finally {
-			busy = false;
+			busy = waiting = false;
 		}
 	}
 
@@ -99,7 +102,7 @@
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmDiscard', { name: vm.name })) && force('stop')}>{t('vm.discard')}</button>
 	{/if}
 	{#if power && alive}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && force('stop')}>{t('vm.forceStop')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy && !waiting} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && force('stop')}>{t('vm.forceStop')}</button>
 	{/if}
 	{#if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmReset', { name: vm.name })) && run('reset')}>{t('vm.reset')}</button>
@@ -167,7 +170,7 @@
 
 <dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
 	<h2 id="force-{vm.id}">{t('vm.noShutdown')}</h2>
-	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vm.name })}</p>
+	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vm.name, secs: vm.shutdown_timeout })}</p>
 	<div class="flex justify-end gap-2">
 		<button type="button" class="btn" onclick={() => forceDialog?.close()}>{t('common.cancel')}</button>
 		<button type="button" class="btn btn-danger" onclick={() => force(pending)}>{t('vm.force')}</button>

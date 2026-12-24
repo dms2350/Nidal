@@ -539,6 +539,17 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
         });
     }
     errs.extend(settings_errors(req.tags.as_ref(), req.start_order));
+    for (field, value, range) in [
+        ("start_delay", req.start_delay, 0..=3600),
+        ("shutdown_timeout", req.shutdown_timeout, 10..=300),
+    ] {
+        if value.is_some_and(|v| !range.contains(&v)) {
+            errs.push(FieldError {
+                field,
+                message: format!("entre {} y {} segundos", range.start(), range.end()),
+            });
+        }
+    }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
@@ -1041,9 +1052,22 @@ mod tests {
             start_order: Some(MAX_START_ORDER + 1),
             cpu: Some("pentium".into()),
             cpu_limit: Some(9),
+            start_delay: Some(3601),
+            shutdown_timeout: Some(9),
             ..Default::default()
         };
-        assert_eq!(bad(r), ["cpu", "cpu_limit", "notes", "tags", "start_order"]);
+        assert_eq!(
+            bad(r),
+            [
+                "cpu",
+                "cpu_limit",
+                "notes",
+                "tags",
+                "start_order",
+                "start_delay",
+                "shutdown_timeout"
+            ]
+        );
         for (field, r) in [
             (
                 "name",

@@ -1,6 +1,7 @@
 //! API de instancias: alta con IPAM, ciclo de vida y borrado.
 
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
@@ -14,6 +15,8 @@ use nidal_common::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, Row};
+use tokio::sync::Notify;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -30,7 +33,6 @@ use crate::{db, reconcile, tasks};
 const DEFAULT_DISK_GB: u32 = 10;
 const DEFAULT_ISO_DISK_GB: u32 = 20;
 const DEFAULT_USER: &str = "nidal";
-const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -270,8 +272,27 @@ async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String,
     Ok(img.id)
 }
 
-/// Tarjeta gráfica, balón, límite de CPU, USB, hora local y orden de arranque, como están en la DB.
-type Devices = (String, bool, Option<u32>, String, bool, String);
+/// Columnas posteriores a la caché de consultas (.sqlx).
+#[derive(sqlx::FromRow)]
+struct Later {
+    store: String,
+    ha: bool,
+    cpu: String,
+    template: bool,
+    linked_to: Option<String>,
+    tpm: bool,
+    secure_boot: bool,
+    node_name: String,
+    state: String,
+    display: String,
+    balloon: bool,
+    cpu_limit: Option<u32>,
+    usb: String,
+    rtc_local: bool,
+    boot_order: String,
+    start_delay: u32,
+    shutdown_timeout: u32,
+}
 
 async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
     let p = project();
@@ -304,29 +325,19 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let options = crate::api::nics::nic_options(s, only.as_deref()).await?;
     let mut disk_options = crate::api::disks::disk_options(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
-    // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
-    type Later = (
-        String,
-        bool,
-        String,
-        bool,
-        Option<String>,
-        bool,
-        bool,
-        String,
-        String,
-        Devices,
-    );
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String, String, bool, Option<u32>, String, bool, String)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state, display, balloon, cpu_limit, usb, rtc_local, boot_order FROM instances WHERE (? IS NULL OR id = ?)",
+    let mut later: std::collections::HashMap<String, Later> = sqlx::query(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot,
+                COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) AS node_name, state,
+                display, balloon, cpu_limit, usb, rtc_local, boot_order, start_delay, shutdown_timeout
+           FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
-    .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state, display, balloon, limit, usb, rtc, boot)| (id, (store, ha, cpu, template, base, tpm, sb, node, state, (display, balloon, limit, usb, rtc, boot))))
-    .collect();
+    .iter()
+    .map(|r| Ok((r.try_get("id")?, Later::from_row(r)?)))
+    .collect::<Result<_, sqlx::Error>>()?;
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
         s.node.observed_ips().await.unwrap_or_else(|e| {
@@ -337,7 +348,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         Default::default()
     };
     rows.into_iter()
-        .map(|r| {
+        // Una VM borrada entre las dos consultas ya no está.
+        .filter_map(|r| later.remove(&r.id).map(|l| (r, l)))
+        .map(|(r, l)| {
             let (ip_prefix, gateway) = match (&r.ip, r.kind.as_str()) {
                 (Some(_), "nat") => (
                     parse_cidr(&r.cidr).map(|(_, p)| p),
@@ -355,22 +368,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 .into_iter()
                 .map(|(v, _)| v)
                 .collect();
-            let (store, ha, cpu, template, base, tpm, secure_boot, node_name, state, devices) =
-                stores.remove(&r.id).unwrap_or_else(|| {
-                    (
-                        "local".into(),
-                        false,
-                        "host".into(),
-                        false,
-                        None,
-                        false,
-                        false,
-                        r.node.clone(),
-                        r.observed,
-                        ("std".into(), false, None, "[]".into(), false, "[]".into()),
-                    )
-                });
-            let observed: ObservedState = from_db(&state)?;
+            let observed: ObservedState = from_db(&l.state)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
             let nic = options.get(&(r.id.clone(), 0)).copied().unwrap_or_default();
@@ -384,19 +382,22 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 gateway,
                 extra_nics,
                 data_disks: disks.remove(&r.id).unwrap_or_default(),
-                store,
-                ha,
-                cpu,
-                tpm,
-                secure_boot,
-                display: from_db(&devices.0)?,
-                balloon: devices.1,
-                cpu_limit: devices.2,
-                usb: parse_list(&devices.3)?,
-                rtc_local: devices.4,
-                boot_order: parse_list(&devices.5)?,
-                template,
-                linked_to: base
+                store: l.store,
+                ha: l.ha,
+                cpu: l.cpu,
+                tpm: l.tpm,
+                secure_boot: l.secure_boot,
+                display: from_db(&l.display)?,
+                balloon: l.balloon,
+                cpu_limit: l.cpu_limit,
+                usb: parse_list(&l.usb)?,
+                rtc_local: l.rtc_local,
+                boot_order: parse_list(&l.boot_order)?,
+                start_delay: l.start_delay,
+                shutdown_timeout: l.shutdown_timeout,
+                template: l.template,
+                linked_to: l
+                    .linked_to
                     .map(|b| Uuid::parse_str(&b))
                     .transpose()
                     .map_err(|e| ApiError::Internal(e.to_string()))?,
@@ -428,7 +429,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 disk_bus: from_db(&r.disk_bus)?,
                 nic_model: from_db(&r.nic_model)?,
                 node: r.node,
-                node_name,
+                node_name: l.node_name,
             })
         })
         .collect()
@@ -641,6 +642,8 @@ async fn update_instance(
         || req.tags.is_some()
         || req.autostart.is_some()
         || req.start_order.is_some()
+        || req.start_delay.is_some()
+        || req.shutdown_timeout.is_some()
         || req.protection.is_some()
     {
         let tags = req
@@ -649,19 +652,21 @@ async fn update_instance(
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| ApiError::Internal(e.to_string()))?;
-        let sid = id.to_string();
-        let r = sqlx::query!(
+        let r = sqlx::query(
             "UPDATE instances SET notes = COALESCE(?, notes), tags = COALESCE(?, tags),
                                   autostart = COALESCE(?, autostart), start_order = COALESCE(?, start_order),
-                                  protection = COALESCE(?, protection)
+                                  protection = COALESCE(?, protection), start_delay = COALESCE(?, start_delay),
+                                  shutdown_timeout = COALESCE(?, shutdown_timeout)
              WHERE id = ?",
-            req.notes,
-            tags,
-            req.autostart,
-            req.start_order,
-            req.protection,
-            sid
         )
+        .bind(&req.notes)
+        .bind(tags)
+        .bind(req.autostart)
+        .bind(req.start_order)
+        .bind(req.protection)
+        .bind(req.start_delay)
+        .bind(req.shutdown_timeout)
+        .bind(id.to_string())
         .execute(&s.pool)
         .await
         .map(drop)
@@ -1659,9 +1664,28 @@ async fn power_off(s: &AppState, id: Uuid, force: bool) -> Result<(), ApiError> 
     if force {
         return Ok(node.destroy(id).await?);
     }
-    node.shutdown(id, STOP_TIMEOUT).await.map_err(|e| {
+    let secs: u32 = sqlx::query_scalar("SELECT shutdown_timeout FROM instances WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_one(&s.pool)
+        .await?;
+    let cut = Arc::new(Notify::new());
+    s.stopping.lock().unwrap().insert(id, cut.clone());
+    let r = async {
+        let mut asked = node.shutdown(id, Duration::from_secs(secs.into()));
+        tokio::select! {
+            r = &mut asked => r,
+            _ = cut.notified() => {
+                node.destroy(id).await?;
+                // El agente aún la mira: que termine antes de que nadie la vuelva a encender.
+                asked.await
+            }
+        }
+    }
+    .await;
+    s.stopping.lock().unwrap().remove(&id);
+    r.map_err(|e| {
         if e.downcast_ref::<ShutdownTimeout>().is_some() {
-            ApiError::Conflict("el invitado no se apagó en 30 s; usa force".into())
+            ApiError::Conflict(format!("el invitado no se apagó en {secs} s; usa force"))
         } else {
             e.into()
         }
@@ -1683,7 +1707,7 @@ async fn ensure_running(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "El invitado no se apagó en 30 s, o la VM está hibernada; usar force"),
+    (status = 409, description = "El invitado no se apagó en su plazo (`shutdown_timeout`), o la VM está hibernada; usar force"),
 ))]
 async fn stop_instance(
     State(s): State<AppState>,
@@ -1693,6 +1717,9 @@ async fn stop_instance(
 ) -> Result<Json<Instance>, ApiError> {
     let force = body.is_some_and(|Json(b)| b.force);
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    if force && let Some(cut) = s.stopping.lock().unwrap().get(&id) {
+        cut.notify_one();
+    }
     let _guard = s.locks.lock(id).await;
     let r = async {
         power_off(&s, id, force).await?;
@@ -1756,7 +1783,7 @@ async fn resume_instance(
     (status = 400, description = "La RAM pendiente no cabe en el nodo; la VM sigue en marcha"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "No está en marcha, o el invitado no se apagó en 30 s; usar force"),
+    (status = 409, description = "No está en marcha, o el invitado no se apagó en su plazo (`shutdown_timeout`); usar force"),
 ))]
 async fn reboot_instance(
     State(s): State<AppState>,
@@ -2227,11 +2254,11 @@ async fn clone_instance(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, rtc_local, boot_order, linked_to)
+                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, rtc_local, boot_order, CASE WHEN ? THEN id ELSE linked_to END
+                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
         .bind(&sid)

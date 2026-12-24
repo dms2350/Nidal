@@ -25,7 +25,7 @@ export const HELP = {
 			title: 'Máquinas virtuales',
 			body: [
 				'Marca varias para arrancarlas, apagarlas, reiniciarlas, pausarlas, reanudarlas o migrarlas a la vez. Solo cuentan las marcadas que están a la vista.',
-				'«Apagar» se lo pide al sistema de la VM, que tiene 30 segundos. «Forzar apagado» corta la corriente: lo que no se haya guardado se pierde.',
+				'«Apagar» se lo pide al sistema de la VM, que tiene 30 segundos (se cambian en Opciones). «Forzar apagado» corta la corriente: lo que no se haya guardado se pierde.',
 				'«Reiniciar» apaga la VM y la enciende otra vez, y así aplica los cambios de CPU y memoria que esperaban. «Forzar reinicio» es el botón de reset: ni avisa al sistema ni aplica cambios.',
 				'«Hibernar» guarda la memoria de la VM junto a sus discos y la apaga; al encenderla sigue donde estaba. Mientras tanto no se pueden cambiar sus discos ni su hardware, salvo que descartes esa memoria.',
 				'En la ficha de cada VM están su consola, su hardware, sus instantáneas, sus copias y su historial.'
@@ -35,7 +35,7 @@ export const HELP = {
 			title: 'Virtual machines',
 			body: [
 				'Select several to start, shut down, reboot, pause, resume or migrate them at once. Only the selected ones in view count.',
-				'"Shut down" asks the system inside the VM, which has 30 seconds. "Force stop" cuts the power: unsaved work is lost.',
+				'"Shut down" asks the system inside the VM, which has 30 seconds (change it in Options). "Force stop" cuts the power: unsaved work is lost.',
 				'"Reboot" shuts the VM down and starts it again, which applies the CPU and memory changes that were waiting. "Force reset" is the reset button: it neither warns the system nor applies changes.',
 				'"Hibernate" saves the memory of the VM next to its disks and powers it off; when started, it carries on where it was. Meanwhile its disks and hardware cannot be changed, unless you discard that memory.',
 				'The page of each VM has its console, hardware, snapshots, backups and history.'

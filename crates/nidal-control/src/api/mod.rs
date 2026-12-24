@@ -565,6 +565,34 @@ mod tests {
         assert_eq!(created, 1);
     }
 
+    /// Con un plazo largo no hay que esperarlo entero: forzar el apagado corta la espera.
+    #[tokio::test]
+    async fn force_stop_cuts_a_pending_shutdown() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let body = json!({"shutdown_timeout": 300, "start_delay": 5});
+        let (_, v) = app.call("PATCH", "/api/instances/web", Some(body)).await;
+        assert_eq!(
+            (&v["shutdown_timeout"], &v["start_delay"]),
+            (&json!(300), &json!(5))
+        );
+        let url = "/api/instances/web/stop";
+        let force = async {
+            while !app.node.calls().contains(&"shutdown".to_owned()) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            app.call("POST", url, Some(json!({"force": true}))).await
+        };
+        let both = async { tokio::join!(app.call("POST", url, None), force) };
+        let ((a, _), (b, v)) = tokio::time::timeout(std::time::Duration::from_secs(10), both)
+            .await
+            .unwrap();
+        assert_eq!((a, b), (StatusCode::OK, StatusCode::OK));
+        assert_eq!(v["observed_state"], "stopped");
+        assert!(app.state.stopping.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn stop_timeout_is_409_until_forced() {
         let app = TestApp::new().await;
@@ -1411,6 +1439,8 @@ mod tests {
             "tags",
             "autostart",
             "start_order",
+            "start_delay",
+            "shutdown_timeout",
             "network",
             "data_disks",
         ] {
@@ -2148,6 +2178,7 @@ mod tests {
                 .1
         };
         act("stop", Some(json!({"force": true}))).await;
+        patch("tienda", json!({"shutdown_timeout": 20, "start_delay": 9})).await;
         let (st, v) = patch("tienda", json!({"boot_order": ["cd0", "disk0"]})).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         act("start", None).await;
@@ -2170,6 +2201,11 @@ mod tests {
             assert_eq!(
                 (&v["rtc_local"], &v["boot_order"]),
                 (&json!(true), &json!(["cd0", "disk0"])),
+                "{name}"
+            );
+            assert_eq!(
+                (&v["shutdown_timeout"], &v["start_delay"]),
+                (&json!(20), &json!(9)),
                 "{name}"
             );
         }

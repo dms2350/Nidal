@@ -149,6 +149,11 @@ pub struct UpdateInstanceRequest {
     pub autostart: Option<bool>,
     /// Orden de arranque con el host: menor antes.
     pub start_order: Option<u32>,
+    /// Al arrancar el host, segundos que se espera desde que se enciende esta VM hasta encender la
+    /// siguiente del mismo nodo; de 0 a 3600.
+    pub start_delay: Option<u32>,
+    /// Segundos que tiene el sistema de la VM para apagarse cuando se le pide; de 10 a 300.
+    pub shutdown_timeout: Option<u32>,
     /// Protección contra borrado.
     pub protection: Option<bool>,
     /// Alta disponibilidad: solo con discos compartidos y la VM apagada.
@@ -219,6 +224,10 @@ pub struct Instance {
     pub tags: Vec<String>,
     pub autostart: bool,
     pub start_order: u32,
+    /// Segundos de espera, al arrancar el host, antes de encender la siguiente.
+    pub start_delay: u32,
+    /// Segundos que tiene el sistema de la VM para apagarse.
+    pub shutdown_timeout: u32,
     /// Protegida contra borrado: no se puede borrar ni quitarle discos.
     pub protection: bool,
     pub disk_bus: DiskBus,
