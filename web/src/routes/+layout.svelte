@@ -21,6 +21,9 @@
 
 	let withPanel = $derived(!page.url.pathname.startsWith('/tasks'));
 
+	// La consola en su propia ventana: sin menú ni panel.
+	let bare = $derived(page.url.pathname.startsWith('/console/'));
+
 	setUnauthorizedHandler(() => {
 		session.me = null;
 		if (location.pathname !== '/login') goto('/login');
@@ -42,13 +45,13 @@
 </svelte:head>
 
 <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">{t('layout.skip')}</a>
-{#if session.me}
+{#if session.me && !bare}
 	<Nav username={session.me.username} onlogout={logout} />
 {/if}
-<div class={session.me ? 'pt-12 md:pb-[var(--panel)] lg:pl-[26rem]' : ''} style:--panel="{withPanel ? panelSpace() + 16 : 16}px">
+<div class={session.me && !bare ? 'pt-12 md:pb-[var(--panel)] lg:pl-[26rem]' : ''} style:--panel="{withPanel ? panelSpace() + 16 : 16}px">
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
 	{#if session.me}<BulkStatus />{/if}
-	<main id="main" class="mx-auto px-4 py-4 {wide ? '' : 'max-w-6xl'}">
+	<main id="main" class="mx-auto px-4 py-4 {wide || bare ? '' : 'max-w-6xl'}">
 		{#if session.ready && (session.me || onLogin)}
 			<!-- Al pasar de una VM, nodo o tarea a otra la página se crea de nuevo: sin esto conservaría los datos y formularios de la anterior. -->
 			{#key page.url.pathname}{@render children()}{/key}
@@ -57,4 +60,4 @@
 		{/if}
 	</main>
 </div>
-{#if session.me && withPanel}<TaskPanel />{/if}
+{#if session.me && withPanel && !bare}<TaskPanel />{/if}

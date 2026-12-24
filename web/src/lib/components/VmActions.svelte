@@ -10,6 +10,7 @@
 		ondeleted,
 		onerror,
 		compact = false,
+		powerOnly = false,
 		more
 	}: {
 		vm: Instance;
@@ -19,6 +20,8 @@
 		onerror: (message: string) => void;
 		/** En tablas: una acción principal y el resto en un menú. */
 		compact?: boolean;
+		/** Sin borrar: solo las acciones de energía. */
+		powerOnly?: boolean;
 		/** En la ficha: lo que va en el menú «Más», delante de borrar. */
 		more?: Snippet;
 	} = $props();
@@ -35,7 +38,7 @@
 	let st = $derived(vm.observed_state);
 	let alive = $derived(st === 'running' || st === 'paused');
 	let power = $derived(can('VM.PowerMgmt', vm.id));
-	let allocate = $derived(can('VM.Allocate', vm.id));
+	let allocate = $derived(!powerOnly && can('VM.Allocate', vm.id));
 	const path = (action: string) => `/api/instances/${vm.id}/${action}`;
 
 	async function run(action: string, body?: unknown) {

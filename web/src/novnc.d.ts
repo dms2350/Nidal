@@ -11,6 +11,7 @@ declare module '@novnc/novnc' {
 		viewOnly: boolean;
 		focusOnClick: boolean;
 		sendCtrlAltDel(): void;
+		sendKey(keysym: number, code: string, down?: boolean): void;
 		focus(): void;
 		disconnect(): void;
 	}
