@@ -6,6 +6,7 @@
 		running: 'bg-green-500',
 		stopped: 'bg-slate-400',
 		paused: 'bg-amber-500',
+		hibernated: 'bg-indigo-500',
 		error: 'bg-red-500'
 	};
 	export const label = (s: ObservedState) => t(`state.${s}`);
@@ -17,6 +18,7 @@
 		running: 'bg-green-100 text-green-900',
 		stopped: 'bg-slate-200 text-slate-800',
 		paused: 'bg-amber-100 text-amber-900',
+		hibernated: 'bg-indigo-100 text-indigo-900',
 		error: 'bg-red-100 text-red-900'
 	};
 </script>

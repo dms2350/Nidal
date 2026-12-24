@@ -51,16 +51,15 @@ pub struct NodeView {
 async fn get_node(State(s): State<AppState>, u: AuthUser) -> Result<Json<NodeView>, ApiError> {
     u.require(Priv::SysAudit, None)?;
     let project = DEFAULT_PROJECT_ID.to_string();
-    let rows = sqlx::query!(
-        r#"SELECT observed_state AS "state!", COUNT(*) AS "n!: i64" FROM instances WHERE project_id = ? GROUP BY observed_state"#,
-        project
-    )
-    .fetch_all(&s.pool)
-    .await?;
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT state, COUNT(*) FROM instances WHERE project_id = ? GROUP BY state")
+            .bind(project)
+            .fetch_all(&s.pool)
+            .await?;
     Ok(Json(NodeView {
         info: s.node.host_info().await?,
         counters: s.node.host_sample().await?,
-        instances: rows.into_iter().map(|r| (r.state, r.n)).collect(),
+        instances: rows.into_iter().collect(),
     }))
 }
 
@@ -79,7 +78,7 @@ async fn get_node_by_id(
     let node = node.ok_or_else(|| ApiError::NotFound(format!("no existe el nodo {id}")))?;
     // Igual que en /api/node pero solo con las VMs que viven en este nodo.
     let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT observed_state, COUNT(*) FROM instances WHERE COALESCE(node_id, 'local') = ? GROUP BY observed_state",
+        "SELECT state, COUNT(*) FROM instances WHERE COALESCE(node_id, 'local') = ? GROUP BY state",
     )
     .bind(&id)
     .fetch_all(&s.pool)

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.46.2"
+    "version": "0.46.3"
   },
   "paths": {
     "/api/about": {
@@ -1439,6 +1439,9 @@
           },
           "404": {
             "description": "La instancia o la ISO no existen"
+          },
+          "409": {
+            "description": "La VM está hibernada"
           }
         }
       }
@@ -1797,6 +1800,44 @@
           },
           "404": {
             "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/instances/{id}/hibernate": {
+      "post": {
+        "summary": "Guarda la memoria de la VM en el disco y la apaga; `start` la deja donde estaba.",
+        "operationId": "hibernate_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `vm_hibernate` en curso; si falla, la VM sigue en marcha",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No está en marcha, o tiene otra operación en curso"
           }
         }
       }
@@ -2595,7 +2636,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "El invitado no se apagó en 30 s; usar force"
+            "description": "El invitado no se apagó en 30 s, o la VM está hibernada; usar force"
           }
         }
       }
@@ -5650,6 +5691,7 @@
           "running",
           "stopped",
           "paused",
+          "hibernated",
           "error"
         ]
       },
@@ -5938,7 +5980,7 @@
         "properties": {
           "force": {
             "type": "boolean",
-            "description": "Apagado inmediato (como cortar la corriente) en vez de ACPI."
+            "description": "Apagado inmediato (como cortar la corriente) en vez de ACPI. Con la VM hibernada, descarta la\nmemoria guardada."
           }
         }
       },

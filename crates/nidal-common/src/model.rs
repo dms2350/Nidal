@@ -30,7 +30,16 @@ pub enum ObservedState {
     Running,
     Stopped,
     Paused,
+    /// Apagada, con su RAM guardada en el disco.
+    Hibernated,
     Error,
+}
+
+impl ObservedState {
+    /// QEMU no está en marcha. Solo con `Stopped` se pueden cambiar los discos o el hardware.
+    pub fn is_off(self) -> bool {
+        matches!(self, Self::Stopped | Self::Hibernated)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]

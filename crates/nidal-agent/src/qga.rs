@@ -63,10 +63,28 @@ impl Channel {
 
     /// Respuesta completa (`return` o `error`), o `None` si se cortó la conexión.
     async fn command(&mut self, cmd: &str) -> Option<Value> {
-        let line = format!("{}\n", json!({ "execute": cmd }));
+        self.request(json!({ "execute": cmd })).await
+    }
+
+    async fn request(&mut self, req: Value) -> Option<Value> {
+        let line = format!("{req}\n");
         self.w.write_all(line.as_bytes()).await.ok()?;
         serde_json::from_str(&self.lines.next_line().await.ok()??).ok()
     }
+}
+
+/// Pone el reloj del invitado en hora; sin agente no hace nada.
+pub async fn set_time(sock: &Path) {
+    let set = async {
+        let mut ch = Channel::open(sock).await?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let args = json!({ "time": now.as_nanos() as u64 });
+        ch.request(json!({ "execute": "guest-set-time", "arguments": args }))
+            .await
+    };
+    let _ = timeout(THAW_DEADLINE, set).await;
 }
 
 /// Ejecuta `op` con los sistemas de ficheros del invitado congelados y dice si lo estaban. Sin

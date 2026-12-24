@@ -40,6 +40,7 @@
 	const STATES = [
 		['running', 'dash.running', 'bg-green-500'],
 		['paused', 'dash.paused', 'bg-amber-500'],
+		['hibernated', 'dash.hibernated', 'bg-indigo-500'],
 		['stopped', 'dash.stopped', 'bg-slate-400'],
 		['error', 'dash.error', 'bg-red-500']
 	] as const;

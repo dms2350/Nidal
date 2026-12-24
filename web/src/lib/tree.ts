@@ -20,7 +20,7 @@ export function buildTree(nodes: NodeEntry[], vms: Instance[]): TreeNode[] {
 export type TreeView = 'server' | 'folder' | 'tag';
 export type TreeSort = 'name' | 'state';
 
-const STATE_ORDER = ['error', 'running', 'paused', 'stopped'];
+const STATE_ORDER = ['error', 'running', 'paused', 'hibernated', 'stopped'];
 
 /** Por nombre, o por estado (con error y en marcha primero) y dentro por nombre. */
 export function sortVms(vms: Instance[], by: TreeSort): Instance[] {

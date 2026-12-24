@@ -6,12 +6,13 @@ const vm = (over: Partial<Instance>) => ({ observed_state: 'stopped', template: 
 
 test('cada acción solo vale para las VMs que toca', () => {
 	expect(applies('start', vm({}))).toBe(true);
+	expect(applies('start', vm({ observed_state: 'hibernated' }))).toBe(true);
 	expect(applies('start', vm({ template: true }))).toBe(false);
 	expect(applies('start', vm({ observed_state: 'running' }))).toBe(false);
 	expect(applies('stop', vm({ observed_state: 'running' }))).toBe(true);
 	expect(applies('stop', vm({}))).toBe(false);
 	expect(applies('resume', vm({ observed_state: 'paused' }))).toBe(true);
-	for (const a of ['reboot', 'reset'] as const) {
+	for (const a of ['reboot', 'reset', 'hibernate'] as const) {
 		expect(applies(a, vm({ observed_state: 'running' }))).toBe(true);
 		expect(applies(a, vm({ observed_state: 'paused' }))).toBe(false);
 	}

@@ -84,6 +84,9 @@ pub enum Call {
     Pause(Uuid),
     Resume(Uuid),
     Reset(Uuid),
+    /// Nuevas en la v0.46.3, como `Task::Hibernate`: un nodo anterior las rechaza.
+    Wake(Uuid),
+    DiscardHibernation(Uuid),
     DeleteInstance(Uuid),
     ReleaseInstance(Uuid),
     AdoptInstance(InstanceSpec),
@@ -209,6 +212,7 @@ pub enum Task {
         file: String,
         data_disks: Vec<u8>,
     },
+    Hibernate(Box<InstanceSpec>),
     CloneDisk {
         id: Uuid,
         image: String,

@@ -142,7 +142,7 @@ async fn wait_for_store(
 ) -> Result<(), ApiError> {
     // Con límite: una tarea larga sobre la VM no puede parar la reconciliación de las demás.
     let _guard = lock_for_task(s, id).await?;
-    if s.node_of(id).await?.observe(id).await? == ObservedState::Stopped {
+    if s.node_of(id).await?.observe(id).await?.is_off() {
         sqlx::query("UPDATE instances SET waiting_store = ?, desired_state = ? WHERE id = ?")
             .bind(format!("{node_id}/{store}"))
             .bind(to_db(&DesiredState::Running))
@@ -222,7 +222,7 @@ async fn start_one_waiting(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     .bind(id.to_string())
     .fetch_one(&s.pool)
     .await?;
-    if !valid || s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
+    if !valid || !s.node_of(id).await?.observe(id).await?.is_off() {
         return Ok(());
     }
     info!(%id, "el almacén de la VM ya responde: inicio automático");
@@ -271,7 +271,8 @@ async fn reconcile_one(
             history::record(s, id, None, "ha_recover", &r).await;
             r?;
         }
-        (_, ObservedState::Stopped, Some(true)) => {
+        // Una hibernada sigue donde estaba.
+        (_, ObservedState::Stopped | ObservedState::Hibernated, Some(true)) => {
             info!(%id, "inicio automático al arrancar el host");
             let r = start(s, id).await;
             history::record(s, id, None, "autostart", &r).await;
@@ -292,6 +293,10 @@ async fn reconcile_one(
         // El invitado se apagó desde dentro (D5).
         (DesiredState::Running, ObservedState::Stopped, None) => {
             history::record(s, id, None, "guest_shutdown", &Ok::<(), ApiError>(())).await;
+            new_desired = Some(DesiredState::Stopped)
+        }
+        // Nidal se reinició mientras hibernaba.
+        (DesiredState::Running, ObservedState::Hibernated, _) => {
             new_desired = Some(DesiredState::Stopped)
         }
         (_, ObservedState::Error, _) => warn!(%id, "la instancia está en estado de error"),
@@ -566,6 +571,25 @@ mod tests {
             .collect();
         // debian-13 (sembrada en la DB) ya no está en disco y nadie la usa: se borra.
         assert_eq!(names, vec!["ubuntu-24"]);
+    }
+
+    /// Nidal se reinició mientras hibernaba: consta como apagada. Al arrancar el host, el inicio
+    /// automático la deja donde estaba.
+    #[tokio::test]
+    async fn a_hibernated_vm_is_off_until_the_host_boots() {
+        let app = TestApp::new().await;
+        let id = create(&app, "web").await;
+        app.node.set_state(id, ObservedState::Hibernated);
+        reconcile(&app.state, true).await.unwrap();
+        let off = ("stopped".to_owned(), "hibernated".to_owned());
+        assert_eq!(states(&app, id).await, off);
+        reconcile(&app.state, true).await.unwrap();
+        assert_eq!(states(&app, id).await, off);
+
+        app.node.host_booted.store(true, SeqCst);
+        reconcile(&app.state, true).await.unwrap();
+        assert_eq!(states(&app, id).await, ("running".into(), "running".into()));
+        assert!(app.node.calls().contains(&"wake".to_owned()));
     }
 
     #[tokio::test]

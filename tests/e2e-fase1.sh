@@ -127,6 +127,22 @@ rebooted "$b2" || fail "la VM no volvió tras reboot"
 [ "$(qemu_pid)" != "$p1" ] || fail "reboot no encendió la VM de nuevo"
 [ "$(ssh_vm nproc)" = 1 ] || fail "reboot no aplicó la vCPU pendiente"
 
+log "7c. hibernar"
+b3="$(boot_id)"
+ssh_vm 'echo en-memoria > /dev/shm/x'
+nidal vm hibernate e2e
+for _ in $(seq 60); do
+  nidal vm list | grep -q hibernated && break
+  sleep 1
+done
+nidal vm list | grep -q hibernated || fail "la VM no hibernó"
+[ -z "$(systemctl list-units --no-legend 'nidal-vm-*')" ] || fail "QEMU sigue en marcha tras hibernar"
+nidal vm stop e2e 2>/dev/null && fail "stop sin force descartó la memoria"
+nidal vm start e2e
+wait_ssh "$(now)" 20 >/dev/null || fail "SSH no volvió tras hibernar"
+[ "$(boot_id)" = "$b3" ] || fail "la VM arrancó de cero en vez de seguir"
+[ "$(ssh_vm cat /dev/shm/x)" = en-memoria ] || fail "se perdió la memoria"
+
 log "8. stop y start"
 nidal vm stop e2e
 ID="$(ls "$WORK/instances")"

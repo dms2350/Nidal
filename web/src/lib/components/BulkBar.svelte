@@ -8,7 +8,7 @@
 	/** `chosen`: las marcadas que están a la vista; lo oculto por un filtro no se toca nunca. */
 	let { chosen, nodes, onrun }: { chosen: Instance[]; nodes: NodeEntry[]; onrun: () => void } = $props();
 
-	const POWER = ['start', 'stop', 'reboot', 'pause', 'resume', 'reset'] as const;
+	const POWER = ['start', 'stop', 'reboot', 'pause', 'resume', 'hibernate', 'reset'] as const;
 	let dialog = $state<HTMLDialogElement>();
 	let action = $state<BulkAction>('stop');
 	let force = $state(false);
@@ -69,6 +69,7 @@
 		{:else if action !== 'migrate' || target}
 			<p class="my-3 text-sm">{t('bulk.none')}</p>
 		{/if}
+		{#if action === 'hibernate'}<p class="mb-3 text-sm">{t('vm.hibernateHelp')}</p>{/if}
 		{#if action === 'reset'}<p class="mb-3 text-sm">{t('bulk.resetHelp')}</p>{/if}
 		{#if action === 'stop' || action === 'reboot'}
 			<label class="flex items-start gap-2 text-sm"><input type="checkbox" class="mt-1" bind:checked={force} />{t('bulk.force')}</label>

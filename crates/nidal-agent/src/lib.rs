@@ -9,6 +9,7 @@ pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
 pub mod firewall;
+pub mod hibernate;
 pub mod hotplug;
 pub mod import;
 pub mod lvm;
@@ -107,6 +108,7 @@ impl Agent {
     /// que dejó a medias. Se llama antes de `reconcile`.
     pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
         qga::thaw_leftovers(&self.run_dir);
+        self.settle_hibernations().await?;
         Ok(storage::cleanup_partials(&self.data_dir).await?)
     }
 
@@ -292,7 +294,13 @@ impl Agent {
         Ok(tokio::fs::remove_file(mark).await?)
     }
 
-    async fn do_start(&self, spec: &InstanceSpec, incoming: bool) -> anyhow::Result<()> {
+    /// `limits`: el tope de vCPU y de RAM (MiB) en caliente; sin él, lo que tenga el host.
+    async fn do_start(
+        &self,
+        spec: &InstanceSpec,
+        incoming: bool,
+        limits: Option<(u32, u32)>,
+    ) -> anyhow::Result<()> {
         let id = spec.id;
         let (idir, rdir) = (
             storage::instance_dir(&self.data_dir, id),
@@ -337,13 +345,17 @@ impl Agent {
             .ok()
             .and_then(|s| metrics::parse_meminfo(&s))
             .map_or(0, |(total, _)| total >> 20);
+        let (max_vcpus, max_memory_mb) = limits.unwrap_or((
+            hotplug::max_vcpus(spec.vcpus, host_cpus),
+            hotplug::max_memory_mb(spec.memory_mb, host_mb),
+        ));
         let args = qemu::qemu_args(&QemuConfig {
             name: spec.name.clone(),
             cpu: spec.cpu.clone().unwrap_or_else(|| "host".into()),
             vcpus: spec.vcpus,
             memory_mb: spec.memory_mb,
-            max_vcpus: hotplug::max_vcpus(spec.vcpus, host_cpus),
-            max_memory_mb: hotplug::max_memory_mb(spec.memory_mb, host_mb),
+            max_vcpus,
+            max_memory_mb,
             firmware,
             disk: idir.join("disk0.qcow2"),
             seed: spec.uses_cloud_init().then(|| idir.join("seed.iso")),
@@ -411,6 +423,12 @@ impl Agent {
             }
             return Err(e);
         }
+        let booted = hibernate::Booted {
+            spec: spec.clone(),
+            max_vcpus,
+            max_memory_mb,
+        };
+        self.note_booted(&booted).await?;
         // El destino de una migración sigue parado: lo reanuda el control cuando acaba.
         if !incoming {
             self.qmp_cmd(id, "cont").await?;
@@ -579,7 +597,13 @@ impl NodeApi for Agent {
         if systemd::is_active(spec.id).await? {
             bail!("la instancia {} ya está en ejecución", spec.id);
         }
-        if let Err(e) = self.do_start(spec, false).await {
+        // Con la RAM guardada, arrancarla de cero dejaría unos discos que ya no son los suyos.
+        if self.has_saved_ram(spec.id).await? {
+            bail!("la VM está hibernada");
+        }
+        // De una hibernación que cortó un apagón.
+        self.drop_saved_ram(spec.id).await?;
+        if let Err(e) = self.do_start(spec, false, None).await {
             let _ = systemd::stop_unit(spec.id).await;
             return Err(e.context("no se pudo arrancar la instancia"));
         }
@@ -620,8 +644,30 @@ impl NodeApi for Agent {
 
     async fn resume(&self, id: Uuid) -> anyhow::Result<()> {
         self.take_tpm(id).await?;
-        self.qmp_cmd(id, "cont").await.context("resume")?;
+        let mut qmp = self.qmp(id).await.context("resume")?;
+        // Desde aquí la VM escribe en sus discos: una RAM guardada ya no vale.
+        self.drop_saved_ram(id).await?;
+        qmp.execute("cont", None).await.context("resume")?;
         Ok(())
+    }
+
+    async fn hibernate(
+        &self,
+        spec: &InstanceSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.save_ram(spec, progress).await
+    }
+
+    async fn wake(&self, id: Uuid) -> anyhow::Result<()> {
+        self.load_ram(id).await
+    }
+
+    async fn discard_hibernation(&self, id: Uuid) -> anyhow::Result<()> {
+        if systemd::is_active(id).await? {
+            bail!("la VM está en marcha");
+        }
+        self.drop_saved_ram(id).await
     }
 
     async fn reset(&self, id: Uuid) -> anyhow::Result<()> {
@@ -663,7 +709,7 @@ impl NodeApi for Agent {
             bail!("la instancia {} ya está en ejecución", spec.id);
         }
         let r = async {
-            self.do_start(spec, true).await?;
+            self.do_start(spec, true, None).await?;
             let mut q = self.qmp(spec.id).await?;
             q.execute("migrate-incoming", Some(json!({ "uri": "tcp:0.0.0.0:0" })))
                 .await?;
@@ -697,7 +743,11 @@ impl NodeApi for Agent {
 
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState> {
         if !systemd::is_active(id).await? {
-            return Ok(ObservedState::Stopped);
+            return Ok(if self.has_saved_ram(id).await? {
+                ObservedState::Hibernated
+            } else {
+                ObservedState::Stopped
+            });
         }
         let status = match self.qmp_cmd(id, "query-status").await {
             Ok(v) => v.get("status").and_then(Value::as_str).map(str::to_owned),
@@ -823,6 +873,7 @@ impl NodeApi for Agent {
             if !systemd::is_active(id).await? {
                 return Ok(());
             }
+            self.forget_booted(id).await?;
             hotplug::plug_disk(&mut self.qmp(id).await?, slot, &disk).await
         }
         .await;
@@ -851,6 +902,7 @@ impl NodeApi for Agent {
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
         let disk = data_disk_path(&self.data_dir, id, slot)?;
         if systemd::is_active(id).await? {
+            self.forget_booted(id).await?;
             self.unplug_disk(id, slot).await?;
         }
         storage::ignore_missing(tokio::fs::remove_file(&disk).await)?;
@@ -863,6 +915,7 @@ impl NodeApi for Agent {
         if !(1..=MAX_EXTRA_NICS).contains(&nic.slot) {
             bail!("tarjeta {} fuera de rango", nic.slot);
         }
+        self.forget_booted(id).await?;
         hotplug::plug_nic(&mut self.qmp(id).await?, nic, &nic_tap_name(id, nic.slot)).await
     }
 
@@ -870,6 +923,7 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             return Ok(());
         }
+        self.forget_booted(id).await?;
         if !self.unplug(id, "nic", slot).await? {
             bail!(
                 "el sistema invitado no soltó la tarjeta {slot} en {} s; inténtalo otra vez o apaga la VM",
@@ -970,6 +1024,9 @@ impl NodeApi for Agent {
         if let Some(gb) = change.disk_gb {
             let disk = storage::instance_dir(&self.data_dir, id).join("disk0.qcow2");
             lvm::grow(&disk, u64::from(gb) << 30).await?;
+        }
+        if change.vcpus.is_some() || change.memory_mb.is_some() {
+            self.forget_booted(id).await?;
         }
         let mut qmp = self.qmp(id).await?;
         tokio::time::timeout(
@@ -1692,6 +1749,51 @@ mod tests {
         assert!(!incoming.exists());
         assert!(std::fs::metadata(&state).unwrap().len() > 1000);
         assert_eq!(guest(tpm_and_boot), before);
+
+        // Hibernar (docs/fase46-plan.md, D13 a D18): sigue donde estaba, con lo que tenía en memoria.
+        guest("echo en-memoria > /dev/shm/x");
+        // Al descartar la RAM se pierde lo que no esté en el disco, también las claves de SSH nuevas.
+        guest("sudo sync");
+        let (tx, mut rx) = mpsc::channel(8);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        agent.hibernate(&spec, tx.clone()).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Hibernated);
+        let ram = state.with_file_name("hibernate.ram");
+        let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&ram).unwrap());
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(agent.start(&spec).await.is_err());
+        // Una RAM estropeada no arranca la VM ni se pierde.
+        let good = tmp.path().join("ram");
+        std::fs::copy(&ram, &good).unwrap();
+        std::fs::write(&ram, "roto").unwrap();
+        agent.wake(id).await.unwrap_err();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Hibernated);
+        std::fs::copy(&good, &ram).unwrap();
+        agent.wake(id).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+        assert_eq!(guest(tpm_and_boot), before);
+        assert_eq!(guest("cat /dev/shm/x"), "en-memoria");
+        assert!(!ram.exists() && !ram.with_extension("json").exists());
+
+        // El agente se reinició a medias: sin la RAM entera, la VM sigue; con ella, queda hibernada.
+        agent.pause(id).await.unwrap();
+        std::fs::write(&ram, "a medias").unwrap();
+        agent.cleanup_partials().await.unwrap();
+        assert!(!ram.exists());
+        assert_eq!(guest("cat /dev/shm/x"), "en-memoria");
+        std::fs::write(ram.with_extension("json"), "{}").unwrap();
+        agent.cleanup_partials().await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Hibernated);
+        agent.discard_hibernation(id).await.unwrap();
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);
+
+        // Con el hardware cambiado en marcha no se puede, y la VM ni se entera.
+        agent.start(&spec).await.unwrap();
+        wait_ssh_port("10.77.0.50").await;
+        agent.create_data_disk(id, 1, 1).await.unwrap();
+        let e = agent.hibernate(&spec, tx).await.unwrap_err();
+        assert!(e.to_string().contains("reiníciala"), "{e:#}");
+        assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
 
         agent.shutdown(id, Duration::from_secs(60)).await.unwrap();
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Stopped);

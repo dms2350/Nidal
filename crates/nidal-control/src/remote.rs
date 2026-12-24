@@ -198,6 +198,21 @@ impl NodeApi for RemoteNode {
     async fn reset(&self, id: Uuid) -> anyhow::Result<()> {
         self.call(Call::Reset(id)).await
     }
+    async fn hibernate(
+        &self,
+        spec: &InstanceSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.task(Task::Hibernate(Box::new(spec.clone())), progress)
+            .await?;
+        Ok(())
+    }
+    async fn wake(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::Wake(id)).await
+    }
+    async fn discard_hibernation(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::DiscardHibernation(id)).await
+    }
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.call(Call::DeleteInstance(id)).await
     }

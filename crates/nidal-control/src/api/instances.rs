@@ -42,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(resume_instance))
         .routes(routes!(reboot_instance))
         .routes(routes!(reset_instance))
+        .routes(routes!(hibernate_instance))
         .routes(routes!(set_cdrom))
         .routes(routes!(save_image))
         .routes(routes!(move_store))
@@ -307,16 +308,17 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         bool,
         bool,
         String,
+        String,
     );
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) FROM instances WHERE (? IS NULL OR id = ?)",
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm, sb, node)| (id, (store, ha, cpu, template, base, tpm, sb, node)))
+    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state)| (id, (store, ha, cpu, template, base, tpm, sb, node, state)))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -346,10 +348,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 .into_iter()
                 .map(|(v, _)| v)
                 .collect();
-            let observed: ObservedState = from_db(&r.observed)?;
-            // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
-            let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
-            let (store, ha, cpu, template, base, tpm, secure_boot, node_name) =
+            let (store, ha, cpu, template, base, tpm, secure_boot, node_name, state) =
                 stores.remove(&r.id).unwrap_or_else(|| {
                     (
                         "local".into(),
@@ -360,8 +359,12 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                         false,
                         false,
                         r.node.clone(),
+                        r.observed,
                     )
                 });
+            let observed: ObservedState = from_db(&state)?;
+            // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
+            let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
             Ok(Instance {
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
@@ -516,14 +519,19 @@ pub async fn refresh(
     id: Uuid,
     desired: Option<DesiredState>,
 ) -> Result<(), ApiError> {
-    let observed = to_db(&s.node_of(id).await?.observe(id).await?);
-    let (sid, desired) = (id.to_string(), desired.map(|d| to_db(&d)));
-    sqlx::query!(
-        "UPDATE instances SET observed_state = ?, desired_state = COALESCE(?, desired_state) WHERE id = ?",
-        observed,
-        desired,
-        sid
+    let mut observed = s.node_of(id).await?.observe(id).await?;
+    let hibernated = observed == ObservedState::Hibernated;
+    if hibernated {
+        observed = ObservedState::Stopped;
+    }
+    sqlx::query(
+        "UPDATE instances SET observed_state = ?, hibernated = ?,
+                desired_state = COALESCE(?, desired_state) WHERE id = ?",
     )
+    .bind(to_db(&observed))
+    .bind(hibernated)
+    .bind(desired.map(|d| to_db(&d)))
+    .bind(id.to_string())
     .execute(&s.pool)
     .await?;
     Ok(())
@@ -635,7 +643,7 @@ async fn update_instance(
 async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
     let (store, current, observed): (String, bool, String) =
-        sqlx::query_as("SELECT store, ha, observed_state FROM instances WHERE id = ?")
+        sqlx::query_as("SELECT store, ha, state FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -671,7 +679,7 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
 async fn set_cpu(s: &AppState, id: Uuid, cpu: &str) -> Result<(), ApiError> {
     let sid = id.to_string();
     let (current, observed): (String, String) =
-        sqlx::query_as("SELECT cpu, observed_state FROM instances WHERE id = ?")
+        sqlx::query_as("SELECT cpu, state FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -695,7 +703,7 @@ async fn set_cpu(s: &AppState, id: Uuid, cpu: &str) -> Result<(), ApiError> {
 async fn set_tpm(s: &AppState, id: Uuid, tpm: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
     let (current, observed): (bool, String) =
-        sqlx::query_as("SELECT tpm, observed_state FROM instances WHERE id = ?")
+        sqlx::query_as("SELECT tpm, state FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -719,7 +727,7 @@ async fn set_tpm(s: &AppState, id: Uuid, tpm: bool) -> Result<(), ApiError> {
 async fn set_secure_boot(s: &AppState, id: Uuid, on: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
     let (current, firmware, observed): (bool, String, String) =
-        sqlx::query_as("SELECT secure_boot, firmware, observed_state FROM instances WHERE id = ?")
+        sqlx::query_as("SELECT secure_boot, firmware, state FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -773,7 +781,7 @@ pub(crate) async fn ensure_no_clones(s: &AppState, id: Uuid) -> Result<(), ApiEr
 async fn set_template(s: &AppState, id: Uuid, template: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
     let (current, ha, observed): (bool, bool, String) =
-        sqlx::query_as("SELECT template, ha, observed_state FROM instances WHERE id = ?")
+        sqlx::query_as("SELECT template, ha, state FROM instances WHERE id = ?")
             .bind(&sid)
             .fetch_one(&s.pool)
             .await?;
@@ -897,12 +905,30 @@ async fn firewall_logged(s: &AppState, id: Uuid) {
     }
 }
 
-/// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes.
+/// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes. Una
+/// hibernada sigue donde estaba, con la CPU y la RAM que ya tenía.
 pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiError> {
-    let _memory = reserve_memory(s, &node_id_of(s, spec.id).await?, spec.memory_mb).await?;
-    firewall_logged(s, spec.id).await;
-    s.node_of(spec.id).await?.start(spec).await?;
+    let node = s.node_of(spec.id).await?;
     let sid = spec.id.to_string();
+    let wake = node.observe(spec.id).await? == ObservedState::Hibernated;
+    let memory_mb = if wake {
+        booted(s, spec.id, &fetch_instance(s, spec.id).await?)
+            .await?
+            .1
+    } else {
+        spec.memory_mb
+    };
+    let _memory = reserve_memory(s, &node_id_of(s, spec.id).await?, memory_mb).await?;
+    firewall_logged(s, spec.id).await;
+    if wake {
+        node.wake(spec.id).await?;
+        sqlx::query("UPDATE instances SET waiting_store = NULL WHERE id = ?")
+            .bind(sid)
+            .execute(&s.pool)
+            .await?;
+        return Ok(());
+    }
+    node.start(spec).await?;
     sqlx::query(
         "UPDATE instances SET booted_vcpus = ?, booted_memory_mb = ?, waiting_store = NULL WHERE id = ?",
     )
@@ -1257,7 +1283,7 @@ async fn start_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
-        if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
+        if !s.node_of(id).await?.observe(id).await?.is_off() {
             return Err(ApiError::Conflict(
                 "la instancia ya está en ejecución".into(),
             ));
@@ -1278,7 +1304,8 @@ async fn start_instance(
 
 #[derive(Deserialize, ToSchema, Default)]
 struct StopRequest {
-    /// Apagado inmediato (como cortar la corriente) en vez de ACPI.
+    /// Apagado inmediato (como cortar la corriente) en vez de ACPI. Con la VM hibernada, descarta la
+    /// memoria guardada.
     #[serde(default)]
     force: bool,
 }
@@ -1286,6 +1313,14 @@ struct StopRequest {
 /// Apaga la VM: por ACPI (409 si el invitado no lo hace a tiempo) o cortando la corriente.
 async fn power_off(s: &AppState, id: Uuid, force: bool) -> Result<(), ApiError> {
     let node = s.node_of(id).await?;
+    if node.observe(id).await? == ObservedState::Hibernated {
+        if !force {
+            return Err(ApiError::Conflict(
+                "la VM está hibernada: enciéndela, o usa force para descartar su memoria".into(),
+            ));
+        }
+        return Ok(node.discard_hibernation(id).await?);
+    }
     if force {
         return Ok(node.destroy(id).await?);
     }
@@ -1313,7 +1348,7 @@ async fn ensure_running(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "El invitado no se apagó en 30 s; usar force"),
+    (status = 409, description = "El invitado no se apagó en 30 s, o la VM está hibernada; usar force"),
 ))]
 async fn stop_instance(
     State(s): State<AppState>,
@@ -1454,6 +1489,51 @@ async fn reset_instance(
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
+/// Guarda la memoria de la VM en el disco y la apaga; `start` la deja donde estaba.
+#[utoipa::path(post, path = "/api/instances/{id}/hibernate", params(("id" = String, Path, description = "UUID o nombre")), responses(
+    (status = 202, body = TaskRef, description = "Tarea `vm_hibernate` en curso; si falla, la VM sigue en marcha"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "No está en marcha, o tiene otra operación en curso"),
+))]
+async fn hibernate_instance(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(key): Path<String>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    let guard = lock_for_task(&s, id).await?;
+    ensure_running(&s, id).await?;
+    let (state, user, node) = (s.clone(), u.user_id.clone(), s.node_of(id).await?);
+    let spec = load_spec(&s, id).await?;
+    let task = tasks::spawn(
+        &s,
+        Some(&u.user_id),
+        "vm_hibernate",
+        Some(&id.to_string()),
+        move |progress| {
+            Box::pin(async move {
+                let _guard = guard;
+                let r = node.hibernate(&spec, progress).await;
+                let desired = r.is_ok().then_some(DesiredState::Stopped);
+                if let Err(e) = refresh(&state, id, desired).await {
+                    tracing::error!(%id, "estado tras hibernar: {e:?}");
+                }
+                let err = r.as_ref().err().map(|e| format!("{e:#}"));
+                history::record_as(&state, id, Some(&user), "hibernate", err).await;
+                r
+            })
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(TaskRef {
+            task_id: task.to_string(),
+        }),
+    ))
+}
+
 #[derive(Deserialize, ToSchema)]
 struct CdromRequest {
     /// Nombre de la ISO, o `null` para expulsar el disco.
@@ -1467,6 +1547,7 @@ struct CdromRequest {
     (status = 400, description = "Ranura o ISO no válidas"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La instancia o la ISO no existen"),
+    (status = 409, description = "La VM está hibernada"),
 ))]
 async fn set_cdrom(
     State(s): State<AppState>,
@@ -1488,10 +1569,13 @@ async fn set_cdrom(
             None => None,
         };
         // Con la VM viva el cambio es inmediato; parada, se aplica en el próximo arranque.
-        if matches!(
-            s.node_of(id).await?.observe(id).await?,
-            ObservedState::Running | ObservedState::Paused
-        ) {
+        let observed = s.node_of(id).await?.observe(id).await?;
+        if observed == ObservedState::Hibernated {
+            return Err(ApiError::Conflict(
+                "la VM está hibernada: enciéndela para cambiar el CD".into(),
+            ));
+        }
+        if matches!(observed, ObservedState::Running | ObservedState::Paused) {
             s.node_of(id)
                 .await?
                 .change_cdrom(id, slot, req.iso.as_deref())

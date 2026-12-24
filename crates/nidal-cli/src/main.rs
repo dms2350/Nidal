@@ -81,6 +81,10 @@ enum VmCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Guardar la memoria en el disco y apagar; `start` la deja donde estaba.
+    Hibernate {
+        vm: String,
+    },
     /// Migración en frío a otro nodo (la VM tiene que estar parada).
     Migrate {
         vm: String,
@@ -488,6 +492,14 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .json(&json!({"force": force}));
             check(req.send().await?).await?;
             println!("{vm}: reiniciada");
+        }
+        VmCmd::Hibernate { vm } => {
+            let req = api.req(Method::POST, &format!("{}/hibernate", vm_path(&vm)?));
+            let task: Value = check(req.send().await?).await?.json().await?;
+            println!(
+                "{vm}: hibernando (tarea {})",
+                task["task_id"].as_str().unwrap_or("?")
+            );
         }
         VmCmd::Migrate { vm, node } => {
             let req = api

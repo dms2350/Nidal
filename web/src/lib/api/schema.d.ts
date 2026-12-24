@@ -637,6 +637,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{id}/hibernate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Guarda la memoria de la VM en el disco y la apaga; `start` la deja donde estaba. */
+        post: operations["hibernate_instance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{id}/metrics": {
         parameters: {
             query?: never;
@@ -2048,7 +2065,7 @@ export interface components {
             notes: string;
         };
         /** @enum {string} */
-        ObservedState: "running" | "stopped" | "paused" | "error";
+        ObservedState: "running" | "stopped" | "paused" | "hibernated" | "error";
         /** @description Tasas de una VM entre dos muestras. */
         Point: {
             /**
@@ -2144,7 +2161,10 @@ export interface components {
             };
         };
         StopRequest: {
-            /** @description Apagado inmediato (como cortar la corriente) en vez de ACPI. */
+            /**
+             * @description Apagado inmediato (como cortar la corriente) en vez de ACPI. Con la VM hibernada, descarta la
+             *     memoria guardada.
+             */
             force?: boolean;
         };
         /** @description Respuesta de las operaciones que lanzan una tarea (202). */
@@ -4003,6 +4023,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description La VM está hibernada */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     clone_instance: {
@@ -4381,6 +4408,50 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hibernate_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `vm_hibernate` en curso; si falla, la VM sigue en marcha */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No está en marcha, o tiene otra operación en curso */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5199,7 +5270,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description El invitado no se apagó en 30 s; usar force */
+            /** @description El invitado no se apagó en 30 s, o la VM está hibernada; usar force */
             409: {
                 headers: {
                     [name: string]: unknown;

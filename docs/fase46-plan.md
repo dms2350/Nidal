@@ -8,7 +8,7 @@
 - **v0.46.0. Cabecera.** Reiniciar y forzar reinicio, menú «Más» y etiquetas que se editan ahí mismo.
 - **v0.46.1. Resumen.** Barras de uso, notas y periodo de las gráficas.
 - **v0.46.2. Consola.** Más teclas, escribir un texto, solo ver y ventana propia.
-- **v0.46.3. Hibernar.** Pendiente.
+- **v0.46.3. Hibernar.** Guardar la memoria en el disco, apagar y seguir donde estaba.
 
 ## Decisiones de la v0.46.0
 
@@ -56,3 +56,23 @@ API con `FakeNode`, lógica de la web, y reset y reboot con QEMU real en `tests/
 ## Pruebas
 
 La traducción de texto a teclas tiene pruebas. Que QEMU las reciba y la ventana aparte, sin probar en el navegador.
+
+## Decisiones de la v0.46.3
+
+- **D13. Hibernar es migrar a un fichero** (`migrate` a `file:`, de QEMU 8.2): `hibernate.ram`, en la carpeta de la VM y solo para root, porque lleva todo lo que había en memoria. La VM se para antes, así que la RAM se escribe una vez y se sabe cuánto ocupa como mucho.
+- **D14. `hibernate.json` marca que la VM está hibernada.** Se escribe lo último, con la RAM ya en el disco, y se borra justo antes de que la VM siga. Un fallo al cargarla no la pierde, y nunca se reanuda dos veces.
+- **D15. Es un estado aparte, `hibernated`, y no `stopped`:** todo lo que exige la VM apagada (restaurar, volver a una instantánea, mover, migrar, discos, tarjetas, CPU, TPM...) da 409, porque reanudar la RAM con unos discos cambiados los corrompe. En la base de datos es una columna nueva, `hibernated`, y `state` la junta con `observed_state`.
+- **D16. Vuelve con el hardware con que arrancó QEMU**, que se apunta al encenderla, no con lo guardado en la base de datos, que puede tener cambios pendientes. Si se le añadió o quitó algo en marcha, no se puede hibernar hasta reiniciarla.
+- **D17. Encenderla es la orden de siempre** (`start`), también con el inicio automático. `stop` con `force` descarta la memoria.
+- **D18. Si Nidal se reinicia a medias:** con la RAM entera, la VM queda hibernada; si no, sigue en marcha.
+- **D19. Al volver se pone en hora el reloj del invitado**, si tiene el Guest Agent.
+
+## Fuera de la v0.46.3
+
+- Hibernar una VM con hardware cambiado en marcha: QEMU nuevo tendría que recrear cada pieza en el mismo sitio.
+- Elegir otro almacén para la RAM: va con los discos.
+- Mover o migrar una VM hibernada con su memoria.
+
+## Pruebas
+
+API y reconciliación con `FakeNode`. Con QEMU real, en `lifecycle`: seguir donde estaba (con TPM), una RAM estropeada, un reinicio del agente a medias, descartar y hardware cambiado; y en `tests/e2e-fase1.sh` (paso 7c) con la CLI. La web, en un navegador de verdad: hibernar, encender y descartar desde la ficha, y de paso el menú «Más», el Resumen y la ventana de la consola.

@@ -128,9 +128,10 @@
 		};
 	});
 	let alive = $derived(vm?.observed_state === 'running' || vm?.observed_state === 'paused');
+	let hibernated = $derived(vm?.observed_state === 'hibernated');
 	/** Encendida, solo se conectan y quitan discos virtio. */
-	let disksLocked = $derived(alive && !(vm?.observed_state === 'running' && vm.disk_bus === 'virtio'));
-	let nicsLocked = $derived(vm?.observed_state === 'paused');
+	let disksLocked = $derived(hibernated || (alive && !(vm?.observed_state === 'running' && vm.disk_bus === 'virtio')));
+	let nicsLocked = $derived(vm?.observed_state === 'paused' || hibernated);
 
 	async function load() {
 		try {
@@ -393,8 +394,8 @@
 	</div>
 	{#snippet more()}
 		{@const off = vm!.observed_state === 'stopped'}
-		{#if can('VM.Allocate')}<a class="btn btn-sm" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
-		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
+		{#if can('VM.Allocate')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
+		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
 		{#if can('VM.Config', vm!.id)}
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vm!.name }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !isSharedStore(vm!.store)} title={off && isSharedStore(vm!.store) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
@@ -408,7 +409,7 @@
 				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{t(name)}</a>
 			{/each}
 		</nav>
-		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0 [&>fieldset>section:first-child]:mt-0">
+		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0 [&>fieldset:first-child>section:first-child]:mt-0">
 	{#if tab === 'resumen'}
 	<section class="mt-4 grid gap-4 sm:grid-cols-2" aria-label={t('vmd.usage')}>
 		<div class="card">
@@ -858,7 +859,8 @@
 			</form>
 			<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHelp')}</p>
 			{#if vm.template}<p id="linked-help" class="mt-2 text-sm text-slate-600">{t('vmd.cloneLinkedHelp')}</p>{/if}
-			{#if vm.observed_state !== 'stopped'}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneLiveHelp')}</p>{/if}
+			{#if alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneLiveHelp')}</p>{/if}
+			{#if hibernated}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHibernatedHelp')}</p>{/if}
 		{/if}
 	</section>
 	{/if}

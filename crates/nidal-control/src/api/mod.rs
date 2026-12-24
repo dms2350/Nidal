@@ -221,6 +221,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_hibernated_vm_only_wakes_up_or_loses_its_memory() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let states = async || {
+            let (_, v) = app.call("GET", "/api/instances/web", None).await;
+            let get = |k: &str| v[k].as_str().unwrap().to_owned();
+            (get("observed_state"), get("desired_state"))
+        };
+        let is = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+
+        // Si falla, sigue en marcha.
+        app.node.fail_migration.store(true, SeqCst);
+        let (st, v) = post(&app, "hibernate", None).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        let task = finish(&app, &v).await;
+        assert_eq!(task["status"], "failed");
+        assert_eq!(states().await, is("running", "running"));
+
+        app.node.fail_migration.store(false, SeqCst);
+        let hibernate = async || {
+            let (st, v) = post(&app, "hibernate", None).await;
+            assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+            let task = finish(&app, &v).await;
+            assert_eq!(task["status"], "succeeded", "{task}");
+        };
+        hibernate().await;
+        assert_eq!(states().await, is("hibernated", "stopped"));
+        let (_, v) = app.call("GET", "/api/node", None).await;
+        assert_eq!(v["instances"], json!({"hibernated": 1}));
+
+        // Sus discos y su hardware no se tocan: la memoria guardada cuenta con ellos.
+        for body in [
+            json!({"tpm": true}),
+            json!({"cpu": "Nehalem"}),
+            json!({"template": true}),
+            json!({"vcpus": 1}),
+            json!({"disk_gb": 50}),
+        ] {
+            let (st, _) = app
+                .call("PATCH", "/api/instances/web", Some(body.clone()))
+                .await;
+            assert_eq!(st, StatusCode::CONFLICT, "{body}");
+        }
+        for (method, path, body) in [
+            ("POST", "disks", json!({"size_gb": 1})),
+            ("PUT", "cdroms/0", json!({"iso": null})),
+            ("POST", "save-image", json!({"name": "copia"})),
+            ("POST", "hibernate", json!(null)),
+            ("POST", "stop", json!({"force": false})),
+        ] {
+            let path = format!("/api/instances/web/{path}");
+            let (st, v) = app.call(method, &path, Some(body)).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{path}: {v}");
+        }
+
+        let count = |call: &str| app.node.calls().iter().filter(|c| *c == call).count();
+        let starts = count("start");
+        let (st, v) = post(&app, "start", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((count("wake"), count("start")), (1, starts));
+        assert_eq!(states().await, is("running", "running"));
+
+        hibernate().await;
+        let (st, _) = post(&app, "stop", Some(json!({"force": true}))).await;
+        assert_eq!((st, count("discard_hibernation")), (StatusCode::OK, 1));
+        assert_eq!(states().await, is("stopped", "stopped"));
+        post(&app, "start", None).await;
+        assert_eq!((count("wake"), count("start")), (1, starts + 1));
+    }
+
+    #[tokio::test]
     async fn a_reboot_that_would_not_fit_leaves_the_vm_running() {
         let app = TestApp::new().await;
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))

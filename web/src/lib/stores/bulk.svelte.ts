@@ -29,6 +29,7 @@ async function act(action: BulkAction, vm: Instance, { force, node }: BulkOption
 		const { task_id } = await api<{ task_id: string }>('POST', path, { node, online: vm.observed_state === 'running' });
 		return finished(task_id);
 	}
+	if (action === 'hibernate') return finished((await api<{ task_id: string }>('POST', path)).task_id);
 	try {
 		await api('POST', path);
 	} catch (e) {
@@ -52,8 +53,8 @@ class BulkStore {
 			this.errors = [];
 		}
 		this.total += vms.length;
-		// Las migraciones, de una en una: compiten por la misma red y el mismo disco.
-		await pool(vms, action === 'migrate' ? 1 : PARALLEL, async (vm) => {
+		// De una en una lo que compite por la misma red o el mismo disco.
+		await pool(vms, action === 'migrate' || action === 'hibernate' ? 1 : PARALLEL, async (vm) => {
 			try {
 				await act(action, vm, opts);
 			} catch (e) {

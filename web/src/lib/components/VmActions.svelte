@@ -80,7 +80,7 @@
 </script>
 
 {#snippet primary()}
-	{#if power && st === 'stopped' && !vm.template}
+	{#if power && (st === 'stopped' || st === 'hibernated') && !vm.template}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('start')}>{t('vm.start')}</button>
 	{:else if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('stop')}>{t('vm.stop')}</button>
@@ -93,6 +93,10 @@
 	{#if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} title={t('vm.rebootHelp')} onclick={() => run('reboot')}>{t('vm.reboot')}</button>
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>{t('vm.pause')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy} title={t('vm.hibernateHelp')} onclick={() => run('hibernate')}>{t('vm.hibernate')}</button>
+	{/if}
+	{#if power && st === 'hibernated'}
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmDiscard', { name: vm.name })) && force('stop')}>{t('vm.discard')}</button>
 	{/if}
 	{#if power && alive}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && force('stop')}>{t('vm.forceStop')}</button>

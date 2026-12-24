@@ -103,6 +103,16 @@ pub trait NodeApi: Send + Sync {
     async fn resume(&self, id: Uuid) -> anyhow::Result<()>;
     /// Reinicio en seco, como el botón de reset: el invitado no se entera y QEMU sigue siendo el mismo.
     async fn reset(&self, id: Uuid) -> anyhow::Result<()>;
+    /// Guarda la RAM de una VM en marcha con sus discos y la apaga. Si falla, la VM sigue en marcha.
+    async fn hibernate(
+        &self,
+        spec: &InstanceSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
+    /// Enciende una VM hibernada donde se quedó, con el hardware que tenía. Si falla, sigue hibernada.
+    async fn wake(&self, id: Uuid) -> anyhow::Result<()>;
+    /// Olvida la RAM de una VM hibernada, que queda apagada como tras un corte de corriente.
+    async fn discard_hibernation(&self, id: Uuid) -> anyhow::Result<()>;
     /// Borra los archivos de la instancia.
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()>;
     /// Para la VM y quita solo el enlace a sus discos del almacén compartido, sin borrarlos: el

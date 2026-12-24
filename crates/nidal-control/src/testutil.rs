@@ -277,6 +277,32 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn hibernate(
+        &self,
+        spec: &InstanceSpec,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record("hibernate");
+        anyhow::ensure!(
+            !self.fail_migration.load(Ordering::SeqCst),
+            "fallo programado"
+        );
+        guard(&self.vms).insert(spec.id, ObservedState::Hibernated);
+        Ok(())
+    }
+
+    async fn wake(&self, id: Uuid) -> anyhow::Result<()> {
+        self.record("wake");
+        guard(&self.vms).insert(id, ObservedState::Running);
+        Ok(())
+    }
+
+    async fn discard_hibernation(&self, id: Uuid) -> anyhow::Result<()> {
+        self.record("discard_hibernation");
+        guard(&self.vms).insert(id, ObservedState::Stopped);
+        Ok(())
+    }
+
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.record("delete_instance");
         guard(&self.vms).remove(&id);
