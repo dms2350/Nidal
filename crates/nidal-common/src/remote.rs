@@ -141,6 +141,11 @@ pub enum Call {
         spec: InstanceSpec,
         slot: u8,
     },
+    /// Nueva en la v0.47.1: un nodo anterior la rechaza.
+    SetNicOptions {
+        spec: InstanceSpec,
+        slot: u8,
+    },
     ResizeLive {
         id: Uuid,
         change: LiveResize,

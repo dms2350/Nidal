@@ -30,6 +30,41 @@ pub fn is_hostname(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// Límite de velocidad de una tarjeta de red, en Mbit/s; 0 lo quita.
+pub fn validate_rate(mbit: u32) -> Result<(), FieldError> {
+    if mbit <= 100_000 {
+        return Ok(());
+    }
+    Err(FieldError {
+        field: "rate_mbit",
+        message: "entre 1 y 100000 Mbit/s, o 0 para no limitar".into(),
+    })
+}
+
+/// MAC de una tarjeta de red, en minúsculas. Una de multidifusión (primer octeto impar) no sirve.
+pub fn normalize_mac(mac: &str) -> Result<String, FieldError> {
+    let mac = mac.trim().to_ascii_lowercase();
+    let octets: Vec<Option<u8>> = mac
+        .split(':')
+        .map(|x| {
+            let hex = x.len() == 2 && x.bytes().all(|b| b.is_ascii_hexdigit());
+            hex.then(|| u8::from_str_radix(x, 16).ok()).flatten()
+        })
+        .collect();
+    let ok = octets.len() == 6
+        && octets.iter().all(Option::is_some)
+        && octets[0].is_some_and(|b| b & 1 == 0)
+        && octets.iter().any(|b| *b != Some(0));
+    if ok {
+        return Ok(mac);
+    }
+    Err(FieldError {
+        field: "mac",
+        message: "MAC no válida: usa el formato 52:54:00:12:34:56, con el primer par de cifras par"
+            .into(),
+    })
+}
+
 /// `grupo/pool` de LVM. La barra lo distingue de `local` y del nombre de un almacén NFS.
 pub fn is_thin_pool(s: &str) -> bool {
     let name = |n: &str| {
@@ -527,6 +562,28 @@ pub fn validate_s3(s3: &S3Store) -> Vec<FieldError> {
 mod tests {
     use super::*;
     use crate::{AddDiskRequest, AddNicRequest};
+
+    #[test]
+    fn nic_options_are_checked() {
+        assert_eq!(
+            normalize_mac(" 52:54:00:AA:bb:0C ").unwrap(),
+            "52:54:00:aa:bb:0c"
+        );
+        for bad in [
+            "",
+            "52:54:00:aa:bb",
+            "52:54:00:aa:bb:cc:dd",
+            "52-54-00-aa-bb-cc",
+            "53:54:00:aa:bb:cc",
+            "00:00:00:00:00:00",
+            "52:54:00:aa:bb:+1",
+            "52:54:00:aa:bb:cc,bus=x",
+        ] {
+            assert!(normalize_mac(bad).is_err(), "{bad}");
+        }
+        assert!(validate_rate(0).is_ok() && validate_rate(100_000).is_ok());
+        assert!(validate_rate(100_001).is_err());
+    }
 
     #[test]
     fn validates_s3_stores() {

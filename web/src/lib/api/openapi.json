@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.47.0"
+    "version": "0.47.1"
   },
   "paths": {
     "/api/about": {
@@ -2127,7 +2127,7 @@
         },
         "responses": {
           "200": {
-            "description": "En la red y con la IP pedidas y la misma MAC; una VM encendida puede notar el cable desconectado un momento",
+            "description": "Cambiada; al cambiar de red, una VM encendida puede notar el cable desconectado un momento",
             "content": {
               "application/json": {
                 "schema": {
@@ -2137,7 +2137,7 @@
             }
           },
           "400": {
-            "description": "IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique"
+            "description": "MAC o límite no válidos, o IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique"
           },
           "401": {
             "description": "Sin credenciales"
@@ -2146,7 +2146,7 @@
             "description": "No existe la VM, la tarjeta o la red"
           },
           "409": {
-            "description": "Sin IPs libres en la red, IP fija ya usada, VM en pausa o el nodo no tiene esa red"
+            "description": "Sin IPs libres en la red, IP fija o MAC ya usadas, MAC nueva con la VM encendida, VM en pausa, el nodo no tiene esa red o es de una versión anterior a la 0.47.1"
           }
         }
       }
@@ -4107,9 +4107,32 @@
             ],
             "description": "IP fija con prefijo (`192.168.1.50/24`), solo en `lan` y en la tarjeta principal. Sin ella, por DHCP."
           },
+          "link_down": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Desconectar el cable (`true`) o conectarlo; sin él, no cambia."
+          },
+          "mac": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "MAC nueva (`52:54:00:12:34:56`), con la VM apagada; sin ella, no cambia."
+          },
           "network": {
             "type": "string",
             "description": "Red en la que queda: `default` (NAT) o `lan`."
+          },
+          "rate_mbit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de velocidad en Mbit/s, en cada sentido: 1 a 100000, o 0 para quitarlo; sin él, no cambia.",
+            "minimum": 0
           }
         }
       },
@@ -4595,7 +4618,8 @@
           "slot",
           "network",
           "mac",
-          "model"
+          "model",
+          "link_down"
         ],
         "properties": {
           "ip": {
@@ -4605,6 +4629,10 @@
             ],
             "description": "Asignada por Nidal en la red NAT; en la red lan la da el router por DHCP."
           },
+          "link_down": {
+            "type": "boolean",
+            "description": "Con el cable desconectado."
+          },
           "mac": {
             "type": "string"
           },
@@ -4613,6 +4641,15 @@
           },
           "network": {
             "type": "string"
+          },
+          "rate_mbit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite en Mbit/s, en cada sentido; `null`, sin límite.",
+            "minimum": 0
           },
           "slot": {
             "type": "integer",
@@ -5029,6 +5066,7 @@
           "protection",
           "disk_bus",
           "nic_model",
+          "nic_link_down",
           "extra_nics",
           "data_disks",
           "node",
@@ -5172,8 +5210,21 @@
           "network": {
             "type": "string"
           },
+          "nic_link_down": {
+            "type": "boolean",
+            "description": "La tarjeta principal tiene el cable desconectado."
+          },
           "nic_model": {
             "$ref": "#/components/schemas/NicModel"
+          },
+          "nic_rate_mbit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de la tarjeta principal en Mbit/s, en cada sentido; `null`, sin límite.",
+            "minimum": 0
           },
           "node": {
             "type": "string",

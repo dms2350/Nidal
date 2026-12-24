@@ -35,10 +35,10 @@ use anyhow::{Context, bail};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
-    MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NodeApi, ObservedState, Progress, RuntimeInfo,
-    S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters, VmFirewall,
-    WatchdogState, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
-    validate_s3,
+    MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi, ObservedState, Progress,
+    RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters,
+    VmFirewall, WatchdogState, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file,
+    nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -201,7 +201,13 @@ impl Agent {
         Ok((spool.0.clone(), Some(spool), rest))
     }
 
+    /// Lo que una VM parada deja en el nodo, además de sus discos.
     async fn remove_run_dir(&self, id: Uuid) {
+        for slot in 0..=MAX_EXTRA_NICS {
+            if let Err(e) = net::drop_limit(&nic_tap_name(id, slot)).await {
+                tracing::warn!(%id, slot, "límite de velocidad sin quitar: {e}");
+            }
+        }
         let _ = tokio::fs::remove_dir_all(self.vm_run_dir(id)).await;
     }
 
@@ -406,9 +412,14 @@ impl Agent {
         systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
         let ready = async {
             wait_for_socket(&rdir.join("qmp.sock")).await?;
-            net::attach_tap(&spec.tap_name(), &spec.nic.bridge).await?;
-            for n in &spec.extra_nics {
-                net::attach_tap(&nic_tap_name(id, n.slot), &n.bridge).await?;
+            let extra = spec.extra_nics.iter().map(|n| n.slot);
+            for slot in std::iter::once(0).chain(extra) {
+                let (bridge, options) = spec.nic_at(slot).context("falta una tarjeta")?;
+                net::attach_tap(&nic_tap_name(id, slot), bridge).await?;
+                // Antes de que la VM eche a andar.
+                if options != NicOptions::default() {
+                    self.apply_nic_options(id, slot, options).await?;
+                }
             }
             anyhow::Ok(())
         }
@@ -434,6 +445,11 @@ impl Agent {
             self.qmp_cmd(id, "cont").await?;
         }
         Ok(())
+    }
+
+    async fn apply_nic_options(&self, id: Uuid, slot: u8, o: NicOptions) -> anyhow::Result<()> {
+        net::limit_tap(&nic_tap_name(id, slot), o.rate_mbit).await?;
+        hotplug::set_link(&mut self.qmp(id).await?, slot, !o.link_down).await
     }
 }
 
@@ -931,19 +947,13 @@ impl NodeApi for Agent {
             )
         }
         hotplug::drop_netdev(&mut self.qmp(id).await?, slot).await;
-        Ok(())
+        Ok(net::drop_limit(&nic_tap_name(id, slot)).await?)
     }
 
     async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
-        let bridge = match slot {
-            0 => &spec.nic.bridge,
-            _ => spec
-                .extra_nics
-                .iter()
-                .find(|n| n.slot == slot)
-                .map(|n| &n.bridge)
-                .with_context(|| format!("la VM no tiene la tarjeta {slot}"))?,
-        };
+        let (bridge, options) = spec
+            .nic_at(slot)
+            .with_context(|| format!("la VM no tiene la tarjeta {slot}"))?;
         if !net::bridge_exists(bridge).await {
             bail!("este nodo no tiene el puente de red {bridge}");
         }
@@ -953,7 +963,23 @@ impl NodeApi for Agent {
         }
         if systemd::is_active(spec.id).await? {
             let tap = nic_tap_name(spec.id, slot);
-            hotplug::move_nic(&mut self.qmp(spec.id).await?, slot, &tap, bridge).await?;
+            let mut qmp = self.qmp(spec.id).await?;
+            hotplug::move_nic(&mut qmp, slot, &tap, bridge, !options.link_down).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let (_, options) = spec
+            .nic_at(slot)
+            .with_context(|| format!("la VM no tiene la tarjeta {slot}"))?;
+        if systemd::is_active(spec.id).await? {
+            return self.apply_nic_options(spec.id, slot, options).await;
+        }
+        // El disco cloud-init reconoce la tarjeta principal por su MAC.
+        if slot == 0 && spec.uses_cloud_init() {
+            let seed = storage::instance_dir(&self.data_dir, spec.id).join("seed.iso");
+            cloudinit::build_seed(spec, &seed).await?;
         }
         Ok(())
     }
@@ -1415,6 +1441,7 @@ mod tests {
                 gateway: None,
                 dns: vec![],
                 bridge: "nidalbr0".into(),
+                options: Default::default(),
             },
             user: String::new(),
             ssh_keys: vec![],
@@ -1635,6 +1662,7 @@ mod tests {
                 gateway: Some("10.77.0.1".into()),
                 dns: vec!["1.1.1.1".into()],
                 bridge: "nidalbr0".into(),
+                options: Default::default(),
             },
             user: "nidal".into(),
             ssh_keys: vec![std::fs::read_to_string(format!("{key}.pub")).unwrap()],
@@ -1885,6 +1913,7 @@ mod tests {
                 gateway: Some("10.77.0.1".into()),
                 dns: vec![],
                 bridge: "nidalbr0".into(),
+                options: Default::default(),
             },
             user: String::new(),
             ssh_keys: vec![],
@@ -2336,6 +2365,7 @@ mod tests {
             bridge: "nidalbr0".into(),
             model: nidal_common::NicModel::E1000,
             port: true,
+            options: Default::default(),
         };
         agent.plug_nic(id, &nic).await.unwrap();
         let tap = nic_tap_name(id, 1);
@@ -2351,6 +2381,32 @@ mod tests {
         }];
         agent.move_nic(&moved, 1).await.unwrap();
         assert!(sh(&format!("ip link show {tap}")).contains("master nidaltest1"));
+        // Desconectada y con límite, en marcha; moverla no le pone el cable ni le quita el límite.
+        let limited = || {
+            sh(&format!(
+                "tc qdisc show dev {tap}; tc qdisc show dev {} 2>/dev/null",
+                tap.replacen("nv", "ni", 1)
+            ))
+            .matches("rate 50Mbit")
+            .count()
+        };
+        moved.extra_nics[0].options = nidal_common::NicOptions {
+            link_down: true,
+            rate_mbit: Some(50),
+        };
+        agent.set_nic_options(&moved, 1).await.unwrap();
+        agent.set_nic_options(&moved, 1).await.unwrap();
+        assert_eq!(limited(), 2);
+        moved.extra_nics[0].bridge = "nidalbr0".into();
+        agent.move_nic(&moved, 1).await.unwrap();
+        assert_eq!(limited(), 2);
+        moved.extra_nics[0].options = Default::default();
+        agent.set_nic_options(&moved, 1).await.unwrap();
+        assert_eq!(limited(), 0);
+        assert!(
+            agent.set_nic_options(&moved, 2).await.is_err(),
+            "no la tiene"
+        );
         moved.nic.bridge = "noexiste0".into();
         assert!(agent.move_nic(&moved, 0).await.is_err());
         let main = sh(&format!("ip link show {}", nic_tap_name(id, 0)));

@@ -408,6 +408,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::PlugNic { id, nic } => v(node.plug_nic(id, &nic).await?)?,
         Call::UnplugNic { id, slot } => v(node.unplug_nic(id, slot).await?)?,
         Call::MoveNic { spec, slot } => v(node.move_nic(&spec, slot).await?)?,
+        Call::SetNicOptions { spec, slot } => v(node.set_nic_options(&spec, slot).await?)?,
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::SnapshotDisks { id, op, name } => v(node.snapshot(id, op, &name).await?)?,
         Call::DeleteBackup { store, file } => v(node.delete_backup(&store, &file).await?)?,

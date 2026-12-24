@@ -1347,6 +1347,9 @@ mod tests {
         .await;
         let nic = Some(json!({"network": "default", "model": "e1000e"}));
         app.call("POST", "/api/instances/web/nics", nic).await;
+        let options = json!({"network": "default", "link_down": true, "rate_mbit": 20});
+        app.call("PATCH", "/api/instances/web/nics/1", Some(options))
+            .await;
         let notes = Some(json!({"notes": "la \"buena\"", "tags": ["prod"]}));
         app.call("PATCH", "/api/instances/web", notes).await;
         let rules = r#"{"enabled":true,"rules":[]}"#;
@@ -1406,6 +1409,9 @@ mod tests {
         }
         assert_eq!(new["observed_state"], "stopped");
         assert_eq!(new["extra_nics"][0]["model"], "e1000e");
+        assert_eq!(new["extra_nics"][0]["link_down"], true);
+        assert_eq!(new["extra_nics"][0]["rate_mbit"], 20);
+        assert_eq!(new["nic_link_down"], false);
         assert_ne!(new["id"], old["id"]);
         assert_ne!(new["mac"], old["mac"]);
         let firewall: String = sqlx::query_scalar("SELECT firewall FROM instances")
@@ -2864,6 +2870,95 @@ mod tests {
         app.node.set_state(id, ObservedState::Paused);
         let (st, _) = to(0, "lan").await;
         assert_eq!(st, StatusCode::CONFLICT, "en pausa");
+    }
+
+    /// Cable, límite y MAC de una tarjeta: se guardan, llegan al nodo y vuelven atrás si falla.
+    #[tokio::test]
+    async fn nic_options() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let nics = "/api/instances/web/nics";
+        app.call("POST", nics, Some(json!({"network": "default"})))
+            .await;
+        let (_, before) = app.call("GET", "/api/instances/web", None).await;
+        let id: Uuid = before["id"].as_str().unwrap().parse().unwrap();
+        let patch = async |slot: u8, mut body: Value| {
+            body["network"] = json!("default");
+            app.call("PATCH", &format!("{nics}/{slot}"), Some(body))
+                .await
+        };
+        let calls = || app.node.calls.lock().unwrap().clone();
+
+        // En marcha, sin cambiar de IP ni de red.
+        let (st, vm) = patch(0, json!({"link_down": true, "rate_mbit": 100})).await;
+        assert_eq!(st, StatusCode::OK, "{vm}");
+        assert_eq!(
+            (&vm["nic_link_down"], &vm["nic_rate_mbit"], &vm["ip"]),
+            (&json!(true), &json!(100), &before["ip"])
+        );
+        assert_eq!(vm["extra_nics"], before["extra_nics"]);
+        assert_eq!(calls().last().unwrap(), "set_nic_options 0: fuera, 100");
+        assert!(!calls().iter().any(|c| c.starts_with("move_nic")));
+        let (_, vm) = patch(1, json!({"rate_mbit": 50})).await;
+        assert_eq!(vm["extra_nics"][0]["rate_mbit"], 50);
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert!(spec.nic.options.link_down);
+        assert_eq!(spec.extra_nics[0].options.rate_mbit, Some(50));
+        // Lo que no se manda no cambia; 0 quita el límite.
+        let (_, vm) = patch(0, json!({"rate_mbit": 0})).await;
+        assert_eq!(
+            (&vm["nic_link_down"], &vm["nic_rate_mbit"]),
+            (&json!(true), &Value::Null)
+        );
+        // El nodo falla (o es de una versión anterior): todo como estaba.
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        let (st, _) = patch(0, json!({"link_down": false})).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(vm["nic_link_down"], true);
+
+        let mac = json!({"mac": "52:54:00:AB:CD:EF"});
+        for bad in [
+            json!({"mac": "53:54:00:ab:cd:ef"}),
+            json!({"rate_mbit": 100_001}),
+        ] {
+            let (st, _) = patch(0, bad).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST);
+        }
+        let (st, _) = patch(0, mac.clone()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "encendida");
+        app.node.set_state(id, ObservedState::Stopped);
+        let (st, vm) = patch(0, mac.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{vm}");
+        assert_eq!(
+            (&vm["mac"], &vm["ip"]),
+            (&json!("52:54:00:ab:cd:ef"), &before["ip"])
+        );
+        let reserved = app.node.dhcp.lock().unwrap().clone();
+        assert!(reserved.iter().any(|h| h.mac == "52:54:00:ab:cd:ef"));
+        let (st, _) = patch(1, mac).await;
+        assert_eq!(st, StatusCode::CONFLICT, "MAC repetida");
+
+        // El clon se lleva las opciones, no la MAC.
+        let (st, v) = app
+            .call(
+                "POST",
+                "/api/instances/web/clone",
+                Some(json!({"name": "copia"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        let (_, copy) = app.call("GET", "/api/instances/copia", None).await;
+        assert_eq!(
+            (&copy["nic_link_down"], &copy["extra_nics"][0]["rate_mbit"]),
+            (&json!(true), &json!(50))
+        );
+        assert_ne!(copy["mac"], vm["mac"]);
     }
 
     /// IP fija después de crear la VM: ponerla, cambiarla y quitarla, con las reglas del alta.

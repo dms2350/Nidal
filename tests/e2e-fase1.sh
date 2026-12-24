@@ -153,15 +153,48 @@ MAC2="$(curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" 
 [ -n "$MAC2" ] || fail "no se añadió la segunda tarjeta"
 curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -X POST -d '{"size_gb": 1}' "$SERVER_URL/api/instances/e2e/disks" >/dev/null || fail "no se añadió el disco de datos"
+nic() { # nic <JSON sin llaves>: cambia la tarjeta principal
+  curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -X PATCH -d "{\"network\": \"default\", $1}" "$SERVER_URL/api/instances/e2e/nics/0" >/dev/null || fail "no se cambió la tarjeta: $1"
+}
+MAC1=52:54:00:e2:e2:01
+nic "\"mac\": \"$MAC1\", \"rate_mbit\": 40"
 nidal vm start e2e
 wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió tras start"
+[ "$(ssh_vm cat /sys/class/net/eth0/address)" = "$MAC1" ] || fail "la tarjeta principal no tiene la MAC nueva"
 ssh_vm 'cat /sys/class/net/*/address' | grep -qx "$MAC2" || fail "la VM no ve la segunda tarjeta ($MAC2)"
 ssh_vm lsblk -bdno SIZE | grep -qw 1073741824 || fail "la VM no ve el disco de datos de 1 GiB"
 ip -o link | grep -q "nv$(echo "$ID" | tr -d - | cut -c1-12)1" || fail "no existe el tap de la segunda tarjeta"
 
+log "8c. límite de velocidad y cable de la tarjeta"
+# 20 MB a 40 Mbit/s son 4 s; sin límite, menos de 1.
+secs() { local t0; t0=$(now); "$@"; echo "$(now) - $t0" | bc -l; }
+from_vm() { ssh_vm head -c 20000000 /dev/zero >/dev/null; }
+to_vm() { head -c 20000000 /dev/zero | ssh_vm "cat >/dev/null"; }
+for way in from_vm to_vm; do
+  s="$(secs $way)"
+  echo "$way con 40 Mbit/s: $s s"
+  [ "$(echo "$s > 3 && $s < 15" | bc -l)" -eq 1 ] || fail "$way tardó $s s con el límite puesto"
+done
+nic '"rate_mbit": 0'
+for way in from_vm to_vm; do
+  s="$(secs $way)"
+  echo "$way sin límite: $s s"
+  [ "$(echo "$s < 3" | bc -l)" -eq 1 ] || fail "$way tardó $s s sin límite"
+done
+nic '"link_down": true'
+! ssh_vm true 2>/dev/null || fail "SSH entra con el cable desconectado"
+nidal vm stop e2e --force
+nidal vm start e2e
+sleep 15
+! ssh_vm true 2>/dev/null || fail "la VM arrancó con el cable puesto"
+nic '"link_down": false'
+wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió al conectar el cable"
+
 log "9. delete"
 nidal vm delete e2e
 [ "$(systemctl is-active "nidal-vm-$ID" || true)" != active ] || fail "la unidad sigue activa tras delete"
+! ip -o link | grep -q "ni$(echo "$ID" | tr -d - | cut -c1-12)" || fail "quedó la interfaz del límite de velocidad"
 [ ! -e "$WORK/instances/$ID" ] || fail "quedó el directorio de la instancia"
 
 log "OK"

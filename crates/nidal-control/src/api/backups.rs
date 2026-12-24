@@ -178,6 +178,8 @@ const CONFIG_SQL: &str = "SELECT json_object(
     'cdroms', json_array(c0.name, c1.name),
     'nics', json((SELECT json_group_array(json_array(net.name, n.slot, n.model, json(iif(n.fixed_pci, 'true', 'false'))))
                   FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = i.id)),
+    'nic_options', json((SELECT json_group_array(json_array(slot, json(iif(link_down, 'true', 'false')), rate_mbit))
+                  FROM nics WHERE instance_id = i.id)),
     'fixed_disks', json((SELECT json_group_array(slot) FROM volumes WHERE instance_id = i.id AND fixed_pci = 1)))
   FROM instances i JOIN images img ON img.id = i.image_id
     LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -191,6 +193,9 @@ struct VmConfig {
     cdroms: [Option<String>; 2],
     /// Red, hueco, modelo y si va en el bus raíz.
     nics: Vec<(String, i64, String, bool)>,
+    /// Hueco, cable desconectado y límite; las copias anteriores a la v0.47.1 no lo llevan.
+    #[serde(default)]
+    nic_options: Vec<(i64, bool, Option<u32>)>,
     /// Discos de datos en el bus raíz.
     fixed_disks: Vec<u8>,
 }
@@ -988,6 +993,17 @@ async fn backup_to_vm(
                     .await?;
             let net = exists.map_or("default", |_| net);
             insert_nic(&mut tx, &sid, net, *slot, model, *fixed_pci).await?;
+        }
+        for (slot, link_down, rate) in &vm.nic_options {
+            sqlx::query(
+                "UPDATE nics SET link_down = ?, rate_mbit = ? WHERE instance_id = ? AND slot = ?",
+            )
+            .bind(link_down)
+            .bind(rate)
+            .bind(&sid)
+            .bind(slot)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
     }

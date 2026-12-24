@@ -153,6 +153,7 @@ mod tests {
                 gateway: Some("10.77.0.1".into()),
                 dns: vec!["1.1.1.1".into(), "9.9.9.9".into()],
                 bridge: "nidalbr0".into(),
+                options: Default::default(),
             },
             user: "nidal".into(),
             ssh_keys: vec![key.into()],

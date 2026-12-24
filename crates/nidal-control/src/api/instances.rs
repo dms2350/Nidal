@@ -297,6 +297,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     .fetch_all(&s.pool)
     .await?;
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
+    let options = crate::api::nics::nic_options(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
     type Later = (
@@ -365,7 +366,10 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let observed: ObservedState = from_db(&state)?;
             // Solo cuentan con la VM en marcha; sin apuntar (arrancó antes), lo guardado.
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
+            let nic = options.get(&(r.id.clone(), 0)).copied().unwrap_or_default();
             Ok(Instance {
+                nic_link_down: nic.link_down,
+                nic_rate_mbit: nic.rate_mbit,
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
                 booted_memory_mb: on.then(|| r.booted_memory_mb.unwrap_or(r.memory_mb)),
                 ip_prefix,
@@ -485,6 +489,10 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             gateway: r.ip.as_ref().map(|_| gateway),
             dns: s.vm_dns.clone(),
             bridge: r.bridge,
+            options: crate::api::nics::nic_options(s, Some(&sid))
+                .await?
+                .remove(&(sid.clone(), 0))
+                .unwrap_or_default(),
         },
         extra_nics: crate::api::nics::extra_nic_specs(s, id).await?,
         data_disks: crate::api::disks::data_disks(s, Some(&sid))
@@ -1934,6 +1942,15 @@ async fn clone_instance(
         for (net, slot, model, fixed_pci) in nics {
             super::nics::insert_nic(&mut tx, &sid, &net, slot, &model, fixed_pci).await?;
         }
+        sqlx::query(
+            "UPDATE nics SET (link_down, rate_mbit) =
+                (SELECT o.link_down, o.rate_mbit FROM nics o WHERE o.instance_id = ? AND o.slot = nics.slot)
+             WHERE instance_id = ?",
+        )
+        .bind(&ssrc)
+        .bind(&sid)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
     }
 

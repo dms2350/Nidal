@@ -1498,8 +1498,17 @@ export interface components {
             gateway?: string | null;
             /** @description IP fija con prefijo (`192.168.1.50/24`), solo en `lan` y en la tarjeta principal. Sin ella, por DHCP. */
             ip?: string | null;
+            /** @description Desconectar el cable (`true`) o conectarlo; sin él, no cambia. */
+            link_down?: boolean | null;
+            /** @description MAC nueva (`52:54:00:12:34:56`), con la VM apagada; sin ella, no cambia. */
+            mac?: string | null;
             /** @description Red en la que queda: `default` (NAT) o `lan`. */
             network: string;
+            /**
+             * Format: int32
+             * @description Límite de velocidad en Mbit/s, en cada sentido: 1 a 100000, o 0 para quitarlo; sin él, no cambia.
+             */
+            rate_mbit?: number | null;
         };
         CloneRequest: {
             /**
@@ -1682,9 +1691,16 @@ export interface components {
         ExtraNicView: {
             /** @description Asignada por Nidal en la red NAT; en la red lan la da el router por DHCP. */
             ip?: string | null;
+            /** @description Con el cable desconectado. */
+            link_down: boolean;
             mac: string;
             model: components["schemas"]["NicModel"];
             network: string;
+            /**
+             * Format: int32
+             * @description Límite en Mbit/s, en cada sentido; `null`, sin límite.
+             */
+            rate_mbit?: number | null;
             /**
              * Format: int32
              * @description 1 a 7: orden dentro de la VM (la principal es la 0).
@@ -1872,7 +1888,14 @@ export interface components {
             memory_mb: number;
             name: string;
             network: string;
+            /** @description La tarjeta principal tiene el cable desconectado. */
+            nic_link_down: boolean;
             nic_model: components["schemas"]["NicModel"];
+            /**
+             * Format: int32
+             * @description Límite de la tarjeta principal en Mbit/s, en cada sentido; `null`, sin límite.
+             */
+            nic_rate_mbit?: number | null;
             /** @description Id del nodo donde vive (`local` en el nodo del plano de control). */
             node: string;
             /** @description Nombre de ese nodo: quien no puede ver los nodos solo lo recibe aquí. */
@@ -4717,7 +4740,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description En la red y con la IP pedidas y la misma MAC; una VM encendida puede notar el cable desconectado un momento */
+            /** @description Cambiada; al cambiar de red, una VM encendida puede notar el cable desconectado un momento */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4726,7 +4749,7 @@ export interface operations {
                     "application/json": components["schemas"]["Instance"];
                 };
             };
-            /** @description IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique */
+            /** @description MAC o límite no válidos, o IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4747,7 +4770,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Sin IPs libres en la red, IP fija ya usada, VM en pausa o el nodo no tiene esa red */
+            /** @description Sin IPs libres en la red, IP fija o MAC ya usadas, MAC nueva con la VM encendida, VM en pausa, el nodo no tiene esa red o es de una versión anterior a la 0.47.1 */
             409: {
                 headers: {
                     [name: string]: unknown;

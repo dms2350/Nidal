@@ -197,6 +197,10 @@ pub struct Instance {
     pub protection: bool,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
+    /// La tarjeta principal tiene el cable desconectado.
+    pub nic_link_down: bool,
+    /// Límite de la tarjeta principal en Mbit/s, en cada sentido; `null`, sin límite.
+    pub nic_rate_mbit: Option<u32>,
     /// Tarjetas de red además de la principal.
     pub extra_nics: Vec<ExtraNicView>,
     /// Discos de datos; entran en instantáneas y copias, como el del sistema.
@@ -235,6 +239,10 @@ pub struct ExtraNicView {
     /// Asignada por Nidal en la red NAT; en la red lan la da el router por DHCP.
     pub ip: Option<String>,
     pub model: NicModel,
+    /// Con el cable desconectado.
+    pub link_down: bool,
+    /// Límite en Mbit/s, en cada sentido; `null`, sin límite.
+    pub rate_mbit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -275,6 +283,12 @@ pub struct ChangeNicRequest {
     pub ip: Option<String>,
     /// Puerta de enlace de la IP fija.
     pub gateway: Option<String>,
+    /// Desconectar el cable (`true`) o conectarlo; sin él, no cambia.
+    pub link_down: Option<bool>,
+    /// Límite de velocidad en Mbit/s, en cada sentido: 1 a 100000, o 0 para quitarlo; sin él, no cambia.
+    pub rate_mbit: Option<u32>,
+    /// MAC nueva (`52:54:00:12:34:56`), con la VM apagada; sin ella, no cambia.
+    pub mac: Option<String>,
 }
 
 /// Datos en vivo de una VM encendida (`GET /api/instances/{id}/runtime`).
@@ -332,6 +346,16 @@ pub struct NicSpec {
     pub gateway: Option<String>,
     pub dns: Vec<String>,
     pub bridge: String,
+    #[serde(default)]
+    pub options: NicOptions,
+}
+
+/// Lo que cambia en una tarjeta de red sin que la VM se reinicie, además de su red.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NicOptions {
+    pub link_down: bool,
+    /// Mbit/s en cada sentido.
+    pub rate_mbit: Option<u32>,
 }
 
 /// Con la VM encendida la RAM crece en bloques de este tamaño (Linux la añade en bloques de 128 MiB).
@@ -403,9 +427,20 @@ pub struct ExtraNic {
     /// En un puerto PCIe propio (se quita en caliente); `false`, en el bus raíz, como antes de la v0.21.
     #[serde(default)]
     pub port: bool,
+    #[serde(default)]
+    pub options: NicOptions,
 }
 
 impl InstanceSpec {
+    /// Bridge y opciones de la tarjeta `slot` (0, la principal).
+    pub fn nic_at(&self, slot: u8) -> Option<(&str, NicOptions)> {
+        if slot == 0 {
+            return Some((&self.nic.bridge, self.nic.options));
+        }
+        let nic = self.extra_nics.iter().find(|n| n.slot == slot)?;
+        Some((&nic.bridge, nic.options))
+    }
+
     /// Nombre del tap: `nv` + 12 hex del id (14 caracteres, bajo el límite de 15 de IFNAMSIZ).
     pub fn tap_name(&self) -> String {
         tap_name(self.id)

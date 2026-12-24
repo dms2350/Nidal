@@ -37,6 +37,8 @@ pub enum NetError {
         status: std::process::ExitStatus,
         stderr: String,
     },
+    #[error("no se pudo limitar la velocidad de la tarjeta: {0}")]
+    Limit(String),
     #[error("no se pudo crear la VLAN {1} sobre {0}: ¿la usa ya otra interfaz del host?")]
     VlanBusy(String, u16),
     #[error("la subred {0} se cruza con {1}, que ya usa el host")]
@@ -451,6 +453,72 @@ pub async fn attach_tap(tap: &str, bridge: &str) -> Result<(), NetError> {
         .set(LinkUnspec::new_with_index(idx).controller(br).up().build())
         .execute()
         .await?;
+    Ok(())
+}
+
+/// Ejecuta `tc` o `ip`, los dos de iproute2.
+async fn iproute(cmd: &str, args: &str) -> Result<(), NetError> {
+    let out = Command::new(cmd)
+        .args(args.split_whitespace())
+        .output()
+        .await
+        .map_err(|e| NetError::Limit(format!("{cmd}: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(NetError::Limit(format!("{cmd}: {stderr}")));
+    }
+    Ok(())
+}
+
+/// La interfaz `ifb` por la que pasa lo que sale de la VM por ese tap: `nv…` → `ni…`.
+fn ifb_name(tap: &str) -> String {
+    tap.replacen("nv", "ni", 1)
+}
+
+/// Borra la interfaz del límite, que no se va con el tap. Si no la hay no es un error.
+// shortcut: si la VM se apaga desde dentro, queda sin uso hasta que se enciende o se borra; quitarla\n// también al ver que se apagó, si molesta.
+pub async fn drop_limit(tap: &str) -> Result<(), NetError> {
+    let ifb = ifb_name(tap);
+    if ifb == tap || !tokio::fs::try_exists(format!("/sys/class/net/{ifb}")).await? {
+        return Ok(());
+    }
+    iproute("ip", &format!("link del {ifb}")).await
+}
+
+/// Limita el tap a `mbit` Mbit/s en cada sentido, o le quita el límite. A la entrada de una interfaz no
+/// hay cola, y descartar lo que se pasa hunde el TCP (de 40 Mbit/s quedan 7): lo que sale de la VM da
+/// un rodeo por una `ifb`, que sí la tiene.
+pub async fn limit_tap(tap: &str, mbit: Option<u32>) -> Result<(), NetError> {
+    let ifb = ifb_name(tap);
+    if !valid_ifname(tap) || ifb == tap {
+        return Err(NetError::Invalid(tap.to_owned()));
+    }
+    // Fallan si no había límite.
+    let _ = iproute("tc", &format!("qdisc del dev {tap} root")).await;
+    let _ = iproute("tc", &format!("qdisc del dev {tap} ingress")).await;
+    drop_limit(tap).await?;
+    let Some(mbit) = mbit else { return Ok(()) };
+    // 10 ms de tráfico, y nunca menos de 128 KiB: un paquete sin trocear llega a 64 KiB y pico.
+    let burst = (u64::from(mbit) * 1250).max(128 << 10);
+    let queue = format!("root tbf rate {mbit}mbit burst {burst} latency 50ms");
+    for (cmd, args) in [
+        ("tc", format!("qdisc add dev {tap} {queue}")),
+        ("ip", format!("link add {ifb} type ifb")),
+        ("tc", format!("qdisc add dev {ifb} {queue}")),
+        ("ip", format!("link set {ifb} up")),
+        ("tc", format!("qdisc add dev {tap} handle ffff: ingress")),
+        (
+            "tc",
+            format!(
+                "filter add dev {tap} parent ffff: protocol all prio 1 matchall action mirred egress redirect dev {ifb}"
+            ),
+        ),
+    ] {
+        iproute(cmd, &args).await?;
+        if args.starts_with("link add") {
+            disable_ipv6(&ifb).await?;
+        }
+    }
     Ok(())
 }
 

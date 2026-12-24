@@ -501,18 +501,19 @@ impl NodeApi for FakeNode {
     }
 
     async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
-        let bridge = match slot {
-            0 => &spec.nic.bridge,
-            _ => {
-                &spec
-                    .extra_nics
-                    .iter()
-                    .find(|n| n.slot == slot)
-                    .unwrap()
-                    .bridge
-            }
-        };
+        let bridge = spec.nic_at(slot).unwrap().0;
         self.record(&format!("move_nic {slot} a {bridge}"));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
+    async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let o = spec.nic_at(slot).unwrap().1;
+        let (cable, rate) = (
+            if o.link_down { "fuera" } else { "puesto" },
+            o.rate_mbit.unwrap_or(0),
+        );
+        self.record(&format!("set_nic_options {slot}: {cable}, {rate}"));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
         Ok(())
     }

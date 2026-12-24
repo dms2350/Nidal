@@ -38,6 +38,10 @@
 	let model = $state<NicModel>('virtio');
 	let ip = $state('');
 	let gateway = $state('');
+	let connected = $state(true);
+	/** Mbit/s; vacío, sin límite. */
+	let rate = $state<number | null>(null);
+	let mac = $state('');
 
 	const base = $derived(`/api/instances/${vm.id}`);
 	let st = $derived(vm.observed_state);
@@ -54,7 +58,7 @@
 	let bridged = $derived(networks.find((n) => n.name === choice)?.kind === 'bridge');
 
 	const nics = $derived([
-		{ slot: 0, network: vm.network, model: vm.nic_model, mac: vm.mac, ip: formatIp(vm) },
+		{ slot: 0, network: vm.network, model: vm.nic_model, mac: vm.mac, ip: formatIp(vm), link_down: vm.nic_link_down, rate_mbit: vm.nic_rate_mbit },
 		...vm.extra_nics.map((n) => ({ ...n, ip: n.ip ?? t('vmd.byDhcp') }))
 	]);
 	const disks = $derived([{ slot: 0, size_gb: vm.disk_gb }, ...vm.data_disks]);
@@ -71,7 +75,11 @@
 		if (x.kind === 'cd') choice = vm.cdroms[x.slot] ?? '';
 		if (x.kind === 'disk') number = disks.find((d) => d.slot === x.slot)!.size_gb;
 		if (x.kind === 'nic') {
-			choice = nics.find((n) => n.slot === x.slot)!.network;
+			const nic = nics.find((n) => n.slot === x.slot)!;
+			choice = nic.network;
+			connected = !nic.link_down;
+			rate = nic.rate_mbit ?? null;
+			mac = nic.mac;
 			if (x.slot === 0 && vm.ip_source === 'static') {
 				ip = `${vm.ip}/${vm.ip_prefix}`;
 				gateway = vm.gateway ?? '';
@@ -102,7 +110,14 @@
 				return x.slot === 0 ? api('PATCH', base, { disk_gb: number }) : api('PATCH', `${base}/disks/${x.slot}`, { size_gb: number });
 			case 'nic': {
 				const fixed = x.slot === 0 && bridged;
-				return api('PATCH', `${base}/nics/${x.slot}`, { network: choice, ip: (fixed && ip.trim()) || null, gateway: (fixed && gateway.trim()) || null });
+				return api('PATCH', `${base}/nics/${x.slot}`, {
+					network: choice,
+					ip: (fixed && ip.trim()) || null,
+					gateway: (fixed && gateway.trim()) || null,
+					link_down: !connected,
+					rate_mbit: rate ?? 0,
+					mac: off ? mac : null
+				});
 			}
 			case 'add-disk':
 				return api('POST', `${base}/disks`, { size_gb: number });
@@ -214,7 +229,7 @@
 					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined)}
 				{/each}
 				{#each nics as n (n.slot)}
-					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
+					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}${n.rate_mbit ? ` · ${n.rate_mbit} Mbit/s` : ''}${n.link_down ? ` · ${t('hw.unplugged')}` : ''}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
 				{/each}
 			</tbody>
 		</table>
@@ -260,7 +275,14 @@
 					<label>{t('new.gateway')}<input class="input mt-1 font-mono" placeholder="192.168.1.1" bind:value={gateway} /></label>
 					<p class="text-xs text-slate-600">{t('vmd.fixedIpHelp')}</p>
 				{/if}
-				{#if kind === 'nic'}<p>{t('hw.nicWarning')}</p>{/if}
+				{#if kind === 'nic'}
+					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={connected} />{t('hw.connected')}</label>
+					<label>{t('hw.rate')}<input type="number" class="input mt-1" min="1" max="100000" placeholder={t('hw.noLimit')} bind:value={rate} /></label>
+					<p class="text-xs text-slate-600">{t('hw.rateHelp')}</p>
+					<label>MAC<input class="input mt-1 font-mono" required disabled={!off} title={noFixed} bind:value={mac} /></label>
+					<p class="text-xs text-slate-600">{t(off ? 'hw.macHelp' : 'hw.needsOff')}</p>
+					<p>{t('hw.nicWarning')}</p>
+				{/if}
 				<p class="text-xs text-slate-600">{t('vmd.nicsHelp')}</p>
 			{:else if kind === 'move'}
 				<label>{t('vmd.moveDisks')} ({t('vmd.nowIn', { store })})

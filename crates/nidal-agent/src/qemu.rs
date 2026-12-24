@@ -420,6 +420,7 @@ mod tests {
                 bridge: "nidalbr0".into(),
                 model: NicModel::Vmxnet3,
                 port: false,
+                options: Default::default(),
             },
         )];
         let args = qemu_args(&c).unwrap();

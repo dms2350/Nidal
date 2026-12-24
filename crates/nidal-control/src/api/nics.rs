@@ -7,7 +7,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     AddNicRequest, ChangeNicRequest, DEFAULT_PROJECT_ID, ExtraNic, ExtraNicView, FieldError,
-    ImageFormat, Instance, MAX_EXTRA_NICS, ObservedState, validate_static_ip,
+    ImageFormat, Instance, MAX_EXTRA_NICS, NicOptions, ObservedState, normalize_mac, validate_rate,
+    validate_static_ip,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -30,6 +31,29 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(remove_nic, change_nic))
 }
 
+/// Opciones de cada tarjeta, por id de VM y hueco. Sin macro: las columnas son posteriores a la caché
+/// de consultas (.sqlx).
+pub(crate) async fn nic_options(
+    s: &AppState,
+    only: Option<&str>,
+) -> Result<HashMap<(String, u8), NicOptions>, ApiError> {
+    let rows: Vec<(String, u8, bool, Option<u32>)> = sqlx::query_as(
+        "SELECT instance_id, slot, link_down, rate_mbit FROM nics WHERE (? IS NULL OR instance_id = ?)",
+    )
+    .bind(only)
+    .bind(only)
+    .fetch_all(&s.pool)
+    .await?;
+    let options = |link_down, rate_mbit| NicOptions {
+        link_down,
+        rate_mbit,
+    };
+    Ok(rows
+        .into_iter()
+        .map(|(id, slot, down, rate)| ((id, slot), options(down, rate)))
+        .collect())
+}
+
 /// Tarjetas extra de cada VM (o solo de `only`), con el bridge de su red, por id de VM.
 pub(crate) async fn extra_nics(
     s: &AppState,
@@ -48,16 +72,21 @@ pub(crate) async fn extra_nics(
     )
     .fetch_all(&s.pool)
     .await?;
+    let options = nic_options(s, only).await?;
     let mut map: HashMap<String, Vec<(ExtraNicView, String)>> = HashMap::new();
     for r in rows {
+        let key = (r.instance_id, r.slot);
+        let o = options.get(&key).copied().unwrap_or_default();
         let view = ExtraNicView {
             slot: r.slot,
             network: r.network,
             mac: r.mac,
             ip: r.ip,
             model: from_db(&r.model)?,
+            link_down: o.link_down,
+            rate_mbit: o.rate_mbit,
         };
-        map.entry(r.instance_id).or_default().push((view, r.bridge));
+        map.entry(key.0).or_default().push((view, r.bridge));
     }
     Ok(map)
 }
@@ -81,6 +110,10 @@ pub(crate) async fn extra_nic_specs(s: &AppState, id: Uuid) -> Result<Vec<ExtraN
             mac: v.mac,
             bridge,
             model: v.model,
+            options: NicOptions {
+                link_down: v.link_down,
+                rate_mbit: v.rate_mbit,
+            },
         })
         .collect())
 }
@@ -318,6 +351,8 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
         mac,
         ip,
         model: req.model,
+        link_down: false,
+        rate_mbit: None,
     })
 }
 
@@ -325,36 +360,86 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
     ("id" = String, Path, description = "UUID o nombre"),
     ("slot" = u8, Path, description = "0 a 7 (la 0 es la principal)"),
 ), request_body = ChangeNicRequest, responses(
-    (status = 200, body = Instance, description = "En la red y con la IP pedidas y la misma MAC; una VM encendida puede notar el cable desconectado un momento"),
-    (status = 400, description = "IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique"),
+    (status = 200, body = Instance, description = "Cambiada; al cambiar de red, una VM encendida puede notar el cable desconectado un momento"),
+    (status = 400, description = "MAC o límite no válidos, o IP fija no válida, en la red NAT, en una tarjeta adicional o sin cloud-init que la aplique"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM, la tarjeta o la red"),
-    (status = 409, description = "Sin IPs libres en la red, IP fija ya usada, VM en pausa o el nodo no tiene esa red"),
+    (status = 409, description = "Sin IPs libres en la red, IP fija o MAC ya usadas, MAC nueva con la VM encendida, VM en pausa, el nodo no tiene esa red o es de una versión anterior a la 0.47.1"),
 ))]
 async fn change_nic(
     State(s): State<AppState>,
     u: AuthUser,
     Path((key, slot)): Path<(String, u8)>,
-    Json(req): Json<ChangeNicRequest>,
+    Json(mut req): Json<ChangeNicRequest>,
 ) -> Result<Json<Instance>, ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
-    validate_static_ip(req.ip.as_deref(), req.gateway.as_deref())
-        .map_err(|e| ApiError::Validation(vec![e]))?;
+    let invalid = |e| ApiError::Validation(vec![e]);
+    validate_static_ip(req.ip.as_deref(), req.gateway.as_deref()).map_err(invalid)?;
+    validate_rate(req.rate_mbit.unwrap_or(0)).map_err(invalid)?;
+    req.mac = req
+        .mac
+        .as_deref()
+        .map(normalize_mac)
+        .transpose()
+        .map_err(invalid)?;
     if req.ip.is_some() && slot != 0 {
         return Err(ip_error(
             "la IP fija es solo para la tarjeta principal; en las demás, ponla dentro de la VM",
         ));
     }
     let _guard = s.locks.lock(id).await;
-    ensure_changeable(&s, id, None).await?;
-    let r = change(&s, id, slot, &req).await;
+    let live = ensure_changeable(&s, id, None).await?;
+    let r = change(&s, id, slot, &req, live).await;
     history::record(&s, id, Some(&u), "nic_change", &r).await;
     r?;
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
-async fn change(s: &AppState, id: Uuid, slot: u8, req: &ChangeNicRequest) -> Result<(), ApiError> {
-    type Row = (String, Option<String>, Option<i64>, Option<String>);
+/// Lo que guarda la base de datos de una tarjeta y se puede cambiar.
+#[derive(Clone, PartialEq, sqlx::FromRow)]
+struct NicRow {
+    network_id: String,
+    ip: Option<String>,
+    prefix: Option<i64>,
+    gateway: Option<String>,
+    mac: String,
+    link_down: bool,
+    rate_mbit: Option<u32>,
+}
+
+impl NicRow {
+    async fn save(
+        &self,
+        db: impl sqlx::SqliteExecutor<'_>,
+        id: &str,
+        slot: u8,
+    ) -> Result<(), ApiError> {
+        sqlx::query(
+            "UPDATE nics SET network_id = ?, ip = ?, prefix = ?, gateway = ?, mac = ?, link_down = ?, rate_mbit = ?
+             WHERE instance_id = ? AND slot = ?",
+        )
+        .bind(&self.network_id)
+        .bind(&self.ip)
+        .bind(self.prefix)
+        .bind(&self.gateway)
+        .bind(&self.mac)
+        .bind(self.link_down)
+        .bind(self.rate_mbit)
+        .bind(id)
+        .bind(slot)
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+}
+
+async fn change(
+    s: &AppState,
+    id: Uuid,
+    slot: u8,
+    req: &ChangeNicRequest,
+    live: bool,
+) -> Result<(), ApiError> {
     let sid = id.to_string();
     let spec = load_spec(s, id).await?;
     // Como al crear la VM: un disco importado sin claves no tiene quien aplique la IP.
@@ -364,64 +449,95 @@ async fn change(s: &AppState, id: Uuid, slot: u8, req: &ChangeNicRequest) -> Res
         ));
     }
     let mut tx = db::begin_write(&s.pool).await?;
-    let old: Row = sqlx::query_as(
-        "SELECT network_id, ip, prefix, gateway FROM nics WHERE instance_id = ? AND slot = ?",
+    let old: NicRow = sqlx::query_as(
+        "SELECT network_id, ip, prefix, gateway, mac, link_down, rate_mbit FROM nics WHERE instance_id = ? AND slot = ?",
     )
     .bind(&sid)
     .bind(slot)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene la tarjeta {slot}")))?;
-    let (net_id, nat_ip) = net_and_ip(&mut tx, &req.network).await?;
-    let same_net = net_id == old.0;
-    let new: Row = match &req.ip {
+    let (name, kind): (String, String) =
+        sqlx::query_as("SELECT name, kind FROM networks WHERE id = ?")
+            .bind(&old.network_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let same_net = name == req.network;
+    // En la misma red NAT conserva su IP, aunque no queden libres.
+    let (network_id, nat_ip) = if same_net {
+        let ip = old.ip.clone().filter(|_| kind == "nat");
+        (old.network_id.clone(), ip)
+    } else {
+        net_and_ip(&mut tx, &req.network).await?
+    };
+    let mut new = old.clone();
+    match &req.ip {
         Some(_) if nat_ip.is_some() => return Err(nat_ip_error(&req.network)),
         Some(cidr) => {
-            let (ip, prefix) = fixed_ip(&mut tx, (&net_id, &req.network), cidr, &sid).await?;
-            (net_id, Some(ip), prefix, req.gateway.clone())
+            let net = (network_id.as_str(), req.network.as_str());
+            let (ip, prefix) = fixed_ip(&mut tx, net, cidr, &sid).await?;
+            (new.ip, new.prefix, new.gateway) = (Some(ip), prefix, req.gateway.clone());
         }
-        // En la misma red NAT conserva su IP.
-        None if same_net && nat_ip.is_some() => return Ok(()),
-        None => (net_id, nat_ip, None, None),
-    };
+        None if same_net && nat_ip.is_some() => {}
+        None => (new.ip, new.prefix, new.gateway) = (nat_ip, None, None),
+    }
+    new.network_id = network_id;
+    let moved = new != old;
+    if let Some(down) = req.link_down {
+        new.link_down = down;
+    }
+    if let Some(rate) = req.rate_mbit {
+        new.rate_mbit = (rate > 0).then_some(rate);
+    }
+    let new_mac = req.mac.as_ref().filter(|m| **m != old.mac);
+    if let Some(mac) = new_mac {
+        if live {
+            return Err(ApiError::Conflict(
+                "apaga la VM para cambiar la MAC de una tarjeta".into(),
+            ));
+        }
+        let taken: Option<i64> = sqlx::query_scalar("SELECT 1 FROM nics WHERE mac = ?")
+            .bind(mac)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if taken.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "la MAC {mac} ya la usa otra tarjeta"
+            )));
+        }
+        new.mac = mac.clone();
+    }
     if new == old {
         return Ok(());
     }
-    let set = "UPDATE nics SET network_id = ?, ip = ?, prefix = ?, gateway = ? WHERE instance_id = ? AND slot = ?";
-    sqlx::query(set)
-        .bind(new.0)
-        .bind(new.1)
-        .bind(new.2)
-        .bind(new.3)
-        .bind(&sid)
-        .bind(slot)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    let options =
+        (&new.mac, new.link_down, new.rate_mbit) != (&old.mac, old.link_down, old.rate_mbit);
     // Sin cambio de red ni cloud-init, la IP solo se apunta: el nodo no tiene nada que hacer.
-    if same_net && !spec.uses_cloud_init() {
-        return Ok(());
-    }
+    let moved = moved && (!same_net || spec.uses_cloud_init());
+    new.save(&mut *tx, &sid, slot).await?;
+    tx.commit().await?;
     // La reserva de DHCP, antes de que el invitado pida su IP.
     sync_dhcp(s).await;
     let node = s.node_of(id).await?;
-    let r = node.move_nic(&load_spec(s, id).await?, slot).await;
-    if let Err(e) = r {
-        sqlx::query(set)
-            .bind(old.0)
-            .bind(old.1)
-            .bind(old.2)
-            .bind(old.3)
-            .bind(&sid)
-            .bind(slot)
-            .execute(&s.pool)
-            .await?;
+    let apply = async || {
+        let spec = load_spec(s, id).await?;
+        if options {
+            let done = node.set_nic_options(&spec, slot).await;
+            done.map_err(node_error(true))?;
+        }
+        if moved {
+            node.move_nic(&spec, slot).await.map_err(node_error(true))?;
+        }
+        Ok::<_, ApiError>(())
+    };
+    if let Err(e) = apply().await {
+        old.save(&s.pool, &sid, slot).await?;
         sync_dhcp(s).await;
         // Pudo quedar a medias (disco cloud-init nuevo, o el nodo no contestó a tiempo).
-        if let Err(e) = node.move_nic(&load_spec(s, id).await?, slot).await {
-            tracing::warn!(%id, slot, "la tarjeta no volvió a su red: {e:#}");
+        if let Err(e) = apply().await {
+            tracing::warn!(%id, slot, "la tarjeta no volvió a como estaba: {e:?}");
         }
-        return Err(node_error(true)(e));
+        return Err(e);
     }
     Ok(())
 }

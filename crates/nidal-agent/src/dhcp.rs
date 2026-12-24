@@ -165,13 +165,30 @@ pub async fn stop(bridge: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Reescribe el fichero de hosts (atómicamente) y pide a dnsmasq que lo relea (SIGHUP).
+/// ¿Falta en `new` alguna pareja de MAC e IP de `old`? (Son las dos primeras partes de cada línea.)
+fn drops_a_host(old: &str, new: &str) -> bool {
+    let pairs = |s: &str| -> std::collections::HashSet<String> {
+        let pair = |l: &str| l.split(',').take(2).collect::<Vec<_>>().join(",");
+        s.lines().map(pair).collect()
+    };
+    !pairs(old).is_subset(&pairs(new))
+}
+
+/// Reescribe el fichero de hosts (atómicamente) y pide a dnsmasq que lo relea (SIGHUP). Si una IP deja
+/// de ser de una MAC, lo reinicia: solo así olvida la concesión, y hasta 12 h después no se la daría a
+/// otra. No guarda nada más, así que reiniciarlo no quita la IP a nadie.
 pub async fn set_hosts(data_dir: &Path, hosts: &[DhcpHost]) -> anyhow::Result<()> {
     let path = hosts_path(data_dir);
     let body = hosts_file(hosts);
-    if tokio::fs::read_to_string(&path).await.ok().as_deref() == Some(body.as_str()) {
+    let old = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    if old == body && path.exists() {
         return Ok(());
     }
+    let action: &[&str] = if drops_a_host(&old, &body) {
+        &["restart"]
+    } else {
+        &["kill", "-s", "HUP"]
+    };
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await?;
         tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).await?;
@@ -184,7 +201,8 @@ pub async fn set_hosts(data_dir: &Path, hosts: &[DhcpHost]) -> anyhow::Result<()
     // Por separado: si una no está en marcha, su error no impide avisar a las demás.
     for unit in [format!("{UNIT}.service"), format!("{UNIT}-*.service")] {
         let _ = Command::new("systemctl")
-            .args(["kill", "-s", "HUP", &unit])
+            .args(action)
+            .arg(&unit)
             .stderr(std::process::Stdio::null())
             .status()
             .await;
@@ -221,6 +239,16 @@ mod tests {
         let mut bad = net();
         bad.cidr = "10.77.0.0".into();
         assert!(dnsmasq_args(&bad, Path::new("/h")).is_err());
+    }
+
+    #[test]
+    fn only_a_lost_pair_restarts_dnsmasq() {
+        let old = "52:54:00:aa:bb:cc,10.77.0.2,web\n";
+        let more = format!("{old}52:54:00:aa:bb:cd,10.77.0.3\n");
+        assert!(!drops_a_host("", old) && !drops_a_host(old, &more));
+        assert!(!drops_a_host(old, "52:54:00:aa:bb:cc,10.77.0.2,otro\n"));
+        assert!(drops_a_host(&more, old));
+        assert!(drops_a_host(old, "52:54:00:aa:bb:cd,10.77.0.2,web\n"));
     }
 
     #[test]

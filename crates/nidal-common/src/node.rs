@@ -171,6 +171,8 @@ pub trait NodeApi: Send + Sync {
     /// Lleva la tarjeta `slot` al bridge que dice `spec`, con la VM encendida o parada. La principal de
     /// una imagen cloud recibe además un disco cloud-init con su red nueva.
     async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()>;
+    /// Aplica las opciones y la MAC que dice `spec` a la tarjeta `slot`. La MAC, solo con la VM parada.
+    async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()>;
     /// Añade vCPU, RAM o disco a una VM en marcha, sin reiniciarla.
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()>;
     /// Instantánea de todos los discos, las variables UEFI y el TPM: crear y borrar valen en caliente; volver, solo con la VM

@@ -37,13 +37,15 @@ pub(crate) struct Booted {
 }
 
 impl Booted {
-    /// Los CD y las redes sí cambian en marcha; lo demás de `now` puede estar pendiente de reiniciar.
+    /// Los CD, las redes y las opciones de las tarjetas sí cambian en marcha; lo demás de `now` puede estar pendiente de reiniciar.
     fn follow(&mut self, now: &InstanceSpec) {
         self.spec.cdroms = now.cdroms.clone();
         self.spec.nic.bridge = now.nic.bridge.clone();
+        self.spec.nic.options = now.nic.options;
         for nic in &mut self.spec.extra_nics {
             if let Some(n) = now.extra_nics.iter().find(|n| n.slot == nic.slot) {
                 nic.bridge = n.bridge.clone();
+                nic.options = n.options;
             }
         }
     }

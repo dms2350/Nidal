@@ -191,20 +191,33 @@ pub async fn plug_nic<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 /// Pasa la tarjeta `slot` a otro bridge, con el cable desconectado un momento para que el invitado
-/// vuelva a pedir su IP. Si falla, sigue en el bridge de antes.
+/// vuelva a pedir su IP; al acabar, el cable queda como diga `up`. Si falla, sigue en el bridge de antes.
 pub async fn move_nic<S: AsyncRead + AsyncWrite + Unpin>(
     qmp: &mut Qmp<S>,
     slot: u8,
     tap: &str,
     bridge: &str,
+    up: bool,
 ) -> anyhow::Result<()> {
-    let link = |up: bool| Some(json!({ "name": format!("net{slot}"), "up": up }));
-    qmp.execute("set_link", link(false)).await?;
+    set_link(qmp, slot, false).await?;
     let moved = crate::net::attach_tap(tap, bridge).await;
-    // Si el cable vuelve antes de que el invitado mire, no nota el cambio.
-    tokio::time::sleep(LINK_DOWN).await;
-    qmp.execute("set_link", link(true)).await?;
+    if up {
+        // Si el cable vuelve antes de que el invitado mire, no nota el cambio.
+        tokio::time::sleep(LINK_DOWN).await;
+        set_link(qmp, slot, true).await?;
+    }
     Ok(moved?)
+}
+
+/// Conecta o desconecta el cable de la tarjeta `slot`.
+pub async fn set_link<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    slot: u8,
+    up: bool,
+) -> anyhow::Result<()> {
+    let args = json!({ "name": format!("net{slot}"), "up": up });
+    qmp.execute("set_link", Some(args)).await?;
+    Ok(())
 }
 
 /// Cierra el tap de una tarjeta que ya no está; si no existe, nada que hacer.
