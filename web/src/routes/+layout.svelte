@@ -14,6 +14,8 @@
 
 	let { children }: LayoutProps = $props();
 	let onLogin = $derived(page.url.pathname === '/login');
+	// Los paneles y las tablas usan todo el ancho; los formularios, no: serían campos larguísimos.
+	let wide = $derived(/^\/(nodes(\/.*)?|vms|tasks|search|storage)?$/.test(page.url.pathname));
 
 	setUnauthorizedHandler(() => {
 		session.me = null;
@@ -41,7 +43,7 @@
 {/if}
 <div class={session.me ? 'pt-12 md:pb-48 lg:pl-[26rem]' : ''}>
 	{#if session.me && page.url.pathname !== '/images'}<UploadStatus />{/if}
-	<main id="main" class="mx-auto max-w-6xl px-4 py-4">
+	<main id="main" class="mx-auto px-4 py-4 {wide ? '' : 'max-w-6xl'}">
 		{#if session.ready && (session.me || onLogin)}
 			<!-- Al pasar de una VM, nodo o tarea a otra la página se crea de nuevo: sin esto conservaría los datos y formularios de la anterior. -->
 			{#key page.url.pathname}{@render children()}{/key}

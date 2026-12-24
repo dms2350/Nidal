@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.43.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.44.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.43.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.44.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -248,6 +248,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.42.10**: closing the browser tab, losing the network or pressing Ctrl+C in the CLI while Nidal creates, starts, stops or deletes a VM no longer leaves it halfway. Until now, if the connection was cut, Nidal dropped the operation wherever it was: a VM could end up half created, frozen while starting, or without disks but still in the list. Now what was asked for always finishes, also on the other nodes if their connection with the control node is cut (unless Nidal itself is stopped). If you have a VM like that, a forced stop or deleting it fixes it. Also, the address of the notification webhook, which usually carries a key, is no longer written to the server log: **if you use one and other people can read that log, consider changing its key**. Upgrade every node.
 - **v0.42.11**: installer fixes. Installing from the ISO on a hard disk (or any disk without TRIM) that used to hold ZFS could fail while writing fstab, with "no tiene UUID" (no UUID) and the disk already wiped: remains of ZFS were left at the end of the disk. Now they are wiped too. Also, the installer no longer accepts host names longer than 64 characters, the Linux maximum. Only the ISO changes: if you already have Nidal installed, there is no need to upgrade.
 - **v0.43.0**: after a power cut, VMs with their disks on NFS start by themselves even if the NAS takes longer than the host to come up. Until now, if the store did not answer when the host booted, its VMs stayed off and had to be started by hand. Now they wait, with no time limit, and start in their boot order within about a minute of the NAS coming back (a bit longer if other stores do not answer). This covers VMs with "Start when the server boots" and high availability VMs that were running, and the wait survives a restart of Nidal. The history of the VM says that it is waiting and for which store. To keep it from starting, turn off its autostart. Moving it to another node or store also cancels the wait. If the VM cannot start for some other reason once the NAS is back, such as not enough memory, it is not tried again. Only the control node needs upgrading.
+- **v0.44.0**: the Summary of the datacenter now covers every node, not only the control one, and uses the full width of the screen. A health card says whether everything is fine, there are warnings (a node low on disk or memory, or VMs with errors) or some node does not respond. CPU, memory and data disk are the sum of all the nodes that respond, and a table shows each node with its address, state, CPU, memory, disk, uptime and number of VMs. The Nodes page shows the same table, and `GET /api/nodes` returns that usage in `usage`. The charts are still those of the control node. NFS stores and LVM-thin pools are not part of the disk sum. Upgrade every node: until its agent is upgraded, a node does not report its CPUs or uptime, and its CPU is left out of the sum.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

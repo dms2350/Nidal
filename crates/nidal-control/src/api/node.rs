@@ -19,6 +19,7 @@ use super::instances::parse_cidr;
 use crate::AppState;
 use crate::auth::{AuthUser, now, random_hex, sha256_hex};
 use crate::error::ApiError;
+use crate::metrics::NodeUsage;
 use crate::perm::Priv;
 use crate::reconcile;
 
@@ -107,6 +108,8 @@ pub struct NodeEntry {
     pub low_disk: bool,
     /// Le queda poca memoria libre: la décima parte, o 1 GiB en los que tienen más de 10.
     pub low_memory: bool,
+    /// Último uso medido (cada 5 s); `null` si no responde o acaba de aparecer.
+    pub usage: Option<NodeUsage>,
 }
 
 struct NodeRow {
@@ -142,6 +145,7 @@ async fn list_nodes(
                     down_since,
                     low_disk: s.down.has(&r.id, "disk_low") || s.down.has(&r.id, "pool_low"),
                     low_memory: s.down.has(&r.id, "memory_low"),
+                    usage: s.metrics.node_usage(&r.id).filter(|_| down_since.is_none()),
                     id: r.id,
                     name: r.name,
                     url: r.url,
@@ -687,7 +691,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(
             v,
-            json!([{"id": "local", "name": "local", "url": null, "instances": 1, "online": true, "down_since": null, "low_disk": false, "low_memory": false}])
+            json!([{"id": "local", "name": "local", "url": null, "instances": 1, "online": true, "down_since": null, "low_disk": false, "low_memory": false, "usage": null}])
         );
 
         let (st, v) = app.call("GET", "/api/nodes/local", None).await;

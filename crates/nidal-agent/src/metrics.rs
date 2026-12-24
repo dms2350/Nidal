@@ -195,7 +195,14 @@ pub async fn host_counters(data_dir: &Path) -> anyhow::Result<HostCounters> {
         disk_total,
         disk_available,
         load1,
+        cpus: host_cpus(),
+        uptime_secs: parse_loadavg(&read(Path::new("/proc/uptime")).await?)
+            .context("/proc/uptime")? as u64,
     })
+}
+
+fn host_cpus() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
 async fn qemu_version() -> String {
@@ -220,7 +227,7 @@ pub async fn host_info() -> anyhow::Result<HostInfo> {
         |p: &'static str| async move { read(Path::new(p)).await.map(|s| s.trim().to_owned()) };
     Ok(HostInfo {
         hostname: trimmed("/proc/sys/kernel/hostname").await?,
-        cpus: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
+        cpus: host_cpus(),
         kernel: trimmed("/proc/sys/kernel/osrelease").await?,
         qemu_version: qemu_version().await,
         agent_version: VERSION.to_owned(),

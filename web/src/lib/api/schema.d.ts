@@ -1659,6 +1659,11 @@ export interface components {
             cpu_busy_ticks: number;
             /** Format: int64 */
             cpu_total_ticks: number;
+            /**
+             * Format: int32
+             * @description CPUs del host; 0 si su agente es anterior a la v0.44.
+             */
+            cpus?: number;
             /** Format: int64 */
             disk_available: number;
             /** Format: int64 */
@@ -1669,6 +1674,11 @@ export interface components {
             mem_available: number;
             /** Format: int64 */
             mem_total: number;
+            /**
+             * Format: int64
+             * @description Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.
+             */
+            uptime_secs?: number;
         };
         HostInfo: {
             agent_version: string;
@@ -1921,10 +1931,24 @@ export interface components {
             online: boolean;
             /** @description URL del agente remoto; `null` en el nodo local. */
             url?: string | null;
+            usage?: components["schemas"]["NodeUsage"] | null;
         };
         NodeThinPool: components["schemas"]["ThinPool"] & {
             /** @description Id del nodo que lo tiene. */
             node: string;
+        };
+        /** @description Último uso medido de un nodo. */
+        NodeUsage: components["schemas"]["HostPoint"] & {
+            /**
+             * Format: int32
+             * @description 0 si el agente del nodo es anterior a la v0.44.
+             */
+            cpus: number;
+            /**
+             * Format: int64
+             * @description Segundos que lleva encendido el host; 0 si el agente del nodo es anterior a la v0.44.
+             */
+            uptime_secs: number;
         };
         NodeView: {
             counters: components["schemas"]["HostCounters"];

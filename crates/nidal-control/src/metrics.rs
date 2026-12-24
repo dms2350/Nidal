@@ -47,6 +47,17 @@ pub struct HostPoint {
     pub load1: f64,
 }
 
+/// Último uso medido de un nodo.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, ToSchema)]
+pub struct NodeUsage {
+    #[serde(flatten)]
+    pub point: HostPoint,
+    /// 0 si el agente del nodo es anterior a la v0.44.
+    pub cpus: u32,
+    /// Segundos que lleva encendido el host; 0 si el agente del nodo es anterior a la v0.44.
+    pub uptime_secs: u64,
+}
+
 /// Lo que recibe cada cliente SSE.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Snapshot {
@@ -120,8 +131,15 @@ struct VmSeries {
 }
 
 #[derive(Default)]
+struct NodeSeries {
+    prev: Option<HostCounters>,
+    last: Option<NodeUsage>,
+}
+
+#[derive(Default)]
 struct State {
-    host_prev: Option<(Instant, HostCounters)>,
+    /// Por id de nodo; solo los que responden.
+    nodes: HashMap<String, NodeSeries>,
     host: VecDeque<HostPoint>,
     vms: HashMap<Uuid, VmSeries>,
 }
@@ -151,6 +169,11 @@ impl Metrics {
 
     pub fn host_history(&self) -> Vec<HostPoint> {
         self.state().host.iter().copied().collect()
+    }
+
+    /// `None` hasta la segunda muestra del nodo, o si no responde.
+    pub fn node_usage(&self, id: &str) -> Option<NodeUsage> {
+        self.state().nodes.get(id)?.last
     }
 
     pub fn vm_history(&self, id: Uuid) -> Vec<Point> {
@@ -198,11 +221,20 @@ pub async fn collect_once(s: &AppState) {
         .unwrap()
         .iter()
         .filter(|(id, _)| s.down.since(id).is_none())
-        .filter_map(|(id, n)| Some((n.clone(), by_node.remove(id)?)))
+        .map(|(id, n)| {
+            (
+                id.clone(),
+                n.clone(),
+                by_node.remove(id).unwrap_or_default(),
+            )
+        })
         .collect();
     // Cada VM se mide en su nodo. Un error o un timeout salta la muestra; las VMs paradas no
     // están en `list_live`.
-    let samples = futures_util::future::join_all(nodes.iter().map(|(node, mine)| async move {
+    let samples = futures_util::future::join_all(nodes.iter().map(|(_, node, mine)| async move {
+        if mine.is_empty() {
+            return vec![];
+        }
         let live = timeout(SAMPLE_TIMEOUT, node.list_live())
             .await
             .ok()
@@ -215,11 +247,11 @@ pub async fn collect_once(s: &AppState) {
         }))
         .await
     }));
-    let host = async {
-        let r = timeout(SAMPLE_TIMEOUT, s.node.host_sample()).await;
-        (Instant::now(), r.ok().and_then(Result::ok))
-    };
-    let (samples, (host_t, host_sample)) = tokio::join!(samples, host);
+    let hosts = futures_util::future::join_all(nodes.iter().map(|(_, node, _)| async move {
+        let r = timeout(SAMPLE_TIMEOUT, node.host_sample()).await;
+        r.ok().and_then(Result::ok)
+    }));
+    let (samples, hosts) = tokio::join!(samples, hosts);
     let samples: Vec<_> = samples.into_iter().flatten().collect();
     let live_set: HashSet<Uuid> = samples.iter().map(|(id, ..)| *id).collect();
 
@@ -251,15 +283,22 @@ pub async fn collect_once(s: &AppState) {
                 snap.vms.insert(id.to_string(), p);
             }
         }
-        if let Some(cur) = host_sample {
-            let point = st.host_prev.and_then(|(t0, prev)| {
-                // El intervalo solo sirve para descartar rondas repetidas con Δt = 0.
-                (host_t > t0).then(|| host_point(&prev, &cur, ts))?
+        st.nodes.retain(|id, _| nodes.iter().any(|(n, ..)| n == id));
+        for ((id, ..), cur) in nodes.iter().zip(hosts) {
+            let Some(cur) = cur else { continue };
+            let series = st.nodes.entry(id.clone()).or_default();
+            let prev = series.prev.replace(cur);
+            let Some(point) = prev.and_then(|prev| host_point(&prev, &cur, ts)) else {
+                continue;
+            };
+            series.last = Some(NodeUsage {
+                point,
+                cpus: cur.cpus,
+                uptime_secs: cur.uptime_secs,
             });
-            st.host_prev = Some((host_t, cur));
-            if let Some(p) = point {
-                push(&mut st.host, p);
-                snap.host = Some(p);
+            if id == "local" {
+                push(&mut st.host, point);
+                snap.host = Some(point);
             }
         }
     }
@@ -326,6 +365,7 @@ mod tests {
             disk_total: 10,
             disk_available: 4,
             load1: 1.0,
+            ..Default::default()
         };
         assert!(host_point(&h(1, 10), &h(1, 10), 0).is_none());
         assert!(host_point(&h(5, 50), &h(1, 10), 0).is_none());
@@ -401,6 +441,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(app.state.metrics.vm_history(id).len(), 1);
+        let u = app.state.metrics.node_usage("n2").unwrap();
+        assert_eq!((u.point.cpu_pct, u.cpus, u.uptime_secs), (50.0, 4, 3600));
+        // La gráfica del centro de datos sigue siendo solo la del nodo local.
+        assert_eq!(app.state.metrics.host_history().len(), 3);
+        app.state.nodes.write().unwrap().remove("n2");
+        collect_once(&app.state).await;
+        assert!(app.state.metrics.node_usage("n2").is_none());
     }
 
     #[tokio::test]

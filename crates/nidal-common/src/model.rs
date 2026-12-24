@@ -480,6 +480,12 @@ pub struct HostCounters {
     pub disk_total: u64,
     pub disk_available: u64,
     pub load1: f64,
+    /// CPUs del host; 0 si su agente es anterior a la v0.44.
+    #[serde(default)]
+    pub cpus: u32,
+    /// Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.
+    #[serde(default)]
+    pub uptime_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

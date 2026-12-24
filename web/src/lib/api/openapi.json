@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.43.0"
+    "version": "0.44.0"
   },
   "paths": {
     "/api/about": {
@@ -4553,6 +4553,12 @@
             "format": "int64",
             "minimum": 0
           },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "CPUs del host; 0 si su agente es anterior a la v0.44.",
+            "minimum": 0
+          },
           "disk_available": {
             "type": "integer",
             "format": "int64",
@@ -4575,6 +4581,12 @@
           "mem_total": {
             "type": "integer",
             "format": "int64",
+            "minimum": 0
+          },
+          "uptime_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos que lleva encendido el host; 0 si su agente es anterior a la v0.44.",
             "minimum": 0
           }
         }
@@ -5296,6 +5308,17 @@
               "null"
             ],
             "description": "URL del agente remoto; `null` en el nodo local."
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeUsage",
+                "description": "Último uso medido (cada 5 s); `null` si no responde o acaba de aparecer."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5317,6 +5340,35 @@
             }
           }
         ]
+      },
+      "NodeUsage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HostPoint"
+          },
+          {
+            "type": "object",
+            "required": [
+              "cpus",
+              "uptime_secs"
+            ],
+            "properties": {
+              "cpus": {
+                "type": "integer",
+                "format": "int32",
+                "description": "0 si el agente del nodo es anterior a la v0.44.",
+                "minimum": 0
+              },
+              "uptime_secs": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Segundos que lleva encendido el host; 0 si el agente del nodo es anterior a la v0.44.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "Último uso medido de un nodo."
       },
       "NodeView": {
         "type": "object",

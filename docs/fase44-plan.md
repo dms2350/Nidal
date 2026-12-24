@@ -1,0 +1,26 @@
+# Nidal: plan de la v0.44 (marco de la web y Resumen del centro de datos)
+
+> Fecha: 2026-12-23. Punto de partida: v0.43.0 (`275cb37`).
+> Objetivo: que el centro de datos se vea y se maneje como un conjunto de nodos, no como el nodo local.
+
+## Partes
+
+Es grande: se publica en varias versiones.
+
+| Versión | Contenido |
+|---|---|
+| 0.44.0 | Resumen a todo el ancho: salud, suma de todos los nodos y tabla de nodos con su uso |
+| 0.44.1 | Acciones en bloque y menú de botón derecho en el árbol |
+| 0.44.2 | Vistas del árbol por carpeta y etiqueta, plegar y ordenar; buscador con resultados flotantes |
+| 0.44.3 | Menú de usuario desplegable, ayuda por sección y panel inferior redimensionable con registro de eventos |
+
+## Decisiones de la 0.44.0
+
+- **D1. El colector de métricas mide todos los nodos**, cada 5 s y a la vez, con la llamada que ya existía (`host_sample`). Guarda solo el último uso de cada uno; el historial de 1 h y las gráficas siguen siendo del nodo local.
+- **D2. `GET /api/nodes` lleva `usage`** (CPU, memoria, disco, carga, CPUs y tiempo encendido), `null` si el nodo no responde. La web hace la suma: no hay otra ruta.
+- **D3. La CPU del conjunto pesa según las CPUs de cada nodo.** Un nodo sin datos no entra en la suma.
+- **D4. Un agente anterior a la v0.44 no dice sus CPUs ni su tiempo encendido:** su memoria y su disco cuentan; su CPU, no, hasta que se actualice.
+- **D5. Salud:** error si algún nodo no responde; aviso si a alguno le queda poco disco o memoria, o si hay VMs con error.
+- **D6. Todo el ancho en paneles y tablas;** las páginas con formularios siguen con un ancho máximo.
+
+Fuera de la 0.44.0: sumar los almacenes NFS y los pools LVM-thin (irá con la página de almacenamiento), elegir el número de columnas, contar las plantillas aparte y las gráficas de los demás nodos (irán con la ficha del nodo).

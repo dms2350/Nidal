@@ -363,6 +363,8 @@ impl NodeApi for FakeNode {
             disk_total: 100 << 30,
             disk_available: if full { 2 << 30 } else { 60 << 30 },
             load1: 0.5,
+            cpus: 4,
+            uptime_secs: 3600,
         })
     }
 
