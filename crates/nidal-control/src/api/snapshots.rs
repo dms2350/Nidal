@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     CreateSnapshotRequest, DEFAULT_PROJECT_ID, FieldError, InstanceSnapshot, ObservedState,
-    SnapshotOp, is_snapshot_name,
+    SnapshotOp, UpdateSnapshotRequest, is_snapshot_name,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -25,8 +25,15 @@ const MAX_DESCRIPTION_CHARS: usize = 500;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_snapshots, create_snapshot))
-        .routes(routes!(delete_snapshot))
+        .routes(routes!(update_snapshot, delete_snapshot))
         .routes(routes!(revert_snapshot))
+}
+
+fn description_error(text: &str) -> Option<FieldError> {
+    (text.chars().count() > MAX_DESCRIPTION_CHARS).then(|| FieldError {
+        field: "description",
+        message: format!("como mucho {MAX_DESCRIPTION_CHARS} caracteres"),
+    })
 }
 
 pub async fn count(s: &AppState, id: Uuid) -> Result<i64, ApiError> {
@@ -105,12 +112,7 @@ async fn create_snapshot(
             message: "de 1 a 40 letras, números, _ . - (empezando por letra o número)".into(),
         });
     }
-    if req.description.chars().count() > MAX_DESCRIPTION_CHARS {
-        errs.push(FieldError {
-            field: "description",
-            message: format!("como mucho {MAX_DESCRIPTION_CHARS} caracteres"),
-        });
-    }
+    errs.extend(description_error(&req.description));
     if !errs.is_empty() {
         return Err(ApiError::Validation(errs));
     }
@@ -184,6 +186,34 @@ async fn revert_snapshot(
     .await;
     history::record(&s, id, Some(&u), "snapshot_revert", &r).await;
     r?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(patch, path = "/api/instances/{id}/snapshots/{name}",
+    params(("id" = String, Path, description = "UUID o nombre"), ("name" = String, Path, description = "Instantánea")),
+    request_body = UpdateSnapshotRequest, responses(
+    (status = 204, description = "Descripción cambiada"),
+    (status = 400, description = "Descripción demasiado larga"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 404, description = "No existe la VM o la instantánea"),
+))]
+async fn update_snapshot(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path((key, name)): Path<(String, String)>,
+    Json(req): Json<UpdateSnapshotRequest>,
+) -> Result<StatusCode, ApiError> {
+    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
+    if let Some(e) = description_error(&req.description) {
+        return Err(ApiError::Validation(vec![e]));
+    }
+    not_found(&s, id, &name).await?;
+    sqlx::query("UPDATE instance_snapshots SET description = ? WHERE instance_id = ? AND name = ?")
+        .bind(&req.description)
+        .bind(id.to_string())
+        .bind(&name)
+        .execute(&s.pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

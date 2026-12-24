@@ -84,6 +84,8 @@
 	let snapName = $state('');
 	let snapDesc = $state('');
 	let snapBusy = $state(false);
+	/** Instantánea cuya descripción se está editando. */
+	let snapEdit = $state<{ name: string; description: string } | null>(null);
 	let backups = $state<BackupView[]>([]);
 	let stores = $state<BackupStore[]>([]);
 	let pools = $state<NodeThinPool[]>([]);
@@ -211,6 +213,15 @@
 		snapAction(async () => {
 			await api('POST', `/api/instances/${vm!.id}/snapshots`, { name: snapName, description: snapDesc });
 			snapName = snapDesc = '';
+		});
+	}
+
+	function saveSnapDescription(e: SubmitEvent) {
+		e.preventDefault();
+		const { name, description } = snapEdit!;
+		snapAction(async () => {
+			await api('PATCH', `/api/instances/${vm!.id}/snapshots/${encodeURIComponent(name)}`, { description });
+			snapEdit = null;
 		});
 	}
 
@@ -526,9 +537,20 @@
 							<tr class="border-t border-slate-100">
 								<td class="py-1 pr-4 font-medium">{sn.name}</td>
 								<td class="py-1 pr-4 whitespace-nowrap">{formatTime(sn.created_at)}{#if sn.vm_running}<span class="text-slate-600"> · {t('vmd.wantRunning')}</span>{/if}</td>
-								<td class="py-1 pr-4">{sn.description}</td>
+								<td class="py-1 pr-4">
+									{#if snapEdit?.name === sn.name}
+										<form class="flex flex-wrap gap-2" onsubmit={saveSnapDescription}>
+											<input class="input min-w-48 flex-1" maxlength="500" aria-label={t('vmd.description')} bind:value={snapEdit.description} />
+											<button class="btn btn-primary" disabled={snapBusy}>{t('common.save')}</button>
+											<button type="button" class="btn" onclick={() => (snapEdit = null)}>{t('common.cancel')}</button>
+										</form>
+									{:else}
+										{sn.description}
+									{/if}
+								</td>
 								<td class="py-1 whitespace-nowrap">
 									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : undefined} onclick={() => revertSnapshot(sn.name)}>{t('vmd.revert')}</button>
+									<button type="button" class="btn" disabled={snapBusy} aria-label={t('vmd.editSnap', { name: sn.name })} onclick={() => (snapEdit = { name: sn.name, description: sn.description })}>{t('common.edit')}</button>
 									<button type="button" class="btn" disabled={snapBusy} onclick={() => deleteSnapshot(sn.name)}>{t('common.delete')}</button>
 								</td>
 							</tr>

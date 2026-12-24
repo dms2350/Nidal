@@ -757,6 +757,7 @@ export default {
 	'vmd.stopToRevert': 'Shut down the VM to revert to this snapshot',
 	'vmd.revert': 'Revert here',
 	'vmd.snapHelp': 'They save all the disks at the same instant, along with the UEFI variables and the TPM. Those taken before v0.32 only have the disks; those before v0.18, only the system one. With snapshots, no disk can be grown or removed. With the VM running and the QEMU Guest Agent installed, its file systems are frozen first; without it, the disks are as after a power cut.',
+	'vmd.editSnap': 'Edit the description of {name}',
 	'vmd.snapPh': 'before-upgrade',
 	'vmd.descOpt': 'Description (optional)',
 	'vmd.fwIntro': 'Rules are checked in order and the first match wins. Incoming traffic that no rule allows is dropped; outgoing traffic that no rule blocks goes through. Replies to an already open connection always pass.',

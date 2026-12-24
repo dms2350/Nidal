@@ -756,6 +756,7 @@ export default {
 	'vmd.stopToRevert': 'Apaga la VM para volver a esta instantánea',
 	'vmd.revert': 'Volver aquí',
 	'vmd.snapHelp': 'Guardan todos los discos en el mismo instante, con las variables UEFI y el TPM. Las anteriores a la v0.32 llevan solo los discos; las anteriores a la v0.18, solo el del sistema. Con instantáneas no se puede agrandar ni quitar ningún disco. Con la VM encendida y el QEMU Guest Agent instalado, se congelan antes sus sistemas de ficheros; sin él, los discos quedan como tras un corte de luz.',
+	'vmd.editSnap': 'Editar la descripción de {name}',
 	'vmd.snapPh': 'antes-de-actualizar',
 	'vmd.descOpt': 'Descripción (opcional)',
 	'vmd.fwIntro': 'Las reglas se miran en orden y gana la primera que coincide. De entrada, lo que ninguna regla permite se descarta; de salida, pasa todo lo que ninguna regla bloquea. Las respuestas a una conexión ya abierta siempre pasan.',

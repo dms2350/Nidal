@@ -2655,6 +2655,53 @@
             "description": "No existe la VM o la instantánea"
           }
         }
+      },
+      "patch": {
+        "operationId": "update_snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "UUID o nombre",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Instantánea",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Descripción cambiada"
+          },
+          "400": {
+            "description": "Descripción demasiado larga"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No existe la VM o la instantánea"
+          }
+        }
       }
     },
     "/api/instances/{id}/snapshots/{name}/revert": {
@@ -6802,6 +6849,17 @@
             "items": {
               "$ref": "#/components/schemas/Priv"
             }
+          }
+        }
+      },
+      "UpdateSnapshotRequest": {
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
           }
         }
       },

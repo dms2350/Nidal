@@ -905,7 +905,7 @@ export interface paths {
         delete: operations["delete_snapshot"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_snapshot"];
         trace?: never;
     };
     "/api/instances/{id}/snapshots/{name}/revert": {
@@ -2483,6 +2483,9 @@ export interface components {
         };
         UpdateRole: {
             privileges: components["schemas"]["Priv"][];
+        };
+        UpdateSnapshotRequest: {
+            description: string;
         };
         UpgradeStarted: {
             /** @description Versión que se está instalando. */
@@ -5485,6 +5488,54 @@ export interface operations {
         responses: {
             /** @description Borrada (el estado actual de los discos no cambia) */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe la VM o la instantánea */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID o nombre */
+                id: string;
+                /** @description Instantánea */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Descripción cambiada */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Descripción demasiado larga */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -832,6 +832,11 @@ pub struct CreateSnapshotRequest {
     pub description: String,
 }
 
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateSnapshotRequest {
+    pub description: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapshotOp {
     Create,

@@ -1199,6 +1199,15 @@ mod tests {
             .call("POST", "/api/instances/web/snapshots", Some(snap("-mal")))
             .await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
+        for (name, text, expected) in [
+            ("antes", "nueva".to_owned(), StatusCode::NO_CONTENT),
+            ("antes", "x".repeat(501), StatusCode::BAD_REQUEST),
+            ("otra", "nueva".to_owned(), StatusCode::NOT_FOUND),
+        ] {
+            let path = format!("/api/instances/web/snapshots/{name}");
+            let body = Some(json!({"description": text}));
+            assert_eq!(app.call("PATCH", &path, body).await.0, expected);
+        }
         // Con instantáneas el disco no crece; volver exige la VM apagada.
         let (st, _) = app
             .call("PATCH", "/api/instances/web", Some(json!({"disk_gb": 30})))
@@ -1213,6 +1222,7 @@ mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
         let (_, list) = app.call("GET", "/api/instances/web/snapshots", None).await;
         assert_eq!(list[0]["name"], "antes");
+        assert_eq!(list[0]["description"], "nueva");
         let (st, _) = app
             .call("DELETE", "/api/instances/web/snapshots/antes", None)
             .await;

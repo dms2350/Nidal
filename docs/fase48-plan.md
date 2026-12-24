@@ -9,7 +9,7 @@
 - **v0.48.1. Usuario y claves de cloud-init después de crear.**
 - **v0.48.2. Espera entre VMs y plazo de apagado.**
 - **v0.48.3. Apagado ordenado con el nodo.** Hasta la v0.48.2, al apagar el nodo systemd terminaba QEMU y para la VM era un corte de corriente.
-- **v0.48.4. Instantáneas con RAM** y editar su descripción. Pendiente.
+- **v0.48.4. Instantáneas con RAM** (pendiente) y editar su descripción (hecho).
 - **v0.48.5. Historial con filtros, duración y detalle, y permisos en la ficha.** Pendiente.
 
 ## Decisiones de la v0.48.0
