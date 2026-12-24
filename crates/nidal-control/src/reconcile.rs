@@ -6,13 +6,14 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use nidal_common::{DEFAULT_PROJECT_ID, DesiredState, DhcpHost, ObservedState};
+use sqlx::AssertSqlSafe;
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::{from_db, load_spec, refresh, to_db};
+use crate::api::instances::{from_db, load_spec, lock_for_task, refresh, to_db};
 use crate::auth::now;
 use crate::db;
 use crate::error::ApiError;
@@ -72,26 +73,37 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
         }
     }
     // Un host recién arrancado no tiene montados los NFS donde están los discos de sus VMs.
-    if !booted.is_empty()
-        && let Err(e) = crate::api::backup_stores::mount_for_vms(s, &booted).await
-    {
-        error!("almacenes de las VMs: {e:?}");
+    let mut unmounted = HashSet::new();
+    if !booted.is_empty() {
+        match crate::api::backup_stores::mount_for_vms(s, &booted).await {
+            Ok(failed) => unmounted = failed,
+            Err(e) => error!("almacenes de las VMs: {e:?}"),
+        }
     }
     // En orden de arranque: al arrancar el host las VMs se encienden una tras otra en este orden.
-    let rows: Vec<(String, String, bool, String, bool)> = sqlx::query_as(
-        "SELECT id, desired_state, autostart, node_id, ha FROM instances
+    let rows: Vec<(String, String, bool, String, bool, String, bool)> = sqlx::query_as(
+        "SELECT id, desired_state, autostart, node_id, ha, store, waiting_store IS NOT NULL FROM instances
          WHERE project_id = ? ORDER BY start_order, created_at",
     )
     .bind(DEFAULT_PROJECT_ID.to_string())
     .fetch_all(&s.pool)
     .await?;
     let mut known = HashSet::new();
-    for (id, desired, autostart, node_id, ha) in rows {
+    for (id, desired, autostart, node_id, ha, store, waiting) in rows {
         let Ok(id) = Uuid::parse_str(&id) else {
             continue;
         };
         known.insert(id);
         let result = match from_db::<DesiredState>(&desired) {
+            Ok(DesiredState::Running) if waiting && !booted.contains(&node_id) => {
+                keep_waiting(s, id).await
+            }
+            Ok(desired)
+                if (autostart || ha && desired == DesiredState::Running)
+                    && unmounted.contains(&(node_id.clone(), store.clone())) =>
+            {
+                wait_for_store(s, id, &node_id, &store).await
+            }
             Ok(desired) => {
                 let autostart = booted.contains(&node_id).then_some(autostart);
                 reconcile_one(s, id, desired, boot, autostart, ha.then_some(&node_id)).await
@@ -118,6 +130,112 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
 
 async fn start(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     crate::api::instances::boot(s, &load_spec(s, id).await?).await
+}
+
+/// El host acaba de arrancar y el NFS con los discos de la VM no se pudo montar: la encenderá
+/// `start_waiting` cuando se pueda (docs/fase43-plan.md).
+async fn wait_for_store(
+    s: &AppState,
+    id: Uuid,
+    node_id: &str,
+    store: &str,
+) -> Result<(), ApiError> {
+    // Con límite: una tarea larga sobre la VM no puede parar la reconciliación de las demás.
+    let _guard = lock_for_task(s, id).await?;
+    if s.node_of(id).await?.observe(id).await? == ObservedState::Stopped {
+        sqlx::query("UPDATE instances SET waiting_store = ?, desired_state = ? WHERE id = ?")
+            .bind(format!("{node_id}/{store}"))
+            .bind(to_db(&DesiredState::Running))
+            .bind(id.to_string())
+            .execute(&s.pool)
+            .await?;
+        let why = format!("el almacén {store} no responde: la VM se encenderá sola cuando vuelva");
+        warn!(%id, "{why}");
+        history::record::<()>(s, id, None, "autostart", &Err(ApiError::Conflict(why))).await;
+    }
+    refresh(s, id, None).await
+}
+
+/// ¿Sigue valiendo la espera? No si la VM cambió de nodo o de almacén, o ya no se enciende sola.
+/// Encenderla borra `waiting_store`; apagarla cambia el estado deseado.
+const STILL_WAITING: &str = "waiting_store = node_id || '/' || store AND (autostart = 1 OR ha = 1)";
+
+/// Una VM que espera a su almacén está apagada, pero no la apagó el invitado.
+async fn keep_waiting(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let Some(_guard) = s.locks.try_lock(id) else {
+        return Ok(());
+    };
+    let valid: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {STILL_WAITING} FROM instances
+         WHERE id = ? AND waiting_store IS NOT NULL AND desired_state = 'running'"
+    )))
+    .bind(id.to_string())
+    .fetch_optional(&s.pool)
+    .await?;
+    refresh(
+        s,
+        id,
+        (valid == Some(false)).then_some(DesiredState::Stopped),
+    )
+    .await
+}
+
+/// Enciende, en orden de arranque, las VMs que esperaban a un almacén que ya está montado.
+/// `unmounted`: los que siguen sin estarlo, de `mount_all`.
+async fn start_waiting(
+    s: &AppState,
+    unmounted: &HashSet<(String, String)>,
+) -> Result<(), ApiError> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT id, node_id, store FROM instances
+         WHERE project_id = ? AND desired_state = 'running' AND {STILL_WAITING}
+         ORDER BY start_order, created_at"
+    )))
+    .bind(DEFAULT_PROJECT_ID.to_string())
+    .fetch_all(&s.pool)
+    .await?;
+    for (sid, node_id, store) in rows {
+        // De las VMs HA de un nodo que no responde se ocupa la recuperación.
+        if s.down.since(&node_id).is_some() || unmounted.contains(&(node_id, store)) {
+            continue;
+        }
+        let Ok(id) = Uuid::parse_str(&sid) else {
+            continue;
+        };
+        if let Err(e) = start_one_waiting(s, id).await {
+            error!(%id, "encendido tras esperar al almacén: {e:?}");
+        }
+    }
+    Ok(())
+}
+
+async fn start_one_waiting(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    // Ocupada: en la siguiente vuelta.
+    let Some(_guard) = s.locks.try_lock(id) else {
+        return Ok(());
+    };
+    // Mientras se encendían las anteriores, el usuario pudo apagarla o moverla.
+    let valid: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM instances
+         WHERE id = ? AND desired_state = 'running' AND {STILL_WAITING})"
+    )))
+    .bind(id.to_string())
+    .fetch_one(&s.pool)
+    .await?;
+    if !valid || s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
+        return Ok(());
+    }
+    info!(%id, "el almacén de la VM ya responde: inicio automático");
+    let r = start(s, id).await;
+    history::record(s, id, None, "autostart", &r).await;
+    // Un solo intento, como al arrancar el host: si falla ahora, no es por el almacén.
+    let desired = if r.is_ok() {
+        DesiredState::Running
+    } else {
+        DesiredState::Stopped
+    };
+    refresh(s, id, Some(desired)).await?;
+    r
 }
 
 /// `autostart`: `Some` solo si el host acaba de arrancar (si la VM tiene inicio automático).
@@ -322,12 +440,16 @@ pub fn spawn_periodic(state: AppState) -> JoinHandle<()> {
 }
 
 /// Los almacenes van aparte: uno que no responde tarda hasta un minuto por nodo, y no debe retrasar
-/// el arranque de Nidal ni el estado de las VMs.
+/// el arranque de Nidal ni el estado de las VMs. Al montarse uno, se encienden las VMs que lo esperaban.
 pub fn spawn_stores(state: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            if let Err(e) = crate::api::backup_stores::mount_all(&state).await {
-                error!("almacenes de copias: {e:?}");
+            let r = match crate::api::backup_stores::mount_all(&state).await {
+                Ok(unmounted) => start_waiting(&state, &unmounted).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = r {
+                error!("almacenes: {e:?}");
             }
             tokio::time::sleep(PERIOD).await;
         }
@@ -337,6 +459,7 @@ pub fn spawn_stores(state: AppState) -> JoinHandle<()> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering::SeqCst;
 
     use nidal_common::ImageInfo;
     use serde_json::{Value, json};
@@ -479,6 +602,123 @@ mod tests {
         let (mount, start) = (at("mount_backup_store nas"), at("start"));
         assert!(mount.is_some() && mount < start, "{calls:?}");
         assert_eq!(at("mount_backup_store copias"), None, "{calls:?}");
+    }
+
+    /// VMs con los discos en `nas`, en un host que acaba de arrancar antes que el NAS.
+    async fn booted_before_the_nas(names: &[&str]) -> (TestApp, Vec<Uuid>) {
+        let app = TestApp::new().await;
+        let store = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(store)).await;
+        let mut ids = vec![];
+        for name in names {
+            let id = create(&app, name).await;
+            app.node.set_state(id, ObservedState::Stopped);
+            ids.push(id);
+        }
+        sqlx::query("UPDATE instances SET store = 'nas'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.node.started.lock().unwrap().clear();
+        app.node.host_booted.store(true, SeqCst);
+        app.node.fail_mount.store(true, SeqCst);
+        (app, ids)
+    }
+
+    /// Una vuelta del bucle de los almacenes.
+    async fn stores_round(app: &TestApp) {
+        let unmounted = crate::api::backup_stores::mount_all(&app.state)
+            .await
+            .unwrap();
+        start_waiting(&app.state, &unmounted).await.unwrap();
+    }
+
+    fn started(app: &TestApp) -> Vec<String> {
+        app.node.started.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn vms_wait_for_a_nas_that_boots_after_the_host() {
+        let (app, ids) = booted_before_the_nas(&["a", "b", "off"]).await;
+        for (name, body) in [
+            ("a", json!({"start_order": 2})),
+            ("b", json!({"start_order": 1})),
+            ("off", json!({"autostart": false})),
+        ] {
+            app.call("PATCH", &format!("/api/instances/{name}"), Some(body))
+                .await;
+        }
+        reconcile(&app.state, true).await.unwrap();
+        // Varias vueltas, y un reinicio de Nidal entre medias: siguen esperando.
+        for boot in [false, true, false] {
+            stores_round(&app).await;
+            reconcile(&app.state, boot).await.unwrap();
+        }
+        assert!(started(&app).is_empty());
+        assert_eq!(
+            states(&app, ids[0]).await,
+            ("running".into(), "stopped".into())
+        );
+        assert_eq!(
+            states(&app, ids[2]).await,
+            ("stopped".into(), "stopped".into())
+        );
+        app.node.fail_mount.store(false, SeqCst);
+        stores_round(&app).await;
+        stores_round(&app).await;
+        assert_eq!(started(&app), ["b", "a"]);
+        let (_, ev) = app.call("GET", "/api/instances/a/events", None).await;
+        let errors: Vec<_> = ev
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["action"] == "autostart")
+            .map(|e| e["error"].is_string())
+            .collect();
+        assert_eq!(
+            errors,
+            [false, true],
+            "una entrada al esperar y otra al encender: {ev}"
+        );
+        // Ya no espera: un apagado desde dentro se respeta.
+        app.node.set_state(ids[0], ObservedState::Stopped);
+        reconcile(&app.state, false).await.unwrap();
+        stores_round(&app).await;
+        assert_eq!(
+            states(&app, ids[0]).await,
+            ("stopped".into(), "stopped".into())
+        );
+        assert_eq!(started(&app).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_vm_is_not_started_if_the_user_changed_it() {
+        let (app, ids) = booted_before_the_nas(&["stopped", "manual", "moved", "failed"]).await;
+        reconcile(&app.state, true).await.unwrap();
+        app.call("POST", "/api/instances/stopped/stop", None).await;
+        app.call(
+            "PATCH",
+            "/api/instances/manual",
+            Some(json!({"autostart": false})),
+        )
+        .await;
+        sqlx::query("UPDATE instances SET store = 'local' WHERE name = 'moved'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.node.fail_mount.store(false, SeqCst);
+        // La que sí se intenta falla por otra causa: no se repite.
+        app.node.fail_start.store(true, SeqCst);
+        stores_round(&app).await;
+        app.node.fail_start.store(false, SeqCst);
+        reconcile(&app.state, false).await.unwrap();
+        stores_round(&app).await;
+        assert!(started(&app).is_empty(), "{:?}", started(&app));
+        for id in ids {
+            assert_eq!(states(&app, id).await, ("stopped".into(), "stopped".into()));
+        }
+        let (_, ev) = app.call("GET", "/api/instances/moved/events", None).await;
+        assert!(!ev.to_string().contains("guest_shutdown"), "{ev}");
     }
 
     #[tokio::test]

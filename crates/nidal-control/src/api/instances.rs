@@ -901,12 +901,12 @@ pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiErr
     firewall_logged(s, spec.id).await;
     s.node_of(spec.id).await?.start(spec).await?;
     let sid = spec.id.to_string();
-    sqlx::query!(
-        "UPDATE instances SET booted_vcpus = ?, booted_memory_mb = ? WHERE id = ?",
-        spec.vcpus,
-        spec.memory_mb,
-        sid
+    sqlx::query(
+        "UPDATE instances SET booted_vcpus = ?, booted_memory_mb = ?, waiting_store = NULL WHERE id = ?",
     )
+    .bind(spec.vcpus)
+    .bind(spec.memory_mb)
+    .bind(sid)
     .execute(&s.pool)
     .await?;
     Ok(())

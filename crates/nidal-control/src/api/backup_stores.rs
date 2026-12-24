@@ -313,8 +313,10 @@ async fn delete_store(
 }
 
 /// Monta en cada nodo los almacenes NFS y le da los S3 (el agente no hace nada si ya los tiene). Un
-/// fallo se registra y no corta: las copias a ese almacén fallarán con «no está montado».
-pub async fn mount_all(s: &AppState) -> Result<(), ApiError> {
+/// fallo se registra y no corta: las copias a ese almacén fallarán con «no está montado». Devuelve
+/// los que fallaron: (nodo, almacén).
+pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiError> {
+    let mut failed = HashSet::new();
     for store in rows(s).await? {
         let s3 = store.s3.as_deref().map(parse_s3).transpose()?;
         for (node_id, node) in s.all_nodes() {
@@ -327,14 +329,20 @@ pub async fn mount_all(s: &AppState) -> Result<(), ApiError> {
             };
             if let Err(e) = r {
                 tracing::error!(node = %node_id, "montar el almacén {}: {e:#}", store.name);
+                failed.insert((node_id, store.name.clone()));
             }
         }
     }
-    Ok(())
+    Ok(failed)
 }
 
-/// Monta en los nodos `nodes` los NFS donde tienen discos sus VMs.
-pub async fn mount_for_vms(s: &AppState, nodes: &HashSet<String>) -> Result<(), ApiError> {
+/// Monta en los nodos `nodes` los NFS donde tienen discos sus VMs. Devuelve los que fallaron, como
+/// `mount_all`.
+pub async fn mount_for_vms(
+    s: &AppState,
+    nodes: &HashSet<String>,
+) -> Result<HashSet<(String, String)>, ApiError> {
+    let mut failed = HashSet::new();
     let used: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT DISTINCT i.node_id, b.name, b.server, b.export
          FROM instances i JOIN backup_stores b ON b.name = i.store WHERE b.s3 IS NULL",
@@ -348,9 +356,10 @@ pub async fn mount_for_vms(s: &AppState, nodes: &HashSet<String>) -> Result<(), 
         let node = super::backups::node_by_id(s, &node_id)?;
         if let Err(e) = node.mount_backup_store(&name, &server, &export).await {
             tracing::error!(node = %node_id, "montar el almacén {name}: {e:#}");
+            failed.insert((node_id, name));
         }
     }
-    Ok(())
+    Ok(failed)
 }
 
 #[cfg(test)]

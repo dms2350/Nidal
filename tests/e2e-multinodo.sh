@@ -459,6 +459,22 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   wait_ssh 120 || fail "SSH no respondió en la VM del almacén ($IP)"
   ssh_vm 'echo nidal | sudo tee /var/marca-nfs >/dev/null && sync'
   nidal vm stop e2e-nfs
+  # v0.43: el host arranca antes que el NAS. La VM espera, y se enciende sola cuando el NFS vuelve.
+  kill -TERM "$SERVER_PID"; wait "$SERVER_PID" || true; SERVER_PID=""
+  umount "$WORK/backup-stores/nas"
+  exportfs -u "127.0.0.1:$NFS_DIR"
+  rm "$RUN_DIR/host-booted"
+  start_server --notify-webhook "http://127.0.0.1:$HOOK_PORT"
+  api "$SERVER_URL/api/instances/$ID2/events" \
+    | jq -e '.[0] | .action == "autostart" and (.error | contains("no responde"))' >/dev/null \
+    || fail "la VM no quedó esperando al NAS"
+  sleep 35 # una vuelta entera de la reconciliación: no se da por apagada
+  api "$SERVER_URL/api/instances/$ID2" \
+    | jq -e '.desired_state == "running" and .observed_state == "stopped"' >/dev/null \
+    || fail "la VM dejó de esperar al NAS"
+  exportfs -o rw,sync,no_root_squash,no_subtree_check "127.0.0.1:$NFS_DIR"
+  wait_ssh 180 || fail "la VM no se encendió sola al volver el NAS"
+  nidal vm stop e2e-nfs
   run_task "/api/instances/$ID2/migrate" "$(jq -nc --arg n "$NODE" '{node: $n}')" 300
   [ "$(api "$SERVER_URL/api/instances/$ID2" | jq -r .node)" = "$NODE" ] || fail "la VM no pasó a $NODE"
   [ -L "$WORK2/instances/$ID2" ] || fail "el destino no enlazó los discos"

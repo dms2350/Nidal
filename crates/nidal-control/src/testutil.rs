@@ -81,6 +81,8 @@ pub struct FakeNode {
     pub full: AtomicBool,
     pub watchdog: Mutex<Option<WatchdogState>>,
     pub thin_pools: Mutex<Vec<nidal_common::ThinPool>>,
+    /// `mount_backup_store` falla (el NAS no responde).
+    pub fail_mount: AtomicBool,
     /// `move_disks` a este almacén falla.
     pub full_store: Mutex<Option<String>>,
     /// Nombres de las VMs arrancadas, en orden.
@@ -676,6 +678,7 @@ impl NodeApi for FakeNode {
         export: &str,
     ) -> anyhow::Result<()> {
         self.record(&format!("mount_backup_store {name} {server}:{export}"));
+        anyhow::ensure!(!self.fail_mount.load(Ordering::SeqCst), "fallo programado");
         Ok(())
     }
 
