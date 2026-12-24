@@ -396,7 +396,7 @@
 					</label>
 					<div>
 						<label for="order" class="mb-1 block text-sm">{t('vmd.order')}</label>
-						<input id="order" type="number" class="input w-24" min="0" max="9999" bind:value={settings.start_order} disabled={!settings.autostart} aria-describedby="order-help" />
+						<input id="order" type="number" class="input w-24" min="0" max="9999" bind:value={settings.start_order} required aria-describedby="order-help" />
 					</div>
 					<div>
 						<label for="delay" class="mb-1 block text-sm">{t('vmd.delay')}</label>

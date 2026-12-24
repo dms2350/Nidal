@@ -10,8 +10,8 @@ use axum::http::StatusCode;
 use nidal_common::{
     CloudInit, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display,
     FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB,
-    NicSpec, ObservedState, ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name,
-    is_shared_store, is_thin_pool, validate, validate_cloud_init, validate_update,
+    NicSpec, ObservedState, ShutdownTimeout, StopPlan, UpdateInstanceRequest, is_image_name,
+    is_iso_name, is_shared_store, is_thin_pool, validate, validate_cloud_init, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -556,6 +556,23 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
     })
 }
 
+/// El nodo apaga él solo sus VMs cuando se apaga: aquí se le dice en qué orden y con qué plazo. Si
+/// falla (un nodo anterior a la v0.48.3), la VM sigue como estaba.
+pub(crate) async fn send_stop_plan(s: &AppState, id: Uuid) {
+    let sent = async {
+        let (order, secs) =
+            sqlx::query_as("SELECT start_order, shutdown_timeout FROM instances WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_one(&s.pool)
+                .await?;
+        let plan = StopPlan { order, secs };
+        Ok::<_, ApiError>(s.node_of(id).await?.set_stop_plan(id, plan).await?)
+    };
+    if let Err(e) = sent.await {
+        tracing::warn!(%id, "orden y plazo de apagado: {e:?}");
+    }
+}
+
 /// Un fallo del DHCP no debe impedir crear o borrar la VM: la reconciliación lo reintenta.
 pub(crate) async fn sync_dhcp_logged(s: &AppState) {
     if let Err(e) = reconcile::sync_dhcp(s).await {
@@ -673,6 +690,9 @@ async fn update_instance(
         .map_err(ApiError::from);
         history::record(&s, id, Some(&u), "settings", &r).await;
         r?;
+        if req.start_order.is_some() || req.shutdown_timeout.is_some() {
+            send_stop_plan(&s, id).await;
+        }
     }
     if let Some(ha) = req.ha {
         set_ha(&s, id, ha).await?;
@@ -1265,9 +1285,11 @@ pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiErr
             .bind(sid)
             .execute(&s.pool)
             .await?;
+        send_stop_plan(s, spec.id).await;
         return Ok(());
     }
     node.start(spec).await?;
+    send_stop_plan(s, spec.id).await;
     sqlx::query(
         "UPDATE instances SET booted_vcpus = ?, booted_memory_mb = ?, waiting_store = NULL WHERE id = ?",
     )
@@ -2602,6 +2624,7 @@ async fn migrate_live(
     }
     firewall_logged(state, id).await;
     let resumed = dest.resume(id).await;
+    send_stop_plan(state, id).await;
     if let Err(e) = src.release_instance(id).await {
         tracing::warn!("no se pudo soltar la VM {id} en el nodo de origen: {e:#}");
     }

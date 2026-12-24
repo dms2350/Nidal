@@ -577,6 +577,10 @@ mod tests {
             (&v["shutdown_timeout"], &v["start_delay"]),
             (&json!(300), &json!(5))
         );
+        // El nodo lo sabe desde que se enciende, y cada vez que cambia.
+        let plans = app.node.calls();
+        let plans = plans.iter().filter(|c| c.starts_with("set_stop_plan"));
+        assert!(plans.eq(["set_stop_plan 0 30", "set_stop_plan 0 300"]));
         let url = "/api/instances/web/stop";
         let force = async {
             while !app.node.calls().contains(&"shutdown".to_owned()) {

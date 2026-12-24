@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostInfo, ImageInfo, InstanceSpec,
-    LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp, UsbDevice,
+    LiveResize, NetworkSpec, ObservedState, Progress, RuntimeInfo, SnapshotOp, StopPlan, UsbDevice,
     VmCounters, VmFirewall,
 };
 
@@ -171,6 +171,8 @@ pub trait NodeApi: Send + Sync {
     /// Límite de CPU de una VM en marcha, en % de un núcleo; `None` lo quita. Parada, no hace nada:
     /// lo pone el arranque.
     async fn set_cpu_limit(&self, id: Uuid, percent: Option<u32>) -> anyhow::Result<()>;
+    /// Cómo apagar esta VM en marcha si se apaga el nodo. Parada, no hace nada.
+    async fn set_stop_plan(&self, id: Uuid, plan: StopPlan) -> anyhow::Result<()>;
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>>;
     /// Deja una VM en marcha con esos USB del nodo y ninguno más. Parada, no hace nada: los conecta el
     /// arranque.

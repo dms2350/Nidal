@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.48.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.48.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.48.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.48.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -266,6 +266,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.48.0**: rename a VM, clock in local time and device boot order. All three are in the Options tab. The name can be changed while the VM is running, and it is also the one the internal network gives over DNS; the name of the installed system is changed inside the VM. "Clock in local time" gives the VM the local time of the node instead of UTC, as Windows expects; the assistant turns it on when you choose Windows. "Device boot order" says what the VM tries first among its disks, its two CDs and its network cards, for example to install from a CD when the disk is already in use, or to boot from the network. The clock and the order are changed with the VM stopped, and are kept when cloning it and when restoring a backup as a new VM. Also in the API (`PATCH /api/instances/{id}` with `name`, `rtc_local` and `boot_order`). Upgrade the other nodes too: one with an older version starts its VMs without the local clock and with the usual order.
 - **v0.48.1**: user and SSH keys after creating the VM. In the Options tab of a VM created from a cloud image you can change the user and the SSH keys that cloud-init sets up, for example to let in another person or after losing a key. It can be done while the VM is running, and the system applies it on its next boot: it creates the user if it does not exist and adds the keys. It deletes nothing: a key or a user the VM already has is removed inside it. Clones are created with the new ones. A VM installed from an ISO, or created without keys, does not use cloud-init and does not have this. Also in the API (`GET` and `PUT /api/instances/{id}/cloud-init`). Upgrade the other nodes too: one with an older version rejects it.
 - **v0.48.2**: wait between VMs and time to shut down. In the Options tab of a VM, "Wait" is how many seconds pass, when the node boots, from the moment that VM starts until the next one in the start order does, for example to give a database time before the servers that use it. Highly available VMs do not wait. "Time to shut down" is how long Nidal waits for the system of the VM when you shut it down or reboot it, from 10 to 300 seconds (until now, always 30); "Force stop" can now be used during that time. Both are kept when cloning and when restoring a backup as a new VM. Also in the API (`PATCH /api/instances/{id}` with `start_delay` and `shutdown_timeout`).
+- **v0.48.3**: VMs shut down in order with the node. Until now, powering off or rebooting a node was a power cut for its VMs. Now Nidal asks each one to shut down and waits for its "Time to shut down" before cutting it. It goes in the opposite order to booting: the highest start order numbers first, and equal numbers at the same time. On a secondary node, highly available VMs shut down first and in under a minute, because another node is going to start them; a paused VM is cut. The node takes as long to power off as its VMs do, up to 30 minutes. Upgrading Nidal does not shut down any VM, and those already running when you upgrade are shut down properly too. Upgrade the other nodes too: one with an older version still cuts its VMs.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

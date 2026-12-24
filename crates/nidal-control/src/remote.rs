@@ -13,8 +13,8 @@ use nidal_common::{
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostInfo,
     IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize,
     NetworkSpec, NodeApi, ObservedState, Progress, RemoteError, RuntimeInfo, S3Store, SnapshotOp,
-    TASK_PATH, Task, TaskLine, UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE, VmCounters,
-    VmFileQuery, VmFirewall,
+    StopPlan, TASK_PATH, Task, TaskLine, UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE,
+    VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -329,6 +329,9 @@ impl NodeApi for RemoteNode {
     async fn set_usb(&self, id: Uuid, devices: &[String]) -> anyhow::Result<()> {
         let devices = devices.to_vec();
         self.call(Call::SetUsb { id, devices }).await
+    }
+    async fn set_stop_plan(&self, id: Uuid, plan: StopPlan) -> anyhow::Result<()> {
+        self.call(Call::SetStopPlan { id, plan }).await
     }
     async fn set_cpu_limit(&self, id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
         self.call(Call::SetCpuLimit { id, percent }).await

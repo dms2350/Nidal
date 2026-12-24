@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::{from_db, load_spec, lock_for_task, refresh, to_db};
+use crate::api::instances::{from_db, load_spec, lock_for_task, refresh, send_stop_plan, to_db};
 use crate::auth::now;
 use crate::db;
 use crate::error::ApiError;
@@ -383,6 +383,9 @@ async fn reconcile_one(
         }
         (_, ObservedState::Error, _) => warn!(%id, "la instancia está en estado de error"),
         _ => {}
+    }
+    if boot && !observed.is_off() {
+        send_stop_plan(s, id).await;
     }
     refresh(s, id, new_desired).await
 }

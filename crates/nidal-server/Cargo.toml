@@ -42,6 +42,9 @@ assets = [
     ["target/release/nidal-server", "usr/bin/", "755"],
     ["target/release/nidal", "usr/bin/", "755"],
     ["../../packaging/deb/nidal.default", "etc/default/nidal", "644"],
+    ["../../packaging/deb/nidal-guests.service", "usr/lib/systemd/system/", "644"],
+    ["../../packaging/deb/nidal-vm.conf", "usr/lib/systemd/system/nidal-vm-.service.d/nidal.conf", "644"],
+    ["../../packaging/deb/nidal-vm.conf", "usr/lib/systemd/system/nidal-tpm-.service.d/nidal.conf", "644"],
     ["../../README.md", "usr/share/doc/nidal/", "644"],
 ]
 conf-files = ["/etc/default/nidal"]

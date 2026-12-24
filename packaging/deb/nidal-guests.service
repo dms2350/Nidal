@@ -1,0 +1,15 @@
+[Unit]
+Description=Nidal (apagado ordenado de las VMs con el host)
+Documentation=https://github.com/dms2350/Nidal
+# Al apagar, systemd va al revés que estos «Before»: primero para nidal-server, después esto y, al
+# final, las unidades de las VMs (nidal-vm-.service.d y nidal-tpm-.service.d).
+Before=nidal-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/nidal
+# Solo hace algo si el host se está apagando.
+ExecStop=/usr/bin/nidal-server --stop-guests
+# Cada VM lleva su plazo, y systemd fuerza el apagado del host a los 30 minutos.
+TimeoutStopSec=infinity

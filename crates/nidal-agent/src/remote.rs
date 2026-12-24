@@ -92,6 +92,13 @@ fn restore_contact(run_dir: &Path) -> Instant {
     now.checked_sub(silent).unwrap_or(now)
 }
 
+/// Cuándo tienen que estar muertas las VMs HA de este nodo si el agente ya no va a volver; `None` en
+/// el nodo del control, que no tiene autocerco.
+pub(crate) fn fence_deadline(run_dir: &Path) -> Option<Instant> {
+    let fenced = run_dir.join(CONTACT_FILE).exists();
+    fenced.then(|| restore_contact(run_dir) + FENCE_AFTER)
+}
+
 /// Apunta en `last` la hora de cada petición (solo el control puede llamar: mTLS).
 fn track_contact(r: Router, last: Arc<Mutex<Instant>>) -> Router {
     r.layer(axum::middleware::map_request(move |req: Request| {
@@ -421,6 +428,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::WriteCloudInit { spec } => v(node.write_cloud_init(&spec).await?)?,
         Call::UsbDevices => v(node.usb_devices().await?)?,
         Call::SetUsb { id, devices } => v(node.set_usb(id, &devices).await?)?,
+        Call::SetStopPlan { id, plan } => v(node.set_stop_plan(id, plan).await?)?,
         Call::SetCpuLimit { id, percent } => v(node.set_cpu_limit(id, percent).await?)?,
         Call::SetDiskOptions { spec, slot } => v(node.set_disk_options(&spec, slot).await?)?,
         Call::SetNicOptions { spec, slot } => v(node.set_nic_options(&spec, slot).await?)?,
@@ -479,7 +487,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let run = dir.path();
         let restored = || restore_contact(run).elapsed().as_secs();
+        assert!(fence_deadline(run).is_none(), "nodo del control");
         assert_eq!(restored(), 0, "sin fichero, ahora");
+        assert!(fence_deadline(run).unwrap() <= Instant::now() + FENCE_AFTER);
         assert!(run.join(CONTACT_FILE).exists());
         for (silent, expected) in [(30, 30), (55, 45), (90, 90)] {
             save_contact(run, Duration::from_secs(silent));

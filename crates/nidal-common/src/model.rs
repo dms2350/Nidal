@@ -490,6 +490,21 @@ pub struct LiveResize {
     pub disk_gb: Option<u32>,
 }
 
+/// Cómo se apaga una VM cuando se apaga su nodo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopPlan {
+    /// El orden de arranque: al apagar, al revés.
+    pub order: u32,
+    /// Lo que se espera a su sistema antes de cortarla.
+    pub secs: u32,
+}
+
+impl Default for StopPlan {
+    fn default() -> Self {
+        StopPlan { order: 0, secs: 30 }
+    }
+}
+
 /// Especificación completa de una instancia: el agente no guarda estado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceSpec {

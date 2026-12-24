@@ -11,8 +11,8 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
     ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
-    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, UsbDevice,
-    VmCounters, VmFirewall, WatchdogState,
+    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, StopPlan,
+    UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -564,6 +564,11 @@ impl NodeApi for FakeNode {
             spec.ssh_keys.len()
         ));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
+    async fn set_stop_plan(&self, _id: Uuid, plan: StopPlan) -> anyhow::Result<()> {
+        self.record(&format!("set_stop_plan {} {}", plan.order, plan.secs));
         Ok(())
     }
 

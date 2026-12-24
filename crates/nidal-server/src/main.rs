@@ -67,6 +67,9 @@ struct Config {
     /// y sin tocar el directorio de ejecución. Lo usa el instalador de la ISO.
     #[arg(long)]
     init_only: bool,
+    /// Apaga las VMs del nodo, si el host se está apagando, y sale. Lo usa nidal-guests.service.
+    #[arg(long)]
+    stop_guests: bool,
     /// Nodo secundario: solo expone las llamadas del agente por mTLS, sin web ni base de datos.
     #[arg(long, env = "NIDAL_AGENT_ONLY", requires = "client_ca")]
     agent_only: bool,
@@ -104,6 +107,9 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+    if cfg.stop_guests {
+        return Agent::new(cfg.data_dir, cfg.run_dir).stop_guests().await;
+    }
     // La URL del webhook suele llevar su clave dentro.
     let webhook = cfg.notify_webhook.take();
     info!(?cfg, webhook = webhook.is_some(), "configuración efectiva");

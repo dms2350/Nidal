@@ -134,6 +134,8 @@ jobs:
             nidal-server --version
             nidal --version
             dpkg -L nidal | grep -q nidal-server.service
+            test -f /usr/lib/systemd/system/nidal-guests.service
+            test -f /usr/lib/systemd/system/nidal-vm-.service.d/nidal.conf
             dpkg -L nidal | grep -q /etc/default/nidal'
       - uses: actions/upload-artifact@v7
         with:

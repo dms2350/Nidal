@@ -178,6 +178,14 @@ async fn stop(units: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Mata QEMU sin esperar a nada, ni a otras unidades.
+pub async fn kill(id: Uuid) {
+    let svc = format!("{}.service", unit_name(id));
+    if let Err(e) = run("systemctl", &["kill", "--signal=SIGKILL", &svc]).await {
+        tracing::error!(%id, "{e:#}");
+    }
+}
+
 /// Espera a que la unidad deje de estar activa; `false` si se agota el tiempo.
 pub async fn wait_inactive(id: Uuid, timeout: Duration) -> anyhow::Result<bool> {
     let deadline = tokio::time::Instant::now() + timeout;

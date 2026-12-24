@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec,
-    LiveResize, NetworkSpec, Progress, S3Store, ShutdownTimeout, SnapshotOp, VmFirewall,
+    LiveResize, NetworkSpec, Progress, S3Store, ShutdownTimeout, SnapshotOp, StopPlan, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -154,6 +154,11 @@ pub enum Call {
     SetCpuLimit {
         id: Uuid,
         percent: Option<u32>,
+    },
+    /// Nueva en la v0.48.3: un nodo anterior la rechaza.
+    SetStopPlan {
+        id: Uuid,
+        plan: StopPlan,
     },
     /// Nuevas en la v0.47.5: un nodo anterior las rechaza.
     UsbDevices,

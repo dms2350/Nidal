@@ -9,6 +9,7 @@ pub mod cloudinit;
 pub mod dhcp;
 pub mod download;
 pub mod firewall;
+pub mod guests;
 pub mod hibernate;
 pub mod hotplug;
 pub mod import;
@@ -37,7 +38,7 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi, ObservedState, Progress,
-    RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, UsbDevice,
+    RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, StopPlan, TPM_STATE, UsbDevice,
     VmCounters, VmFirewall, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name,
     is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
 };
@@ -960,6 +961,10 @@ impl NodeApi for Agent {
         }
         let options = disk_options_at(&spec.disk_options, slot);
         hotplug::limit_disk(&mut self.qmp(spec.id).await?, slot, &options).await
+    }
+
+    async fn set_stop_plan(&self, id: Uuid, plan: StopPlan) -> anyhow::Result<()> {
+        self.write_stop_plan(id, plan).await
     }
 
     async fn set_cpu_limit(&self, id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {

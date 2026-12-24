@@ -8,9 +8,9 @@
 - **v0.48.0. Nombre, reloj en hora local y orden de arranque.**
 - **v0.48.1. Usuario y claves de cloud-init después de crear.**
 - **v0.48.2. Espera entre VMs y plazo de apagado.**
-- **Apagado ordenado con el nodo.** Pendiente: hoy, al apagar el nodo, systemd termina QEMU y para la VM es un corte de corriente.
-- **v0.48.3. Instantáneas con RAM** y editar su descripción. Pendiente.
-- **v0.48.4. Historial con filtros, duración y detalle, y permisos en la ficha.** Pendiente.
+- **v0.48.3. Apagado ordenado con el nodo.** Hasta la v0.48.2, al apagar el nodo systemd terminaba QEMU y para la VM era un corte de corriente.
+- **v0.48.4. Instantáneas con RAM** y editar su descripción. Pendiente.
+- **v0.48.5. Historial con filtros, duración y detalle, y permisos en la ficha.** Pendiente.
 
 ## Decisiones de la v0.48.0
 
@@ -40,6 +40,14 @@ Campos dejados fuera:
 - **D10. Las VMs de alta disponibilidad no esperan,** y las que esperaban a su NAS se encienden una tras otra, sin espera, cuando vuelve.
 - **D11. El plazo de apagado, de 10 a 300 s,** porque la petición web queda abierta mientras tanto y algún navegador la da por perdida a los 5 minutos. Forzar el apagado corta la espera.
 
+## Decisiones de la v0.48.3
+
+- **D12. Lo hace una unidad de systemd aparte,** `nidal-guests.service`, al parar. `nidal-server` para antes, para que la reconciliación no las dé por apagadas por el usuario; las VMs y sus TPM, después. Solo actúa si el host se está apagando: actualizar o reiniciar Nidal no apaga nada.
+- **D13. Al revés que al arrancar,** y las del mismo número a la vez. La espera entre VMs no cuenta aquí: cada grupo empieza cuando ha acabado el anterior.
+- **D14. El nodo guarda el orden y el plazo de cada VM en marcha,** porque al apagarse ya no hay plano de control al que preguntar. El control se los manda al encenderla, al cambiarlos, al migrarla en vivo y al arrancar Nidal. Si no los tiene, 30 s y orden 0.
+- **D15. En un nodo secundario, las de alta disponibilidad van las primeras** y tienen lo que quede del minuto del autocerco: a los dos minutos otro nodo las enciende, y no puede haber dos escribiendo en el mismo disco. En el nodo del control nadie las recupera, y siguen el orden normal.
+- **D16. Una VM en pausa se corta.** No atiende a la orden, y reanudarla es peligroso: puede ser el destino de una migración a medias.
+
 ## Fuera de la v0.48
 
 - Monitor de QEMU: permite romper una VM.
@@ -54,3 +62,5 @@ v0.48.0: con QEMU real, en un navegador: cambiar el nombre con la VM parada y en
 v0.48.1: con QEMU real (Debian 13) y en un navegador: añadir una clave con la VM en marcha y entrar con ella tras reiniciar; que la contraseña, las claves puestas a mano, el `machine-id` y las claves del servidor SSH no cambian; que una clave quitada dentro de la VM no vuelve sola; que volver a poner una lista anterior sí se aplica; y un usuario nuevo, con `sudo`. Sin probar: otras distribuciones (en Fedora y Rocky, SELinux) y un nodo remoto con una versión anterior.
 
 v0.48.2: con QEMU real y en un navegador: un invitado que no atiende a la orden de apagado da el aviso a su plazo (10 s) y, con uno de 300 s, «Forzar apagado» lo corta al momento; tres VMs, la primera con 8 s de espera, se encienden en orden al simular un arranque del nodo (sin su marca en `/run`). Que la reconciliación no da por apagada a la que espera, y que no se enciende la que el usuario apagó mientras tanto, con el nodo de pruebas. Sin probar: el arranque de un nodo de verdad y cortar la espera en un nodo remoto.
+
+v0.48.3: con QEMU real y un systemd completo dentro de un contenedor, que se apaga de verdad: tres Debian 13 (una con TPM), una VM sin sistema que no atiende y una en pausa. Paran en su orden, la que no atiende se corta a sus 10 s, el TPM dura lo que su VM, y reiniciar `nidal-server` y `nidal-guests` no apaga ninguna. Las unidades de VMs que ya estaban en marcha también toman el orden nuevo. Con la marca de alta disponibilidad y la de nodo secundario puestas a mano, esa VM se apaga la primera. Sin probar: un host físico, discos en un NFS y la recuperación en otro nodo tras un apagado.
