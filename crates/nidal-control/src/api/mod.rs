@@ -2031,6 +2031,73 @@ mod tests {
         assert_eq!((st, &v["tpm"]), (StatusCode::OK, &json!(false)));
     }
 
+    /// Gráfica y balón, con la VM apagada; el límite de CPU, también en marcha. Pasan al clon y a la VM
+    /// nueva hecha desde una copia.
+    #[tokio::test]
+    async fn display_balloon_and_cpu_limit() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        let patch = async |b: Value| app.call("PATCH", "/api/instances/web", Some(b)).await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        for body in [json!({"display": "virtio"}), json!({"balloon": true})] {
+            let (st, v) = patch(body).await;
+            assert_eq!(st, StatusCode::CONFLICT, "solo con la VM apagada: {v}");
+        }
+        assert_eq!(
+            patch(json!({"cpu_limit": 9})).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        assert_eq!(
+            patch(json!({"cpu_limit": 70})).await.0,
+            StatusCode::CONFLICT
+        );
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(v["cpu_limit"], Value::Null, "el nodo lo rechazó");
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        let (st, v) = patch(json!({"cpu_limit": 150})).await;
+        assert_eq!((st, &v["cpu_limit"]), (StatusCode::OK, &json!(150)));
+        assert!(
+            app.node
+                .calls()
+                .contains(&"set_cpu_limit Some(150)".to_owned())
+        );
+
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, v) = patch(json!({"display": "none", "balloon": true})).await;
+        assert_eq!((st, &v["display"]), (StatusCode::OK, &json!("none")), "{v}");
+        let (st, _) = post(&app, "start", None).await;
+        assert!(st.is_success());
+        let calls = app.node.calls();
+        assert!(
+            calls.contains(&"start con None true Some(150)".to_owned()),
+            "{calls:?}"
+        );
+        post(&app, "stop", Some(json!({"force": true}))).await;
+
+        let (_, v) = post(&app, "clone", Some(json!({"name": "c"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, v) = post(&app, "backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, all) = app.call("GET", "/api/backups", None).await;
+        let url = format!("/api/backups/{}/instance", all[0]["id"].as_str().unwrap());
+        let (_, v) = app.call("POST", &url, Some(json!({"name": "r"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded", "{v}");
+        for name in ["c", "r"] {
+            let (_, v) = app
+                .call("GET", &format!("/api/instances/{name}"), None)
+                .await;
+            assert_eq!(
+                (&v["display"], &v["balloon"], &v["cpu_limit"]),
+                (&json!("none"), &json!(true), &json!(150)),
+                "{name}"
+            );
+        }
+        let (_, v) = patch(json!({"cpu_limit": 0})).await;
+        assert_eq!(v["cpu_limit"], Value::Null);
+    }
+
     /// Instalar el agente invitado: por defecto sí, se puede quitar y pasa al clon y a la VM nueva
     /// desde una copia; una copia anterior a la v0.40 no lo pide.
     #[tokio::test]

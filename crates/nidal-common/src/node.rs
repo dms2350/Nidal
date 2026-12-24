@@ -165,6 +165,9 @@ pub trait NodeApi: Send + Sync {
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
     /// Aplica las opciones que dice `spec` al disco `slot`; a una VM en marcha, solo los límites.
     async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()>;
+    /// Límite de CPU de una VM en marcha, en % de un núcleo; `None` lo quita. Parada, no hace nada:
+    /// lo pone el arranque.
+    async fn set_cpu_limit(&self, id: Uuid, percent: Option<u32>) -> anyhow::Result<()>;
     /// Conecta una tarjeta de red adicional a una VM en marcha.
     async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()>;
     /// Quita la tarjeta adicional `slot` de una VM en marcha y espera a que el invitado la suelte. Si

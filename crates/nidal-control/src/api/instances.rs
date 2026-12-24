@@ -7,10 +7,10 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, FieldError, Firmware,
-    ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec, ObservedState,
-    ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name, is_shared_store,
-    is_thin_pool, validate, validate_update,
+    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display, FieldError,
+    Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec,
+    ObservedState, ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name,
+    is_shared_store, is_thin_pool, validate, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -269,6 +269,9 @@ async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String,
     Ok(img.id)
 }
 
+/// Tarjeta gráfica, balón y límite de CPU, como están en la DB.
+type Devices = (String, bool, Option<u32>);
+
 async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
     let p = project();
     let rows = sqlx::query!(
@@ -311,16 +314,17 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         bool,
         String,
         String,
+        Devices,
     );
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state FROM instances WHERE (? IS NULL OR id = ?)",
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String, String, bool, Option<u32>)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state, display, balloon, cpu_limit FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state)| (id, (store, ha, cpu, template, base, tpm, sb, node, state)))
+    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state, display, balloon, limit)| (id, (store, ha, cpu, template, base, tpm, sb, node, state, (display, balloon, limit))))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -350,7 +354,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 .into_iter()
                 .map(|(v, _)| v)
                 .collect();
-            let (store, ha, cpu, template, base, tpm, secure_boot, node_name, state) =
+            let (store, ha, cpu, template, base, tpm, secure_boot, node_name, state, devices) =
                 stores.remove(&r.id).unwrap_or_else(|| {
                     (
                         "local".into(),
@@ -362,6 +366,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                         false,
                         r.node.clone(),
                         r.observed,
+                        ("std".into(), false, None),
                     )
                 });
             let observed: ObservedState = from_db(&state)?;
@@ -383,6 +388,9 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 cpu,
                 tpm,
                 secure_boot,
+                display: from_db(&devices.0)?,
+                balloon: devices.1,
+                cpu_limit: devices.2,
                 template,
                 linked_to: base
                     .map(|b| Uuid::parse_str(&b))
@@ -459,9 +467,20 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             r.gateway,
         ),
     };
-    let (store, ha, cpu, tpm, secure_boot, guest_agent): (String, bool, String, bool, bool, bool) =
+    type Later = (
+        String,
+        bool,
+        String,
+        bool,
+        bool,
+        bool,
+        String,
+        bool,
+        Option<u32>,
+    );
+    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit): Later =
         sqlx::query_as(
-            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent FROM instances WHERE id = ?",
+            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit FROM instances WHERE id = ?",
         )
         .bind(&sid)
         .fetch_one(&s.pool)
@@ -473,6 +492,9 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         tpm,
         secure_boot,
         guest_agent,
+        display: from_db(&display)?,
+        balloon,
+        cpu_limit,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -648,6 +670,16 @@ async fn update_instance(
     if let Some(on) = req.secure_boot {
         set_secure_boot(&s, id, on).await?;
     }
+    if req.display.is_some() || req.balloon.is_some() {
+        let r = set_devices(&s, id, req.display, req.balloon).await;
+        history::record(&s, id, Some(&u), "resources", &r).await;
+        r?;
+    }
+    if let Some(percent) = req.cpu_limit {
+        let r = set_cpu_limit(&s, id, (percent > 0).then_some(percent)).await;
+        history::record(&s, id, Some(&u), "resources", &r).await;
+        r?;
+    }
     if let Some(template) = req.template {
         set_template(&s, id, template).await?;
     }
@@ -764,6 +796,62 @@ async fn set_secure_boot(s: &AppState, id: Uuid, on: bool) -> Result<(), ApiErro
     sqlx::query("UPDATE instances SET secure_boot = ? WHERE id = ?")
         .bind(on)
         .bind(&sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+/// La tarjeta gráfica y el balón, solo con la VM apagada: son parte de su hardware.
+async fn set_devices(
+    s: &AppState,
+    id: Uuid,
+    display: Option<Display>,
+    balloon: Option<bool>,
+) -> Result<(), ApiError> {
+    let vm = fetch_instance(s, id).await?;
+    let new = (display.unwrap_or(vm.display), balloon.unwrap_or(vm.balloon));
+    if new == (vm.display, vm.balloon) {
+        return Ok(());
+    }
+    if vm.observed_state != ObservedState::Stopped {
+        return Err(ApiError::Conflict(
+            "apaga la VM para cambiar la tarjeta gráfica o la devolución de la RAM libre".into(),
+        ));
+    }
+    sqlx::query("UPDATE instances SET display = ?, balloon = ? WHERE id = ?")
+        .bind(to_db(&new.0))
+        .bind(new.1)
+        .bind(id.to_string())
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+/// El límite de CPU, también en marcha. Se guarda solo si el nodo lo acepta.
+async fn set_cpu_limit(s: &AppState, id: Uuid, percent: Option<u32>) -> Result<(), ApiError> {
+    let vm = fetch_instance(s, id).await?;
+    if vm.cpu_limit == percent {
+        return Ok(());
+    }
+    let node = s.node_of(id).await?;
+    match node.observe(id).await? {
+        ObservedState::Stopped => {}
+        ObservedState::Running => {
+            if let Err(e) = node.set_cpu_limit(id, percent).await {
+                // El nodo pudo aplicarlo sin contestar a tiempo.
+                let _ = node.set_cpu_limit(id, vm.cpu_limit).await;
+                return Err(ApiError::Conflict(format!("{e:#}")));
+            }
+        }
+        _ => {
+            return Err(ApiError::Conflict(
+                "la VM debe estar encendida o apagada para cambiar su límite de CPU".into(),
+            ));
+        }
+    }
+    sqlx::query("UPDATE instances SET cpu_limit = ? WHERE id = ?")
+        .bind(percent)
+        .bind(id.to_string())
         .execute(&s.pool)
         .await?;
     Ok(())
@@ -1906,11 +1994,12 @@ async fn clone_instance(
         sqlx::query(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
-                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent, linked_to)
+                start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
+                display, balloon, cpu_limit, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                CASE WHEN ? THEN id ELSE linked_to END
+                display, balloon, cpu_limit, CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
         .bind(&sid)

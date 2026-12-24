@@ -8,7 +8,9 @@
 - **v0.47.0. Tabla única.** Una fila por pieza, con «Editar», «Añadir» y el cambio pendiente en su fila. Solo web.
 - **v0.47.1. Opciones de tarjeta.** Desconectar, límite de velocidad y MAC.
 - **v0.47.2. Opciones de disco.** Caché, *discard*, SSD, límites y excluir de la copia.
-- **v0.47.3. Lo demás.** Pasar un disco a otra VM, tarjeta gráfica, balón, límite de CPU y USB. Pendiente.
+- **v0.47.3. Límite de CPU, tarjeta gráfica y balón.**
+- **v0.47.4. Pasar un disco a otra VM.** Pendiente.
+- **v0.47.5. USB.** Pendiente.
 
 ## Decisiones de la v0.47.0
 
@@ -34,7 +36,17 @@
 - **D14. SSD, solo con SATA:** QEMU no lo ofrece en un disco virtio.
 - **D15. Un disco excluido no entra en las copias, pero sí en las instantáneas.** El del sistema va siempre.
 
+## Decisiones de la v0.47.3
+
+- **D16. El límite de CPU va en % de un núcleo, de 10 a 6400,** y es el `CPUQuota` de la unidad de la VM: cuenta también sus discos y su red. Cambia en marcha y dura lo que la unidad; al arrancar se pone el guardado.
+- **D17. Tres gráficas:** estándar, VirtIO y ninguna. Sin gráfica queda un puerto PCIe vacío en su sitio: si no, las tarjetas de red cambiarían de dirección y, en el invitado, de nombre.
+- **D18. El balón solo devuelve la memoria libre** (`free-page-reporting`). No hay memoria mínima ni reparto entre VMs: Nidal reserva toda la RAM de cada VM, así que nunca tiene que quitársela. Va el último en el bus, para no mover nada.
+- **D19. No se eligen al crear la VM,** sino después, en Hardware.
+
 ## Fuera de la v0.47
+
+- Memoria mínima, prioridad de memoria y de CPU, y KSM: con la RAM reservada entera no hacen falta en un nodo pequeño.
+- Las demás tarjetas gráficas, la memoria de vídeo y el portapapeles: la estándar llega a 2560×1600, y para pegar texto está «Escribir un texto» de la consola.
 
 - Disco de solo lectura, elegir la E/S asíncrona y quitar el hilo de E/S: Nidal pone lo que mejor va.
 - Excluir un disco de la réplica: Nidal aún no tiene réplica.
@@ -48,6 +60,8 @@
 - PCI y virtiofs: con el PC de laboratorio.
 
 ## Pruebas
+
+v0.47.3: con QEMU real (`lifecycle` del agente), el límite al arrancar, en marcha y tras reiniciar; 150 MB que el invitado suelta y el nodo recupera; migrar e hibernar sin gráfica y con balón; y las tres filas en un navegador, con la VM en marcha y parada. Encontrado de paso, y anterior a esta versión: apagar a la fuerza una VM UEFI en el primer segundo de su primer arranque estropea sus variables UEFI, y ya no arranca. Sin probar: medir el límite con carga y un Windows con la gráfica VirtIO.
 
 v0.47.2: con QEMU real (`iso_vm_and_hot_cdrom_change` del agente), las opciones al arrancar y los límites en marcha; las copias sin un disco, con el nodo de pruebas; y la ventana en un navegador. Sin probar: medir los límites con carga y un Windows con SSD.
 

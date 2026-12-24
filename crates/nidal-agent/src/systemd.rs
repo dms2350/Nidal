@@ -52,8 +52,26 @@ async fn launch(
 }
 
 /// Lanza `qemu-system-x86_64 <args>` como `nidal-vm-<id>.service`.
-pub async fn start_unit(id: Uuid, description: &str, qemu_args: &[String]) -> anyhow::Result<()> {
-    launch(&unit_name(id), description, &[], QEMU_BIN, qemu_args).await
+pub async fn start_unit(
+    id: Uuid,
+    description: &str,
+    cpu_limit: Option<u32>,
+    qemu_args: &[String],
+) -> anyhow::Result<()> {
+    let limit: Vec<String> = cpu_limit.map(|p| cpu_quota(Some(p))).into_iter().collect();
+    launch(&unit_name(id), description, &limit, QEMU_BIN, qemu_args).await
+}
+
+/// Vacía, sin límite.
+fn cpu_quota(percent: Option<u32>) -> String {
+    percent.map_or("CPUQuota=".into(), |p| format!("CPUQuota={p}%"))
+}
+
+/// Cambia el límite de CPU de una VM en marcha. Dura lo que su unidad.
+pub async fn set_cpu_limit(id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
+    let (svc, quota) = (format!("{}.service", unit_name(id)), cpu_quota(percent));
+    run("systemctl", &["set-property", "--runtime", &svc, &quota]).await?;
+    Ok(())
 }
 
 pub fn tpm_unit(id: Uuid) -> String {

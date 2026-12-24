@@ -320,6 +320,9 @@ impl NodeApi for RemoteNode {
         let spec = spec.clone();
         self.call(Call::MoveNic { spec, slot }).await
     }
+    async fn set_cpu_limit(&self, id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
+        self.call(Call::SetCpuLimit { id, percent }).await
+    }
     async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let spec = spec.clone();
         self.call(Call::SetDiskOptions { spec, slot }).await

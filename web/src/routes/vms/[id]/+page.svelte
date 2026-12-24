@@ -644,7 +644,7 @@
 		<h2>{t('vmd.consoles')}</h2>
 		<div class="mt-2 flex flex-wrap gap-2">
 			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive || !!readOnly} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>{t('vmd.serial')}</button>
-			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} disabled={!alive || !!readOnly} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} title={vm.display === 'none' ? t('hw.noDisplay') : undefined} disabled={!alive || !!readOnly || vm.display === 'none'} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>
 			{#if alive && !readOnly && console_}<a class="btn" href="/console/{vm.id}{console_ === 'serial' ? '?kind=serial' : ''}" target="_blank" onclick={() => setTimeout(() => (console_ = null))}>{t('con.window')} ↗</a>{/if}
 		</div>
 		{#if !alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.consoleNeedsRun')}</p>{/if}

@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	/** Lo que se edita o se añade en la ventana. */
-	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'add-disk' | 'add-nic' | 'move' } | { kind: 'cd' | 'disk' | 'nic'; slot: number };
+	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'move' } | { kind: 'cd' | 'disk' | 'nic'; slot: number };
 </script>
 
 <script lang="ts">
@@ -41,7 +41,7 @@
 	let connected = $state(true);
 	const PLAIN: DiskOptions = { cache: 'writeback', discard: true, ssd: false, backup: true, read_mbps: null, write_mbps: null, read_iops: null, write_iops: null };
 	let disk = $state<DiskOptions>({ ...PLAIN });
-	/** Mbit/s; vacío, sin límite. */
+	/** Mbit/s en una tarjeta, % de un núcleo en la CPU; vacío, sin límite. */
 	let rate = $state<number | null>(null);
 	let mac = $state('');
 
@@ -89,6 +89,9 @@
 		if (x.kind === 'cpu') choice = vm.cpu;
 		if (x.kind === 'secure_boot') on = vm.secure_boot;
 		if (x.kind === 'tpm') on = vm.tpm;
+		if (x.kind === 'balloon') on = vm.balloon;
+		if (x.kind === 'display') choice = vm.display;
+		if (x.kind === 'cpu_limit') rate = vm.cpu_limit ?? null;
 		if (x.kind === 'cd') choice = vm.cdroms[x.slot] ?? '';
 		if (x.kind === 'disk') {
 			const d = disks.find((d) => d.slot === x.slot)!;
@@ -131,7 +134,12 @@
 				return api('PATCH', base, { cpu: choice });
 			case 'secure_boot':
 			case 'tpm':
+			case 'balloon':
 				return api('PATCH', base, { [x.kind]: on });
+			case 'display':
+				return api('PATCH', base, { display: choice });
+			case 'cpu_limit':
+				return api('PATCH', base, { cpu_limit: rate ?? 0 });
 			case 'cd':
 				return api('PUT', `${base}/cdroms/${x.slot}`, { iso: choice || null });
 			case 'disk':
@@ -198,6 +206,12 @@
 				return t('new.secureBoot');
 			case 'tpm':
 				return t('new.tpm');
+			case 'cpu_limit':
+				return t('hw.cpuLimit');
+			case 'display':
+				return t('hw.display');
+			case 'balloon':
+				return t('hw.balloon');
 			case 'cd':
 				return `CD ${x.slot}`;
 			case 'disk':
@@ -247,6 +261,9 @@
 				{@render row({ kind: 'vcpus' }, String(vm.booted_vcpus ?? vm.vcpus), noResources, vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus ? { value: String(vm.vcpus), undo: () => api('PATCH', base, { vcpus: vm.booted_vcpus }) } : null)}
 				{@render row({ kind: 'memory' }, `${vm.booted_memory_mb ?? vm.memory_mb} MiB`, noResources, vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb ? { value: `${vm.memory_mb} MiB`, undo: () => api('PATCH', base, { memory_mb: vm.booted_memory_mb }) } : null)}
 				{@render row({ kind: 'cpu' }, vm.cpu, noFixed)}
+				{@render row({ kind: 'cpu_limit' }, vm.cpu_limit ? t('hw.cpuLimitValue', { percent: vm.cpu_limit }) : t('hw.noLimit'), noResources)}
+				{@render row({ kind: 'balloon' }, t(vm.balloon ? 'common.yes' : 'common.no'), noFixed)}
+				{@render row({ kind: 'display' }, t(`hw.display.${vm.display}`), noFixed)}
 				<tr class="border-t border-slate-100"><th scope="row" class="py-2 pr-4 text-left font-medium">Firmware</th><td class="py-2">{vm.firmware.toUpperCase()}</td><td></td></tr>
 				{#if vm.firmware === 'uefi'}{@render row({ kind: 'secure_boot' }, t(vm.secure_boot ? 'common.yes' : 'common.no'), noFixed)}{/if}
 				{@render row({ kind: 'tpm' }, t(vm.tpm ? 'common.yes' : 'common.no'), noFixed)}
@@ -279,6 +296,15 @@
 			{:else if kind === 'cpu'}
 				<label>{t('new.cpu')}<select class="input mt-1" bind:value={choice}>{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}</select></label>
 				<p class="text-xs text-slate-600">{t('new.cpuHelp')}</p>
+			{:else if kind === 'cpu_limit'}
+				<label>{t('hw.cpuLimit')} (%)<input type="number" class="input mt-1" min="10" max="6400" placeholder={t('hw.noLimit')} bind:value={rate} /></label>
+				<p class="text-xs text-slate-600">{t('hw.cpuLimitHelp')}</p>
+			{:else if kind === 'display'}
+				<label>{t('hw.display')}<select class="input mt-1" bind:value={choice}>{#each ['std', 'virtio', 'none'] as const as d (d)}<option value={d}>{t(`hw.display.${d}`)}</option>{/each}</select></label>
+				<p class="text-xs text-slate-600">{t('hw.displayHelp')}</p>
+			{:else if kind === 'balloon'}
+				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={on} />{t('hw.balloon')}</label>
+				<p class="text-xs text-slate-600">{t('hw.balloonHelp')}</p>
 			{:else if kind === 'secure_boot' || kind === 'tpm'}
 				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={on} />{title(target)}</label>
 				<p class="text-xs text-slate-600">{t(kind === 'tpm' ? 'new.tpmHelp' : 'new.secureBootHelp')}</p>

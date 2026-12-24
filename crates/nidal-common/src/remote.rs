@@ -141,6 +141,11 @@ pub enum Call {
         spec: InstanceSpec,
         slot: u8,
     },
+    /// Nueva en la v0.47.3: un nodo anterior la rechaza.
+    SetCpuLimit {
+        id: Uuid,
+        percent: Option<u32>,
+    },
     /// Nueva en la v0.47.2: un nodo anterior la rechaza.
     SetDiskOptions {
         spec: InstanceSpec,

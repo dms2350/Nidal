@@ -234,6 +234,12 @@ impl NodeApi for FakeNode {
         if spec.tpm {
             self.record("start con tpm");
         }
+        if spec.balloon || spec.cpu_limit.is_some() || spec.display != Default::default() {
+            self.record(&format!(
+                "start con {:?} {} {:?}",
+                spec.display, spec.balloon, spec.cpu_limit
+            ));
+        }
         if spec.secure_boot {
             self.record("start con secure boot");
         }
@@ -503,6 +509,12 @@ impl NodeApi for FakeNode {
     async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let bridge = spec.nic_at(slot).unwrap().0;
         self.record(&format!("move_nic {slot} a {bridge}"));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
+    async fn set_cpu_limit(&self, _id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
+        self.record(&format!("set_cpu_limit {percent:?}"));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
         Ok(())
     }

@@ -51,6 +51,17 @@ pub fn validate_disk_options(slot: u8, bus: DiskBus, o: &DiskOptions) -> Result<
     })
 }
 
+/// Límite de CPU, en % de un núcleo; 0 lo quita.
+pub fn validate_cpu_limit(percent: u32) -> Result<(), FieldError> {
+    if percent == 0 || (10..=6400).contains(&percent) {
+        return Ok(());
+    }
+    Err(FieldError {
+        field: "cpu_limit",
+        message: "el límite de CPU va de 10 a 6400 % de un núcleo (0, sin límite)".into(),
+    })
+}
+
 /// Límite de velocidad de una tarjeta de red, en Mbit/s; 0 lo quita.
 pub fn validate_rate(mbit: u32) -> Result<(), FieldError> {
     if mbit <= 100_000 {
@@ -435,6 +446,7 @@ fn settings_errors(tags: Option<&Vec<String>>, start_order: Option<u32>) -> Vec<
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
     let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
     errs.extend(cpu_error(req.cpu.as_deref()));
+    errs.extend(req.cpu_limit.and_then(|p| validate_cpu_limit(p).err()));
     if req
         .notes
         .as_ref()
@@ -936,6 +948,7 @@ mod tests {
             tags: Some(vec!["web".into(), "prod-2".into()]),
             start_order: Some(MAX_START_ORDER),
             cpu: Some("EPYC".into()),
+            cpu_limit: Some(6400),
             ..Default::default()
         };
         assert!(bad(ok).is_empty());
@@ -944,9 +957,10 @@ mod tests {
             tags: Some(vec!["Web".into()]),
             start_order: Some(MAX_START_ORDER + 1),
             cpu: Some("pentium".into()),
+            cpu_limit: Some(9),
             ..Default::default()
         };
-        assert_eq!(bad(r), ["cpu", "notes", "tags", "start_order"]);
+        assert_eq!(bad(r), ["cpu", "cpu_limit", "notes", "tags", "start_order"]);
         for t in ["", "-x", "a b", "a_b", &"a".repeat(33)] {
             assert!(!is_tag(t), "{t:?}");
         }

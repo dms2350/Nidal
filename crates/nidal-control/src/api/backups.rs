@@ -175,6 +175,7 @@ const CONFIG_SQL: &str = "SELECT json_object(
     'tags', i.tags, 'autostart', i.autostart, 'start_order', i.start_order, 'disk_bus', i.disk_bus,
     'nic_model', i.nic_model, 'firewall', i.firewall, 'cpu', i.cpu, 'tpm', i.tpm,
     'secure_boot', i.secure_boot, 'guest_agent', i.guest_agent, 'image', img.name,
+    'display', i.display, 'balloon', i.balloon, 'cpu_limit', i.cpu_limit,
     'cdroms', json_array(c0.name, c1.name),
     'nics', json((SELECT json_group_array(json_array(net.name, n.slot, n.model, json(iif(n.fixed_pci, 'true', 'false'))))
                   FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = i.id)),
@@ -957,11 +958,13 @@ async fn backup_to_vm(
         sqlx::query(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, image_id, disk_gb, desired_state, observed_state,
                 created_at, cdrom0_image_id, cdrom1_image_id, node_id, store, firmware, cloud_user, ssh_keys, notes, tags,
-                autostart, start_order, disk_bus, nic_model, firewall, cpu, tpm, secure_boot, guest_agent)
+                autostart, start_order, disk_bus, nic_model, firewall, cpu, tpm, secure_boot, guest_agent,
+                display, balloon, cpu_limit)
              SELECT ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?, ?, ?, ?, c ->> 'firmware', c ->> 'cloud_user',
                 c ->> 'ssh_keys', c ->> 'notes', c ->> 'tags', c ->> 'autostart', c ->> 'start_order', c ->> 'disk_bus',
                 c ->> 'nic_model', c ->> 'firewall', c ->> 'cpu', c ->> 'tpm', c ->> 'secure_boot',
-                COALESCE(c ->> 'guest_agent', 0)
+                COALESCE(c ->> 'guest_agent', 0), COALESCE(c ->> 'display', 'std'), COALESCE(c ->> 'balloon', 0),
+                c ->> 'cpu_limit'
              FROM (SELECT ? AS c)",
         )
         .bind(&sid)

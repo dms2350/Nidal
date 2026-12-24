@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.47.2"
+    "version": "0.47.3"
   },
   "paths": {
     "/api/about": {
@@ -4637,6 +4637,15 @@
           }
         }
       },
+      "Display": {
+        "type": "string",
+        "description": "Tarjeta gráfica: la estándar (la ve cualquier sistema), virtio (más resoluciones; en Windows\nnecesita su driver) o ninguna, solo con la consola serie.",
+        "enum": [
+          "std",
+          "virtio",
+          "none"
+        ]
+      },
       "DownloadRequest": {
         "type": "object",
         "required": [
@@ -5165,11 +5174,17 @@
           "cpu",
           "tpm",
           "secure_boot",
+          "display",
+          "balloon",
           "template"
         ],
         "properties": {
           "autostart": {
             "type": "boolean"
+          },
+          "balloon": {
+            "type": "boolean",
+            "description": "Devuelve al nodo la RAM que el invitado tiene libre."
           },
           "booted_memory_mb": {
             "type": [
@@ -5202,6 +5217,15 @@
             "type": "string",
             "description": "Modelo de CPU (`host` = la del nodo)."
           },
+          "cpu_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de CPU en % de un núcleo; `null`, sin límite.",
+            "minimum": 0
+          },
           "data_disks": {
             "type": "array",
             "items": {
@@ -5223,6 +5247,9 @@
           "disk_options": {
             "$ref": "#/components/schemas/DiskOptions",
             "description": "Opciones del disco del sistema."
+          },
+          "display": {
+            "$ref": "#/components/schemas/Display"
           },
           "extra_nics": {
             "type": "array",
@@ -6337,12 +6364,28 @@
             ],
             "description": "Encenderla al arrancar el host."
           },
+          "balloon": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Devolver al nodo la RAM que el invitado tiene libre; solo con la VM apagada."
+          },
           "cpu": {
             "type": [
               "string",
               "null"
             ],
             "description": "Modelo de CPU; solo con la VM apagada."
+          },
+          "cpu_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de CPU en % de un núcleo (150, núcleo y medio), de 10 a 6400; 0 lo quita. Cambia en marcha.",
+            "minimum": 0
           },
           "disk_gb": {
             "type": [
@@ -6352,6 +6395,17 @@
             "format": "int32",
             "description": "Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.",
             "minimum": 0
+          },
+          "display": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Display",
+                "description": "Tarjeta gráfica; solo con la VM apagada."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ha": {
             "type": [

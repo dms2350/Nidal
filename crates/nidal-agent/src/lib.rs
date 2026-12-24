@@ -376,6 +376,8 @@ impl Agent {
             mac: spec.nic.mac.clone(),
             disk_bus: spec.disk_bus,
             nic_model: spec.nic_model,
+            display: spec.display,
+            balloon: spec.balloon,
             data_disks: spec
                 .data_disks
                 .iter()
@@ -416,7 +418,8 @@ impl Agent {
                 bail!("el TPM virtual no arrancó: {log}");
             }
         }
-        systemd::start_unit(id, &format!("Nidal VM {}", spec.name), &args).await?;
+        let description = format!("Nidal VM {}", spec.name);
+        systemd::start_unit(id, &description, spec.cpu_limit, &args).await?;
         let ready = async {
             wait_for_socket(&rdir.join("qmp.sock")).await?;
             let extra = spec.extra_nics.iter().map(|n| n.slot);
@@ -941,6 +944,13 @@ impl NodeApi for Agent {
         hotplug::limit_disk(&mut self.qmp(spec.id).await?, slot, &options).await
     }
 
+    async fn set_cpu_limit(&self, id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
+        if !systemd::is_active(id).await? {
+            return Ok(());
+        }
+        systemd::set_cpu_limit(id, percent).await
+    }
+
     async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()> {
         // El hueco acaba en el nombre del tap.
         if !(1..=MAX_EXTRA_NICS).contains(&nic.slot) {
@@ -1452,6 +1462,9 @@ mod tests {
             cpu: None,
             tpm: false,
             secure_boot: false,
+            display: Default::default(),
+            balloon: false,
+            cpu_limit: None,
             guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {
@@ -1674,6 +1687,10 @@ mod tests {
             cpu: None,
             tpm: true,
             secure_boot: false,
+            // Sin gráfica y con balón también se migra y se hiberna.
+            display: nidal_common::Display::None,
+            balloon: true,
+            cpu_limit: Some(150),
             guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {
@@ -1760,6 +1777,35 @@ mod tests {
         // El arranque se midió: los PCR de un TPM nuevo están a cero.
         let pcr0 = before.lines().nth(1).unwrap();
         assert!(pcr0.chars().any(|c| c != '0'), "{before}");
+        // Límite de CPU: el del arranque, en marcha y sin él.
+        let quota = || {
+            sh(&format!(
+                "systemctl show nidal-vm-{id} -p CPUQuotaPerSecUSec --value"
+            ))
+        };
+        assert_eq!(quota(), "1.500000s");
+        agent.set_cpu_limit(id, None).await.unwrap();
+        assert_eq!(quota(), "infinity");
+        agent.set_cpu_limit(id, Some(70)).await.unwrap();
+        assert_eq!(quota(), "700ms");
+        // Balón: lo que el invitado suelta deja de ocupar en el nodo.
+        let rss_mb = || {
+            sh(&format!("ps -o rss= -p {pid}"))
+                .trim()
+                .parse::<u64>()
+                .unwrap()
+                >> 10
+        };
+        guest("head -c 150M /dev/zero > /dev/shm/b");
+        let full = rss_mb();
+        guest("rm /dev/shm/b");
+        for _ in 0..20 {
+            if rss_mb() + 100 < full {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert!(rss_mb() + 100 < full, "{full} -> {} MiB", rss_mb());
         // Si el destino falla, la VM sigue en el origen.
         send_to_memory(&agent, id).await;
         agent.resume(id).await.unwrap();
@@ -1859,6 +1905,11 @@ mod tests {
 
         // (d)
         agent.start(&spec).await.unwrap();
+        assert_eq!(
+            quota(),
+            "1.500000s",
+            "el límite cambiado en marcha no se queda"
+        );
         let t = Instant::now();
         agent.destroy(id).await.unwrap();
         assert!(
@@ -1935,6 +1986,9 @@ mod tests {
             cpu: None,
             tpm: false,
             secure_boot: false,
+            display: nidal_common::Display::Virtio,
+            balloon: false,
+            cpu_limit: None,
             guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {

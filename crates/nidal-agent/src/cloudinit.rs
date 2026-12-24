@@ -146,6 +146,9 @@ mod tests {
             cpu: None,
             tpm: false,
             secure_boot: false,
+            display: Default::default(),
+            balloon: false,
+            cpu_limit: None,
             guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {

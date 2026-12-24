@@ -154,6 +154,12 @@ pub struct UpdateInstanceRequest {
     pub tpm: Option<bool>,
     /// Secure Boot; solo con la VM apagada y con firmware UEFI.
     pub secure_boot: Option<bool>,
+    /// Tarjeta gráfica; solo con la VM apagada.
+    pub display: Option<Display>,
+    /// Devolver al nodo la RAM que el invitado tiene libre; solo con la VM apagada.
+    pub balloon: Option<bool>,
+    /// Límite de CPU en % de un núcleo (150, núcleo y medio), de 10 a 6400; 0 lo quita. Cambia en marcha.
+    pub cpu_limit: Option<u32>,
     /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
     pub template: Option<bool>,
 }
@@ -225,6 +231,11 @@ pub struct Instance {
     pub tpm: bool,
     /// Secure Boot.
     pub secure_boot: bool,
+    pub display: Display,
+    /// Devuelve al nodo la RAM que el invitado tiene libre.
+    pub balloon: bool,
+    /// Límite de CPU en % de un núcleo; `null`, sin límite.
+    pub cpu_limit: Option<u32>,
     /// Plantilla: no se enciende; sirve de origen para clonar.
     pub template: bool,
     /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
@@ -484,6 +495,14 @@ pub struct InstanceSpec {
     /// Secure Boot, con sus variables UEFI en `SECURE_VARS`.
     #[serde(default)]
     pub secure_boot: bool,
+    #[serde(default)]
+    pub display: Display,
+    /// Dispositivo de balón con `free-page-reporting`.
+    #[serde(default)]
+    pub balloon: bool,
+    /// % de un núcleo.
+    #[serde(default)]
+    pub cpu_limit: Option<u32>,
     /// cloud-init instala `qemu-guest-agent` en el primer arranque.
     #[serde(default)]
     pub guest_agent: bool,
@@ -714,6 +733,17 @@ pub enum DiskBus {
     #[default]
     Virtio,
     Sata,
+}
+
+/// Tarjeta gráfica: la estándar (la ve cualquier sistema), virtio (más resoluciones; en Windows
+/// necesita su driver) o ninguna, solo con la consola serie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Display {
+    #[default]
+    Std,
+    Virtio,
+    None,
 }
 
 /// Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel

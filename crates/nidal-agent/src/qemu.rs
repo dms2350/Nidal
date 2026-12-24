@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use nidal_common::{
-    DiskBus, DiskCache, DiskOptions, ExtraNic, MAX_DATA_DISKS, MAX_EXTRA_NICS, NicModel,
+    DiskBus, DiskCache, DiskOptions, Display, ExtraNic, MAX_DATA_DISKS, MAX_EXTRA_NICS, NicModel,
     disk_options_at,
 };
 
@@ -41,6 +41,9 @@ pub struct QemuConfig {
     pub mac: String,
     pub disk_bus: DiskBus,
     pub nic_model: NicModel,
+    pub display: Display,
+    /// Devolver al nodo la RAM libre del invitado.
+    pub balloon: bool,
     /// Discos de datos: (hueco 1 a 3, ruta, en su puerto PCIe), en el mismo bus que el del sistema.
     pub data_disks: Vec<(u8, PathBuf, bool)>,
     /// Las de los discos que no las llevan por defecto (`InstanceSpec::disk_options`).
@@ -199,7 +202,16 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         format!("unix:{vnc}"),
         // Con -nodefaults no hay tarjeta gráfica; el puntero absoluto es para noVNC.
         "-device".into(),
-        "VGA".into(),
+        match cfg.display {
+            Display::Std => "VGA".into(),
+            Display::Virtio => "virtio-vga".into(),
+            // Un puerto vacío en su sitio: sin él, las tarjetas de red cambiarían de dirección y, en
+            // el invitado, de nombre.
+            Display::None => format!(
+                "pcie-root-port,id=nogpu,bus=pcie.0,chassis={}",
+                MAX_DATA_DISKS + MAX_EXTRA_NICS + 1
+            ),
+        },
         "-device".into(),
         "qemu-xhci".into(),
         "-device".into(),
@@ -373,6 +385,13 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             "tpm-crb,tpmdev=tpm0".into(),
         ]);
     }
+    // El último, para no mover a los demás en el bus.
+    if cfg.balloon {
+        a.extend([
+            "-device".into(),
+            "virtio-balloon-pci,id=balloon0,free-page-reporting=on".into(),
+        ]);
+    }
     Ok(a)
 }
 
@@ -396,6 +415,8 @@ mod tests {
             mac: "52:54:00:12:34:56".into(),
             disk_bus: DiskBus::Virtio,
             nic_model: NicModel::Virtio,
+            display: Display::Std,
+            balloon: false,
             data_disks: vec![],
             disk_options: vec![],
             extra_nics: vec![],
@@ -524,6 +545,25 @@ mod tests {
         let i = args.iter().position(|a| a == "-vnc").unwrap();
         assert_eq!(args[i + 1], "unix:/run/nidal/X/vnc.sock");
         assert_eq!(args.iter().filter(|a| *a == "-vnc").count(), 1);
+    }
+
+    #[test]
+    fn display_and_balloon_do_not_move_other_devices() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        let std = qemu_args(&c).unwrap();
+        let gpu = std.iter().position(|a| a == "VGA").unwrap();
+        c.balloon = true;
+        for (display, device) in [
+            (Display::Virtio, "virtio-vga"),
+            (Display::None, "pcie-root-port,id=nogpu,"),
+        ] {
+            c.display = display;
+            let args = qemu_args(&c).unwrap();
+            assert!(args[gpu].starts_with(device), "{}", args[gpu]);
+            assert_eq!(args[..gpu], std[..gpu]);
+            assert_eq!(args[gpu + 1..std.len()], std[gpu + 1..]);
+            assert!(args.last().unwrap().starts_with("virtio-balloon-pci,"));
+        }
     }
 
     #[test]

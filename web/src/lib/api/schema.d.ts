@@ -1715,6 +1715,12 @@ export interface components {
              */
             write_mbps: number | null;
         };
+        /**
+         * @description Tarjeta gráfica: la estándar (la ve cualquier sistema), virtio (más resoluciones; en Windows
+         *     necesita su driver) o ninguna, solo con la consola serie.
+         * @enum {string}
+         */
+        Display: "std" | "virtio" | "none";
         DownloadRequest: {
             /** @description Por defecto, el último segmento de la ruta de la URL. */
             name?: string | null;
@@ -1892,6 +1898,8 @@ export interface components {
         /** @description Instancia tal como la devuelve la API. */
         Instance: {
             autostart: boolean;
+            /** @description Devuelve al nodo la RAM que el invitado tiene libre. */
+            balloon: boolean;
             /** Format: int32 */
             booted_memory_mb?: number | null;
             /**
@@ -1904,6 +1912,11 @@ export interface components {
             cdroms: (string | null)[];
             /** @description Modelo de CPU (`host` = la del nodo). */
             cpu: string;
+            /**
+             * Format: int32
+             * @description Límite de CPU en % de un núcleo; `null`, sin límite.
+             */
+            cpu_limit?: number | null;
             /** @description Discos de datos; entran en instantáneas y copias, como el del sistema. */
             data_disks: components["schemas"]["DataDiskView"][];
             desired_state: components["schemas"]["DesiredState"];
@@ -1912,6 +1925,7 @@ export interface components {
             disk_gb: number;
             /** @description Opciones del disco del sistema. */
             disk_options: components["schemas"]["DiskOptions"];
+            display: components["schemas"]["Display"];
             /** @description Tarjetas de red además de la principal. */
             extra_nics: components["schemas"]["ExtraNicView"][];
             firmware: components["schemas"]["Firmware"];
@@ -2323,13 +2337,21 @@ export interface components {
         UpdateInstanceRequest: {
             /** @description Encenderla al arrancar el host. */
             autostart?: boolean | null;
+            /** @description Devolver al nodo la RAM que el invitado tiene libre; solo con la VM apagada. */
+            balloon?: boolean | null;
             /** @description Modelo de CPU; solo con la VM apagada. */
             cpu?: string | null;
+            /**
+             * Format: int32
+             * @description Límite de CPU en % de un núcleo (150, núcleo y medio), de 10 a 6400; 0 lo quita. Cambia en marcha.
+             */
+            cpu_limit?: number | null;
             /**
              * Format: int32
              * @description Solo puede crecer: reducir un disco rompería el sistema de ficheros del invitado.
              */
             disk_gb?: number | null;
+            display?: components["schemas"]["Display"] | null;
             /** @description Alta disponibilidad: solo con discos compartidos y la VM apagada. */
             ha?: boolean | null;
             /** Format: int32 */
