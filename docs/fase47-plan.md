@@ -10,7 +10,7 @@
 - **v0.47.2. Opciones de disco.** Caché, *discard*, SSD, límites y excluir de la copia.
 - **v0.47.3. Límite de CPU, tarjeta gráfica y balón.**
 - **v0.47.4. Pasar un disco a otra VM.**
-- **v0.47.5. USB.** Pendiente.
+- **v0.47.5. USB del nodo.**
 
 ## Decisiones de la v0.47.0
 
@@ -50,7 +50,18 @@
 - **D22. Un volumen fino cambia también de nombre,** porque el nombre dice de qué VM es y se borra con ella. El enlace nuevo se crea antes de cambiarlo: se corte donde se corte, uno de los dos lleva a los datos.
 - **D23. Un clon enlazado no da discos:** pueden apoyarse en los de su plantilla, que solo se protege mientras el clon existe.
 
+## Decisiones de la v0.47.5
+
+- **D24. Un USB se nombra por `fabricante:producto` o por `bus-puerto`,** hasta tres por VM. Si no está enchufado, la VM arranca igual y lo toma cuando aparece.
+- **D25. Se conectan siempre por QMP,** también al arrancar, antes de que la VM eche a andar: un solo camino. Con el puerto dicho: sin él, QEMU mete un concentrador USB 1.1 al llegar al último.
+- **D26. Lo que usa el nodo no se da:** discos montados, de intercambio, con LVM o RAID encima, y tarjetas de red en uso. QEMU se lo quitaría sin preguntar. Se mira al añadirlo y otra vez al arrancar.
+- **D27. Añadir exige `Sys.Modify`,** porque se lo quita al nodo; quitar, solo `VM.Config`.
+- **D28. Con un USB no se hiberna ni se migra, y no hay alta disponibilidad.** Clones y copias no los llevan.
+- **D29. Dos VMs del mismo nodo no pueden tener la misma entrada.** Si una lo nombra por puerto y otra por modelo, se lo queda la primera que lo toma.
+
 ## Fuera de la v0.47
+
+- USB con nombre común a varios nodos: con los mapeos de dispositivos, al final. Arrancar desde un USB y redirigir los del navegador: no hace falta.
 
 - Elegir el hueco al pasar un disco, y pasar el del sistema.
 
@@ -69,6 +80,8 @@
 - PCI y virtiofs: con el PC de laboratorio.
 
 ## Pruebas
+
+v0.47.5: con QEMU real y dos USB emulados en el nodo (`vhci-hcd`), una Debian ve el que se añade en marcha, por modelo y por puerto, deja de ver el que se quita, lo recupera al desenchufarlo y volver a enchufarlo, y lo tiene al arrancar; y la ventana en un navegador. Lo que usa el nodo, con un sysfs de prueba. El núcleo «cloud» de Debian no trae USB. Sin probar: un USB físico, un disco USB, Windows y tres a la vez.
 
 v0.47.4: con LVM real (`thin_pool_disks` del agente), los datos siguen al borrar la VM que dio el disco y no sobran volúmenes; con ficheros, prueba unitaria; y la ventana en un navegador, arrancando después la VM que lo recibe. Sin probar: con un NFS de verdad.
 

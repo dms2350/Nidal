@@ -62,6 +62,45 @@ pub fn validate_cpu_limit(percent: u32) -> Result<(), FieldError> {
     })
 }
 
+pub const MAX_USB: usize = 3;
+
+/// `fabricante:producto` (cuatro cifras hexadecimales cada uno) o `bus-puerto[.puerto…]`, como en sysfs.
+/// Sin ceros: para QEMU, un cero es «cualquiera».
+pub fn is_usb_ref(s: &str) -> bool {
+    if let Some((vendor, product)) = s.split_once(':') {
+        return [vendor, product].iter().all(|h| {
+            h.len() == 4
+                && *h != "0000"
+                && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        });
+    }
+    let number = |n: &str| !n.starts_with(['0', '+']) && n.parse::<u8>().is_ok();
+    s.split_once('-').is_some_and(|(bus, path)| {
+        number(bus) && path.split('.').count() <= 6 && path.split('.').all(number)
+    })
+}
+
+fn usb_error(usb: &[String]) -> Option<FieldError> {
+    let bad = |message: String| {
+        Some(FieldError {
+            field: "usb",
+            message,
+        })
+    };
+    if let Some(d) = usb.iter().find(|d| !is_usb_ref(d)) {
+        return bad(format!(
+            "dispositivo USB no válido: {d:?} (fabricante:producto o bus-puerto, como 046d:c31c o 1-2)"
+        ));
+    }
+    if usb.len() > MAX_USB {
+        return bad(format!("como mucho {MAX_USB} dispositivos USB"));
+    }
+    if (1..usb.len()).any(|i| usb[..i].contains(&usb[i])) {
+        return bad("un dispositivo USB está repetido".into());
+    }
+    None
+}
+
 /// Límite de velocidad de una tarjeta de red, en Mbit/s; 0 lo quita.
 pub fn validate_rate(mbit: u32) -> Result<(), FieldError> {
     if mbit <= 100_000 {
@@ -447,6 +486,7 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
     let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
     errs.extend(cpu_error(req.cpu.as_deref()));
     errs.extend(req.cpu_limit.and_then(|p| validate_cpu_limit(p).err()));
+    errs.extend(req.usb.as_deref().and_then(usb_error));
     if req
         .notes
         .as_ref()
@@ -949,6 +989,7 @@ mod tests {
             start_order: Some(MAX_START_ORDER),
             cpu: Some("EPYC".into()),
             cpu_limit: Some(6400),
+            usb: Some(vec!["046d:c31c".into(), "1-2.3".into(), "255-1".into()]),
             ..Default::default()
         };
         assert!(bad(ok).is_empty());
@@ -961,6 +1002,28 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(bad(r), ["cpu", "cpu_limit", "notes", "tags", "start_order"]);
+        for usb in [
+            &["046d:c31c", "046d:c31c"][..],
+            &["1-1", "1-2", "1-3", "1-4"],
+            &["046D:c31c"],
+            &["0000:c31c"],
+            &["46d:c31c"],
+            &["0-1"],
+            &["1-0"],
+            &["1-2."],
+            &["1-+2"],
+            &["1-256"],
+            &["1-2,x=1"],
+            &["1-1.1.1.1.1.1.1"],
+            &["usb1"],
+            &[""],
+        ] {
+            let r = UpdateInstanceRequest {
+                usb: Some(usb.iter().map(|&u| u.into()).collect()),
+                ..Default::default()
+            };
+            assert_eq!(bad(r), ["usb"], "{usb:?}");
+        }
         for t in ["", "-x", "a b", "a_b", &"a".repeat(33)] {
             assert!(!is_tag(t), "{t:?}");
         }

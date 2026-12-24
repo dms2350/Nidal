@@ -269,8 +269,8 @@ async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String,
     Ok(img.id)
 }
 
-/// Tarjeta gráfica, balón y límite de CPU, como están en la DB.
-type Devices = (String, bool, Option<u32>);
+/// Tarjeta gráfica, balón, límite de CPU y USB, como están en la DB.
+type Devices = (String, bool, Option<u32>, String);
 
 async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
     let p = project();
@@ -316,15 +316,15 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
         String,
         Devices,
     );
-    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String, String, bool, Option<u32>)>(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state, display, balloon, cpu_limit FROM instances WHERE (? IS NULL OR id = ?)",
+    let mut stores: std::collections::HashMap<String, Later> = sqlx::query_as::<_, (String, String, bool, String, bool, Option<String>, bool, bool, String, String, String, bool, Option<u32>, String)>(
+        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot, COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id), state, display, balloon, cpu_limit, usb FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
     .bind(only.as_deref())
     .fetch_all(&s.pool)
     .await?
     .into_iter()
-    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state, display, balloon, limit)| (id, (store, ha, cpu, template, base, tpm, sb, node, state, (display, balloon, limit))))
+    .map(|(id, store, ha, cpu, template, base, tpm, sb, node, state, display, balloon, limit, usb)| (id, (store, ha, cpu, template, base, tpm, sb, node, state, (display, balloon, limit, usb))))
     .collect();
     // Solo hace falta si alguna VM de red puente no tiene IP fija.
     let seen = if rows.iter().any(|r| r.ip.is_none()) {
@@ -366,7 +366,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                         false,
                         r.node.clone(),
                         r.observed,
-                        ("std".into(), false, None),
+                        ("std".into(), false, None, "[]".into()),
                     )
                 });
             let observed: ObservedState = from_db(&state)?;
@@ -391,6 +391,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 display: from_db(&devices.0)?,
                 balloon: devices.1,
                 cpu_limit: devices.2,
+                usb: parse_usb(&devices.3)?,
                 template,
                 linked_to: base
                     .map(|b| Uuid::parse_str(&b))
@@ -477,10 +478,11 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         String,
         bool,
         Option<u32>,
+        String,
     );
-    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit): Later =
+    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb): Later =
         sqlx::query_as(
-            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit FROM instances WHERE id = ?",
+            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb FROM instances WHERE id = ?",
         )
         .bind(&sid)
         .fetch_one(&s.pool)
@@ -495,6 +497,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         display: from_db(&display)?,
         balloon,
         cpu_limit,
+        usb: parse_usb(&usb)?,
         store: (store != "local").then_some(store),
         name: r.name,
         vcpus: r.vcpus,
@@ -680,6 +683,11 @@ async fn update_instance(
         history::record(&s, id, Some(&u), "resources", &r).await;
         r?;
     }
+    if let Some(usb) = &req.usb {
+        let r = set_usb(&s, &u, id, usb).await;
+        history::record(&s, id, Some(&u), "resources", &r).await;
+        r?;
+    }
     if let Some(template) = req.template {
         set_template(&s, id, template).await?;
     }
@@ -713,6 +721,9 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
         return Err(ApiError::Conflict(
             "una plantilla no tiene alta disponibilidad".into(),
         ));
+    }
+    if ha {
+        ensure_no_usb(s, id, "activar la alta disponibilidad").await?;
     }
     sqlx::query("UPDATE instances SET ha = ? WHERE id = ?")
         .bind(ha)
@@ -851,6 +862,84 @@ async fn set_cpu_limit(s: &AppState, id: Uuid, percent: Option<u32>) -> Result<(
     }
     sqlx::query("UPDATE instances SET cpu_limit = ? WHERE id = ?")
         .bind(percent)
+        .bind(id.to_string())
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+fn parse_usb(json: &str) -> Result<Vec<String>, ApiError> {
+    serde_json::from_str(json).map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// Los USB atan la VM a su nodo: ahí están enchufados.
+async fn ensure_no_usb(s: &AppState, id: Uuid, what: &str) -> Result<(), ApiError> {
+    if load_spec(s, id).await?.usb.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::Conflict(format!(
+        "la VM usa dispositivos USB de su nodo: quítaselos para {what}"
+    )))
+}
+
+/// Los USB del nodo, también en marcha. Dar uno nuevo es quitárselo al nodo: exige poder cambiarlo.
+async fn set_usb(s: &AppState, u: &AuthUser, id: Uuid, usb: &[String]) -> Result<(), ApiError> {
+    let vm = fetch_instance(s, id).await?;
+    if vm.usb == usb {
+        return Ok(());
+    }
+    let node = s.node_of(id).await?;
+    let new: Vec<&String> = usb.iter().filter(|d| !vm.usb.contains(d)).collect();
+    if !new.is_empty() {
+        u.require(Priv::SysModify, None)?;
+        if vm.ha {
+            return Err(ApiError::Conflict(
+                "una VM con alta disponibilidad no puede usar los USB de un nodo".into(),
+            ));
+        }
+        let others: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name, usb FROM instances WHERE id <> ?1 AND usb <> '[]'
+                AND COALESCE(node_id, 'local') = (SELECT COALESCE(node_id, 'local') FROM instances WHERE id = ?1)",
+        )
+        .bind(id.to_string())
+        .fetch_all(&s.pool)
+        .await?;
+        for (name, theirs) in others {
+            if let Some(d) = parse_usb(&theirs)?.iter().find(|d| new.contains(d)) {
+                return Err(ApiError::Conflict(format!(
+                    "la VM {name} ya usa el USB {d}"
+                )));
+            }
+        }
+        let host = node.usb_devices().await;
+        let host = host.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+        if let Some(h) = host
+            .iter()
+            .find(|h| h.in_use && new.iter().any(|d| h.matches(d)))
+        {
+            return Err(ApiError::Conflict(format!(
+                "el nodo está usando el dispositivo USB {} ({})",
+                h.port, h.id
+            )));
+        }
+    }
+    match node.observe(id).await? {
+        ObservedState::Stopped => {}
+        ObservedState::Running => {
+            if let Err(e) = node.set_usb(id, usb).await {
+                // Pudo quedarse a medias, o aplicarse sin contestar a tiempo.
+                let _ = node.set_usb(id, &vm.usb).await;
+                return Err(ApiError::Conflict(format!("{e:#}")));
+            }
+        }
+        _ => {
+            return Err(ApiError::Conflict(
+                "la VM debe estar encendida o apagada para cambiar sus USB".into(),
+            ));
+        }
+    }
+    sqlx::query("UPDATE instances SET usb = ? WHERE id = ?")
+        .bind(serde_json::to_string(usb).map_err(|e| ApiError::Internal(e.to_string()))?)
         .bind(id.to_string())
         .execute(&s.pool)
         .await?;
@@ -1608,6 +1697,7 @@ async fn hibernate_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let guard = lock_for_task(&s, id).await?;
     ensure_running(&s, id).await?;
+    ensure_no_usb(&s, id, "hibernarla").await?;
     let (state, user, node) = (s.clone(), u.user_id.clone(), s.node_of(id).await?);
     let spec = load_spec(&s, id).await?;
     let task = tasks::spawn(
@@ -2179,6 +2269,7 @@ async fn migrate_instance(
             s.node_name(&req.node).await
         )));
     }
+    ensure_no_usb(&s, id, "llevarla a otro nodo").await?;
     if super::snapshots::count(&s, id).await? > 0 {
         return Err(ApiError::Conflict(
             "borra las instantáneas antes de migrar: el disco viaja aplanado".into(),

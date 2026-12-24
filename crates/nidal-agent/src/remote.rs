@@ -418,6 +418,8 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::PlugNic { id, nic } => v(node.plug_nic(id, &nic).await?)?,
         Call::UnplugNic { id, slot } => v(node.unplug_nic(id, slot).await?)?,
         Call::MoveNic { spec, slot } => v(node.move_nic(&spec, slot).await?)?,
+        Call::UsbDevices => v(node.usb_devices().await?)?,
+        Call::SetUsb { id, devices } => v(node.set_usb(id, &devices).await?)?,
         Call::SetCpuLimit { id, percent } => v(node.set_cpu_limit(id, percent).await?)?,
         Call::SetDiskOptions { spec, slot } => v(node.set_disk_options(&spec, slot).await?)?,
         Call::SetNicOptions { spec, slot } => v(node.set_nic_options(&spec, slot).await?)?,

@@ -662,6 +662,19 @@ mod tests {
             )
             .await;
         assert_eq!(st, StatusCode::OK);
+        // Los USB son del nodo: los quita, pero no los da.
+        let usb = async |list: Value| {
+            let body = Some(json!({ "usb": list }));
+            app.call_as(&t, "PATCH", "/api/instances/web", body).await.0
+        };
+        assert_eq!(usb(json!(["1-2"])).await, StatusCode::FORBIDDEN);
+        let body = Some(json!({"usb": ["1-2", "1-9"]}));
+        let (st, v) = app.call("PATCH", "/api/instances/web", body).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(usb(json!(["1-9"])).await, StatusCode::OK);
+        assert_eq!(usb(json!(["1-9", "1-2"])).await, StatusCode::FORBIDDEN);
+        let (st, _) = app.call_as(&t, "GET", "/api/nodes/local/usb", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
         let (st, _) = app.call_as(&t, "GET", "/api/images", None).await;
         assert_eq!(st, StatusCode::OK);
         let (st, _) = app.call_as(&t, "GET", "/api/users", None).await;

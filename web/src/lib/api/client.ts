@@ -30,6 +30,7 @@ export type CreateInstanceRequest = S['CreateInstanceRequest'];
 export type ObservedState = S['ObservedState'];
 export type ConsoleKind = S['ConsoleKind'];
 export type NicModel = S['NicModel'];
+export type UsbDevice = S['UsbDevice'];
 export type DiskOptions = S['DiskOptions'];
 export type Priv = S['Priv'];
 export type UserView = S['UserView'];

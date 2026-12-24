@@ -1116,6 +1116,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/usb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dispositivos USB enchufados en un nodo, sin los concentradores. */
+        get: operations["list_usb"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes": {
         parameters: {
             query?: never;
@@ -2001,6 +2018,8 @@ export interface components {
             template: boolean;
             /** @description TPM 2.0 virtual. */
             tpm: boolean;
+            /** @description USB del nodo que usa: `fabricante:producto` o `bus-puerto`. */
+            usb: string[];
             /** Format: int32 */
             vcpus: number;
         };
@@ -2393,6 +2412,11 @@ export interface components {
             template?: boolean | null;
             /** @description TPM 2.0 virtual; solo con la VM apagada. Quitarlo no borra sus claves. */
             tpm?: boolean | null;
+            /**
+             * @description Los USB del nodo que usa la VM, hasta 3: `fabricante:producto` (046d:c31c) o `bus-puerto` (1-2.3).
+             *     Reemplaza la lista entera y cambia en marcha. Añadir uno exige también Sys.Modify.
+             */
+            usb?: string[] | null;
             /** Format: int32 */
             vcpus?: number | null;
         };
@@ -2411,6 +2435,17 @@ export interface components {
             memory_mb: number;
             /** Format: int64 */
             vcpus: number;
+        };
+        /** @description Dispositivo USB enchufado en un nodo. */
+        UsbDevice: {
+            /** @description `fabricante:producto`, en hexadecimal. */
+            id: string;
+            /** @description Lo usa el nodo (un disco montado, su red): no se puede pasar a una VM. */
+            in_use: boolean;
+            /** @description Lo que dice ser; vacío si no lo dice. */
+            name: string;
+            /** @description `bus-puerto`: dónde está enchufado. */
+            port: string;
         };
         UserView: {
             /** Format: int64 */
@@ -5882,6 +5917,49 @@ export interface operations {
             };
             /** @description El nodo no responde */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_usb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsbDevice"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

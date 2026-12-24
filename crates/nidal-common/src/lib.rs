@@ -18,9 +18,9 @@ pub use remote::{
 pub use validate::{
     FieldError, MAX_FW_RULES, cidrs_overlap, download_url, firewall_errors, is_export, is_hostname,
     is_image_name, is_iso_name, is_public_ip, is_server, is_shared_store, is_snapshot_name,
-    is_thin_pool, normalize_mac, parse_cidr4, parse_ports, validate, validate_cpu_limit,
-    validate_disk_options, validate_download_url, validate_rate, validate_s3, validate_static_ip,
-    validate_update,
+    is_thin_pool, is_usb_ref, normalize_mac, parse_cidr4, parse_ports, validate,
+    validate_cpu_limit, validate_disk_options, validate_download_url, validate_rate, validate_s3,
+    validate_static_ip, validate_update,
 };
 
 use serde::{Deserialize, Serialize};

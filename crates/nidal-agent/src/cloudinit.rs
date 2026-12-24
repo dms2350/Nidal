@@ -149,6 +149,7 @@ mod tests {
             display: Default::default(),
             balloon: false,
             cpu_limit: None,
+            usb: vec![],
             guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {

@@ -151,6 +151,12 @@ pub enum Call {
         id: Uuid,
         percent: Option<u32>,
     },
+    /// Nuevas en la v0.47.5: un nodo anterior las rechaza.
+    UsbDevices,
+    SetUsb {
+        id: Uuid,
+        devices: Vec<String>,
+    },
     /// Nueva en la v0.47.2: un nodo anterior la rechaza.
     SetDiskOptions {
         spec: InstanceSpec,

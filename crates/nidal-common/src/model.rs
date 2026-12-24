@@ -160,6 +160,9 @@ pub struct UpdateInstanceRequest {
     pub balloon: Option<bool>,
     /// Límite de CPU en % de un núcleo (150, núcleo y medio), de 10 a 6400; 0 lo quita. Cambia en marcha.
     pub cpu_limit: Option<u32>,
+    /// Los USB del nodo que usa la VM, hasta 3: `fabricante:producto` (046d:c31c) o `bus-puerto` (1-2.3).
+    /// Reemplaza la lista entera y cambia en marcha. Añadir uno exige también Sys.Modify.
+    pub usb: Option<Vec<String>>,
     /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
     pub template: Option<bool>,
 }
@@ -236,6 +239,8 @@ pub struct Instance {
     pub balloon: bool,
     /// Límite de CPU en % de un núcleo; `null`, sin límite.
     pub cpu_limit: Option<u32>,
+    /// USB del nodo que usa: `fabricante:producto` o `bus-puerto`.
+    pub usb: Vec<String>,
     /// Plantilla: no se enciende; sirve de origen para clonar.
     pub template: bool,
     /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
@@ -509,6 +514,8 @@ pub struct InstanceSpec {
     /// % de un núcleo.
     #[serde(default)]
     pub cpu_limit: Option<u32>,
+    #[serde(default)]
+    pub usb: Vec<String>,
     /// cloud-init instala `qemu-guest-agent` en el primer arranque.
     #[serde(default)]
     pub guest_agent: bool,
@@ -670,6 +677,26 @@ pub struct ThinPool {
     pub size: u64,
     /// Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.
     pub free: u64,
+}
+
+/// Dispositivo USB enchufado en un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct UsbDevice {
+    /// `bus-puerto`: dónde está enchufado.
+    pub port: String,
+    /// `fabricante:producto`, en hexadecimal.
+    pub id: String,
+    /// Lo que dice ser; vacío si no lo dice.
+    pub name: String,
+    /// Lo usa el nodo (un disco montado, su red): no se puede pasar a una VM.
+    pub in_use: bool,
+}
+
+impl UsbDevice {
+    /// ¿Es el que nombra `device`, por su puerto o por su fabricante y producto?
+    pub fn matches(&self, device: &str) -> bool {
+        self.port == device || self.id == device
+    }
 }
 
 /// Watchdog de un nodo secundario (`NIDAL_WATCHDOG`).

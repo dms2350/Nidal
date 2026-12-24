@@ -23,6 +23,7 @@ pub mod s3;
 pub mod storage;
 pub mod systemd;
 pub mod upgrade;
+pub mod usb;
 pub mod watchdog;
 
 use std::collections::HashMap;
@@ -36,9 +37,9 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi, ObservedState, Progress,
-    RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters,
-    VmFirewall, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool,
-    is_vm_file, nic_tap_name, validate_s3,
+    RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, UsbDevice,
+    VmCounters, VmFirewall, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name,
+    is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -430,6 +431,10 @@ impl Agent {
                 if options != NicOptions::default() {
                     self.apply_nic_options(id, slot, options).await?;
                 }
+            }
+            // En una migración no hay: atan la VM a su nodo.
+            if !spec.usb.is_empty() {
+                usb::set(&mut self.qmp(id).await?, &spec.usb).await?;
             }
             anyhow::Ok(())
         }
@@ -962,6 +967,17 @@ impl NodeApi for Agent {
         systemd::set_cpu_limit(id, percent).await
     }
 
+    async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
+        usb::list()
+    }
+
+    async fn set_usb(&self, id: Uuid, devices: &[String]) -> anyhow::Result<()> {
+        if !systemd::is_active(id).await? {
+            return Ok(());
+        }
+        usb::set(&mut self.qmp(id).await?, devices).await
+    }
+
     async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()> {
         // El hueco acaba en el nombre del tap.
         if !(1..=MAX_EXTRA_NICS).contains(&nic.slot) {
@@ -1476,6 +1492,7 @@ mod tests {
             display: Default::default(),
             balloon: false,
             cpu_limit: None,
+            usb: vec![],
             guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {
@@ -1714,6 +1731,7 @@ mod tests {
             display: nidal_common::Display::None,
             balloon: true,
             cpu_limit: Some(150),
+            usb: vec![],
             guest_agent: false,
             disk_gb: 10,
             nic: NicSpec {
@@ -2012,6 +2030,7 @@ mod tests {
             display: nidal_common::Display::Virtio,
             balloon: false,
             cpu_limit: None,
+            usb: vec![],
             guest_agent: false,
             disk_gb: 1,
             nic: NicSpec {

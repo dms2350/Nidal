@@ -34,6 +34,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(delete_network))
         .routes(routes!(list_volumes))
         .routes(routes!(list_thin_pools))
+        .routes(routes!(list_usb))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -187,6 +188,24 @@ async fn list_thin_pools(
         }));
     }
     Ok(Json(out))
+}
+
+/// Dispositivos USB enchufados en un nodo, sin los concentradores.
+#[utoipa::path(get, path = "/api/nodes/{id}/usb", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = Vec<nidal_common::UsbDevice>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+))]
+async fn list_usb(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<nidal_common::UsbDevice>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let node = s.nodes.read().unwrap().get(&id).cloned();
+    let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))?;
+    Ok(Json(node.usb_devices().await?))
 }
 
 /// Validez de un token para unir un nodo.

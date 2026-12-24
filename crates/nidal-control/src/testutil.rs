@@ -11,8 +11,8 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostInfo,
     ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, NetworkSpec, NodeApi,
-    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, VmCounters,
-    VmFirewall, WatchdogState,
+    ObservedState, Progress, RuntimeInfo, S3Store, ShutdownTimeout, SnapshotOp, UsbDevice,
+    VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -239,6 +239,9 @@ impl NodeApi for FakeNode {
                 "start con {:?} {} {:?}",
                 spec.display, spec.balloon, spec.cpu_limit
             ));
+        }
+        if !spec.usb.is_empty() {
+            self.record(&format!("start con usb {}", spec.usb.join(" ")));
         }
         if spec.secure_boot {
             self.record("start con secure boot");
@@ -515,6 +518,25 @@ impl NodeApi for FakeNode {
     async fn move_nic(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let bridge = spec.nic_at(slot).unwrap().0;
         self.record(&format!("move_nic {slot} a {bridge}"));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
+    async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
+        let device = |port: &str, id: &str, in_use| UsbDevice {
+            port: port.into(),
+            id: id.into(),
+            name: "Prueba".into(),
+            in_use,
+        };
+        Ok(vec![
+            device("1-2", "046d:c31c", false),
+            device("1-3", "0781:5581", true),
+        ])
+    }
+
+    async fn set_usb(&self, _id: Uuid, devices: &[String]) -> anyhow::Result<()> {
+        self.record(&format!("set_usb {}", devices.join(" ")));
         anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
         Ok(())
     }

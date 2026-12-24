@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.47.4"
+    "version": "0.47.5"
   },
   "paths": {
     "/api/about": {
@@ -3049,6 +3049,46 @@
         }
       }
     },
+    "/api/nodes/{id}/usb": {
+      "get": {
+        "summary": "Dispositivos USB enchufados en un nodo, sin los concentradores.",
+        "operationId": "list_usb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UsbDevice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
     "/api/notes": {
       "get": {
         "operationId": "get_notes",
@@ -5249,6 +5289,7 @@
           "secure_boot",
           "display",
           "balloon",
+          "usb",
           "template"
         ],
         "properties": {
@@ -5463,6 +5504,13 @@
           "tpm": {
             "type": "boolean",
             "description": "TPM 2.0 virtual."
+          },
+          "usb": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "USB del nodo que usa: `fabricante:producto` o `bus-puerto`."
           },
           "vcpus": {
             "type": "integer",
@@ -6549,6 +6597,16 @@
             ],
             "description": "TPM 2.0 virtual; solo con la VM apagada. Quitarlo no borra sus claves."
           },
+          "usb": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Los USB del nodo que usa la VM, hasta 3: `fabricante:producto` (046d:c31c) o `bus-puerto` (1-2.3).\nReemplaza la lista entera y cambia en marcha. Añadir uno exige también Sys.Modify."
+          },
           "vcpus": {
             "type": [
               "integer",
@@ -6608,6 +6666,34 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "UsbDevice": {
+        "type": "object",
+        "description": "Dispositivo USB enchufado en un nodo.",
+        "required": [
+          "port",
+          "id",
+          "name",
+          "in_use"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`fabricante:producto`, en hexadecimal."
+          },
+          "in_use": {
+            "type": "boolean",
+            "description": "Lo usa el nodo (un disco montado, su red): no se puede pasar a una VM."
+          },
+          "name": {
+            "type": "string",
+            "description": "Lo que dice ser; vacío si no lo dice."
+          },
+          "port": {
+            "type": "string",
+            "description": "`bus-puerto`: dónde está enchufado."
           }
         }
       },

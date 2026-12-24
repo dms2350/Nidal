@@ -1,11 +1,12 @@
 <script lang="ts" module>
 	/** Lo que se edita o se añade en la ventana. */
-	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'move' } | { kind: 'cd' | 'disk' | 'give' | 'nic'; slot: number };
+	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'add-usb' | 'move' } | { kind: 'cd' | 'disk' | 'give' | 'nic'; slot: number };
 </script>
 
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel } from '#lib/api/client.ts';
+	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel, type UsbDevice } from '#lib/api/client.ts';
 	import { CPU_MODELS, NIC_MODELS, formatIp } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -47,6 +48,9 @@
 	/** VMs a las que se puede pasar un disco: las del mismo nodo y almacén. */
 	let peers = $state<Instance[]>([]);
 
+	/** Los del nodo; vacío si no se pueden ver. */
+	let usb = $state<UsbDevice[]>([]);
+
 	const base = $derived(`/api/instances/${vm.id}`);
 	let st = $derived(vm.observed_state);
 	let off = $derived(st === 'stopped');
@@ -61,6 +65,20 @@
 	let store = $derived(vm.store === 'local' ? t('new.localDisk') : vm.store);
 	/** La red elegida es un puente: ahí la IP fija se pone a mano. */
 	let bridged = $derived(networks.find((n) => n.name === choice)?.kind === 'bridge');
+
+	/** Un USB se busca por lo que es o por dónde está enchufado; el nombre solo se sabe si está. */
+	function usbLabel(ref: string): string {
+		const d = usb.find((d) => d.port === ref || d.id === ref);
+		const where = ref.includes(':') ? ref : t('hw.usbPort', { port: ref });
+		return d ? `${where} · ${d.name || d.id}` : where;
+	}
+	async function loadUsb() {
+		if (can('Sys.Audit')) usb = await api<UsbDevice[]>('GET', `/api/nodes/${vm.node}/usb`);
+	}
+	// Sin la lista solo faltan los nombres.
+	$effect(() => {
+		if (vm.usb.length) untrack(() => loadUsb().catch(() => {}));
+	});
 
 	const nics = $derived([
 		{ slot: 0, network: vm.network, model: vm.nic_model, mac: vm.mac, ip: formatIp(vm), link_down: vm.nic_link_down, rate_mbit: vm.nic_rate_mbit },
@@ -119,6 +137,10 @@
 				(e) => (error = errorText(e))
 			);
 		}
+		if (x.kind === 'add-usb') {
+			on = false;
+			loadUsb().catch((e) => (error = errorText(e)));
+		}
 		if (x.kind === 'add-disk') number = 10;
 		if (x.kind === 'add-nic') {
 			choice = 'default';
@@ -171,6 +193,10 @@
 				return api('POST', `${base}/disks`, { size_gb: number });
 			case 'add-nic':
 				return api('POST', `${base}/nics`, { network: choice, model });
+			case 'add-usb': {
+				const d = usb.find((d) => d.port === choice)!;
+				return api('PATCH', base, { usb: [...vm.usb, on ? d.port : d.id] });
+			}
 			case 'move':
 				return api<{ task_id: string }>('POST', `${base}/move-store`, { store: choice }).then((r) => goto(`/tasks/${r.task_id}`));
 		}
@@ -236,6 +262,8 @@
 				return t('action.disk_add');
 			case 'add-nic':
 				return t('vmd.addNic');
+			case 'add-usb':
+				return t('hw.addUsb');
 			case 'move':
 				return t('vmd.moveDisks');
 		}
@@ -265,6 +293,9 @@
 		<h2 id="hw-h" class="mr-auto">{t('tab.hardware')}</h2>
 		<button type="button" class="btn btn-sm" title={noDisks} disabled={busy || !!noDisks || vm.data_disks.length >= 3} onclick={() => open({ kind: 'add-disk' })}>{t('action.disk_add')}</button>
 		<button type="button" class="btn btn-sm" title={noNics} disabled={busy || !!noNics || vm.extra_nics.length >= 7} onclick={() => open({ kind: 'add-nic' })}>{t('vmd.addNic')}</button>
+		{#if can('Sys.Modify') && can('Sys.Audit')}
+			<button type="button" class="btn btn-sm" title={vm.ha ? t('hw.usbNoHa') : noResources} disabled={busy || vm.ha || !!noResources || vm.usb.length >= 3} onclick={() => open({ kind: 'add-usb' })}>{t('hw.addUsb')}</button>
+		{/if}
 		{#if moveTargets.length && can('Datastore.Allocate')}
 			<button type="button" class="btn btn-sm" title={off ? undefined : t('vmd.stopToMove')} disabled={busy || !off} onclick={() => open({ kind: 'move' })}>{t('vmd.moveDisks')}</button>
 		{/if}
@@ -290,6 +321,15 @@
 				{/each}
 				{#each nics as n (n.slot)}
 					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}${n.rate_mbit ? ` · ${n.rate_mbit} Mbit/s` : ''}${n.link_down ? ` · ${t('hw.unplugged')}` : ''}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
+				{/each}
+				{#each vm.usb as ref (ref)}
+					<tr class="border-t border-slate-100">
+						<th scope="row" class="py-2 pr-4 text-left font-medium">USB</th>
+						<td class="w-full py-2 pr-4">{usbLabel(ref)}</td>
+						<td class="py-2 text-right whitespace-nowrap">
+							<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: USB {ref}" title={noResources} disabled={busy || !!noResources} onclick={() => confirm(t('hw.confirmRemoveUsb', { device: usbLabel(ref), vm: vm.name })) && act(() => api('PATCH', base, { usb: vm.usb.filter((d) => d !== ref) }))}>{t('users.remove')}</button>
+						</td>
+					</tr>
 				{/each}
 			</tbody>
 		</table>
@@ -383,6 +423,19 @@
 					</select>
 				</label>
 				<p class="text-xs text-slate-600">{t('hw.giveHelp')}</p>
+			{:else if kind === 'add-usb'}
+				<label>{t('hw.usbDevice')}
+					<select class="input mt-1" bind:value={choice} required>
+						<option value="" disabled>{t(usb.length ? 'hw.chooseUsb' : 'hw.noUsb')}</option>
+						{#each usb as d (d.port)}
+							{@const mine = vm.usb.includes(d.port) || vm.usb.includes(d.id)}
+							<option value={d.port} disabled={d.in_use || mine}>{d.name || t('hw.usbUnnamed')} · {d.id} · {t('hw.usbPort', { port: d.port })}{d.in_use ? ` (${t('hw.usbInUse')})` : mine ? ` (${t('hw.usbMine')})` : ''}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={on} />{t('hw.usbByPort')}</label>
+				<p class="text-xs text-slate-600">{t('hw.usbByPortHelp')}</p>
+				<p class="text-xs text-slate-600">{t('hw.usbHelp')}</p>
 			{:else if kind === 'move'}
 				<label>{t('vmd.moveDisks')} ({t('vmd.nowIn', { store })})
 					<select class="input mt-1" bind:value={choice} required>

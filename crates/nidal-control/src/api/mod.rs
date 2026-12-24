@@ -471,6 +471,14 @@ mod tests {
         assert_eq!(migrate("n2").await.0, StatusCode::CONFLICT, "en marcha");
         app.node.set_state(id, ObservedState::Stopped);
         assert_eq!(migrate("n2").await.0, StatusCode::CONFLICT, "sin la imagen");
+        for usb in [json!(["1-2"]), json!([])] {
+            let body = Some(json!({ "usb": usb }));
+            let (st, v) = app.call("PATCH", "/api/instances/web", body).await;
+            assert_eq!(st, StatusCode::OK, "{v}");
+            let (_, v) = migrate("n2").await;
+            let why = v["error"].as_str().unwrap();
+            assert_eq!(why.contains("USB"), usb != json!([]), "{why}");
+        }
         other.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
         app.node
             .vm_files
@@ -2096,6 +2104,58 @@ mod tests {
         }
         let (_, v) = patch(json!({"cpu_limit": 0})).await;
         assert_eq!(v["cpu_limit"], Value::Null);
+    }
+
+    /// Los USB del nodo: cambian en marcha, los da quien puede cambiar el nodo, y atan la VM a él.
+    #[tokio::test]
+    async fn usb_devices() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        let patch = async |vm: &str, usb: Value| {
+            let url = format!("/api/instances/{vm}");
+            app.call("PATCH", &url, Some(json!({ "usb": usb }))).await
+        };
+        for name in ["web", "otra"] {
+            app.call("POST", "/api/instances", Some(create_body(Some(name))))
+                .await;
+        }
+        let (st, v) = app.call("GET", "/api/nodes/local/usb", None).await;
+        assert_eq!((st, &v[1]["in_use"]), (StatusCode::OK, &json!(true)), "{v}");
+        let (st, _) = app.call("GET", "/api/nodes/nadie/usb", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        assert_eq!(patch("web", json!(["x"])).await.0, StatusCode::BAD_REQUEST);
+        for used in ["1-3", "0781:5581"] {
+            let (st, v) = patch("web", json!([used])).await;
+            assert_eq!(st, StatusCode::CONFLICT, "lo usa el nodo: {v}");
+        }
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        assert_eq!(patch("web", json!(["1-2"])).await.0, StatusCode::CONFLICT);
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        let (_, v) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(v["usb"], json!([]), "el nodo lo rechazó");
+        assert_eq!(app.node.calls().last().unwrap(), "set_usb ", "vuelve atrás");
+
+        let (st, v) = patch("web", json!(["1-2", "1-9"])).await;
+        assert_eq!((st, &v["usb"]), (StatusCode::OK, &json!(["1-2", "1-9"])));
+        assert!(app.node.calls().contains(&"set_usb 1-2 1-9".to_owned()));
+        let (st, v) = patch("otra", json!(["1-2"])).await;
+        assert_eq!(st, StatusCode::CONFLICT, "es de otra VM: {v}");
+
+        let (st, v) = post(&app, "hibernate", None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        post(&app, "start", None).await;
+        let calls = app.node.calls();
+        assert!(
+            calls.contains(&"start con usb 1-2 1-9".to_owned()),
+            "{calls:?}"
+        );
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (_, v) = post(&app, "clone", Some(json!({"name": "c"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (_, v) = app.call("GET", "/api/instances/c", None).await;
+        assert_eq!(v["usb"], json!([]), "el clon no se lleva los USB");
     }
 
     /// Instalar el agente invitado: por defecto sí, se puede quitar y pasa al clon y a la VM nueva
