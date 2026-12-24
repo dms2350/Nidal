@@ -52,6 +52,11 @@ pub fn routes() -> OpenApiRouter<AppState> {
 /// `AAAAMMDD-HHMMSS` para los nombres de fichero.
 pub fn local_time(ts: i64) -> (u8, u32, String) {
     let t = ts as libc::time_t;
+    unsafe extern "C" {
+        safe fn tzset();
+    }
+    // `localtime_r` solo lee la zona una vez: sin esto, cambiarla no movería las copias programadas.
+    tzset();
     // SAFETY: `tm` es una estructura de datos simple; localtime_r solo escribe en ella.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&t, &mut tm) };

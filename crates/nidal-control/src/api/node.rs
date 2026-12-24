@@ -9,7 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
     DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, LogQuery, NodeApi, PowerAction,
-    cidrs_overlap, is_hostname, nat_bridge, parse_cidr4,
+    SetHostSettings, cidrs_overlap, is_hostname, nat_bridge, parse_cidr4, validate_dns,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -41,6 +41,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(restart_service))
         .routes(routes!(read_log))
         .routes(routes!(power_node))
+        .routes(routes!(get_settings, put_settings))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -321,6 +322,69 @@ async fn restart_service(
     let restarted = node.restart_service(&name).await;
     restarted.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Hora y DNS del equipo.
+#[utoipa::path(get, path = "/api/nodes/{id}/settings", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = nidal_common::HostSettings),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "El nodo no pudo leerlo"),
+))]
+async fn get_settings(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<nidal_common::HostSettings>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let settings = find_node(&s, &id)?.host_settings().await;
+    settings
+        .map(Json)
+        .map_err(|e| ApiError::Conflict(format!("{e:#}")))
+}
+
+/// Cambia la zona horaria, el DNS o los dos. Lo que falte se queda como está.
+#[utoipa::path(put, path = "/api/nodes/{id}/settings", params(("id" = String, Path, description = "Id del nodo")), request_body = SetHostSettings, responses(
+    (status = 200, body = nidal_common::HostSettings, description = "Como queda"),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "El nodo no pudo cambiarlo"),
+))]
+async fn put_settings(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<SetHostSettings>,
+) -> Result<Json<nidal_common::HostSettings>, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let node = find_node(&s, &id)?;
+    let conflict = |e: anyhow::Error| ApiError::Conflict(format!("{e:#}"));
+    let mut errors: Vec<_> = req
+        .dns
+        .iter()
+        .filter_map(|d| validate_dns(d).err())
+        .collect();
+    if let Some(zone) = &req.timezone
+        && !node
+            .host_settings()
+            .await
+            .map_err(conflict)?
+            .timezones
+            .contains(zone)
+    {
+        errors.push(FieldError {
+            field: "timezone",
+            message: "este equipo no conoce esa zona horaria".into(),
+        });
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::Validation(errors));
+    }
+    node.set_host_settings(&req).await.map_err(conflict)?;
+    Ok(Json(node.host_settings().await.map_err(conflict)?))
 }
 
 /// Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo.

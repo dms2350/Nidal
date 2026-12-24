@@ -4,6 +4,7 @@
 	import { api, errorText, type LogEntry, type Service } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import NodePower from '#lib/components/NodePower.svelte';
+	import NodeSettings from '#lib/components/NodeSettings.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -152,6 +153,8 @@
 		</tbody>
 	</table>
 </section>
+
+{#key node}<NodeSettings {node} />{/key}
 
 {#if can('Sys.Modify')}
 	<section class="card mt-4" aria-labelledby="log-h">

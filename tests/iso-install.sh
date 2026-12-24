@@ -140,4 +140,16 @@ if [ "$STATIC" = 1 ]; then
   "${SSH[@]}" 'ip -4 -o addr show' | grep -q '10.0.2.15/24' || fail "IP estática 10.0.2.15/24 ausente"
   "${SSH[@]}" 'resolvectl dns' | grep -q '10.0.2.3' || fail "DNS 10.0.2.3 ausente"
 fi
+# Hora y DNS desde la API, en un equipo de verdad: el DNS elegido manda, la red no se toca y se puede volver atrás.
+API="https://127.0.0.1:$HTTPS_PORT/api"
+printf '{"username":"admin","password":"%s"}' "$PW" | curl -ksf -o /dev/null -c "$WORK/cookies" -H 'content-type: application/json' --data @- "$API/auth/login"
+put_settings() { curl -ksS -f -b "$WORK/cookies" -X PUT -H 'content-type: application/json' -d "$1" "$API/nodes/local/settings"; }
+RED="$("${SSH[@]}" 'ip -4 -br addr show br0; ip route')"
+put_settings '{"timezone":"Asia/Tokyo","dns":{"servers":["10.0.2.3"],"search":"casa.lan"}}' | grep '"timezone":"Asia/Tokyo"' >/dev/null || fail "no se guardó la hora o el DNS"
+"${SSH[@]}" '[ "$(date +%Z)" = JST ] && [ "$(cat /etc/timezone)" = Asia/Tokyo ]' || fail "zona horaria sin cambiar"
+"${SSH[@]}" 'resolvectl dns | grep -q "^Global: 10.0.2.3" && resolvectl domain | grep "^Global:" | grep -q "casa.lan" && grep -q "^search.*casa.lan" /etc/resolv.conf' || { "${SSH[@]}" 'resolvectl status; cat /etc/resolv.conf' >&2; fail "DNS elegido ausente"; }
+put_settings '{"dns":{"servers":[]}}' | grep '"servers":\[\]' >/dev/null || fail "no se volvió al DNS de la red"
+"${SSH[@]}" '! resolvectl dns | grep -q "^Global: 10" && resolvectl dns br0 | grep -q 10.0.2.3' || fail "el DNS de la red no volvió"
+[ "$("${SSH[@]}" 'ip -4 -br addr show br0; ip route')" = "$RED" ] || fail "la red del equipo cambió"
+log "hora y DNS desde la API: ok"
 log "OK ($FW, $MEDIA): instalación $T_INSTALL s, arranque hasta https $T_BOOT s"

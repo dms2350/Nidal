@@ -7,7 +7,7 @@ use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::{
-    CloudInit, CreateInstanceRequest, DiskBus, DiskOptions, Firmware, MAX_DATA_DISKS,
+    CloudInit, CreateInstanceRequest, DiskBus, DiskOptions, Firmware, HostDns, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
 };
 
@@ -29,6 +29,41 @@ pub fn is_hostname(s: &str) -> bool {
         && b[b.len() - 1] != b'-'
         && b.iter()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// Dominio en minúsculas, de una etiqueta (`lan`) o varias.
+fn is_domain(s: &str) -> bool {
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    };
+    s.len() <= 253 && s.split('.').all(label)
+}
+
+/// DNS de un equipo: hasta tres servidores, o ninguno para usar los que da la red.
+pub fn validate_dns(dns: &HostDns) -> Result<(), FieldError> {
+    let server = |s: &String| {
+        s.parse::<IpAddr>()
+            .is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast())
+    };
+    let message = if dns.servers.len() > 3 {
+        "como mucho tres servidores"
+    } else if !dns.servers.iter().all(server) {
+        "cada servidor es la dirección IP de otro equipo, como 192.168.1.1"
+    } else if dns.search.is_some() && dns.servers.is_empty() {
+        "el dominio de búsqueda necesita algún servidor"
+    } else if !dns.search.as_deref().is_none_or(is_domain) {
+        "el dominio de búsqueda no es válido (formato casa.lan, en minúsculas)"
+    } else {
+        return Ok(());
+    };
+    Err(FieldError {
+        field: "dns",
+        message: message.into(),
+    })
 }
 
 /// Opciones del disco `slot` de una VM con el bus `bus`.
@@ -1179,6 +1214,39 @@ mod tests {
         let mut inbound = out(None, Some("10.0.0.0/8"));
         inbound.rules[0].direction = FwDirection::In;
         assert_eq!(firewall_errors(&inbound).len(), 1);
+    }
+
+    #[test]
+    fn host_dns() {
+        let check = |servers: &[&str], search: Option<&str>| {
+            validate_dns(&HostDns {
+                servers: servers.iter().map(|s| s.to_string()).collect(),
+                search: search.map(Into::into),
+                ..Default::default()
+            })
+            .is_ok()
+        };
+        assert!(check(&[], None));
+        assert!(check(
+            &["1.1.1.1", "2606:4700:4700::1111"],
+            Some("casa.lan")
+        ));
+        assert!(check(&["1.1.1.1"], Some("lan")));
+        for bad in [
+            "127.0.0.53",
+            "::1",
+            "0.0.0.0",
+            "dns.lan",
+            "",
+            "1.1.1.1\nDNS=2.2.2.2",
+        ] {
+            assert!(!check(&[bad], None), "{bad:?}");
+        }
+        assert!(!check(&["1.1.1.1"; 4], None));
+        assert!(!check(&[], Some("lan")));
+        for bad in ["", "~.", "a b", "a..b", "-a", "Casa", "lan\nDNS=1.1.1.1"] {
+            assert!(!check(&["1.1.1.1"], Some(bad)), "{bad:?}");
+        }
     }
 
     #[test]

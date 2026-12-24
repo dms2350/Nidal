@@ -2469,6 +2469,26 @@ mod tests {
         assert_eq!(st, StatusCode::ACCEPTED);
         assert_eq!(app.node.calls().last().unwrap(), "power Shutdown");
 
+        let settings = "/api/nodes/local/settings";
+        let (st, v) = app.call("GET", settings, None).await;
+        assert_eq!(
+            (st, &v["timezone"]),
+            (StatusCode::OK, &json!("Europe/Madrid"))
+        );
+        let before = app.node.calls().len();
+        for bad in [
+            json!({ "timezone": "Marte/Base" }),
+            json!({ "timezone": "America/Bogota", "dns": { "servers": ["x"] } }),
+        ] {
+            let (st, v) = app.call("PUT", settings, Some(bad)).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        }
+        assert_eq!(app.node.calls().len(), before, "no llega al nodo");
+        let good = json!({ "timezone": "America/Bogota" });
+        let (st, v) = app.call("PUT", settings, Some(good)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(app.node.calls().last().unwrap().contains("America/Bogota"));
+
         let log = "/api/nodes/local/log?unit=nidal-*&warnings=true&since=5";
         let (st, v) = app.call("GET", log, None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -2486,8 +2506,17 @@ mod tests {
             .call_as(&token, "GET", "/api/nodes/local/services", None)
             .await;
         assert_eq!(st, StatusCode::OK);
-        for (method, url) in [("GET", log), ("POST", restart), ("POST", power)] {
-            let body = off("fake").filter(|_| url == power);
+        for (method, url) in [
+            ("GET", log),
+            ("POST", restart),
+            ("POST", power),
+            ("PUT", settings),
+        ] {
+            let body = match url {
+                _ if url == power => off("fake"),
+                _ if url == settings => Some(json!({})),
+                _ => None,
+            };
             let (st, _) = app.call_as(&token, method, url, body).await;
             assert_eq!(st, StatusCode::FORBIDDEN, "{method}");
         }

@@ -21,7 +21,7 @@ const MAX_LINES: &str = "500";
 /// En caracteres: una línea enorme no puede llenar la respuesta.
 const MAX_MESSAGE: usize = 4000;
 
-async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
+pub(crate) async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
     let out = Command::new(program)
         .args(args)
         .env("LC_ALL", "C")

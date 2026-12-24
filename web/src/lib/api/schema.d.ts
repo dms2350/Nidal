@@ -1238,6 +1238,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Hora y DNS del equipo. */
+        get: operations["get_settings"];
+        /** Cambia la zona horaria, el DNS o los dos. Lo que falte se queda como está. */
+        put: operations["put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/usb": {
         parameters: {
             query?: never;
@@ -2087,6 +2105,14 @@ export interface components {
             /** @description Dónde está montado, `swap`, `LVM`, `RAID` o `ZFS`. */
             uses: string[];
         };
+        HostDns: {
+            /** @description Los que da la red. Al cambiar el DNS no se mira. */
+            automatic?: string[];
+            /** @description Dominio que se añade a los nombres sin puntos; solo con servidores elegidos. */
+            search?: string | null;
+            /** @description Los elegidos, como mucho tres. Vacío: los que da la red. */
+            servers: string[];
+        };
         HostInfo: {
             agent_version: string;
             /** @description Modelo de la CPU; vacío si no se sabe o el agente es anterior a la v0.49. */
@@ -2122,6 +2148,20 @@ export interface components {
             mem_used_bytes: number;
             /** Format: int64 */
             ts: number;
+        };
+        /** @description Hora y DNS de un nodo. */
+        HostSettings: {
+            dns?: components["schemas"]["HostDns"] | null;
+            /**
+             * Format: int64
+             * @description Su reloj (segundos Unix).
+             */
+            now: number;
+            /** @description El reloj está en hora con un servidor de Internet. */
+            synced: boolean;
+            timezone: string;
+            /** @description Las que conoce ese equipo. */
+            timezones: string[];
         };
         /** @enum {string} */
         ImageFormat: "qcow2" | "iso";
@@ -2571,6 +2611,11 @@ export interface components {
             since?: number | null;
             /** @description El de systemd: `active`, `inactive`, `failed`... */
             state: string;
+        };
+        /** @description Lo que falte se queda como está. */
+        SetHostSettings: {
+            dns?: components["schemas"]["HostDns"] | null;
+            timezone?: string | null;
         };
         SetPassword: {
             password: string;
@@ -6737,6 +6782,118 @@ export interface operations {
                 content?: never;
             };
             /** @description No se puede reiniciar, o hay tareas en marcha que se cortarían */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSettings"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo leerlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHostSettings"];
+            };
+        };
+        responses: {
+            /** @description Como queda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSettings"];
+                };
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo cambiarlo */
             409: {
                 headers: {
                     [name: string]: unknown;

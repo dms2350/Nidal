@@ -11,10 +11,11 @@ use futures_util::TryStreamExt;
 use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
-    IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, LiveResize, LogEntry,
-    LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress, RemoteError, RuntimeInfo,
-    S3Store, Service, SnapshotOp, StopPlan, TASK_PATH, Task, TaskLine, UploadQuery, UsbDevice,
-    VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    HostSettings, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec,
+    LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress,
+    RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp, StopPlan, TASK_PATH,
+    Task, TaskLine, UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery,
+    VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -337,6 +338,12 @@ impl NodeApi for RemoteNode {
     }
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
         self.call(Call::Power(action)).await
+    }
+    async fn host_settings(&self) -> anyhow::Result<HostSettings> {
+        self.call(Call::HostSettings).await
+    }
+    async fn set_host_settings(&self, new: &SetHostSettings) -> anyhow::Result<()> {
+        self.call(Call::SetHostSettings(new.clone())).await
     }
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
         self.call(Call::Log(query.clone())).await

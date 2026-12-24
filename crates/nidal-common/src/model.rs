@@ -829,6 +829,38 @@ pub enum PowerAction {
     Shutdown,
 }
 
+/// Hora y DNS de un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostSettings {
+    pub timezone: String,
+    /// Las que conoce ese equipo.
+    pub timezones: Vec<String>,
+    /// Su reloj (segundos Unix).
+    pub now: i64,
+    /// El reloj está en hora con un servidor de Internet.
+    pub synced: bool,
+    /// `null` si el equipo no usa systemd-resolved: ahí no se puede cambiar desde Nidal.
+    pub dns: Option<HostDns>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostDns {
+    /// Los elegidos, como mucho tres. Vacío: los que da la red.
+    pub servers: Vec<String>,
+    /// Dominio que se añade a los nombres sin puntos; solo con servidores elegidos.
+    pub search: Option<String>,
+    /// Los que da la red. Al cambiar el DNS no se mira.
+    #[serde(default)]
+    pub automatic: Vec<String>,
+}
+
+/// Lo que falte se queda como está.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SetHostSettings {
+    pub timezone: Option<String>,
+    pub dns: Option<HostDns>,
+}
+
 /// Qué líneas del registro de un nodo se piden.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

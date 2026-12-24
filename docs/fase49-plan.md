@@ -9,7 +9,7 @@
 - **v0.49.1. Discos físicos con su salud.** Solo ver.
 - **v0.49.2. Registro y servicios de Nidal.**
 - **v0.49.3. Reiniciar y apagar el equipo,** escribiendo su nombre.
-- **v0.49.4. DNS y zona horaria.** Pendiente.
+- **v0.49.4. DNS y zona horaria.**
 - **v0.49.5. Actualizaciones de Debian.** Pendiente.
 
 ## Decisiones de la v0.49.0
@@ -70,6 +70,19 @@ Campos dejados fuera de la v0.49.3:
 - Encender un nodo por la red (Wake on LAN): hace falta guardar su MAC y otro nodo en la misma red.
 - Acciones sobre todas las VMs del nodo: ya están en la lista de VMs, marcándolas.
 
+## Decisiones de la v0.49.4
+
+- **D20. El DNS se pone en `systemd-resolved`,** en un fichero propio, y no en la red del equipo: las tarjetas no se reconfiguran, y borrar el fichero devuelve los de la red.
+- **D21. Los elegidos mandan sobre los de la red,** en vez de sumarse: es lo que espera quien los escribe.
+- **D22. Las copias programadas leen la zona cada vez.** Sin eso, seguirían con la vieja hasta reiniciar Nidal.
+- **D23. Las zonas válidas las dice el propio nodo,** no una lista de Nidal.
+
+Campos dejados fuera de la v0.49.4:
+
+- Editar `/etc/hosts`: un error ahí puede dejar un nodo sin encontrar a los demás, y el DNS ya cubre los nombres.
+- Elegir el servidor de hora: el de Debian sirve; solo se avisa si el reloj no está en hora.
+- Red, certificado propio y opciones del nodo (espera al arrancar, encendido por la red, RAM objetivo): la red necesita el sí del usuario, y el certificado va con ACME (v0.57).
+
 ## Fuera, salvo que el usuario diga que sí
 
 - Terminal de root en la web.
@@ -84,3 +97,5 @@ v0.49.1: en un navegador, con los discos del equipo de desarrollo y un `smartctl
 v0.49.2: en un navegador, con Nidal como servicio de systemd: los filtros, el directo, que la contraseña inicial no sale, y reiniciar Nidal desde su propia página, que espera a que vuelva. Que con una tarea en marcha se niega y que un auditor no ve el registro, con el nodo de pruebas. Sin probar: con VMs encendidas durante el reinicio desde la web (reiniciar el servicio ya se probó en la v0.48.3) y un nodo remoto real.
 
 v0.49.3: en un navegador, con un `systemctl` de mentira que solo apunta la orden: que no deja confirmar sin el nombre exacto, que la API lo rechaza con otro nombre y que la orden llega. Que con una tarea en marcha se niega, y que un auditor no puede, con el nodo de pruebas. Sin probar: reiniciar un equipo de verdad desde la web (el apagado ordenado de sus VMs se probó en la v0.48.3) y un nodo remoto real.
+
+v0.49.4: en un navegador, con un `timedatectl` y un `systemd-resolved` de mentira, para no cambiar los del equipo de desarrollo. Con los de verdad, en la prueba de la ISO: la zona y el DNS cambian, la red queda igual y se vuelve al DNS de la red. Que un auditor no puede y que no llega al nodo nada mal escrito, con el nodo de pruebas. Sin probar: un nodo remoto real.

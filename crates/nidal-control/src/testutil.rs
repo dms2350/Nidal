@@ -10,10 +10,10 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
-    HostInfo, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery,
-    NetworkSpec, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo, S3Store, Service,
-    ShutdownTimeout, SnapshotOp, StaleRam, StopPlan, UsbDevice, VmCounters, VmFirewall,
-    WatchdogState,
+    HostDns, HostInfo, HostSettings, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize,
+    LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo,
+    S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StaleRam, StopPlan, UsbDevice,
+    VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -583,6 +583,24 @@ impl NodeApi for FakeNode {
 
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
         self.record(&format!("power {action:?}"));
+        Ok(())
+    }
+
+    async fn host_settings(&self) -> anyhow::Result<HostSettings> {
+        Ok(HostSettings {
+            timezone: "Europe/Madrid".into(),
+            timezones: vec!["America/Bogota".into(), "Europe/Madrid".into()],
+            now: 1,
+            synced: true,
+            dns: Some(HostDns::default()),
+        })
+    }
+
+    async fn set_host_settings(&self, new: &SetHostSettings) -> anyhow::Result<()> {
+        self.record(&format!(
+            "set_host_settings {}",
+            serde_json::to_string(new)?
+        ));
         Ok(())
     }
 

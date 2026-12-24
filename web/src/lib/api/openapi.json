@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.49.3"
+    "version": "0.49.4"
   },
   "paths": {
     "/api/about": {
@@ -3566,6 +3566,98 @@
         }
       }
     },
+    "/api/nodes/{id}/settings": {
+      "get": {
+        "summary": "Hora y DNS del equipo.",
+        "operationId": "get_settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo leerlo"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia la zona horaria, el DNS o los dos. Lo que falte se queda como está.",
+        "operationId": "put_settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetHostSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Como queda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo cambiarlo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/usb": {
       "get": {
         "summary": "Dispositivos USB enchufados en un nodo, sin los concentradores.",
@@ -5817,6 +5909,35 @@
           }
         }
       },
+      "HostDns": {
+        "type": "object",
+        "required": [
+          "servers"
+        ],
+        "properties": {
+          "automatic": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Los que da la red. Al cambiar el DNS no se mira."
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Dominio que se añade a los nombres sin puntos; solo con servidores elegidos."
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Los elegidos, como mucho tres. Vacío: los que da la red."
+          }
+        }
+      },
       "HostInfo": {
         "type": "object",
         "required": [
@@ -5924,6 +6045,48 @@
           "ts": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "HostSettings": {
+        "type": "object",
+        "description": "Hora y DNS de un nodo.",
+        "required": [
+          "timezone",
+          "timezones",
+          "now",
+          "synced"
+        ],
+        "properties": {
+          "dns": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostDns",
+                "description": "`null` si el equipo no usa systemd-resolved: ahí no se puede cambiar desde Nidal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Su reloj (segundos Unix)."
+          },
+          "synced": {
+            "type": "boolean",
+            "description": "El reloj está en hora con un servidor de Internet."
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "timezones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Las que conoce ese equipo."
           }
         }
       },
@@ -7132,6 +7295,28 @@
           "state": {
             "type": "string",
             "description": "El de systemd: `active`, `inactive`, `failed`..."
+          }
+        }
+      },
+      "SetHostSettings": {
+        "type": "object",
+        "description": "Lo que falte se queda como está.",
+        "properties": {
+          "dns": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostDns"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
