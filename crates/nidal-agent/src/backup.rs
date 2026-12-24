@@ -304,19 +304,21 @@ async fn compress(
     Ok(size)
 }
 
-/// Copia de una VM apagada en la carpeta del almacén `dir`. Devuelve lo que ocupa.
+/// Copia de los discos `slots` de una VM apagada en la carpeta del almacén `dir`. Devuelve lo que ocupa.
 pub async fn offline(
     data_dir: &Path,
     dir: &Path,
     id: Uuid,
     file: &str,
+    slots: &[u8],
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
     check_file(file)?;
     tokio::fs::create_dir_all(dir).await?;
     let from = instance_dir(data_dir, id);
-    let paths: Vec<_> = vm_disks(data_dir, id)
-        .into_iter()
+    let paths: Vec<_> = slots
+        .iter()
+        .copied()
         .map(|slot| (slot, from.join(format!("disk{slot}.qcow2"))))
         .collect();
     let disks: Vec<_> = paths.iter().map(|(n, p)| (*n, p.as_path(), None)).collect();
@@ -931,12 +933,27 @@ mod tests {
         tokio::spawn(async move { while rx.recv().await.is_some() {} });
         // Otro almacén es solo otra carpeta.
         let store = &data.join("otro-almacen");
-        let size = offline(data, store, id, "vm-1.qcow2", tx.clone())
-            .await
-            .unwrap();
+        let size = offline(
+            data,
+            store,
+            id,
+            "vm-1.qcow2",
+            &vm_disks(data, id),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
         assert!(size > 0);
         assert!(matches!(
-            offline(data, store, id, "vm-1.qcow2", tx.clone()).await,
+            offline(
+                data,
+                store,
+                id,
+                "vm-1.qcow2",
+                &vm_disks(data, id),
+                tx.clone()
+            )
+            .await,
             Err(StorageError::Image(ImageError::AlreadyExists))
         ));
         std::fs::remove_file(&disk).unwrap();
@@ -967,15 +984,29 @@ mod tests {
         // Si un nombre está cogido, no se publica ninguno.
         std::fs::write(store.join("vm-2.disk2.qcow2"), b"x").unwrap();
         assert!(
-            offline(data, store, id, "vm-2.qcow2", tx.clone())
-                .await
-                .is_err()
+            offline(
+                data,
+                store,
+                id,
+                "vm-2.qcow2",
+                &vm_disks(data, id),
+                tx.clone()
+            )
+            .await
+            .is_err()
         );
         assert!(!store.join("vm-2.qcow2").exists());
         std::fs::remove_file(store.join("vm-2.disk2.qcow2")).unwrap();
-        offline(data, store, id, "vm-2.qcow2", tx.clone())
-            .await
-            .unwrap();
+        offline(
+            data,
+            store,
+            id,
+            "vm-2.qcow2",
+            &vm_disks(data, id),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
         let mode = std::fs::metadata(store.join("vm-2.tpm.state")).unwrap();
         // Comprobar: entera pasa; con un byte cambiado, sin un fichero o con otro nombre en las
         // sumas, no. Sin sumas (copias antiguas) solo cuenta la estructura.

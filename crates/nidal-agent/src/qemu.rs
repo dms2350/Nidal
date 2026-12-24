@@ -5,7 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use nidal_common::{DiskBus, ExtraNic, MAX_DATA_DISKS, MAX_EXTRA_NICS, NicModel};
+use nidal_common::{
+    DiskBus, DiskCache, DiskOptions, ExtraNic, MAX_DATA_DISKS, MAX_EXTRA_NICS, NicModel,
+    disk_options_at,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareCfg {
@@ -40,6 +43,8 @@ pub struct QemuConfig {
     pub nic_model: NicModel,
     /// Discos de datos: (hueco 1 a 3, ruta, en su puerto PCIe), en el mismo bus que el del sistema.
     pub data_disks: Vec<(u8, PathBuf, bool)>,
+    /// Las de los discos que no las llevan por defecto (`InstanceSpec::disk_options`).
+    pub disk_options: Vec<(u8, DiskOptions)>,
     /// Tarjetas adicionales, con su tap.
     pub extra_nics: Vec<(String, ExtraNic)>,
     pub qmp_sock: PathBuf,
@@ -95,12 +100,37 @@ fn is_mac(s: &str) -> bool {
 /// bloques escritos a cero se liberan igual.
 const DISCARD: &str = "discard=unmap,detect-zeroes=unmap";
 
-/// `-drive` del disco de datos `slot`; en caliente se da igual, por `drive_add`.
-pub fn data_drive(slot: u8, p: &Path) -> Result<String, QemuError> {
-    let p = path("data_disk", p)?;
-    Ok(format!(
-        "file={p},if=none,id=disk{slot},format=qcow2,{DISCARD}"
-    ))
+/// `-drive` del disco `slot`; el de uno de datos en caliente se da igual, por `drive_add`.
+pub fn data_drive(slot: u8, p: &Path, o: &DiskOptions) -> Result<String, QemuError> {
+    let p = path(if slot == 0 { "disk" } else { "data_disk" }, p)?;
+    let discard = if o.discard {
+        DISCARD
+    } else {
+        "discard=ignore,detect-zeroes=off"
+    };
+    let mut drive = format!("file={p},if=none,id=disk{slot},format=qcow2,{discard}");
+    drive += match o.cache {
+        DiskCache::Writeback => "", // El de QEMU por defecto.
+        DiskCache::None => ",cache=none",
+        DiskCache::Writethrough => ",cache=writethrough",
+        DiskCache::Directsync => ",cache=directsync",
+    };
+    for (name, value, unit) in [
+        ("bps-read", o.read_mbps, 1_000_000),
+        ("bps-write", o.write_mbps, 1_000_000),
+        ("iops-read", o.read_iops, 1),
+        ("iops-write", o.write_iops, 1),
+    ] {
+        if let Some(v) = value {
+            drive += &format!(",throttling.{name}={}", u64::from(v) * unit);
+        }
+    }
+    Ok(drive)
+}
+
+/// Los discos SATA dicen sus vueltas por minuto; con 1, el invitado los trata como SSD.
+fn sata_ssd(o: &DiskOptions) -> &'static str {
+    if o.ssd { ",rotation_rate=1" } else { "" }
 }
 
 pub fn nic_device(m: NicModel) -> &'static str {
@@ -122,7 +152,7 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             value: cfg.mac.clone(),
         });
     }
-    let disk = path("disk", &cfg.disk)?;
+    let system = disk_options_at(&cfg.disk_options, 0);
     let seed = cfg.seed.as_deref().map(|p| path("seed", p)).transpose()?;
     let cdroms = [
         cfg.cdroms[0]
@@ -187,12 +217,15 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-device".into(),
         "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0".into(),
         "-drive".into(),
-        format!("file={disk},if=none,id=disk0,format=qcow2,{DISCARD}"),
+        data_drive(0, &cfg.disk, &system)?,
         "-device".into(),
         // SATA: el AHCI integrado de q35; los puertos 0 y 1 son de los CD.
         match cfg.disk_bus {
             DiskBus::Virtio => "virtio-blk-pci,drive=disk0,iothread=io0,bootindex=1".into(),
-            DiskBus::Sata => "ide-hd,drive=disk0,bus=ide.2,bootindex=1".into(),
+            DiskBus::Sata => format!(
+                "ide-hd,drive=disk0,bus=ide.2,bootindex=1{}",
+                sata_ssd(&system)
+            ),
         },
         "-netdev".into(),
         format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
@@ -232,16 +265,17 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
                 value: slot.to_string(),
             });
         }
+        let o = disk_options_at(&cfg.disk_options, *slot);
         a.extend([
             "-drive".into(),
-            data_drive(*slot, p)?,
+            data_drive(*slot, p, &o)?,
             "-device".into(),
             match cfg.disk_bus {
                 DiskBus::Virtio if *port => {
                     format!("virtio-blk-pci,id=data{slot},bus=hp{slot},drive=disk{slot},iothread=io{slot}")
                 }
                 DiskBus::Virtio => format!("virtio-blk-pci,drive=disk{slot},iothread=io{slot}"),
-                DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}", slot + 2),
+                DiskBus::Sata => format!("ide-hd,drive=disk{slot},bus=ide.{}{}", slot + 2, sata_ssd(&o)),
             },
         ]);
         if cfg.disk_bus == DiskBus::Virtio {
@@ -363,6 +397,7 @@ mod tests {
             disk_bus: DiskBus::Virtio,
             nic_model: NicModel::Virtio,
             data_disks: vec![],
+            disk_options: vec![],
             extra_nics: vec![],
             qmp_sock: "/run/nidal/X/qmp.sock".into(),
             serial_sock: "/run/nidal/X/serial.sock".into(),
@@ -407,6 +442,28 @@ mod tests {
         );
         c.data_disks[0].0 = 4;
         assert!(qemu_args(&c).is_err());
+    }
+
+    #[test]
+    fn disk_options_reach_the_command_line() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        c.disk_bus = DiskBus::Sata;
+        let o = DiskOptions {
+            cache: DiskCache::None,
+            discard: false,
+            ssd: true,
+            read_mbps: Some(50),
+            write_iops: Some(300),
+            ..Default::default()
+        };
+        c.disk_options = vec![(0, o)];
+        let args = qemu_args(&c).unwrap();
+        assert!(args.iter().any(|a| a.ends_with(
+            "id=disk0,format=qcow2,discard=ignore,detect-zeroes=off,cache=none,throttling.bps-read=50000000,throttling.iops-write=300"
+        )));
+        assert!(
+            args.contains(&"ide-hd,drive=disk0,bus=ide.2,bootindex=1,rotation_rate=1".to_owned())
+        );
     }
 
     #[test]

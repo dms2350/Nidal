@@ -53,6 +53,10 @@ mod tests {
 
     use crate::testutil::{TEST_KEY, TestApp};
 
+    fn disk_view(slot: u8, size_gb: u32) -> Value {
+        json!({"slot": slot, "size_gb": size_gb, "options": nidal_common::DiskOptions::default()})
+    }
+
     fn create_body(name: Option<&str>) -> Value {
         json!({"name": name, "image": "debian-13", "vcpus": 2, "memory_mb": 2048, "ssh_keys": [TEST_KEY]})
     }
@@ -1207,10 +1211,7 @@ mod tests {
             (&vm["tags"], &vm["start_order"]),
             (&json!(["prod"]), &json!(3))
         );
-        assert_eq!(
-            vm["data_disks"],
-            json!([{"slot": 1, "size_gb": 5}, {"slot": 2, "size_gb": 7}])
-        );
+        assert_eq!(vm["data_disks"], json!([disk_view(1, 5), disk_view(2, 7)]));
         assert_eq!(vm["extra_nics"][0]["model"], "e1000");
         assert_ne!(vm["extra_nics"][0]["ip"], vm["ip"]);
         assert!(!app.node.calls().contains(&"start".to_owned()));
@@ -1460,7 +1461,7 @@ mod tests {
         let (_, v) = app.call("POST", &format!("{vm}/backup"), None).await;
         assert_eq!(finish(&app, &v).await["status"], "succeeded");
         let (_, list) = app.call("GET", "/api/backups", None).await;
-        let saved = json!([{"slot": 1, "size_gb": 5}, {"slot": 2, "size_gb": 7}]);
+        let saved = json!([disk_view(1, 5), disk_view(2, 7)]);
         assert_eq!(list[0]["data_disks"], saved);
         let file: String = sqlx::query_scalar("SELECT file FROM backups")
             .fetch_one(&app.state.pool)
@@ -3106,7 +3107,7 @@ mod tests {
             .await;
         assert_eq!(st, StatusCode::CONFLICT, "solo 3");
         let (_, vm) = app.call("GET", "/api/instances/web", None).await;
-        assert_eq!(vm["data_disks"][1], json!({"slot": 2, "size_gb": 20}));
+        assert_eq!(vm["data_disks"][1], disk_view(2, 20));
         let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
         let spec = crate::api::instances::load_spec(&app.state, id)
             .await
@@ -3202,7 +3203,10 @@ mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND, "aún no tiene ese disco");
         app.call("POST", "/api/instances/web/disks", size(10)).await;
         let (st, v) = app.call("PATCH", disk, size(20)).await;
-        assert_eq!((st, v), (StatusCode::OK, json!({"slot": 1, "size_gb": 20})));
+        assert_eq!(
+            (st, &v["slot"], &v["size_gb"]),
+            (StatusCode::OK, &json!(1), &json!(20))
+        );
         post(&app, "start", None).await;
         let (st, v) = app.call("PATCH", disk, size(30)).await;
         assert_eq!(st, StatusCode::OK, "encendida: {v}");
@@ -3233,7 +3237,7 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT, "{v}");
         assert!(v.to_string().contains("instantáneas"), "{v}");
         let (_, vm) = app.call("GET", "/api/instances/web", None).await;
-        assert_eq!(vm["data_disks"], json!([{"slot": 1, "size_gb": 35}]));
+        assert_eq!(vm["data_disks"][0]["size_gb"], 35);
         let calls = app.node.calls();
         let grown: Vec<_> = calls
             .iter()
@@ -3247,6 +3251,92 @@ mod tests {
                 "resize_data_disk 1 a 35"
             ]
         );
+    }
+
+    /// Opciones de disco: se guardan, llegan al nodo, vuelven atrás si falla y van en copias y clones.
+    #[tokio::test]
+    async fn disk_options() {
+        use std::sync::atomic::Ordering;
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        app.call(
+            "POST",
+            "/api/instances/web/disks",
+            Some(json!({"size_gb": 10})),
+        )
+        .await;
+        let (_, vm) = app.call("GET", "/api/instances/web", None).await;
+        let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(vm["disk_options"]["discard"], true);
+        assert_eq!(vm["data_disks"][0]["options"], vm["disk_options"]);
+        let patch = async |slot: u8, options: Value| {
+            let url = format!("/api/instances/web/disks/{slot}");
+            app.call("PATCH", &url, Some(json!({ "options": options })))
+                .await
+        };
+        // En marcha: los límites y las copias, sí; lo demás, no.
+        let (st, v) = patch(0, json!({"read_mbps": 50})).await;
+        assert_eq!(
+            (st, &v["options"]["read_mbps"]),
+            (StatusCode::OK, &json!(50))
+        );
+        assert_eq!(v["size_gb"], vm["disk_gb"]);
+        assert_eq!(
+            app.node.calls().last().unwrap(),
+            "set_disk_options 0: Writeback Some(50)"
+        );
+        let (st, _) = patch(1, json!({"backup": false})).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _) = patch(1, json!({"backup": false, "cache": "none"})).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        for (slot, bad) in [
+            (0, json!({"backup": false})),
+            (1, json!({"ssd": true})),
+            (1, json!({"write_iops": 0})),
+        ] {
+            let (st, v) = patch(slot, bad).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        }
+        let (st, _) = patch(2, json!({})).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        app.node.fail_plug.store(true, Ordering::SeqCst);
+        let (st, _) = patch(0, json!({})).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        app.node.fail_plug.store(false, Ordering::SeqCst);
+        post(&app, "stop", Some(json!({"force": true}))).await;
+        let (st, _) = patch(0, json!({"read_mbps": 50, "cache": "none"})).await;
+        assert_eq!(st, StatusCode::OK);
+        let spec = crate::api::instances::load_spec(&app.state, id)
+            .await
+            .unwrap();
+        assert_eq!(spec.disk_options.len(), 2);
+        let system = nidal_common::disk_options_at(&spec.disk_options, 0);
+        assert_eq!(
+            (system.cache, system.read_mbps),
+            (nidal_common::DiskCache::None, Some(50))
+        );
+
+        // La copia no lleva el disco excluido; la VM que sale de ella, las opciones del sistema.
+        let (_, v) = post(&app, "backup", None).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        assert!(app.node.calls().contains(&"backup sin [1]".to_owned()));
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        assert_eq!(list[0]["data_disks"], json!([]));
+        let url = format!("/api/backups/{}/instance", list[0]["id"].as_str().unwrap());
+        let (_, v) = app.call("POST", &url, Some(json!({"name": "nueva"}))).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let (st, v) = post(&app, "clone", Some(json!({"name": "copia"}))).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        for (name, disks) in [("nueva", 0), ("copia", 1)] {
+            let (_, vm) = app
+                .call("GET", &format!("/api/instances/{name}"), None)
+                .await;
+            assert_eq!(vm["disk_options"]["cache"], "none", "{name}");
+            assert_eq!(vm["data_disks"].as_array().unwrap().len(), disks, "{name}");
+        }
+        let (_, copy) = app.call("GET", "/api/instances/copia", None).await;
+        assert_eq!(copy["data_disks"][0]["options"]["backup"], false);
     }
 
     /// Disco de VMware: se sube, se convierte en una tarea y arranca sin cloud-init, con SATA y e1000e.

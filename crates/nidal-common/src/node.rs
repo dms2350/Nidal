@@ -163,6 +163,8 @@ pub trait NodeApi: Send + Sync {
     /// Borra el disco de datos; con la VM en marcha espera antes a que el invitado lo suelte. Si no
     /// existe no es un error.
     async fn delete_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
+    /// Aplica las opciones que dice `spec` al disco `slot`; a una VM en marcha, solo los límites.
+    async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()>;
     /// Conecta una tarjeta de red adicional a una VM en marcha.
     async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()>;
     /// Quita la tarjeta adicional `slot` de una VM en marcha y espera a que el invitado la suelte. Si
@@ -202,6 +204,7 @@ pub trait NodeApi: Send + Sync {
         store: &str,
         file: &str,
         chain: Option<&BackupChain>,
+        skip: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
     /// `true` si algún disco de la VM puede copiarse solo con lo cambiado desde `chain.base`.

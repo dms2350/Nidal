@@ -7,7 +7,8 @@ use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::{
-    CreateInstanceRequest, Firmware, MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
+    CreateInstanceRequest, DiskBus, DiskOptions, Firmware, MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store,
+    UpdateInstanceRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -28,6 +29,26 @@ pub fn is_hostname(s: &str) -> bool {
         && b[b.len() - 1] != b'-'
         && b.iter()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// Opciones del disco `slot` de una VM con el bus `bus`.
+pub fn validate_disk_options(slot: u8, bus: DiskBus, o: &DiskOptions) -> Result<(), FieldError> {
+    let within = |v: Option<u32>, max| v.is_none_or(|v| (1..=max).contains(&v));
+    let message = if slot == 0 && !o.backup {
+        "el disco del sistema entra siempre en las copias"
+    } else if o.ssd && bus != DiskBus::Sata {
+        "un disco virtio no puede presentarse como SSD: es solo para el bus SATA"
+    } else if !within(o.read_mbps, 100_000) || !within(o.write_mbps, 100_000) {
+        "los límites de MB/s van de 1 a 100000"
+    } else if !within(o.read_iops, 1_000_000) || !within(o.write_iops, 1_000_000) {
+        "los límites de operaciones por segundo van de 1 a 1000000"
+    } else {
+        return Ok(());
+    };
+    Err(FieldError {
+        field: "options",
+        message: message.into(),
+    })
 }
 
 /// Límite de velocidad de una tarjeta de red, en Mbit/s; 0 lo quita.
@@ -562,6 +583,26 @@ pub fn validate_s3(s3: &S3Store) -> Vec<FieldError> {
 mod tests {
     use super::*;
     use crate::{AddDiskRequest, AddNicRequest};
+
+    #[test]
+    fn disk_options_are_checked() {
+        let ok = |slot, bus, json: &str| {
+            let o: DiskOptions = serde_json::from_str(json).unwrap();
+            validate_disk_options(slot, bus, &o).is_ok()
+        };
+        let (virtio, sata) = (DiskBus::Virtio, DiskBus::Sata);
+        assert_eq!(
+            serde_json::from_str::<DiskOptions>("{}").unwrap(),
+            DiskOptions::default()
+        );
+        assert!(ok(0, virtio, "{}") && ok(1, virtio, r#"{"backup": false, "cache": "none"}"#));
+        assert!(!ok(0, virtio, r#"{"backup": false}"#));
+        assert!(ok(0, sata, r#"{"ssd": true}"#) && !ok(0, virtio, r#"{"ssd": true}"#));
+        assert!(ok(0, virtio, r#"{"read_mbps": 1, "write_iops": 1000000}"#));
+        assert!(
+            !ok(0, virtio, r#"{"read_mbps": 0}"#) && !ok(0, virtio, r#"{"write_iops": 1000001}"#)
+        );
+    }
 
     #[test]
     fn nic_options_are_checked() {

@@ -507,6 +507,16 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let o = nidal_common::disk_options_at(&spec.disk_options, slot);
+        self.record(&format!(
+            "set_disk_options {slot}: {:?} {:?}",
+            o.cache, o.read_mbps
+        ));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
     async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let o = spec.nic_at(slot).unwrap().1;
         let (cable, rate) = (
@@ -635,9 +645,13 @@ impl NodeApi for FakeNode {
         store: &str,
         file: &str,
         chain: Option<&BackupChain>,
+        skip: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         self.record(&format!("backup {}", in_store(store, file)));
+        if !skip.is_empty() {
+            self.record(&format!("backup sin {skip:?}"));
+        }
         if let Some(chain) = chain {
             self.record(&format!("incremental {file} sobre {:?}", chain.base));
         }

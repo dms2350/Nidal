@@ -206,16 +206,25 @@ async fn run_task(
 ) -> anyhow::Result<Option<u64>> {
     match t {
         Task::DownloadIso(spec) => return Ok(Some(node.download_iso(&spec, p).await?)),
-        Task::BackupDisks { id, store, file } => {
-            return Ok(Some(node.backup(id, &store, &file, None, p).await?));
+        Task::BackupDisks {
+            id,
+            store,
+            file,
+            skip,
+        } => {
+            return Ok(Some(node.backup(id, &store, &file, None, &skip, p).await?));
         }
         Task::BackupIncremental {
             id,
             store,
             file,
             chain,
+            skip,
         } => {
-            return Ok(Some(node.backup(id, &store, &file, Some(&chain), p).await?));
+            return Ok(Some(
+                node.backup(id, &store, &file, Some(&chain), &skip, p)
+                    .await?,
+            ));
         }
         Task::ImportDisk { token, name } => node.import_disk(token, &name, p).await?,
         Task::RestoreDisks {
@@ -408,6 +417,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::PlugNic { id, nic } => v(node.plug_nic(id, &nic).await?)?,
         Call::UnplugNic { id, slot } => v(node.unplug_nic(id, slot).await?)?,
         Call::MoveNic { spec, slot } => v(node.move_nic(&spec, slot).await?)?,
+        Call::SetDiskOptions { spec, slot } => v(node.set_disk_options(&spec, slot).await?)?,
         Call::SetNicOptions { spec, slot } => v(node.set_nic_options(&spec, slot).await?)?,
         Call::ResizeLive { id, change } => v(node.resize_live(id, &change).await?)?,
         Call::SnapshotDisks { id, op, name } => v(node.snapshot(id, op, &name).await?)?,

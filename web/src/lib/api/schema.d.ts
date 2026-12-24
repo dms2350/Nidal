@@ -602,7 +602,7 @@ export interface paths {
         delete: operations["remove_disk"];
         options?: never;
         head?: never;
-        patch: operations["grow_disk"];
+        patch: operations["change_disk"];
         trace?: never;
     };
     "/api/instances/{id}/events": {
@@ -1493,6 +1493,15 @@ export interface components {
             /** @description Nombre de la ISO, o `null` para expulsar el disco. */
             iso?: string | null;
         };
+        /** @description Lo que falte no cambia. */
+        ChangeDiskRequest: {
+            options?: components["schemas"]["DiskOptions"] | null;
+            /**
+             * Format: int32
+             * @description Tamaño nuevo, 1 a 2048; nunca menor que el actual.
+             */
+            size_gb?: number | null;
+        };
         ChangeNicRequest: {
             /** @description Puerta de enlace de la IP fija. */
             gateway?: string | null;
@@ -1642,6 +1651,7 @@ export interface components {
             username: string;
         };
         DataDiskView: {
+            options?: components["schemas"]["DiskOptions"];
             /** Format: int32 */
             size_gb: number;
             /**
@@ -1658,6 +1668,53 @@ export interface components {
          * @enum {string}
          */
         DiskBus: "virtio" | "sata";
+        /**
+         * @description Cuándo da QEMU por escrito un dato y si pasa por la memoria del nodo.
+         * @enum {string}
+         */
+        DiskCache: "writeback" | "none" | "writethrough" | "directsync";
+        /** @description Opciones de un disco. Lo que falte, por defecto. */
+        DiskOptions: {
+            /**
+             * @description Entra en las copias de seguridad; el del sistema, siempre.
+             * @default true
+             */
+            backup: boolean;
+            /** @default writeback */
+            cache: components["schemas"]["DiskCache"];
+            /**
+             * @description Devolver al nodo el espacio que el invitado libera.
+             * @default true
+             */
+            discard: boolean;
+            /**
+             * Format: int32
+             * @description Límites, en operaciones por segundo (1 a 1000000); `null`, sin límite.
+             * @default null
+             */
+            read_iops: number | null;
+            /**
+             * Format: int32
+             * @description Límites, en MB por segundo (1 a 100000); `null`, sin límite.
+             * @default null
+             */
+            read_mbps: number | null;
+            /**
+             * @description Que el invitado lo vea como SSD; solo con el bus SATA.
+             * @default false
+             */
+            ssd: boolean;
+            /**
+             * Format: int32
+             * @default null
+             */
+            write_iops: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            write_mbps: number | null;
+        };
         DownloadRequest: {
             /** @description Por defecto, el último segmento de la ruta de la URL. */
             name?: string | null;
@@ -1761,13 +1818,6 @@ export interface components {
             members: string[];
             name: string;
         };
-        GrowDiskRequest: {
-            /**
-             * Format: int32
-             * @description Tamaño nuevo, 1 a 2048; nunca menor que el actual.
-             */
-            size_gb: number;
-        };
         /** @description Respuesta de `GET /api/health`. */
         Health: {
             status: string;
@@ -1860,6 +1910,8 @@ export interface components {
             disk_bus: components["schemas"]["DiskBus"];
             /** Format: int32 */
             disk_gb: number;
+            /** @description Opciones del disco del sistema. */
+            disk_options: components["schemas"]["DiskOptions"];
             /** @description Tarjetas de red además de la principal. */
             extra_nics: components["schemas"]["ExtraNicView"][];
             firmware: components["schemas"]["Firmware"];
@@ -4260,25 +4312,25 @@ export interface operations {
             };
         };
     };
-    grow_disk: {
+    change_disk: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 /** @description UUID o nombre */
                 id: string;
-                /** @description 1 a 3; el del sistema (0) se agranda con `disk_gb` de la VM */
+                /** @description 0 a 3; el del sistema (0) se agranda con `disk_gb` de la VM */
                 slot: number;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GrowDiskRequest"];
+                "application/json": components["schemas"]["ChangeDiskRequest"];
             };
         };
         responses: {
-            /** @description Agrandado, con la VM encendida o apagada; la partición se amplía desde el invitado */
+            /** @description Cambiado; el tamaño y los límites, con la VM encendida o apagada. La partición se amplía desde el invitado */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4287,7 +4339,7 @@ export interface operations {
                     "application/json": components["schemas"]["DataDiskView"];
                 };
             };
-            /** @description Tamaño fuera de rango o menor que el actual */
+            /** @description Tamaño fuera de rango o menor que el actual, u opciones no válidas */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4308,7 +4360,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description VM con instantáneas o clones enlazados, o sin cuota */
+            /** @description Al agrandar, VM con instantáneas o clones enlazados, o sin cuota; caché, espacio libre o SSD con la VM encendida, VM hibernada, o su nodo es de una versión anterior a la 0.47.2 */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.47.1"
+    "version": "0.47.2"
   },
   "paths": {
     "/api/about": {
@@ -1630,7 +1630,7 @@
         }
       },
       "patch": {
-        "operationId": "grow_disk",
+        "operationId": "change_disk",
         "parameters": [
           {
             "name": "id",
@@ -1644,7 +1644,7 @@
           {
             "name": "slot",
             "in": "path",
-            "description": "1 a 3; el del sistema (0) se agranda con `disk_gb` de la VM",
+            "description": "0 a 3; el del sistema (0) se agranda con `disk_gb` de la VM",
             "required": true,
             "schema": {
               "type": "integer",
@@ -1657,7 +1657,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GrowDiskRequest"
+                "$ref": "#/components/schemas/ChangeDiskRequest"
               }
             }
           },
@@ -1665,7 +1665,7 @@
         },
         "responses": {
           "200": {
-            "description": "Agrandado, con la VM encendida o apagada; la partición se amplía desde el invitado",
+            "description": "Cambiado; el tamaño y los límites, con la VM encendida o apagada. La partición se amplía desde el invitado",
             "content": {
               "application/json": {
                 "schema": {
@@ -1675,7 +1675,7 @@
             }
           },
           "400": {
-            "description": "Tamaño fuera de rango o menor que el actual"
+            "description": "Tamaño fuera de rango o menor que el actual, u opciones no válidas"
           },
           "401": {
             "description": "Sin credenciales"
@@ -1684,7 +1684,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "VM con instantáneas o clones enlazados, o sin cuota"
+            "description": "Al agrandar, VM con instantáneas o clones enlazados, o sin cuota; caché, espacio libre o SSD con la VM encendida, VM hibernada, o su nodo es de una versión anterior a la 0.47.2"
           }
         }
       }
@@ -4087,6 +4087,32 @@
           }
         }
       },
+      "ChangeDiskRequest": {
+        "type": "object",
+        "description": "Lo que falte no cambia.",
+        "properties": {
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiskOptions",
+                "description": "Reemplaza todas las opciones. La caché, el espacio libre y SSD, solo con la VM apagada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Tamaño nuevo, 1 a 2048; nunca menor que el actual.",
+            "minimum": 0
+          }
+        }
+      },
       "ChangeNicRequest": {
         "type": "object",
         "required": [
@@ -4507,6 +4533,9 @@
           "size_gb"
         ],
         "properties": {
+          "options": {
+            "$ref": "#/components/schemas/DiskOptions"
+          },
           "size_gb": {
             "type": "integer",
             "format": "int32",
@@ -4534,6 +4563,79 @@
           "virtio",
           "sata"
         ]
+      },
+      "DiskCache": {
+        "type": "string",
+        "description": "Cuándo da QEMU por escrito un dato y si pasa por la memoria del nodo.",
+        "enum": [
+          "writeback",
+          "none",
+          "writethrough",
+          "directsync"
+        ]
+      },
+      "DiskOptions": {
+        "type": "object",
+        "description": "Opciones de un disco. Lo que falte, por defecto.",
+        "properties": {
+          "backup": {
+            "type": "boolean",
+            "description": "Entra en las copias de seguridad; el del sistema, siempre.",
+            "default": true
+          },
+          "cache": {
+            "$ref": "#/components/schemas/DiskCache",
+            "default": "writeback"
+          },
+          "discard": {
+            "type": "boolean",
+            "description": "Devolver al nodo el espacio que el invitado libera.",
+            "default": true
+          },
+          "read_iops": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límites, en operaciones por segundo (1 a 1000000); `null`, sin límite.",
+            "default": null,
+            "minimum": 0
+          },
+          "read_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límites, en MB por segundo (1 a 100000); `null`, sin límite.",
+            "default": null,
+            "minimum": 0
+          },
+          "ssd": {
+            "type": "boolean",
+            "description": "Que el invitado lo vea como SSD; solo con el bus SATA.",
+            "default": false
+          },
+          "write_iops": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "write_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          }
+        }
       },
       "DownloadRequest": {
         "type": "object",
@@ -4815,20 +4917,6 @@
           }
         }
       },
-      "GrowDiskRequest": {
-        "type": "object",
-        "required": [
-          "size_gb"
-        ],
-        "properties": {
-          "size_gb": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Tamaño nuevo, 1 a 2048; nunca menor que el actual.",
-            "minimum": 0
-          }
-        }
-      },
       "Health": {
         "type": "object",
         "description": "Respuesta de `GET /api/health`.",
@@ -5069,6 +5157,7 @@
           "nic_link_down",
           "extra_nics",
           "data_disks",
+          "disk_options",
           "node",
           "node_name",
           "store",
@@ -5130,6 +5219,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "disk_options": {
+            "$ref": "#/components/schemas/DiskOptions",
+            "description": "Opciones del disco del sistema."
           },
           "extra_nics": {
             "type": "array",

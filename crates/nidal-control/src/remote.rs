@@ -320,6 +320,10 @@ impl NodeApi for RemoteNode {
         let spec = spec.clone();
         self.call(Call::MoveNic { spec, slot }).await
     }
+    async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        let spec = spec.clone();
+        self.call(Call::SetDiskOptions { spec, slot }).await
+    }
     async fn set_nic_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
         let spec = spec.clone();
         self.call(Call::SetNicOptions { spec, slot }).await
@@ -360,16 +364,23 @@ impl NodeApi for RemoteNode {
         store: &str,
         file: &str,
         chain: Option<&BackupChain>,
+        skip: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
-        let (store, file) = (store.to_owned(), file.to_owned());
+        let (store, file, skip) = (store.to_owned(), file.to_owned(), skip.to_vec());
         let t = match chain.cloned() {
-            None => Task::BackupDisks { id, store, file },
+            None => Task::BackupDisks {
+                id,
+                store,
+                file,
+                skip,
+            },
             Some(chain) => Task::BackupIncremental {
                 id,
                 store,
                 file,
                 chain,
+                skip,
             },
         };
         let bytes = self.task(t, progress).await?;

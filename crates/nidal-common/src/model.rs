@@ -205,6 +205,8 @@ pub struct Instance {
     pub extra_nics: Vec<ExtraNicView>,
     /// Discos de datos; entran en instantáneas y copias, como el del sistema.
     pub data_disks: Vec<DataDiskView>,
+    /// Opciones del disco del sistema.
+    pub disk_options: DiskOptions,
     /// CPU y RAM que tiene la VM en marcha (`null` si está apagada). Si difieren de `vcpus` y
     /// `memory_mb`, el cambio está pendiente y se aplica al apagarla y encenderla.
     pub booted_vcpus: Option<u32>,
@@ -250,6 +252,70 @@ pub struct DataDiskView {
     /// 1 a 3 (el 0 es el disco del sistema).
     pub slot: u8,
     pub size_gb: u32,
+    #[serde(default)]
+    pub options: DiskOptions,
+}
+
+/// Cuándo da QEMU por escrito un dato y si pasa por la memoria del nodo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DiskCache {
+    /// Por la memoria del nodo; llega al disco cuando el invitado lo pide.
+    #[default]
+    Writeback,
+    /// Directo al disco, sin la memoria del nodo.
+    None,
+    /// Se lee de la memoria del nodo y cada escritura espera al disco.
+    Writethrough,
+    /// Sin la memoria del nodo y cada escritura espera al disco.
+    Directsync,
+}
+
+/// Opciones de un disco. Lo que falte, por defecto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default)]
+pub struct DiskOptions {
+    pub cache: DiskCache,
+    /// Devolver al nodo el espacio que el invitado libera.
+    pub discard: bool,
+    /// Que el invitado lo vea como SSD; solo con el bus SATA.
+    pub ssd: bool,
+    /// Entra en las copias de seguridad; el del sistema, siempre.
+    pub backup: bool,
+    /// Límites, en MB por segundo (1 a 100000); `null`, sin límite.
+    pub read_mbps: Option<u32>,
+    pub write_mbps: Option<u32>,
+    /// Límites, en operaciones por segundo (1 a 1000000); `null`, sin límite.
+    pub read_iops: Option<u32>,
+    pub write_iops: Option<u32>,
+}
+
+impl Default for DiskOptions {
+    fn default() -> Self {
+        Self {
+            cache: DiskCache::default(),
+            discard: true,
+            ssd: false,
+            backup: true,
+            read_mbps: None,
+            write_mbps: None,
+            read_iops: None,
+            write_iops: None,
+        }
+    }
+}
+
+impl DiskOptions {
+    /// ¿Se diferencian solo en lo que cambia con la VM en marcha?
+    pub fn same_device(&self, other: &Self) -> bool {
+        (self.cache, self.discard, self.ssd) == (other.cache, other.discard, other.ssd)
+    }
+}
+
+/// Las opciones del disco `slot` en una lista que solo lleva las de los que no van por defecto.
+pub fn disk_options_at(all: &[(u8, DiskOptions)], slot: u8) -> DiskOptions {
+    let found = all.iter().find(|(s, _)| *s == slot);
+    found.map(|(_, o)| o.clone()).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -258,10 +324,13 @@ pub struct AddDiskRequest {
     pub size_gb: u32,
 }
 
+/// Lo que falte no cambia.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct GrowDiskRequest {
+pub struct ChangeDiskRequest {
     /// Tamaño nuevo, 1 a 2048; nunca menor que el actual.
-    pub size_gb: u32,
+    pub size_gb: Option<u32>,
+    /// Reemplaza todas las opciones. La caché, el espacio libre y SSD, solo con la VM apagada.
+    pub options: Option<DiskOptions>,
 }
 
 /// Como mucho 3 discos de datos: con SATA, el AHCI de q35 tiene 6 puertos (2 CD y el sistema).
@@ -396,6 +465,9 @@ pub struct InstanceSpec {
     /// demás son anteriores a la v0.20 y siguen en el bus raíz.
     #[serde(default)]
     pub port_disks: Vec<u8>,
+    /// Por hueco (0, el del sistema), las opciones de los discos que no las llevan por defecto.
+    #[serde(default)]
+    pub disk_options: Vec<(u8, DiskOptions)>,
     /// Almacén NFS con los ficheros de la VM, o pool de volúmenes finos (`grupo/pool`) con sus
     /// discos; `None`, el disco local del nodo.
     #[serde(default)]

@@ -37,8 +37,8 @@ use nidal_common::{
     HostCounters, HostInfo, ImageFormat, ImageInfo, InstanceSpec, LiveResize, MAX_DATA_DISKS,
     MAX_EXTRA_NICS, MigrationStatus, NetworkSpec, NicOptions, NodeApi, ObservedState, Progress,
     RuntimeInfo, S3Store, SECURE_VARS, ShutdownTimeout, SnapshotOp, TPM_STATE, VmCounters,
-    VmFirewall, WatchdogState, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file,
-    nic_tap_name, validate_s3,
+    VmFirewall, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool,
+    is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -128,22 +128,25 @@ impl Agent {
         id: Uuid,
         file: &str,
         chain: Option<&BackupChain>,
+        skip: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
+        let mut slots = storage::vm_disks(&self.data_dir, id);
+        slots.retain(|slot| !skip.contains(slot));
         let r = if systemd::is_active(id).await? {
             backup::live(
                 &storage::instance_dir(&self.data_dir, id),
                 dir,
                 self.qmp(id).await?,
                 &self.qga_sock(id),
-                &storage::vm_disks(&self.data_dir, id),
+                &slots,
                 file,
                 chain,
                 progress,
             )
             .await
         } else {
-            backup::offline(&self.data_dir, dir, id, file, progress).await
+            backup::offline(&self.data_dir, dir, id, file, &slots, progress).await
         };
         r.map_err(image_err)
     }
@@ -154,6 +157,7 @@ impl Agent {
         id: Uuid,
         file: &str,
         chain: Option<&BackupChain>,
+        skip: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         let spool = s3::Spool::new(&self.data_dir)?;
@@ -162,7 +166,9 @@ impl Agent {
             s3::use_bases(bases, &spool.0, base).await?;
         }
         let made = backup::phase(&progress, 0, 50);
-        let size = self.backup_to(&spool.0, id, file, chain, made).await?;
+        let size = self
+            .backup_to(&spool.0, id, file, chain, skip, made)
+            .await?;
         let _ = progress
             .send(Progress::Log("subiendo la copia".into()))
             .await;
@@ -378,6 +384,7 @@ impl Agent {
                         .map(|p| (s, p, spec.port_disks.contains(&s)))
                 })
                 .collect::<anyhow::Result<_>>()?,
+            disk_options: spec.disk_options.clone(),
             extra_nics: spec
                 .extra_nics
                 .iter()
@@ -926,6 +933,14 @@ impl NodeApi for Agent {
         Ok(())
     }
 
+    async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
+        if !systemd::is_active(spec.id).await? {
+            return Ok(());
+        }
+        let options = disk_options_at(&spec.disk_options, slot);
+        hotplug::limit_disk(&mut self.qmp(spec.id).await?, slot, &options).await
+    }
+
     async fn plug_nic(&self, id: Uuid, nic: &ExtraNic) -> anyhow::Result<()> {
         // El hueco acaba en el nombre del tap.
         if !(1..=MAX_EXTRA_NICS).contains(&nic.slot) {
@@ -1207,13 +1222,16 @@ impl NodeApi for Agent {
         store: &str,
         file: &str,
         chain: Option<&BackupChain>,
+        skip: &[u8],
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         if let Some(s3) = self.s3_store(store) {
-            return self.backup_to_s3(&s3, id, file, chain, progress).await;
+            return self
+                .backup_to_s3(&s3, id, file, chain, skip, progress)
+                .await;
         }
         let dir = backup::store_dir(&self.data_dir, store).await?;
-        self.backup_to(&dir, id, file, chain, progress).await
+        self.backup_to(&dir, id, file, chain, skip, progress).await
     }
 
     async fn has_backup_base(
@@ -1329,7 +1347,7 @@ mod tests {
     use std::process::Command;
     use std::time::Instant;
 
-    use nidal_common::NicSpec;
+    use nidal_common::{DiskOptions, NicSpec};
 
     use super::*;
 
@@ -1428,6 +1446,7 @@ mod tests {
             extra_nics: vec![],
             data_disks: vec![1],
             port_disks: vec![1],
+            disk_options: vec![],
             store: store.map(str::to_owned),
             ha: false,
             cpu: None,
@@ -1523,7 +1542,7 @@ mod tests {
 
         // Copia y restauración.
         agent
-            .backup(id, "local", "c.qcow2", None, progress())
+            .backup(id, "local", "c.qcow2", None, &[], progress())
             .await
             .unwrap();
         assert!(io(&disk(id, 0), "write -P 9 0 8M"));
@@ -1649,6 +1668,7 @@ mod tests {
             extra_nics: vec![],
             data_disks: vec![],
             port_disks: vec![],
+            disk_options: vec![],
             store: None,
             ha: false,
             cpu: None,
@@ -1900,6 +1920,16 @@ mod tests {
             extra_nics: vec![],
             data_disks: vec![1],
             port_disks: vec![],
+            disk_options: vec![(
+                1,
+                DiskOptions {
+                    cache: nidal_common::DiskCache::None,
+                    discard: false,
+                    ssd: true,
+                    write_iops: Some(5000),
+                    ..Default::default()
+                },
+            )],
             store: None,
             ha: false,
             cpu: None,
@@ -1934,6 +1964,30 @@ mod tests {
         agent.change_cdrom(id, 0, None).await.unwrap();
         agent.start(&spec).await.unwrap();
         assert_eq!(agent.observe(id).await.unwrap(), ObservedState::Running);
+
+        // Opciones de disco: al arrancar y, los límites, en marcha.
+        let options = async |slot: u8| {
+            let blk = agent.qmp_cmd(id, "query-block").await.unwrap();
+            let device = format!("disk{slot}");
+            let disk = blk
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["device"] == device);
+            let i = &disk.unwrap()["inserted"];
+            (
+                i["cache"]["direct"].as_bool().unwrap(),
+                i["bps_rd"].as_u64().unwrap(),
+                i["iops_wr"].as_u64().unwrap(),
+            )
+        };
+        assert_eq!(options(0).await, (false, 0, 0));
+        assert_eq!(options(1).await, (true, 0, 5000));
+        let mut limits = spec.clone();
+        limits.disk_options[0].1.write_iops = None;
+        limits.disk_options[0].1.read_mbps = Some(700);
+        agent.set_disk_options(&limits, 1).await.unwrap();
+        assert_eq!(options(1).await, (true, 700_000_000, 0));
 
         // Canal del Guest Agent creado; la ISO no lo trae: "sin agente" a tiempo, no un error.
         let t0 = std::time::Instant::now();
@@ -1999,7 +2053,7 @@ mod tests {
             n
         });
         let size = agent
-            .backup(id, "local", "en-marcha.qcow2", None, tx)
+            .backup(id, "local", "en-marcha.qcow2", None, &[], tx)
             .await
             .unwrap();
         assert!(size > 0);
@@ -2051,7 +2105,7 @@ mod tests {
             async move {
                 let (tx, mut rx) = mpsc::channel(64);
                 tokio::spawn(async move { while rx.recv().await.is_some() {} });
-                agent.backup(id, "local", file, Some(&chain), tx).await
+                agent.backup(id, "local", file, Some(&chain), &[], tx).await
             }
         };
         let same = |file: &str| {
@@ -2155,7 +2209,7 @@ mod tests {
             let up = async |file: &str, base: Option<&str>| {
                 let chain = chain(base);
                 agent
-                    .backup(id, "nube", file, Some(&chain), progress())
+                    .backup(id, "nube", file, Some(&chain), &[], progress())
                     .await
             };
             let image = async |file: &str, name: &str| {

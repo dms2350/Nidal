@@ -7,7 +7,7 @@
 
 - **v0.47.0. Tabla única.** Una fila por pieza, con «Editar», «Añadir» y el cambio pendiente en su fila. Solo web.
 - **v0.47.1. Opciones de tarjeta.** Desconectar, límite de velocidad y MAC.
-- **v0.47.2. Opciones de disco.** Caché, *discard*, SSD, límites y excluir de la copia. Pendiente.
+- **v0.47.2. Opciones de disco.** Caché, *discard*, SSD, límites y excluir de la copia.
 - **v0.47.3. Lo demás.** Pasar un disco a otra VM, tarjeta gráfica, balón, límite de CPU y USB. Pendiente.
 
 ## Decisiones de la v0.47.0
@@ -26,7 +26,18 @@
 - **D9. Clonar y restaurar una copia como VM nueva conservan el cable y el límite,** no la MAC.
 - **D10. Si una IP cambia de MAC, `dnsmasq` se reinicia:** con SIGHUP no olvida la concesión de la MAC anterior.
 
+## Decisiones de la v0.47.2
+
+- **D11. Las opciones de un disco van juntas en una columna JSON** (`volumes.options`), y la API las reemplaza todas a la vez. Lo que falte, por defecto: una VM que no las toca arranca igual que antes.
+- **D12. Cuatro límites:** MB/s (de un millón de bytes) y operaciones por segundo, al leer y al escribir. Cambian en marcha. Sin ráfagas.
+- **D13. Caché, espacio libre y SSD, solo con la VM apagada.** No hay modo «inseguro»: ignora lo que el invitado pide guardar y un corte de luz lo pierde.
+- **D14. SSD, solo con SATA:** QEMU no lo ofrece en un disco virtio.
+- **D15. Un disco excluido no entra en las copias, pero sí en las instantáneas.** El del sistema va siempre.
+
 ## Fuera de la v0.47
+
+- Disco de solo lectura, elegir la E/S asíncrona y quitar el hilo de E/S: Nidal pone lo que mejor va.
+- Excluir un disco de la réplica: Nidal aún no tiene réplica.
 
 - MTU y varias colas por tarjeta: la MTU es de la red, y una cola basta en un nodo pequeño.
 
@@ -37,6 +48,8 @@
 - PCI y virtiofs: con el PC de laboratorio.
 
 ## Pruebas
+
+v0.47.2: con QEMU real (`iso_vm_and_hot_cdrom_change` del agente), las opciones al arrancar y los límites en marcha; las copias sin un disco, con el nodo de pruebas; y la ventana en un navegador. Sin probar: medir los límites con carga y un Windows con SSD.
 
 v0.47.1: `tests/e2e-fase1.sh` mide 20 MB en cada sentido con límite y sin él, y comprueba el cable y la MAC nueva; `lifecycle` del agente, y la ventana en un navegador. Sin probar: la migración en vivo con opciones y el límite con una VLAN.
 

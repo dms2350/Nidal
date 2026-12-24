@@ -5,7 +5,7 @@
 
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api, errorText, type ImageView, type Instance, type NetworkView, type NicModel } from '#lib/api/client.ts';
+	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel } from '#lib/api/client.ts';
 	import { CPU_MODELS, NIC_MODELS, formatIp } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -39,6 +39,8 @@
 	let ip = $state('');
 	let gateway = $state('');
 	let connected = $state(true);
+	const PLAIN: DiskOptions = { cache: 'writeback', discard: true, ssd: false, backup: true, read_mbps: null, write_mbps: null, read_iops: null, write_iops: null };
+	let disk = $state<DiskOptions>({ ...PLAIN });
 	/** Mbit/s; vacío, sin límite. */
 	let rate = $state<number | null>(null);
 	let mac = $state('');
@@ -61,7 +63,22 @@
 		{ slot: 0, network: vm.network, model: vm.nic_model, mac: vm.mac, ip: formatIp(vm), link_down: vm.nic_link_down, rate_mbit: vm.nic_rate_mbit },
 		...vm.extra_nics.map((n) => ({ ...n, ip: n.ip ?? t('vmd.byDhcp') }))
 	]);
-	const disks = $derived([{ slot: 0, size_gb: vm.disk_gb }, ...vm.data_disks]);
+	const disks = $derived([{ slot: 0, size_gb: vm.disk_gb, options: vm.disk_options }, ...vm.data_disks].map((d) => ({ ...d, options: { ...PLAIN, ...d.options } })));
+
+	const LIMITS = ['read_mbps', 'write_mbps', 'read_iops', 'write_iops'] as const;
+	/** Lo que un disco tiene distinto de lo normal, para su fila. */
+	function diskNotes(o: DiskOptions): string {
+		return [
+			o.cache !== 'writeback' && `${t('hw.cache')}: ${t(`hw.cache.${o.cache}`)}`,
+			!o.discard && t('hw.noDiscard'),
+			o.ssd && 'SSD',
+			LIMITS.some((k) => o[k]) && t('hw.limited'),
+			!o.backup && t('hw.noBackup')
+		]
+			.filter(Boolean)
+			.map((s) => ` · ${s}`)
+			.join('');
+	}
 
 	function open(x: Target) {
 		target = x;
@@ -73,7 +90,11 @@
 		if (x.kind === 'secure_boot') on = vm.secure_boot;
 		if (x.kind === 'tpm') on = vm.tpm;
 		if (x.kind === 'cd') choice = vm.cdroms[x.slot] ?? '';
-		if (x.kind === 'disk') number = disks.find((d) => d.slot === x.slot)!.size_gb;
+		if (x.kind === 'disk') {
+			const d = disks.find((d) => d.slot === x.slot)!;
+			number = d.size_gb;
+			disk = { ...d.options };
+		}
 		if (x.kind === 'nic') {
 			const nic = nics.find((n) => n.slot === x.slot)!;
 			choice = nic.network;
@@ -93,6 +114,13 @@
 		dialog?.showModal();
 	}
 
+	/** El tamaño del disco del sistema es de la VM; el de los demás, del disco. */
+	async function saveDisk(slot: number) {
+		const grown = number !== disks.find((d) => d.slot === slot)!.size_gb;
+		if (grown && slot === 0) await api('PATCH', base, { disk_gb: number });
+		await api('PATCH', `${base}/disks/${slot}`, { size_gb: grown && slot ? number : null, options: disk });
+	}
+
 	function request(x: Target): Promise<unknown> {
 		switch (x.kind) {
 			case 'vcpus':
@@ -107,7 +135,7 @@
 			case 'cd':
 				return api('PUT', `${base}/cdroms/${x.slot}`, { iso: choice || null });
 			case 'disk':
-				return x.slot === 0 ? api('PATCH', base, { disk_gb: number }) : api('PATCH', `${base}/disks/${x.slot}`, { size_gb: number });
+				return saveDisk(x.slot);
 			case 'nic': {
 				const fixed = x.slot === 0 && bridged;
 				return api('PATCH', `${base}/nics/${x.slot}`, {
@@ -226,7 +254,7 @@
 					{@render row({ kind: 'cd', slot }, iso ?? t('vmd.empty'), noCd)}
 				{/each}
 				{#each disks as d (d.slot)}
-					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined)}
+					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}${diskNotes(d.options)}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined)}
 				{/each}
 				{#each nics as n (n.slot)}
 					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}${n.rate_mbit ? ` · ${n.rate_mbit} Mbit/s` : ''}${n.link_down ? ` · ${t('hw.unplugged')}` : ''}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
@@ -264,6 +292,25 @@
 			{:else if kind === 'disk' || kind === 'add-disk'}
 				<label>{t('vmd.sizeGib')}<input type="number" class="input mt-1" min={target.kind === 'disk' ? disks.find((d) => d.slot === (target as { slot: number }).slot)?.size_gb : 1} max="2048" required bind:value={number} /></label>
 				<p class="text-xs text-slate-600">{t('vmd.dataDiskHelp')}</p>
+				{#if target.kind === 'disk'}
+					<label>{t('hw.cache')}
+						<select class="input mt-1" disabled={!off} title={noFixed} bind:value={disk.cache}>
+							{#each ['writeback', 'none', 'writethrough', 'directsync'] as const as c (c)}<option value={c}>{t(`hw.cache.${c}`)}</option>{/each}
+						</select>
+					</label>
+					<label class="flex items-center gap-2"><input type="checkbox" disabled={!off} title={noFixed} bind:checked={disk.discard} />{t('hw.discard')}</label>
+					{#if vm.disk_bus === 'sata'}<label class="flex items-center gap-2"><input type="checkbox" disabled={!off} title={noFixed} bind:checked={disk.ssd} />{t('hw.ssd')}</label>{/if}
+					{#if !off}<p class="text-xs text-slate-600">{t('hw.diskNeedsOff')}</p>{/if}
+					{#if target.slot}<label class="flex items-center gap-2"><input type="checkbox" bind:checked={disk.backup} />{t('hw.backup')}</label>{/if}
+					<fieldset>
+						<legend>{t('hw.limits')}</legend>
+						<div class="mt-1 grid grid-cols-2 gap-2">
+							{#each LIMITS as k (k)}
+								<label class="text-xs">{t(`hw.${k}`)}<input type="number" class="input mt-1" min="1" max={k.endsWith('iops') ? 1000000 : 100000} placeholder={t('hw.noLimit')} bind:value={disk[k]} /></label>
+							{/each}
+						</div>
+					</fieldset>
+				{/if}
 			{:else if kind === 'nic' || kind === 'add-nic'}
 				<label>{t('new.network')}
 					<select class="input mt-1" bind:value={choice}>{#each networks as n (n.name)}<option value={n.name}>{n.name}</option>{/each}</select>

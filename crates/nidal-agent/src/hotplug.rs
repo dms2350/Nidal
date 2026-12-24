@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::ExtraNic;
+use nidal_common::{DiskOptions, ExtraNic};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -94,6 +94,22 @@ pub async fn grow_disk<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// Pone al disco `slot` los límites de `o`; los que no tenga, los quita.
+pub async fn limit_disk<S: AsyncRead + AsyncWrite + Unpin>(
+    qmp: &mut Qmp<S>,
+    slot: u8,
+    o: &DiskOptions,
+) -> anyhow::Result<()> {
+    let bytes = |mb: Option<u32>| u64::from(mb.unwrap_or(0)) * 1_000_000;
+    let args = json!({
+        "device": format!("disk{slot}"), "bps": 0, "iops": 0,
+        "bps_rd": bytes(o.read_mbps), "bps_wr": bytes(o.write_mbps),
+        "iops_rd": o.read_iops.unwrap_or(0), "iops_wr": o.write_iops.unwrap_or(0),
+    });
+    qmp.execute("block_set_io_throttle", Some(args)).await?;
+    Ok(())
+}
+
 /// Conecta el disco de datos `slot`, ya creado, en su puerto PCIe. Si falla, QEMU suelta el fichero.
 pub async fn plug_disk<S: AsyncRead + AsyncWrite + Unpin>(
     qmp: &mut Qmp<S>,
@@ -110,7 +126,11 @@ pub async fn plug_disk<S: AsyncRead + AsyncWrite + Unpin>(
     .await?;
     // `drive_add` y no `blockdev-add`: la unidad se llama como las del arranque y QEMU la cierra al
     // quitar el disco. Solo existe en HMP, que entiende las comillas y escapes de JSON.
-    let drive = Value::from(crate::qemu::data_drive(slot, path)?);
+    let drive = Value::from(crate::qemu::data_drive(
+        slot,
+        path,
+        &DiskOptions::default(),
+    )?);
     let out = hmp(qmp, &format!("drive_add 0 {drive}")).await?;
     if out.trim() != "OK" {
         bail!("no se pudo abrir el disco nuevo: {}", out.trim());

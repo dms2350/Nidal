@@ -141,6 +141,11 @@ pub enum Call {
         spec: InstanceSpec,
         slot: u8,
     },
+    /// Nueva en la v0.47.2: un nodo anterior la rechaza.
+    SetDiskOptions {
+        spec: InstanceSpec,
+        slot: u8,
+    },
     /// Nueva en la v0.47.1: un nodo anterior la rechaza.
     SetNicOptions {
         spec: InstanceSpec,
@@ -192,6 +197,9 @@ pub enum Task {
         id: Uuid,
         store: String,
         file: String,
+        /// Discos que no se copian.
+        #[serde(default)]
+        skip: Vec<u8>,
     },
     /// Nueva en la v0.33: un nodo anterior la rechaza.
     BackupIncremental {
@@ -199,6 +207,8 @@ pub enum Task {
         store: String,
         file: String,
         chain: BackupChain,
+        #[serde(default)]
+        skip: Vec<u8>,
     },
     RestoreDisks {
         id: Uuid,

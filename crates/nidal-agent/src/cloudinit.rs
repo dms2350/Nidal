@@ -140,6 +140,7 @@ mod tests {
             extra_nics: vec![],
             data_disks: vec![],
             port_disks: vec![],
+            disk_options: vec![],
             store: None,
             ha: false,
             cpu: None,

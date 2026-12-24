@@ -10,8 +10,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
     BackupChain, BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView,
-    FieldError, ImageError, NodeApi, ObservedState, Progress, backup_disk_file, is_hostname,
-    is_image_name, is_iso_name,
+    DiskOptions, FieldError, ImageError, NodeApi, ObservedState, Progress, backup_disk_file,
+    is_hostname, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -178,6 +178,7 @@ const CONFIG_SQL: &str = "SELECT json_object(
     'cdroms', json_array(c0.name, c1.name),
     'nics', json((SELECT json_group_array(json_array(net.name, n.slot, n.model, json(iif(n.fixed_pci, 'true', 'false'))))
                   FROM nics n JOIN networks net ON net.id = n.network_id WHERE n.instance_id = i.id)),
+    'disk_options', json((SELECT options FROM volumes WHERE instance_id = i.id AND slot = 0)),
     'nic_options', json((SELECT json_group_array(json_array(slot, json(iif(link_down, 'true', 'false')), rate_mbit))
                   FROM nics WHERE instance_id = i.id)),
     'fixed_disks', json((SELECT json_group_array(slot) FROM volumes WHERE instance_id = i.id AND fixed_pci = 1)))
@@ -193,6 +194,9 @@ struct VmConfig {
     cdroms: [Option<String>; 2],
     /// Red, hueco, modelo y si va en el bus raíz.
     nics: Vec<(String, i64, String, bool)>,
+    /// Las del disco del sistema; las copias anteriores a la v0.47.2 no las llevan.
+    #[serde(default)]
+    disk_options: DiskOptions,
     /// Hueco, cable desconectado y límite; las copias anteriores a la v0.47.1 no lo llevan.
     #[serde(default)]
     nic_options: Vec<(i64, bool, Option<u32>)>,
@@ -324,6 +328,8 @@ pub async fn do_backup(
         .map_err(|e| anyhow::anyhow!("{e:?}"))?
         .remove(&sid)
         .unwrap_or_default();
+    let (disks, skipped): (Vec<_>, Vec<_>) = disks.into_iter().partition(|d| d.options.backup);
+    let skip: Vec<u8> = skipped.iter().map(|d| d.slot).collect();
     let config: String = sqlx::query_scalar(CONFIG_SQL)
         .bind(&sid)
         .fetch_one(&s.pool)
@@ -345,7 +351,7 @@ pub async fn do_backup(
         chain = Some(c);
     }
     let r = node
-        .backup(id, store, &file, chain.as_ref(), progress)
+        .backup(id, store, &file, chain.as_ref(), &skip, progress)
         .await;
     history::record_as(
         s,
@@ -403,12 +409,16 @@ async fn restored(
     sqlx::query!("UPDATE instances SET disk_gb = ? WHERE id = ?", disk_gb, vm)
         .execute(&mut *tx)
         .await?;
-    let system = (0, disk_gb);
-    let data = data.iter().map(|d| (d.slot, i64::from(d.size_gb)));
-    for (slot, size_gb) in std::iter::once(system).chain(data) {
+    let system = (0, disk_gb, "{}".to_owned());
+    let mut disks = vec![system];
+    for d in data {
+        let options = serde_json::to_string(&d.options)?;
+        disks.push((d.slot, i64::from(d.size_gb), options));
+    }
+    for (slot, size_gb, options) in disks {
         sqlx::query(
-            "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot)
-             VALUES (?, ?, ?, ?, ?, ?)
+            "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot, options)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, slot) DO UPDATE SET size_bytes = excluded.size_bytes",
         )
         .bind(Uuid::new_v4().to_string())
@@ -417,6 +427,7 @@ async fn restored(
         .bind(format!("instances/{vm}/disk{slot}.qcow2"))
         .bind(size_gb << 30)
         .bind(slot)
+        .bind(options)
         .execute(&mut *tx)
         .await?;
     }
@@ -968,11 +979,13 @@ async fn backup_to_vm(
         .bind(&config)
         .execute(&mut *tx)
         .await?;
-        let system = (0, b.disk_gb);
-        let data = disks.iter().map(|d| (d.slot, i64::from(d.size_gb)));
-        for (slot, size_gb) in std::iter::once(system).chain(data) {
+        let system = (0, b.disk_gb, &vm.disk_options);
+        let data = disks
+            .iter()
+            .map(|d| (d.slot, i64::from(d.size_gb), &d.options));
+        for (slot, size_gb, options) in std::iter::once(system).chain(data) {
             sqlx::query(
-                "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO volumes (id, project_id, instance_id, path, size_bytes, slot, fixed_pci, options) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(Uuid::new_v4().to_string())
             .bind(&project)
@@ -981,6 +994,7 @@ async fn backup_to_vm(
             .bind(size_gb << 30)
             .bind(slot)
             .bind(vm.fixed_disks.contains(&slot))
+            .bind(serde_json::to_string(options).map_err(|e| ApiError::Internal(e.to_string()))?)
             .execute(&mut *tx)
             .await?;
         }

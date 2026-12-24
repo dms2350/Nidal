@@ -7,8 +7,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    AddDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, FieldError, GrowDiskRequest, MAX_DATA_DISKS,
-    ObservedState,
+    AddDiskRequest, ChangeDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, DiskOptions, FieldError,
+    MAX_DATA_DISKS, ObservedState, validate_disk_options,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::resolve_as;
+use crate::api::instances::{from_db, load_spec, resolve_as};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -24,7 +24,29 @@ use crate::perm::Priv;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(add_disk))
-        .routes(routes!(grow_disk, remove_disk))
+        .routes(routes!(change_disk, remove_disk))
+}
+
+/// Opciones de cada disco, por id de VM y hueco. Sin macro: la columna es posterior a la caché de
+/// consultas (.sqlx).
+pub(crate) async fn disk_options(
+    s: &AppState,
+    only: Option<&str>,
+) -> Result<HashMap<(String, u8), DiskOptions>, ApiError> {
+    let rows: Vec<(String, u8, String)> = sqlx::query_as(
+        "SELECT instance_id, slot, options FROM volumes WHERE (? IS NULL OR instance_id = ?)",
+    )
+    .bind(only)
+    .bind(only)
+    .fetch_all(&s.pool)
+    .await?;
+    rows.into_iter()
+        .map(|(id, slot, o)| Ok(((id, slot), parse_options(&o)?)))
+        .collect()
+}
+
+fn parse_options(json: &str) -> Result<DiskOptions, ApiError> {
+    serde_json::from_str(json).map_err(|e| ApiError::Internal(format!("opciones del disco: {e}")))
 }
 
 /// Discos de datos de cada VM (o solo de `only`), por id de VM.
@@ -43,11 +65,15 @@ pub(crate) async fn data_disks(
     )
     .fetch_all(&s.pool)
     .await?;
+    let mut options = disk_options(s, only).await?;
     let mut map: HashMap<String, Vec<DataDiskView>> = HashMap::new();
     for r in rows {
-        map.entry(r.instance_id).or_default().push(DataDiskView {
+        let key = (r.instance_id, r.slot);
+        let options = options.remove(&key).unwrap_or_default();
+        map.entry(key.0).or_default().push(DataDiskView {
             slot: r.slot,
             size_gb: u32::try_from(r.size_bytes >> 30).unwrap_or(u32::MAX),
+            options,
         });
     }
     Ok(map)
@@ -178,45 +204,121 @@ pub(crate) async fn add(
         let _ = s.node_of(id).await?.delete_data_disk(id, slot).await;
         return Err(e.into());
     }
-    Ok(DataDiskView { slot, size_gb })
+    Ok(DataDiskView {
+        slot,
+        size_gb,
+        options: DiskOptions::default(),
+    })
 }
 
 #[utoipa::path(patch, path = "/api/instances/{id}/disks/{slot}", params(
     ("id" = String, Path, description = "UUID o nombre"),
-    ("slot" = u8, Path, description = "1 a 3; el del sistema (0) se agranda con `disk_gb` de la VM"),
-), request_body = GrowDiskRequest, responses(
-    (status = 200, body = DataDiskView, description = "Agrandado, con la VM encendida o apagada; la partición se amplía desde el invitado"),
-    (status = 400, description = "Tamaño fuera de rango o menor que el actual"),
+    ("slot" = u8, Path, description = "0 a 3; el del sistema (0) se agranda con `disk_gb` de la VM"),
+), request_body = ChangeDiskRequest, responses(
+    (status = 200, body = DataDiskView, description = "Cambiado; el tamaño y los límites, con la VM encendida o apagada. La partición se amplía desde el invitado"),
+    (status = 400, description = "Tamaño fuera de rango o menor que el actual, u opciones no válidas"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "VM con instantáneas o clones enlazados, o sin cuota"),
+    (status = 409, description = "Al agrandar, VM con instantáneas o clones enlazados, o sin cuota; caché, espacio libre o SSD con la VM encendida, VM hibernada, o su nodo es de una versión anterior a la 0.47.2"),
 ))]
-async fn grow_disk(
+async fn change_disk(
     State(s): State<AppState>,
     u: AuthUser,
     Path((key, slot)): Path<(String, u8)>,
-    Json(req): Json<GrowDiskRequest>,
+    Json(req): Json<ChangeDiskRequest>,
 ) -> Result<Json<DataDiskView>, ApiError> {
-    check_size(req.size_gb)?;
+    if let Some(gb) = req.size_gb {
+        check_size(gb)?;
+    }
     let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
-    if slot == 0 {
+    if slot == 0 && req.size_gb.is_some() {
         return Err(ApiError::Conflict(
             "el disco del sistema se agranda en los recursos de la VM".into(),
         ));
     }
     let _guard = s.locks.lock(id).await;
-    let r = grow(&s, id, slot, req.size_gb).await;
-    history::record(&s, id, Some(&u), "disk_resize", &r).await;
-    Ok(Json(r?))
+    if let Some(gb) = req.size_gb {
+        let r = grow(&s, id, slot, gb).await;
+        history::record(&s, id, Some(&u), "disk_resize", &r).await;
+        r?;
+    }
+    if let Some(options) = &req.options {
+        let r = set_options(&s, id, slot, options).await;
+        history::record(&s, id, Some(&u), "disk_change", &r).await;
+        r?;
+    }
+    Ok(Json(disk(&s, id, slot).await?))
 }
 
-async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<DataDiskView, ApiError> {
+async fn disk(s: &AppState, id: Uuid, slot: u8) -> Result<DataDiskView, ApiError> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT iif(slot = 0, (SELECT disk_gb FROM instances i WHERE i.id = instance_id), size_bytes >> 30), options
+         FROM volumes WHERE instance_id = ? AND slot = ?",
+    )
+    .bind(id.to_string())
+    .bind(slot)
+    .fetch_optional(&s.pool)
+    .await?;
+    let (size_gb, options) =
+        row.ok_or_else(|| ApiError::NotFound(format!("la VM no tiene el disco {slot}")))?;
+    Ok(DataDiskView {
+        slot,
+        size_gb: u32::try_from(size_gb).unwrap_or(u32::MAX),
+        options: parse_options(&options)?,
+    })
+}
+
+async fn save_options(s: &AppState, id: Uuid, slot: u8, o: &DiskOptions) -> Result<(), ApiError> {
+    let json = serde_json::to_string(o).map_err(|e| ApiError::Internal(e.to_string()))?;
+    sqlx::query("UPDATE volumes SET options = ? WHERE instance_id = ? AND slot = ?")
+        .bind(json)
+        .bind(id.to_string())
+        .bind(slot)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+async fn set_options(s: &AppState, id: Uuid, slot: u8, new: &DiskOptions) -> Result<(), ApiError> {
+    let old = disk(s, id, slot).await?.options;
+    let bus: String = sqlx::query_scalar("SELECT disk_bus FROM instances WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_one(&s.pool)
+        .await?;
+    validate_disk_options(slot, from_db(&bus)?, new).map_err(|e| ApiError::Validation(vec![e]))?;
+    if *new == old {
+        return Ok(());
+    }
+    let node = s.node_of(id).await?;
+    match node.observe(id).await? {
+        ObservedState::Stopped => {}
+        ObservedState::Running if new.same_device(&old) => {}
+        ObservedState::Running => {
+            return Err(ApiError::Conflict(
+                "apaga la VM para cambiar la caché, la devolución del espacio libre o el modo SSD de un disco".into(),
+            ));
+        }
+        _ => {
+            return Err(ApiError::Conflict(
+                "la VM debe estar encendida o apagada para cambiar sus discos".into(),
+            ));
+        }
+    }
+    save_options(s, id, slot, new).await?;
+    if let Err(e) = node.set_disk_options(&load_spec(s, id).await?, slot).await {
+        save_options(s, id, slot, &old).await?;
+        // El nodo pudo aplicarlo sin contestar a tiempo.
+        if let Err(e) = node.set_disk_options(&load_spec(s, id).await?, slot).await {
+            tracing::warn!(%id, slot, "el disco no volvió a como estaba: {e:#}");
+        }
+        return Err(node_error(true)(e));
+    }
+    Ok(())
+}
+
+async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<(), ApiError> {
     let sid = id.to_string();
-    let now = data_disks(s, Some(&sid))
-        .await?
-        .remove(&sid)
-        .and_then(|disks| disks.into_iter().find(|d| d.slot == slot))
-        .ok_or_else(|| ApiError::NotFound(format!("la VM no tiene el disco {slot}")))?;
+    let now = disk(s, id, slot).await?;
     if size_gb < now.size_gb {
         return Err(bad_size(format!(
             "el disco solo puede crecer (ahora tiene {} GiB)",
@@ -224,7 +326,7 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<DataDisk
         )));
     }
     if size_gb == now.size_gb {
-        return Ok(now);
+        return Ok(());
     }
     crate::api::instances::ensure_no_clones(s, id).await?;
     // qemu-img no agranda un qcow2 con instantáneas internas.
@@ -255,7 +357,7 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<DataDisk
         .bind(slot)
         .execute(&s.pool)
         .await?;
-    Ok(DataDiskView { slot, size_gb })
+    Ok(())
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}/disks/{slot}", params(

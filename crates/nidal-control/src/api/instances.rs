@@ -7,8 +7,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, FieldError, Firmware, ImageFormat,
-    Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec, ObservedState,
+    CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, FieldError, Firmware,
+    ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB, NicSpec, ObservedState,
     ShutdownTimeout, UpdateInstanceRequest, is_image_name, is_iso_name, is_shared_store,
     is_thin_pool, validate, validate_update,
 };
@@ -298,6 +298,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     .await?;
     let mut extras = crate::api::nics::extra_nics(s, only.as_deref()).await?;
     let options = crate::api::nics::nic_options(s, only.as_deref()).await?;
+    let mut disk_options = crate::api::disks::disk_options(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     // Sin macro: la columna es posterior a la caché de consultas (.sqlx).
     type Later = (
@@ -368,6 +369,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
             let on = matches!(observed, ObservedState::Running | ObservedState::Paused);
             let nic = options.get(&(r.id.clone(), 0)).copied().unwrap_or_default();
             Ok(Instance {
+                disk_options: disk_options.remove(&(r.id.clone(), 0)).unwrap_or_default(),
                 nic_link_down: nic.link_down,
                 nic_rate_mbit: nic.rate_mbit,
                 booted_vcpus: on.then(|| r.booted_vcpus.unwrap_or(r.vcpus)),
@@ -501,6 +503,12 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
             .unwrap_or_default()
             .into_iter()
             .map(|d| d.slot)
+            .collect(),
+        disk_options: crate::api::disks::disk_options(s, Some(&sid))
+            .await?
+            .into_iter()
+            .filter(|(_, o)| *o != DiskOptions::default())
+            .map(|((_, slot), o)| (slot, o))
             .collect(),
         port_disks: sqlx::query_scalar(
             "SELECT slot FROM volumes WHERE instance_id = ? AND slot > 0 AND fixed_pci = 0 ORDER BY slot",
@@ -1942,6 +1950,15 @@ async fn clone_instance(
         for (net, slot, model, fixed_pci) in nics {
             super::nics::insert_nic(&mut tx, &sid, &net, slot, &model, fixed_pci).await?;
         }
+        sqlx::query(
+            "UPDATE volumes SET options =
+                (SELECT o.options FROM volumes o WHERE o.instance_id = ? AND o.slot = volumes.slot)
+             WHERE instance_id = ?",
+        )
+        .bind(&ssrc)
+        .bind(&sid)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "UPDATE nics SET (link_down, rate_mbit) =
                 (SELECT o.link_down, o.rate_mbit FROM nics o WHERE o.instance_id = ? AND o.slot = nics.slot)
