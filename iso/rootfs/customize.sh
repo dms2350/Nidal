@@ -7,7 +7,8 @@ R="$1"
 OVERLAY="$(cd "$(dirname "$0")" && pwd)/overlay"
 c() { chroot "$R" "$@"; }
 
-# 1. Permisos del overlay (desde drvfs todo llega como 777).
+# 1. Dueño y permisos del overlay: llega con el usuario de la máquina que construye, y desde drvfs como 777.
+(cd "$OVERLAY" && find . \( -type d -o -type f \)) | while read -r p; do chown 0:0 "$R/$p"; done
 (cd "$OVERLAY" && find . -type d) | while read -r d; do chmod 755 "$R/$d"; done
 (cd "$OVERLAY" && find . -type f) | while read -r f; do chmod 644 "$R/$f"; done
 

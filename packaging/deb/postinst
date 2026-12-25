@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+# Las ISO anteriores a la v0.49.4 dejaron esto a nombre del usuario 1001, el de la máquina que las construyó:
+# una cuenta con ese número podría cambiar /etc.
+if [ "$1" = configure ]; then
+    for p in / /etc /etc/apt /etc/apt/apt.conf.d /etc/apt/apt.conf.d/20auto-upgrades \
+        /etc/apt/sources.list.d /etc/apt/sources.list.d/debian.sources /etc/nftables.conf \
+        /etc/ssh /etc/ssh/sshd_config.d /etc/ssh/sshd_config.d/10-nidal.conf; do
+        if [ "$(stat -c %u "$p" 2>/dev/null)" = 1001 ]; then
+            chown -h root:root "$p"
+        fi
+    done
+fi
+
+#DEBHELPER#

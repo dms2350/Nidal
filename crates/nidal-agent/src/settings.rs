@@ -7,6 +7,7 @@ use nidal_common::{HostDns, HostSettings, SetHostSettings};
 
 use crate::services::run;
 
+const LEGACY_ZONE: &str = "/etc/timezone";
 /// Lo elegido en Nidal. Sin este fichero, el DNS es el de la red (DHCP o el del instalador).
 const DNS_CONF: &str = "/etc/systemd/resolved.conf.d/nidal.conf";
 const HEADER: &str = "# Lo escribe Nidal desde «Sistema»: no editarlo a mano.\n[Resolve]\n";
@@ -110,6 +111,10 @@ pub async fn write(new: &SetHostSettings) -> anyhow::Result<()> {
     if let Some(zone) = &new.timezone {
         tracing::info!("zona horaria {zone} pedida desde la API");
         run("timedatectl", &["set-timezone", "--", zone]).await?;
+        // El instalador lo escribe, y Debian 13 ya no lo cambia: se quedaría con la zona anterior.
+        if tokio::fs::try_exists(LEGACY_ZONE).await? {
+            tokio::fs::write(LEGACY_ZONE, format!("{zone}\n")).await?;
+        }
     }
     if let Some(dns) = &new.dns {
         tracing::info!("DNS {:?} pedido desde la API", dns.servers);

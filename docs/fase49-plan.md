@@ -76,6 +76,7 @@ Campos dejados fuera de la v0.49.3:
 - **D21. Los elegidos mandan sobre los de la red,** en vez de sumarse: es lo que espera quien los escribe.
 - **D22. Las copias programadas leen la zona cada vez.** Sin eso, seguirían con la vieja hasta reiniciar Nidal.
 - **D23. Las zonas válidas las dice el propio nodo,** no una lista de Nidal.
+- **D24. La ISO dejaba `/etc` a nombre del usuario 1001,** el de la máquina que la construye, y por eso systemd no podía cambiar la zona. Se corrige en la ISO y, en los equipos ya instalados, al instalar el paquete.
 
 Campos dejados fuera de la v0.49.4:
 

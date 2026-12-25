@@ -140,10 +140,13 @@ if [ "$STATIC" = 1 ]; then
   "${SSH[@]}" 'ip -4 -o addr show' | grep -q '10.0.2.15/24' || fail "IP estática 10.0.2.15/24 ausente"
   "${SSH[@]}" 'resolvectl dns' | grep -q '10.0.2.3' || fail "DNS 10.0.2.3 ausente"
 fi
+"${SSH[@]}" '[ -z "$(find / -xdev \( -nouser -o -nogroup \) -print -quit)" ]' || fail "ficheros sin dueño conocido (¿el usuario que construyó la ISO?)"
 # Hora y DNS desde la API, en un equipo de verdad: el DNS elegido manda, la red no se toca y se puede volver atrás.
 API="https://127.0.0.1:$HTTPS_PORT/api"
 printf '{"username":"admin","password":"%s"}' "$PW" | curl -ksf -o /dev/null -c "$WORK/cookies" -H 'content-type: application/json' --data @- "$API/auth/login"
-put_settings() { curl -ksS -f -b "$WORK/cookies" -X PUT -H 'content-type: application/json' -d "$1" "$API/nodes/local/settings"; }
+# Con un error, enseña lo que contestó la API.
+api_curl() { local r; r="$(curl -ksS --fail-with-body -b "$WORK/cookies" -H 'content-type: application/json' "$@")" || { echo "$r" >&2; return 1; }; echo "$r"; }
+put_settings() { api_curl -X PUT -d "$1" "$API/nodes/local/settings"; }
 RED="$("${SSH[@]}" 'ip -4 -br addr show br0; ip route')"
 put_settings '{"timezone":"Asia/Tokyo","dns":{"servers":["10.0.2.3"],"search":"casa.lan"}}' | grep '"timezone":"Asia/Tokyo"' >/dev/null || fail "no se guardó la hora o el DNS"
 "${SSH[@]}" '[ "$(date +%Z)" = JST ] && [ "$(cat /etc/timezone)" = Asia/Tokyo ]' || fail "zona horaria sin cambiar"
