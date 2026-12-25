@@ -2489,6 +2489,14 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{v}");
         assert!(app.node.calls().last().unwrap().contains("America/Bogota"));
 
+        let updates = "/api/nodes/local/updates";
+        let (st, v) = app.call("GET", updates, None).await;
+        assert_eq!((st, &v["state"]), (StatusCode::OK, &json!("idle")));
+        let install = json!({ "action": "install" });
+        let (st, _) = app.call("POST", updates, Some(install.clone())).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(app.node.calls().last().unwrap(), "start_updates Install");
+
         let log = "/api/nodes/local/log?unit=nidal-*&warnings=true&since=5";
         let (st, v) = app.call("GET", log, None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
@@ -2511,10 +2519,12 @@ mod tests {
             ("POST", restart),
             ("POST", power),
             ("PUT", settings),
+            ("POST", updates),
         ] {
             let body = match url {
                 _ if url == power => off("fake"),
                 _ if url == settings => Some(json!({})),
+                _ if url == updates => Some(install.clone()),
                 _ => None,
             };
             let (st, _) = app.call_as(&token, method, url, body).await;

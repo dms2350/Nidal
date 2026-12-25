@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.49.4"
+    "version": "0.49.5"
   },
   "paths": {
     "/api/about": {
@@ -3658,6 +3658,88 @@
         }
       }
     },
+    "/api/nodes/{id}/updates": {
+      "get": {
+        "summary": "Actualizaciones de Debian pendientes en un nodo.",
+        "operationId": "list_updates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostUpdates"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo leerlas"
+          }
+        }
+      },
+      "post": {
+        "summary": "Busca o instala las actualizaciones de Debian. Las VMs siguen encendidas y el equipo no se reinicia.",
+        "operationId": "start_updates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "En marcha; cómo va, en el mismo sitio con GET"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya hay una en curso, o el nodo lo rechazó"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/usb": {
       "get": {
         "summary": "Dispositivos USB enchufados en un nodo, sin los concentradores.",
@@ -6090,6 +6172,39 @@
           }
         }
       },
+      "HostUpdates": {
+        "type": "object",
+        "description": "Actualizaciones de Debian de un nodo.",
+        "required": [
+          "packages",
+          "reboot_required",
+          "state"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cuándo se buscaron por última vez (segundos Unix)."
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageUpdate"
+            },
+            "description": "Primero las de seguridad."
+          },
+          "reboot_required": {
+            "type": "boolean",
+            "description": "Algo ya instalado, como un kernel, espera a que se reinicie el equipo."
+          },
+          "state": {
+            "$ref": "#/components/schemas/UpdateState"
+          }
+        }
+      },
       "ImageFormat": {
         "type": "string",
         "enum": [
@@ -7005,6 +7120,36 @@
           "error"
         ]
       },
+      "PackageUpdate": {
+        "type": "object",
+        "required": [
+          "name",
+          "new",
+          "summary",
+          "security"
+        ],
+        "properties": {
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` si es un paquete nuevo, como cada kernel."
+          },
+          "name": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          },
+          "security": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
       "Point": {
         "type": "object",
         "description": "Tasas de una VM entre dos muestras.",
@@ -7626,6 +7771,13 @@
           }
         }
       },
+      "UpdateAction": {
+        "type": "string",
+        "enum": [
+          "refresh",
+          "install"
+        ]
+      },
       "UpdateInstanceRequest": {
         "type": "object",
         "description": "Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se\npuede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.",
@@ -7833,6 +7985,25 @@
         "properties": {
           "description": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateState": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "running",
+          "failed"
+        ]
+      },
+      "UpdatesRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/UpdateAction"
           }
         }
       },

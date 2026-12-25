@@ -37,6 +37,7 @@ export type HostDisk = S['HostDisk'];
 export type Service = S['Service'];
 export type LogEntry = S['LogEntry'];
 export type HostSettings = S['HostSettings'];
+export type HostUpdates = S['HostUpdates'];
 export type DiskOptions = S['DiskOptions'];
 export type Priv = S['Priv'];
 export type UserView = S['UserView'];

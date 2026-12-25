@@ -74,6 +74,10 @@ export const HELP = {
 		es: { title: 'Sistema', body: ['Los servicios de Nidal en el equipo. Reiniciarlos no apaga ninguna VM, pero espera a que no haya tareas en marcha.', 'El registro es el del equipo: lo de Nidal y sus VMs o, si lo eliges, todo. Solo lo ve quien puede cambiar el nodo.', 'Reiniciar o apagar el equipo apaga antes sus VMs, en su orden y con su plazo. Se confirma escribiendo el nombre del equipo.', 'La hora y el DNS son los del equipo, no los de sus VMs. Con algún servidor DNS puesto, el equipo pregunta solo a esos.'] },
 		en: { title: 'System', body: ['The Nidal services on the host. Restarting them does not shut down any VM, but it waits until no tasks are running.', 'The log is that of the host: Nidal and its VMs or, if you choose so, everything. Only those who can change the node see it.', 'Rebooting or powering off the host shuts down its VMs first, in their order and with their time. You confirm it by typing the name of the host.', 'The time and the DNS are those of the host, not of its VMs. With any DNS server set, the host asks only those.'] }
 	},
+	updates: {
+		es: { title: 'Actualizaciones', body: ['Las actualizaciones de Debian de este equipo. Un equipo instalado con la ISO ya instala por su cuenta, cada día, las de seguridad y casi todas las demás; aquí se ven las que falten y se instalan cuando quieras.', 'No quitan ningún paquete ni apagan las VMs. Un kernel nuevo no se usa hasta reiniciar el equipo, y mientras se instalan no se puede reiniciar ni apagar desde Nidal.'] },
+		en: { title: 'Updates', body: ['The Debian updates of this host. A host installed from the ISO already installs the security ones and most of the others by itself, every day; here you see those still pending and install them whenever you want.', 'They do not remove any package or shut down the VMs. A new kernel is not used until the host reboots, and while they are being installed you cannot reboot or power off the host from Nidal.'] }
+	},
 	users: {
 		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.'] },
 		en: { title: 'Users, groups and roles', body: ['A role is a set of privileges. It is given to a user or a group, for everything or for a single VM, and members of a group add its roles to their own.', 'Using a VM needs at least VM.Audit. Only Administrator can manage users.'] }
@@ -109,6 +113,7 @@ const PAGES: Record<string, HelpId> = {
 	nodes: 'nodes',
 	disks: 'disks',
 	system: 'system',
+	updates: 'updates',
 	users: 'users',
 	account: 'users',
 	quota: 'quota',

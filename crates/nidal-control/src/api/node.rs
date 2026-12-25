@@ -9,7 +9,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use nidal_common::{
     DEFAULT_PROJECT_ID, FieldError, HostCounters, HostInfo, LogQuery, NodeApi, PowerAction,
-    SetHostSettings, cidrs_overlap, is_hostname, nat_bridge, parse_cidr4, validate_dns,
+    SetHostSettings, UpdateAction, cidrs_overlap, is_hostname, nat_bridge, parse_cidr4,
+    validate_dns,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -42,6 +43,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(read_log))
         .routes(routes!(power_node))
         .routes(routes!(get_settings, put_settings))
+        .routes(routes!(list_updates, start_updates))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -385,6 +387,51 @@ async fn put_settings(
     }
     node.set_host_settings(&req).await.map_err(conflict)?;
     Ok(Json(node.host_settings().await.map_err(conflict)?))
+}
+
+/// Actualizaciones de Debian pendientes en un nodo.
+#[utoipa::path(get, path = "/api/nodes/{id}/updates", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = nidal_common::HostUpdates),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "El nodo no pudo leerlas"),
+))]
+async fn list_updates(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<nidal_common::HostUpdates>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let updates = find_node(&s, &id)?.host_updates().await;
+    updates
+        .map(Json)
+        .map_err(|e| ApiError::Conflict(format!("{e:#}")))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct UpdatesRequest {
+    action: UpdateAction,
+}
+
+/// Busca o instala las actualizaciones de Debian. Las VMs siguen encendidas y el equipo no se reinicia.
+#[utoipa::path(post, path = "/api/nodes/{id}/updates", params(("id" = String, Path, description = "Id del nodo")), request_body = UpdatesRequest, responses(
+    (status = 202, description = "En marcha; cómo va, en el mismo sitio con GET"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Ya hay una en curso, o el nodo lo rechazó"),
+))]
+async fn start_updates(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<UpdatesRequest>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let started = find_node(&s, &id)?.start_updates(req.action).await;
+    started.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo.

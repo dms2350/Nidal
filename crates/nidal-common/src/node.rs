@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, HostSettings,
-    ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, ObservedState,
-    PowerAction, Progress, RuntimeInfo, Service, SetHostSettings, SnapshotOp, StopPlan, UsbDevice,
-    VmCounters, VmFirewall,
+    HostUpdates, ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec,
+    ObservedState, PowerAction, Progress, RuntimeInfo, Service, SetHostSettings, SnapshotOp,
+    StopPlan, UpdateAction, UsbDevice, VmCounters, VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -194,6 +194,10 @@ pub trait NodeApi: Send + Sync {
     async fn host_settings(&self) -> anyhow::Result<HostSettings>;
     /// Cambia lo que venga, ya comprobado.
     async fn set_host_settings(&self, new: &SetHostSettings) -> anyhow::Result<()>;
+    /// Actualizaciones de Debian pendientes, según la última vez que se miró.
+    async fn host_updates(&self) -> anyhow::Result<HostUpdates>;
+    /// Las busca o las instala, en segundo plano.
+    async fn start_updates(&self, action: UpdateAction) -> anyhow::Result<()>;
     /// Las últimas 500 líneas del registro del equipo que cumplen el filtro, en orden.
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>>;
     /// Deja una VM en marcha con esos USB del nodo y ninguno más. Parada, no hace nada: los conecta el

@@ -14,6 +14,15 @@ use tokio::process::Command;
 
 const DOWNLOAD_BASE: &str = "https://github.com/dms2350/Nidal/releases/download";
 pub const UNIT: &str = "nidal-upgrade";
+/// Conserva los ficheros de configuración cambiados y espera a otro apt (el diario de Debian) en vez de fallar.
+pub const APT_OPTIONS: [&str; 6] = [
+    "-o",
+    "Dpkg::Options::=--force-confdef",
+    "-o",
+    "Dpkg::Options::=--force-confold",
+    "-o",
+    "DPkg::Lock::Timeout=300",
+];
 /// El paquete pesa unos 8 MiB; el tope solo evita llenar el disco con una respuesta rara.
 const MAX_DEB_BYTES: u64 = 256 << 20;
 const MAX_SUMS_BYTES: usize = 64 << 10;
@@ -137,10 +146,9 @@ pub async fn start(data_dir: &Path, version: &str) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("no se pudo descargar {deb}"))?;
 
-    // El camino va como argumento ($1), nunca dentro del script: sin problemas de comillas.
+    // El camino y las opciones van como argumentos, nunca dentro del script: sin problemas de comillas.
     // apt-get update primero: una dependencia nueva del paquete puede no estar en las listas.
-    let script = "apt-get update -q || true; exec apt-get install -y -q \
-                  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \"$1\"";
+    let script = "apt-get update -q || true; exec apt-get install -y -q \"$@\"";
     let path_arg = path.to_str().context("ruta de datos no UTF-8")?;
     let out = Command::new("systemd-run")
         .args([
@@ -156,6 +164,7 @@ pub async fn start(data_dir: &Path, version: &str) -> anyhow::Result<()> {
             "sh",
             path_arg,
         ])
+        .args(APT_OPTIONS)
         .output()
         .await
         .context("no se pudo ejecutar systemd-run")?;

@@ -10,10 +10,10 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
-    HostDns, HostInfo, HostSettings, ImageError, ImageFormat, ImageInfo, InstanceSpec, LiveResize,
-    LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo,
-    S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StaleRam, StopPlan, UsbDevice,
-    VmCounters, VmFirewall, WatchdogState,
+    HostDns, HostInfo, HostSettings, HostUpdates, ImageError, ImageFormat, ImageInfo, InstanceSpec,
+    LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress,
+    RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StaleRam,
+    StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -601,6 +601,20 @@ impl NodeApi for FakeNode {
             "set_host_settings {}",
             serde_json::to_string(new)?
         ));
+        Ok(())
+    }
+
+    async fn host_updates(&self) -> anyhow::Result<HostUpdates> {
+        Ok(HostUpdates {
+            packages: vec![],
+            checked_at: None,
+            reboot_required: true,
+            state: UpdateState::Idle,
+        })
+    }
+
+    async fn start_updates(&self, action: UpdateAction) -> anyhow::Result<()> {
+        self.record(&format!("start_updates {action:?}"));
         Ok(())
     }
 

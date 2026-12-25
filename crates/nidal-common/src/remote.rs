@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec,
     LiveResize, LogQuery, NetworkSpec, PowerAction, Progress, S3Store, SetHostSettings,
-    ShutdownTimeout, SnapshotOp, StaleRam, StopPlan, VmFirewall,
+    ShutdownTimeout, SnapshotOp, StaleRam, StopPlan, UpdateAction, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -178,6 +178,9 @@ pub enum Call {
     /// Nuevas en la v0.49.4: un nodo anterior las rechaza.
     HostSettings,
     SetHostSettings(SetHostSettings),
+    /// Nuevas en la v0.49.5: un nodo anterior las rechaza.
+    HostUpdates,
+    StartUpdates(UpdateAction),
     /// Nueva en la v0.47.2: un nodo anterior la rechaza.
     SetDiskOptions {
         spec: InstanceSpec,

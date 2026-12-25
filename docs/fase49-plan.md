@@ -10,7 +10,7 @@
 - **v0.49.2. Registro y servicios de Nidal.**
 - **v0.49.3. Reiniciar y apagar el equipo,** escribiendo su nombre.
 - **v0.49.4. DNS y zona horaria.**
-- **v0.49.5. Actualizaciones de Debian.** Pendiente.
+- **v0.49.5. Actualizaciones de Debian.**
 
 ## Decisiones de la v0.49.0
 
@@ -84,6 +84,21 @@ Campos dejados fuera de la v0.49.4:
 - Elegir el servidor de hora: el de Debian sirve; solo se avisa si el reloj no está en hora.
 - Red, certificado propio y opciones del nodo (espera al arrancar, encendido por la red, RAM objetivo): la red necesita el sí del usuario, y el certificado va con ACME (v0.57).
 
+## Decisiones de la v0.49.5
+
+- **D25. Todas o ninguna.** Elegir paquetes sueltos deja mezclas que Debian no prueba.
+- **D26. Trae paquetes nuevos, pero no quita ninguno** (`apt-get upgrade --with-new-pkgs`): cada kernel es un paquete nuevo.
+- **D27. apt corre en su propia unidad, `nidal-apt`:** sigue aunque Nidal se reinicie, y su salida queda en el registro.
+- **D28. No se reinicia ni se apaga el equipo con apt a medias:** podría no volver a arrancar.
+- **D29. No espera a las tareas de Nidal:** apt no corta las VMs ni las copias, y Debian ya instala por su cuenta casi todas, cada día.
+
+Campos dejados fuera de la v0.49.5:
+
+- Repositorios: cambiarlos puede dejar el equipo sin actualizaciones o con las de otra versión.
+- Lista de cambios de cada paquete: hay que descargarla de Debian de una en una.
+- Consola con la salida de apt: necesitaría un terminal de root; la salida está en el registro.
+- Avisar de que hay actualizaciones: con las notificaciones (v0.52).
+
 ## Fuera, salvo que el usuario diga que sí
 
 - Terminal de root en la web.
@@ -100,3 +115,5 @@ v0.49.2: en un navegador, con Nidal como servicio de systemd: los filtros, el di
 v0.49.3: en un navegador, con un `systemctl` de mentira que solo apunta la orden: que no deja confirmar sin el nombre exacto, que la API lo rechaza con otro nombre y que la orden llega. Que con una tarea en marcha se niega, y que un auditor no puede, con el nodo de pruebas. Sin probar: reiniciar un equipo de verdad desde la web (el apagado ordenado de sus VMs se probó en la v0.48.3) y un nodo remoto real.
 
 v0.49.4: en un navegador, con un `timedatectl` y un `systemd-resolved` de mentira, para no cambiar los del equipo de desarrollo. Con los de verdad, en la prueba de la ISO: la zona y el DNS cambian, la red queda igual y se vuelve al DNS de la red. Que un auditor no puede y que no llega al nodo nada mal escrito, con el nodo de pruebas. Sin probar: un nodo remoto real.
+
+v0.49.5: en un navegador, con un apt de mentira: la lista, buscar con un fallo, instalar, y que no deja lanzar dos a la vez. Con el apt de verdad, en la prueba de la ISO: buscar e instalar lo pendiente en un equipo recién instalado. Y en uno instalado con una ISO antigua: un kernel nuevo con su aviso de reinicio, que se niega a reiniciar mientras instala y que sin red sale el fallo. Sin probar: con VMs encendidas y un nodo remoto real.

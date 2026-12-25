@@ -861,6 +861,46 @@ pub struct SetHostSettings {
     pub dns: Option<HostDns>,
 }
 
+/// Actualizaciones de Debian de un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostUpdates {
+    /// Primero las de seguridad.
+    pub packages: Vec<PackageUpdate>,
+    /// Cuándo se buscaron por última vez (segundos Unix).
+    pub checked_at: Option<i64>,
+    /// Algo ya instalado, como un kernel, espera a que se reinicie el equipo.
+    pub reboot_required: bool,
+    pub state: UpdateState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PackageUpdate {
+    pub name: String,
+    /// `null` si es un paquete nuevo, como cada kernel.
+    pub current: Option<String>,
+    pub new: String,
+    pub summary: String,
+    pub security: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateState {
+    Idle,
+    Running,
+    /// La última búsqueda o instalación falló: el motivo está en el registro de `nidal-apt`.
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateAction {
+    /// Mirar si las hay.
+    Refresh,
+    /// Instalarlas todas.
+    Install,
+}
+
 /// Qué líneas del registro de un nodo se piden.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

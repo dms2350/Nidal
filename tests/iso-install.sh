@@ -155,4 +155,19 @@ put_settings '{"dns":{"servers":[]}}' | grep '"servers":\[\]' >/dev/null || fail
 "${SSH[@]}" '! resolvectl dns | grep -q "^Global: 10" && resolvectl dns br0 | grep -q 10.0.2.3' || fail "el DNS de la red no volvió"
 [ "$("${SSH[@]}" 'ip -4 -br addr show br0; ip route')" = "$RED" ] || fail "la red del equipo cambió"
 log "hora y DNS desde la API: ok"
+# Actualizaciones de Debian desde la API: buscar e instalar, con el apt de verdad.
+updates() { api_curl "$@" "$API/nodes/local/updates"; }
+apt_action() {
+  updates -X POST -d "{\"action\":\"$1\"}" || return 1
+  for _ in $(seq 150); do updates | grep '"state":"running"' >/dev/null || break; sleep 2; done
+  updates | grep '"state":"idle"' >/dev/null
+}
+# Otro intento si coincide con el apt diario de Debian, que tiene cogidas las listas.
+apt_action refresh || { sleep 20; apt_action refresh; } || { "${SSH[@]}" 'journalctl -u nidal-apt --no-pager -n 30' >&2; fail "buscar actualizaciones"; }
+SEEN="$(updates | grep -o '"checked_at":[0-9]*' | cut -d: -f2)"
+[ $(($("${SSH[@]}" 'date +%s') - SEEN)) -lt 300 ] || fail "checked_at no es de ahora: $SEEN"
+log "actualizaciones pendientes: $(updates | grep -o '"name":' | wc -l)"
+apt_action install || { "${SSH[@]}" 'journalctl -u nidal-apt --no-pager -n 30' >&2; fail "instalar actualizaciones"; }
+updates | grep '"packages":\[\]' >/dev/null || fail "quedan actualizaciones después de instalarlas"
+log "actualizaciones de Debian desde la API: ok"
 log "OK ($FW, $MEDIA): instalación $T_INSTALL s, arranque hasta https $T_BOOT s"

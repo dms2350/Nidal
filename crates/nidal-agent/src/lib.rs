@@ -26,6 +26,7 @@ pub mod services;
 pub mod settings;
 pub mod storage;
 pub mod systemd;
+pub mod updates;
 pub mod upgrade;
 pub mod usb;
 pub mod watchdog;
@@ -39,12 +40,12 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
-    HostCounters, HostDisk, HostInfo, HostSettings, ImageFormat, ImageInfo, InstanceSpec,
-    LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus, NetworkSpec,
-    NicOptions, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo, S3Store, SECURE_VARS,
-    Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StopPlan, TPM_STATE, UsbDevice,
-    VmCounters, VmFirewall, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name,
-    is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
+    HostCounters, HostDisk, HostInfo, HostSettings, HostUpdates, ImageFormat, ImageInfo,
+    InstanceSpec, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus,
+    NetworkSpec, NicOptions, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo, S3Store,
+    SECURE_VARS, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StopPlan, TPM_STATE,
+    UpdateAction, UsbDevice, VmCounters, VmFirewall, WatchdogState, disk_options_at, is_iso_name,
+    is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -1035,8 +1036,7 @@ impl NodeApi for Agent {
     }
 
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
-        services::power(action);
-        Ok(())
+        services::power(action).await
     }
 
     async fn host_settings(&self) -> anyhow::Result<HostSettings> {
@@ -1045,6 +1045,14 @@ impl NodeApi for Agent {
 
     async fn set_host_settings(&self, new: &SetHostSettings) -> anyhow::Result<()> {
         settings::write(new).await
+    }
+
+    async fn host_updates(&self) -> anyhow::Result<HostUpdates> {
+        updates::list().await
+    }
+
+    async fn start_updates(&self, action: UpdateAction) -> anyhow::Result<()> {
+        updates::start(action).await
     }
 
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {

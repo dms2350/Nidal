@@ -1256,6 +1256,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Actualizaciones de Debian pendientes en un nodo. */
+        get: operations["list_updates"];
+        put?: never;
+        /** Busca o instala las actualizaciones de Debian. Las VMs siguen encendidas y el equipo no se reinicia. */
+        post: operations["start_updates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/usb": {
         parameters: {
             query?: never;
@@ -2163,6 +2181,19 @@ export interface components {
             /** @description Las que conoce ese equipo. */
             timezones: string[];
         };
+        /** @description Actualizaciones de Debian de un nodo. */
+        HostUpdates: {
+            /**
+             * Format: int64
+             * @description Cuándo se buscaron por última vez (segundos Unix).
+             */
+            checked_at?: number | null;
+            /** @description Primero las de seguridad. */
+            packages: components["schemas"]["PackageUpdate"][];
+            /** @description Algo ya instalado, como un kernel, espera a que se reinicie el equipo. */
+            reboot_required: boolean;
+            state: components["schemas"]["UpdateState"];
+        };
         /** @enum {string} */
         ImageFormat: "qcow2" | "iso";
         ImageView: {
@@ -2507,6 +2538,14 @@ export interface components {
         };
         /** @enum {string} */
         ObservedState: "running" | "stopped" | "paused" | "hibernated" | "error";
+        PackageUpdate: {
+            /** @description `null` si es un paquete nuevo, como cada kernel. */
+            current?: string | null;
+            name: string;
+            new: string;
+            security: boolean;
+            summary: string;
+        };
         /** @description Tasas de una VM entre dos muestras. */
         Point: {
             /**
@@ -2731,6 +2770,8 @@ export interface components {
             /** Format: int64 */
             revoked_at?: number | null;
         };
+        /** @enum {string} */
+        UpdateAction: "refresh" | "install";
         /**
          * @description Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
          *     puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
@@ -2807,6 +2848,11 @@ export interface components {
         };
         UpdateSnapshotRequest: {
             description: string;
+        };
+        /** @enum {string} */
+        UpdateState: "idle" | "running" | "failed";
+        UpdatesRequest: {
+            action: components["schemas"]["UpdateAction"];
         };
         UpgradeStarted: {
             /** @description Versión que se está instalando. */
@@ -6894,6 +6940,109 @@ export interface operations {
                 content?: never;
             };
             /** @description El nodo no pudo cambiarlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostUpdates"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo leerlas */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatesRequest"];
+            };
+        };
+        responses: {
+            /** @description En marcha; cómo va, en el mismo sitio con GET */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya hay una en curso, o el nodo lo rechazó */
             409: {
                 headers: {
                     [name: string]: unknown;

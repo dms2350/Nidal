@@ -7,12 +7,15 @@ use nidal_common::{ADMIN_PASSWORD_LOG, LogEntry, LogQuery, PowerAction, Service}
 use serde_json::Value;
 use tokio::process::Command;
 
+use crate::updates;
+
 const SERVER: &str = "nidal-server.service";
 /// Lo que se puede reiniciar sin tocar ninguna VM. Las unidades de las VMs no salen: tienen su ficha.
-const UNITS: [&str; 5] = [
+const UNITS: [&str; 6] = [
     SERVER,
     "nidal-guests.service",
     "nidal-upgrade.service",
+    "nidal-apt.service",
     "nidal-dhcp.service",
     "nidal-dhcp-*.service",
 ];
@@ -81,13 +84,18 @@ pub async fn restart(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn power(action: PowerAction) {
+/// Se niega con un apt a medias: cortarlo puede dejar el equipo sin arrancar.
+pub async fn power(action: PowerAction) -> anyhow::Result<()> {
+    if updates::busy().await? {
+        bail!("se están instalando actualizaciones en este equipo: espera a que acaben");
+    }
     let verb = match action {
         PowerAction::Reboot => "reboot",
         PowerAction::Shutdown => "poweroff",
     };
     tracing::warn!("{verb} del equipo pedido desde la API");
     systemctl_later(vec![verb]);
+    Ok(())
 }
 
 /// Para órdenes que acaban con este mismo proceso: antes tiene que salir la respuesta.
