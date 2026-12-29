@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use nidal_common::{ThinPool, is_thin_pool};
@@ -28,6 +29,8 @@ fn other(msg: String) -> StorageError {
 async fn lvm<A: AsRef<OsStr>>(program: &str, args: &[A]) -> Result<String, StorageError> {
     let out = Command::new(program)
         .args(args)
+        // Ante una pregunta (¿borrar lo que hay en el disco?), la respuesta es no.
+        .stdin(Stdio::null())
         .env("LC_ALL", "C")
         .env("LVM_SUPPRESS_FD_WARNINGS", "1")
         // Cancelar una tarea no puede cortar un cambio de LVM a medias.
@@ -108,6 +111,21 @@ pub async fn pools() -> Vec<ThinPool> {
             vec![]
         }
     }
+}
+
+/// Hace del disco `disk`, ya comprobado que está vacío, el grupo `group` con un pool, `vms`.
+pub async fn create_pool(disk: &str, group: &str) -> Result<(), StorageError> {
+    // Sin `-y`: LVM también mira el disco, y se niega si encuentra algo.
+    lvm("vgcreate", &["-q", group, disk]).await?;
+    // Lo que queda libre deja crecer los metadatos si algún día se llenan.
+    let args = "-q -y --type thin-pool -l 95%FREE -n vms".split(' ');
+    let made = lvm("lvcreate", &args.chain([group]).collect::<Vec<_>>()).await;
+    if made.is_err() {
+        // El grupo se acaba de crear aquí: el disco vuelve a quedar vacío.
+        let _ = lvm("vgremove", &["-q", "-f", "-y", group]).await;
+        let _ = lvm("pvremove", &["-q", disk]).await;
+    }
+    made.map(drop)
 }
 
 /// ¿Es el disco un volumen (o un enlace a uno) y no un fichero?

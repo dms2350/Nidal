@@ -169,6 +169,11 @@ pub enum Call {
     },
     /// Nueva en la v0.49.1: un nodo anterior la rechaza.
     HostDisks,
+    /// Nueva en la v0.50.3: un nodo anterior la rechaza.
+    CreateThinPool {
+        disk: String,
+        name: String,
+    },
     /// Nuevas en la v0.49.2: un nodo anterior las rechaza.
     Services,
     RestartService(String),

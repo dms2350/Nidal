@@ -330,6 +330,10 @@ impl NodeApi for RemoteNode {
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {
         self.call(Call::HostDisks).await
     }
+    async fn create_thin_pool(&self, disk: &str, name: &str) -> anyhow::Result<()> {
+        let (disk, name) = (disk.to_owned(), name.to_owned());
+        self.call(Call::CreateThinPool { disk, name }).await
+    }
     async fn services(&self) -> anyhow::Result<Vec<Service>> {
         self.call(Call::Services).await
     }

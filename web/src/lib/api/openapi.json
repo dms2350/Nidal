@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.50.2"
+    "version": "0.50.3"
   },
   "paths": {
     "/api/about": {
@@ -3705,6 +3705,53 @@
         }
       }
     },
+    "/api/nodes/{id}/thin-pools": {
+      "post": {
+        "summary": "Hace de un disco vacío un pool de LVM-thin: un almacén de ese nodo para discos de VMs.",
+        "operationId": "create_thin_pool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateThinPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Creado"
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify o Datastore.Allocate"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El disco no está vacío o no existe, ya hay algo con ese nombre, o el nodo no pudo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/updates": {
       "get": {
         "summary": "Actualizaciones de Debian pendientes en un nodo.",
@@ -5476,6 +5523,23 @@
           "ram": {
             "type": "boolean",
             "description": "Guarda también la memoria de la VM, que tiene que estar en marcha."
+          }
+        }
+      },
+      "CreateThinPool": {
+        "type": "object",
+        "required": [
+          "disk",
+          "name"
+        ],
+        "properties": {
+          "disk": {
+            "type": "string",
+            "description": "Disco vacío del nodo, como `/dev/sdb`."
+          },
+          "name": {
+            "type": "string",
+            "description": "El almacén se llamará `<name>/vms`."
           }
         }
       },

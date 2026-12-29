@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, errorText, type HostDisk } from '#lib/api/client.ts';
+	import { api, ApiError, errorText, type HostDisk } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct, formatUptime } from '#lib/format.ts';
 	import { i18n, t } from '#lib/i18n/index.svelte.ts';
+	import { can } from '#lib/session.svelte.ts';
+	import { storeHref } from '#lib/storage.ts';
 
 	let node = $derived(page.url.searchParams.get('node') ?? 'local');
 	let disks = $state<HostDisk[]>([]);
@@ -13,6 +15,40 @@
 	let shown = $derived(disks.find((d) => d.path === open));
 	let loading = $state(true);
 	let error = $state<string | null>(null);
+
+	let dialog = $state<HTMLDialogElement>();
+	/** Disco vacío donde se va a crear un almacén. */
+	let target = $state('');
+	let name = $state('');
+	let typed = $state('');
+	let busy = $state(false);
+	let failed = $state<string | null>(null);
+	/** Almacén recién creado, y su nodo. */
+	let created = $state<{ name: string; node: string } | null>(null);
+	let canCreate = $derived(can('Sys.Modify') && can('Datastore.Allocate'));
+
+	function ask(path: string) {
+		target = path;
+		name = typed = '';
+		failed = null;
+		dialog?.showModal();
+	}
+
+	async function create(e: SubmitEvent) {
+		e.preventDefault();
+		const id = node;
+		busy = true;
+		failed = null;
+		try {
+			await api('POST', `/api/nodes/${encodeURIComponent(id)}/thin-pools`, { disk: typed, name });
+			created = { name: `${name}/vms`, node: id };
+			dialog?.close();
+			if (id === node) load(id);
+		} catch (e) {
+			failed = e instanceof ApiError && e.fields.length ? e.fields.map((f) => f.message).join(' ') : errorText(e);
+		}
+		busy = false;
+	}
 
 	async function load(id: string) {
 		loading = true;
@@ -29,6 +65,8 @@
 	$effect(() => {
 		disks = [];
 		open = null;
+		created = null;
+		dialog?.close();
 		load(node);
 	});
 
@@ -44,6 +82,7 @@
 	<button class="btn" disabled={loading} onclick={() => load(node)}>{t('hd.reload')}</button>
 </div>
 <ErrorBanner message={error} />
+{#if created}<p role="status" class="mt-3 text-sm">{t('hd.created')} <a class="link" href={storeHref(created.name, created.node)}>{created.name}</a></p>{/if}
 
 {#snippet badge(ok: boolean | null | undefined)}
 	{#if ok == null}<span class="text-slate-600">{t('hd.unknown')}</span>
@@ -63,7 +102,7 @@
 						{#if d.serial}<div class="min-w-44 max-w-56 text-xs break-all whitespace-normal text-slate-600">{t('hd.serial', { n: d.serial })}</div>{/if}
 					</td>
 					<td>{formatBytes(d.size)}<div class="text-xs text-slate-600">{kind(d)}</div></td>
-					<td class="max-w-56 break-words whitespace-normal">{use(d)}{#if d.table}<div class="text-xs text-slate-600">{d.table === 'dos' ? 'MBR' : d.table.toUpperCase()}</div>{/if}</td>
+					<td class="max-w-56 break-words whitespace-normal">{use(d)}{#if d.table}<div class="text-xs text-slate-600">{d.table === 'dos' ? 'MBR' : d.table.toUpperCase()}</div>{/if}{#if d.empty && canCreate}<button class="btn btn-sm mt-1 block" aria-label={`${t('hd.createStore')}: ${d.path}`} onclick={() => ask(d.path)}>{t('hd.createStore')}</button>{/if}</td>
 					<td>{@render badge(h?.passed)}</td>
 					<td>
 						{#if h?.wear_pct != null}
@@ -102,3 +141,24 @@
 	</section>
 {/if}
 <p class="mt-3 text-sm text-slate-600">{t('hd.note')}</p>
+
+<dialog bind:this={dialog} class="m-auto w-full max-w-md rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="pool-h">
+	<form class="grid gap-3" onsubmit={create}>
+		<h2 id="pool-h">{t('hd.createTitle', { disk: target })}</h2>
+		<p class="text-sm">{t('hd.createHelp')}</p>
+		<ErrorBanner message={failed} />
+		<div>
+			<label for="pool-name" class="block text-sm">{t('col.name')}</label>
+			<input id="pool-name" class="input" bind:value={name} autocomplete="off" maxlength="63" placeholder="datos" required />
+			<p class="mt-1 text-xs text-slate-600">{t('hd.createName', { name: name || 'datos' })}</p>
+		</div>
+		<div>
+			<label for="pool-disk" class="block text-sm">{t('pw.type', { name: target })}</label>
+			<input id="pool-disk" class="input" bind:value={typed} autocomplete="off" />
+		</div>
+		<div class="flex justify-end gap-2">
+			<button type="button" class="btn" onclick={() => dialog?.close()}>{t('common.cancel')}</button>
+			<button class="btn btn-danger" disabled={typed !== target || busy}>{t('hd.createStore')}</button>
+		</div>
+	</form>
+</dialog>

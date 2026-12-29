@@ -1027,6 +1027,10 @@ impl NodeApi for Agent {
         disks::list().await
     }
 
+    async fn create_thin_pool(&self, disk: &str, name: &str) -> anyhow::Result<()> {
+        disks::create_pool(disk, name).await
+    }
+
     async fn services(&self) -> anyhow::Result<Vec<Service>> {
         services::list().await
     }

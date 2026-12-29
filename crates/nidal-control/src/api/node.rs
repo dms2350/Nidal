@@ -38,6 +38,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_thin_pools))
         .routes(routes!(list_usb))
         .routes(routes!(list_disks))
+        .routes(routes!(create_thin_pool))
         .routes(routes!(list_services))
         .routes(routes!(restart_service))
         .routes(routes!(read_log))
@@ -229,6 +230,44 @@ async fn list_disks(
 ) -> Result<Json<Vec<nidal_common::HostDisk>>, ApiError> {
     u.require(Priv::SysAudit, None)?;
     Ok(Json(find_node(&s, &id)?.host_disks().await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CreateThinPool {
+    /// Disco vacío del nodo, como `/dev/sdb`.
+    disk: String,
+    /// El almacén se llamará `<name>/vms`.
+    name: String,
+}
+
+/// Hace de un disco vacío un pool de LVM-thin: un almacén de ese nodo para discos de VMs.
+#[utoipa::path(post, path = "/api/nodes/{id}/thin-pools", params(("id" = String, Path, description = "Id del nodo")), request_body = CreateThinPool, responses(
+    (status = 201, description = "Creado"),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify o Datastore.Allocate"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "El disco no está vacío o no existe, ya hay algo con ese nombre, o el nodo no pudo"),
+))]
+async fn create_thin_pool(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<CreateThinPool>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    u.require(Priv::DatastoreAllocate, None)?;
+    let node = find_node(&s, &id)?;
+    if !is_hostname(&req.name) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: "minúsculas, cifras y guiones, empezando por letra".into(),
+        }]));
+    }
+    let made = node.create_thin_pool(&req.disk, &req.name).await;
+    made.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    tracing::info!(node = %id, "el usuario {} creó el pool {}/vms en {}", u.user_id, req.name, req.disk);
+    Ok(StatusCode::CREATED)
 }
 
 fn find_node(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {

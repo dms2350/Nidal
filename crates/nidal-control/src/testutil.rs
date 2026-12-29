@@ -644,6 +644,12 @@ impl NodeApi for FakeNode {
         }])
     }
 
+    async fn create_thin_pool(&self, disk: &str, name: &str) -> anyhow::Result<()> {
+        self.record(&format!("create_thin_pool {disk} {name}"));
+        anyhow::ensure!(disk == "/dev/sda", "el disco {disk} no está vacío");
+        Ok(())
+    }
+
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
         let device = |port: &str, id: &str, in_use| UsbDevice {
             port: port.into(),

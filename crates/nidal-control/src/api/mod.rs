@@ -2430,6 +2430,30 @@ mod tests {
         assert_eq!(v["usb"], json!([]), "el clon no se lleva los USB");
     }
 
+    /// Un disco vacío pasa a ser un almacén; lo que diga el nodo, si no lo está, llega a quien lo pidió.
+    #[tokio::test]
+    async fn a_disk_becomes_a_thin_pool() {
+        let app = TestApp::new().await;
+        let url = "/api/nodes/local/thin-pools";
+        let body = |disk: &str, name: &str| Some(json!({ "disk": disk, "name": name }));
+        for bad in ["", "-y", "Datos", "a/b"] {
+            let (st, _) = app.call("POST", url, body("/dev/sda", bad)).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let made = |c: &String| c.starts_with("create_thin_pool");
+        assert!(!app.node.calls().iter().any(made), "no llega al nodo");
+        let (st, _) = app.call("POST", url, body("/dev/sda", "datos")).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let calls = app.node.calls();
+        assert!(calls.contains(&"create_thin_pool /dev/sda datos".to_owned()));
+        let (st, v) = app.call("POST", url, body("/dev/sdb", "datos")).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains("no está vacío"), "{v}");
+        let other = "/api/nodes/nadie/thin-pools";
+        let (st, _) = app.call("POST", other, body("/dev/sda", "datos")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
     /// Reiniciar un servicio espera a que no haya tareas, y el registro es solo de quien cambia el nodo.
     #[tokio::test]
     async fn node_services_and_log() {

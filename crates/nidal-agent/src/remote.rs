@@ -429,6 +429,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::WriteCloudInit { spec } => v(node.write_cloud_init(&spec).await?)?,
         Call::UsbDevices => v(node.usb_devices().await?)?,
         Call::HostDisks => v(node.host_disks().await?)?,
+        Call::CreateThinPool { disk, name } => v(node.create_thin_pool(&disk, &name).await?)?,
         Call::Services => v(node.services().await?)?,
         Call::RestartService(name) => v(node.restart_service(&name).await?)?,
         Call::Power(action) => v(node.power(action).await?)?,

@@ -184,6 +184,8 @@ pub trait NodeApi: Send + Sync {
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>>;
     /// Discos físicos, con su salud. Tarda lo que tarden en contestar, como mucho unos segundos.
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>>;
+    /// Hace del disco `disk` un pool de volúmenes finos, `<name>/vms`. Se niega si no está vacío.
+    async fn create_thin_pool(&self, disk: &str, name: &str) -> anyhow::Result<()>;
     /// Servicios de Nidal en el nodo, sin los de cada VM.
     async fn services(&self) -> anyhow::Result<Vec<Service>>;
     /// Reinicia uno de ellos sin tocar las VMs. El de Nidal se reinicia después de contestar.

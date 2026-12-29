@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.50.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.50.3).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.50.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.50.3-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -266,6 +266,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.50.0**: todos los almacenes en una página. «Almacenes», en el menú del centro de datos y en el de cada nodo, muestra la carpeta de cada nodo, sus pools de LVM-thin y los almacenes NFS y S3: qué guardan, cuánto sitio les queda y cuántas VMs y copias tienen. Si un nodo no puede usar un NFS o un S3, dice cuál y por qué; hasta ahora eso solo salía en el registro. Los NFS y S3 se añaden y se quitan ahora aquí, en vez de en «Copias», y uno nuevo se monta al momento. También en la API (`GET /api/stores`). Actualiza también los demás nodos: uno con una versión anterior no sabe decir qué almacenes tiene montados.
 - **v0.50.1**: activar, desactivar y editar un almacén. En «Almacenes», «Desactivar» desmonta un NFS o un S3 de todos los nodos sin borrar nada, por ejemplo para apagar el NAS; funciona también si el servidor ya no contesta. No se puede con VMs encendidas en él. Mientras está desactivado no se encienden sus VMs, no se guardan copias en él y no cuenta como fallo; al activarlo, las VMs de inicio automático que lo esperaban se encienden solas. «Editar» cambia el servidor y la ruta de un NFS, con él desactivado, y la dirección, la región y las claves de un S3. También en la API (`PATCH /api/backup-stores/{name}`). Actualiza también los demás nodos: con una versión anterior, uno puede quedarse esperando a un NFS que no contesta.
 - **v0.50.2**: ficha de cada almacén. Desde el árbol, el buscador o la página «Almacenes», cada almacén abre la suya: qué guarda, de dónde sale, si algún nodo no lo puede usar, una gráfica del espacio usado por periodo (hora, día, semana, mes o año) y su contenido: las VMs con sus discos en él, sus copias y, en la carpeta de un nodo, sus imágenes. El historial empieza al actualizar y se guarda un año. También en la API (`GET /api/stores/{name}/metrics`, y las copias dicen ahora qué nodo las hizo).
+- **v0.50.3**: crear un almacén en un disco vacío. En «Discos físicos», un disco sin particiones ni datos ofrece «Crear almacén»: pasa a ser entero un pool de LVM-thin de ese nodo, para discos de VMs, sin entrar por SSH. Hay que escribir el nombre del disco, y el nodo vuelve a comprobar justo antes que está vacío; Nidal no borra discos con datos. También en la API (`POST /api/nodes/{id}/thin-pools`). Además, «Discos físicos» ya dice en qué se usa cada disco: el del sistema salía «Con datos, sin montar». Actualiza también los demás nodos: uno con una versión anterior lo rechaza.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

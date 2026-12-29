@@ -1,13 +1,17 @@
-//! Discos físicos del nodo: qué hay (`lsblk`), en qué se usan y su salud (`smartctl`). Solo lee.
+//! Discos físicos del nodo: qué hay (`lsblk`), en qué se usan y su salud (`smartctl`), y estrenar uno
+//! vacío como almacén.
 
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use futures_util::future::join_all;
-use nidal_common::{DiskHealth, HostDisk, SmartValue};
+use nidal_common::{DiskHealth, HostDisk, SmartValue, is_hostname};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command;
+use tokio::sync::Mutex;
+
+use crate::lvm;
 
 /// Un disco averiado puede no contestar nunca: que no deje sin ver los demás.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -182,6 +186,37 @@ pub async fn list() -> anyhow::Result<Vec<HostDisk>> {
     Ok(disks)
 }
 
+/// Estrena el disco `path` como pool de volúmenes finos `<name>/vms`. Se vuelve a mirar aquí que está
+/// vacío: desde que se eligió en la web pueden haberlo usado, o ser ya otro disco.
+pub async fn create_pool(path: &str, name: &str) -> anyhow::Result<()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+    let _one = ONE_AT_A_TIME.lock().await;
+    if !is_hostname(name) {
+        bail!("nombre no válido: {name:?}");
+    }
+    let disks = parse_lsblk(&lsblk(&[]).await?)?;
+    match disks.iter().find(|d| d.path == path) {
+        None => bail!("este nodo no tiene el disco {path}"),
+        Some(d) if !d.empty => bail!("el disco {path} no está vacío"),
+        Some(_) => pool_on(path, name).await,
+    }
+}
+
+async fn pool_on(path: &str, name: &str) -> anyhow::Result<()> {
+    // `lsblk` dice lo que udev vio al conectar el disco; esto lo lee ahora.
+    let out = run("wipefs", &["--noheadings", "--output", "TYPE", path]).await?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("no se pudo leer el disco {path}: {}", stderr.trim());
+    }
+    let found = String::from_utf8_lossy(&out.stdout);
+    let found: Vec<_> = found.split_whitespace().collect();
+    if !found.is_empty() {
+        bail!("el disco {path} no está vacío: tiene {}", found.join(", "));
+    }
+    Ok(lvm::create_pool(path, name).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +339,65 @@ mod tests {
             ],
             "{out}"
         );
+    }
+
+    /// Uno vacío pasa a ser un pool que Nidal ve; uno con datos, o donde no cabe, se queda como estaba.
+    #[tokio::test]
+    #[ignore = "requiere root, dispositivos loop y LVM"]
+    async fn only_an_empty_disk_becomes_a_pool() {
+        const VG: &str = "nidalestreno";
+        fn sh(script: &str) -> String {
+            let out = std::process::Command::new("sh")
+                .args(["-c", script])
+                .output();
+            String::from_utf8(out.unwrap().stdout)
+                .unwrap()
+                .trim()
+                .to_owned()
+        }
+        struct Loop(String);
+        impl Drop for Loop {
+            fn drop(&mut self) {
+                sh(&format!("vgremove -qfy {VG}; losetup -d {}", self.0));
+            }
+        }
+        if sh("command -v lvcreate thin_check && modprobe dm-thin-pool && echo sí").is_empty() {
+            eprintln!("sin LVM: test omitido");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let disk = |name: &str, size: &str| {
+            let file = dir.path().join(name).display().to_string();
+            let dev = sh(&format!(
+                "truncate -s {size} {file} && losetup -f --show {file}"
+            ));
+            assert!(dev.starts_with("/dev/loop"), "{dev}");
+            Loop(dev)
+        };
+        let signatures = |d: &Loop| sh(&format!("wipefs --noheadings --output TYPE {}", d.0));
+
+        let used = disk("con-datos", "64M");
+        sh(&format!("mkfs.ext4 -q {}", used.0));
+        let e = pool_on(&used.0, VG).await.unwrap_err().to_string();
+        assert!(e.contains("ext4"), "{e}");
+        assert!(lvm::create_pool(&used.0, VG).await.is_err(), "LVM tampoco");
+        assert_eq!(signatures(&used), "ext4");
+
+        let tiny = disk("enano", "5M");
+        pool_on(&tiny.0, VG).await.unwrap_err();
+        assert_eq!(signatures(&tiny), "", "sin restos de LVM");
+
+        let empty = disk("vacio", "1G");
+        pool_on(&empty.0, VG).await.unwrap();
+        let pools = lvm::pools().await;
+        let pool = pools.iter().find(|p| p.name == format!("{VG}/vms"));
+        assert!(pool.is_some_and(|p| p.free > 800 << 20), "{pools:?}");
+        pool_on(&empty.0, "otro").await.unwrap_err();
+
+        // Para `lsblk` un loop no es un disco.
+        let e = create_pool(&empty.0, VG).await.unwrap_err().to_string();
+        assert!(e.contains("no tiene el disco"), "{e}");
+        assert!(create_pool("/dev/sda", "-y").await.is_err());
     }
 
     #[test]

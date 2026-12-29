@@ -8,7 +8,8 @@
 - **v0.50.0. Página única** con todos los almacenes, su espacio, lo que guardan y si algún nodo no los puede usar.
 - **v0.50.1. Activar, desactivar y editar** un almacén NFS o S3.
 - **v0.50.2. Ficha de cada almacén** desde el árbol: uso por periodo y contenido.
-- **v0.50.3. Crear un almacén en un disco vacío** (LVM-thin o carpeta), escribiendo el nombre del disco.
+- **v0.50.3. Crear un almacén en un disco vacío** como LVM-thin, escribiendo el nombre del disco.
+- **v0.50.4. Una carpeta en un disco vacío,** para copias.
 
 ## Decisiones de la v0.50.0
 
@@ -44,6 +45,19 @@ Campos del mapeo dejados fuera de la v0.50.2:
 - Comprobar el SHA-256 al subir una imagen y consultar una URL antes de descargarla: son de «Imágenes», no del almacén.
 - Plantillas de contenedores: Nidal no tiene contenedores.
 
+## Decisiones de la v0.50.3
+
+- **D14. Primero, solo LVM-thin.** Los pools ya se detectan solos, así que el almacén nuevo sale en todas partes sin guardar nada en la base. Una carpeta en otro disco, útil para copias, pide un tipo de almacén nuevo, de un solo nodo: va aparte, en la v0.50.4.
+- **D15. Solo discos vacíos, y se comprueba tres veces:** la web solo lo ofrece en ellos, el nodo lo vuelve a mirar con `lsblk` y `wipefs` justo antes, y LVM se ejecuta sin `-y`, así que se niega si encuentra algo.
+- **D16. Se escribe el nombre del disco,** y eso mismo es lo que se manda.
+- **D17. El pool se llama `<nombre>/vms` y ocupa el 95 % del disco:** el resto deja crecer los metadatos.
+
+Campos del mapeo dejados fuera de la v0.50.3:
+
+- Borrar un disco o un pool, e iniciar un disco con GPT: destruyen datos o no hacen falta. Un disco usado se vacía a mano en el nodo.
+- Elegir entre LVM y LVM-thin: Nidal solo usa volúmenes finos.
+- ZFS y RAID: fuera por ligereza, como en la v0.50.0.
+
 Campos del mapeo dejados fuera de la v0.50.0:
 
 - Elegir qué guarda cada almacén: cada tipo guarda siempre lo mismo.
@@ -59,3 +73,5 @@ v0.50.0: en un navegador, con un pool de LVM-thin de verdad, un almacén montado
 v0.50.1: en un navegador, desactivar, activar y editar un NFS y un S3. Con dos nodos y NFS de verdad (en la CI), desactivarlo con el servidor sin contestar y activarlo con otra ruta.
 
 v0.50.2: en un navegador, con una VM, una copia y un historial de un mes sembrado en la base: la ficha de la carpeta, de un pool, de un NFS que falla y de uno que no existe, el árbol y el móvil.
+
+v0.50.3: en un navegador, con dos discos virtuales, uno vacío y otro con ext4: solo el vacío lo ofrece, un nombre no válido, crear el pool y abrir su ficha; por la API, los que no están vacíos o no existen. Con LVM de verdad (también en la CI): un disco con datos y uno donde no cabe se quedan como estaban. Sin probar: un disco físico.

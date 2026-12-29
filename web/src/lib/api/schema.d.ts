@@ -1256,6 +1256,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/thin-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hace de un disco vacío un pool de LVM-thin: un almacén de ese nodo para discos de VMs. */
+        post: operations["create_thin_pool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/updates": {
         parameters: {
             query?: never;
@@ -1880,6 +1897,12 @@ export interface components {
             name: string;
             /** @description Guarda también la memoria de la VM, que tiene que estar en marcha. */
             ram?: boolean;
+        };
+        CreateThinPool: {
+            /** @description Disco vacío del nodo, como `/dev/sdb`. */
+            disk: string;
+            /** @description El almacén se llamará `<name>/vms`. */
+            name: string;
         };
         CreateToken: {
             name: string;
@@ -7112,6 +7135,66 @@ export interface operations {
                 content?: never;
             };
             /** @description El nodo no pudo cambiarlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_thin_pool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateThinPool"];
+            };
+        };
+        responses: {
+            /** @description Creado */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify o Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El disco no está vacío o no existe, ya hay algo con ese nombre, o el nodo no pudo */
             409: {
                 headers: {
                     [name: string]: unknown;
