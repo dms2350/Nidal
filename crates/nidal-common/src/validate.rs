@@ -317,7 +317,7 @@ pub fn download_url(s: &str, allow_private: bool) -> Result<Url, FieldError> {
     Ok(url)
 }
 
-fn is_ssh_key(s: &str) -> bool {
+pub fn is_ssh_key(s: &str) -> bool {
     s.len() <= MAX_KEY_LEN
         && !s.chars().any(char::is_control)
         && KEY_PREFIXES.iter().any(|p| s.starts_with(p))

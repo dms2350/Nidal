@@ -9,6 +9,7 @@ nidal-common.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+base64.workspace = true
 futures-util = "0.3"
 hyper = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }

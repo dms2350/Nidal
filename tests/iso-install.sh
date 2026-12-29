@@ -125,10 +125,15 @@ if [ "$FW" = uefi-sb ]; then
 else
   "${SSH[@]}" '! test -d /sys/firmware/efi' || fail "arrancó por UEFI, no por BIOS"
 fi
-if ssh -p "$SSH_PORT" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o BatchMode=yes \
-  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 true 2>/dev/null; then
-  fail "ssh con contraseña aceptado"
-fi
+# ssh sin la clave de la prueba: el secreto (contraseña o frase de paso) va por SSH_ASKPASS.
+printf '#!/bin/sh\nprintf %%s "$SECRET"\n' >"$WORK/ask"; chmod 700 "$WORK/ask"
+ssh_with() { # ssh_with <secreto> <opciones>
+  local secret="$1"; shift
+  SECRET="$secret" SSH_ASKPASS="$WORK/ask" SSH_ASKPASS_REQUIRE=force DISPLAY=:0 setsid -w ssh -p "$SSH_PORT" -F /dev/null -o NumberOfPasswordPrompts=1 \
+    -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "$@" root@127.0.0.1 true 2>/dev/null
+}
+ssh_password() { ssh_with "$PW" -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive; }
+ssh_password && fail "ssh con contraseña aceptado"
 # Cortafuegos: con un servicio escuchando en 9999 (control: responde por loopback) el puerto no responde desde fuera.
 "${SSH[@]}" 'systemd-run -q --collect --unit=nidal-probe /usr/bin/systemd-socket-activate -a --inetd -l 9999 /usr/bin/echo hi' || fail "no se pudo abrir el puerto de prueba"
 sleep 2
@@ -155,6 +160,16 @@ put_settings '{"dns":{"servers":[]}}' | grep '"servers":\[\]' >/dev/null || fail
 "${SSH[@]}" '! resolvectl dns | grep -q "^Global: 10" && resolvectl dns br0 | grep -q 10.0.2.3' || fail "el DNS de la red no volvió"
 [ "$("${SSH[@]}" 'ip -4 -br addr show br0; ip route')" = "$RED" ] || fail "la red del equipo cambió"
 log "hora y DNS desde la API: ok"
+# Acceso SSH desde la API: la contraseña solo entra mientras está activada, y la llave que crea Nidal, con su frase.
+SSHAPI="$API/nodes/local/ssh"
+api_curl -X PUT -d '{"password":true}' "$SSHAPI" | grep '"password":true' >/dev/null || fail "no se activó ssh con contraseña"
+ssh_password || fail "ssh con contraseña activado y no entra"
+api_curl -X PUT -d '{"password":false}' "$SSHAPI" | grep '"password":false' >/dev/null || fail "no se desactivó ssh con contraseña"
+ssh_password && fail "ssh con contraseña desactivado y entra"
+(umask 077; api_curl -d '{"passphrase":"una frase de paso"}' "$SSHAPI/new-key" | sed 's/.*"private_key":"\([^"]*\)".*/\1/; s/\\n/\n/g' >"$WORK/nidal.key")
+ssh_with 'una frase de paso' -i "$WORK/nidal.key" -o PreferredAuthentications=publickey || fail "la llave creada por Nidal no entra"
+"${SSH[@]}" true || fail "la clave de la instalación ya no entra"
+log "acceso SSH desde la API: ok"
 # Actualizaciones de Debian desde la API: buscar e instalar, con el apt de verdad.
 updates() { api_curl "$@" "$API/nodes/local/updates"; }
 apt_action() {

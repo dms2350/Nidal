@@ -24,6 +24,7 @@ pub mod remote;
 pub mod s3;
 pub mod services;
 pub mod settings;
+pub mod ssh;
 pub mod storage;
 pub mod systemd;
 pub mod updates;
@@ -40,12 +41,12 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
-    HostCounters, HostDisk, HostInfo, HostSettings, HostUpdates, ImageFormat, ImageInfo,
+    HostCounters, HostDisk, HostInfo, HostSettings, HostSsh, HostUpdates, ImageFormat, ImageInfo,
     InstanceSpec, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus,
     NetworkSpec, NicOptions, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo, S3Store,
-    SECURE_VARS, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StopPlan, TPM_STATE,
-    UpdateAction, UsbDevice, VmCounters, VmFirewall, WatchdogState, disk_options_at, is_iso_name,
-    is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
+    SECURE_VARS, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StopPlan,
+    TPM_STATE, UpdateAction, UsbDevice, VmCounters, VmFirewall, WatchdogState, disk_options_at,
+    is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -1057,6 +1058,14 @@ impl NodeApi for Agent {
 
     async fn set_host_settings(&self, new: &SetHostSettings) -> anyhow::Result<()> {
         settings::write(new).await
+    }
+
+    async fn host_ssh(&self) -> anyhow::Result<Option<HostSsh>> {
+        ssh::read().await
+    }
+
+    async fn change_ssh(&self, change: &SshChange) -> anyhow::Result<()> {
+        ssh::change(change).await
     }
 
     async fn host_updates(&self) -> anyhow::Result<HostUpdates> {

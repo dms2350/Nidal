@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.52.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.52.3).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -54,12 +54,12 @@ The ISO installs a minimal Debian 13 with Nidal ready to use, without network ac
    gh attestation verify nidal-*-amd64.iso -R dms2350/Nidal   # optional: proves it was built by this repo's CI
    ```
 2. Write it to a USB stick as a raw image: `sudo dd if=nidal-<version>-amd64.iso of=/dev/sdX bs=4M conv=fsync`, or Rufus in **DD mode**, or balenaEtcher. In a VM, attach it as a CD/DVD.
-3. Boot from it. The installer asks for the keyboard, the target disk, the network (DHCP or static), the host name, the time zone and one password (12 characters or more) for `root` and for the web user `admin`, plus an optional SSH key.
+3. Boot from it. The installer asks for the keyboard, the target disk, the network (DHCP or static), the host name, the time zone and one password (12 characters or more) for `root` and for the web user `admin`, plus an optional SSH key and whether SSH accepts the password (by default, no).
 4. **The whole target disk is erased**: you confirm by typing its name. Nothing else is touched.
 5. When it finishes, remove the USB or DVD and reboot. The console shows `https://<ip>:8443`.
 
 The installed system:
-- opens only ports 22 (SSH, keys only: password login is disabled) and 8443 (Nidal). To open another one, add it to `tcp dport` in `/etc/nftables.conf` and run `systemctl reload nftables`;
+- opens only ports 22 (SSH, keys only; password login is disabled unless you enable it when installing or in "System") and 8443 (Nidal). To open another one, add it to `tcp dport` in `/etc/nftables.conf` and run `systemctl reload nftables`;
 - installs Debian security updates automatically but never reboots on its own: a new kernel needs a `reboot`;
 - upgrades Nidal with the `.deb` of a newer release (`apt install ./nidal_*.deb`); VMs keep running.
 
@@ -76,6 +76,7 @@ timezone = "Europe/Madrid"
 keyboard = "es"
 password = "at-least-12-characters"
 ssh_authorized_keys = ["ssh-ed25519 AAAA... you@laptop"]
+ssh_password = false                    # true: root can also use the password over SSH
 after = "reboot"                        # or "poweroff"
 
 [network]
@@ -88,7 +89,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.52.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.52.3-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -286,6 +287,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.52.0**: notifications to several places, from the web. The "Notifications" page of the datacenter has the targets Nidal notifies when a task fails or a node has problems: as many webhooks and Gotify servers as you want, each with its comment, and they can be disabled without deleting them. "Test" sends a test notice and, if it does not get there, says why. The tokens are never shown again. `NIDAL_NOTIFY_WEBHOOK` still works and shows in the list. Also in the API (`/api/notify-targets`).
 - **v0.52.1**: which notices each target gets. In "Notifications", each target chooses among failed backups, other failed tasks, nodes and watchdogs, and disk and memory: for example, backups to the chat and nodes that go down to your phone. Existing targets still get everything. Also in the API (`topics` in `/api/notify-targets`).
 - **v0.52.2**: notices by mail. In "Notifications", a target can be a mail server (SMTP), with STARTTLS, TLS or no encryption, and up to 20 recipients. "Test" sends a test mail and, if the server does not accept it, says why. The password is never shown again, is never sent unencrypted and has to be typed again if you change the server. Also in the API (`smtp` in `/api/notify-targets`).
+- **v0.52.3**: SSH access to the node, from the web. In "System", an administrator sees which keys get into that host as root, adds or removes them, and can create one: Nidal hands it over only once, encrypted with the passphrase you choose, and keeps neither the key nor the passphrase. Creating another one cancels the previous one. You can also allow the root password, in "System" or when installing; it is off by default and upgrading does not change it. Each change shows in "Tasks", and if the configuration is not valid the previous one is restored. Also in the API (`/api/nodes/{id}/ssh`) and in unattended installs (`ssh_password`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

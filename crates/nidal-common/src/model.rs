@@ -861,6 +861,40 @@ pub struct SetHostSettings {
     pub dns: Option<HostDns>,
 }
 
+/// Cómo entra root por SSH en un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostSsh {
+    /// Le vale su contraseña, además de las llaves.
+    pub password: bool,
+    pub keys: Vec<SshKey>,
+}
+
+/// Llave pública que puede entrar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SshKey {
+    /// La huella en hexadecimal.
+    pub id: String,
+    pub kind: String,
+    /// Como la enseña `ssh-keygen -l`.
+    pub fingerprint: String,
+    pub comment: String,
+    /// La creó Nidal: al crear otra, deja de valer.
+    pub nidal: bool,
+}
+
+/// Comentario de la llave que crea Nidal: por él la reconoce.
+pub const NIDAL_SSH_KEY: &str = "llave-creada-por-nidal";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SshChange {
+    Password(bool),
+    AddKey(String),
+    /// La pública de una creada por Nidal: sustituye a la anterior.
+    NidalKey(String),
+    /// Por su `id`.
+    RemoveKey(String),
+}
+
 /// Actualizaciones de Debian de un nodo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct HostUpdates {

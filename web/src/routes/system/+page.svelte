@@ -5,6 +5,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import NodePower from '#lib/components/NodePower.svelte';
 	import NodeSettings from '#lib/components/NodeSettings.svelte';
+	import NodeSsh from '#lib/components/NodeSsh.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -155,6 +156,7 @@
 </section>
 
 {#key node}<NodeSettings {node} />{/key}
+{#if can('User.Modify')}{#key node}<NodeSsh {node} />{/key}{/if}
 
 {#if can('Sys.Modify')}
 	<section class="card mt-4" aria-labelledby="log-h">

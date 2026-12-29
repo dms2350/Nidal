@@ -56,6 +56,7 @@ pub enum Field {
     Pw1,
     Pw2,
     Ssh,
+    SshPassword,
     Confirm,
 }
 
@@ -91,6 +92,7 @@ pub struct App {
     pw1: String,
     pw2: String,
     ssh: String,
+    ssh_password: bool,
     confirm: String,
     focus: usize,
     errors: Vec<(Field, String)>,
@@ -119,6 +121,7 @@ impl App {
             pw1: String::new(),
             pw2: String::new(),
             ssh: String::new(),
+            ssh_password: false,
             confirm: String::new(),
             focus: 0,
             errors: vec![],
@@ -161,7 +164,7 @@ impl App {
             }
             Screen::Network => vec![Field::Iface, Field::Mode],
             Screen::Host => vec![Field::Hostname, Field::Zone],
-            Screen::Password => vec![Field::Pw1, Field::Pw2, Field::Ssh],
+            Screen::Password => vec![Field::Pw1, Field::Pw2, Field::Ssh, Field::SshPassword],
             Screen::Confirm => vec![Field::Confirm],
             _ => vec![],
         }
@@ -174,7 +177,7 @@ impl App {
     fn is_text(f: Field) -> bool {
         !matches!(
             f,
-            Field::Keyboard | Field::Disk | Field::Iface | Field::Mode
+            Field::Keyboard | Field::Disk | Field::Iface | Field::Mode | Field::SshPassword
         )
     }
 
@@ -227,6 +230,7 @@ impl App {
             } else {
                 vec![self.ssh.trim().to_string()]
             },
+            ssh_password: self.ssh_password,
             after: After::Reboot,
             network: NetworkAnswers {
                 interface: iface,
@@ -340,6 +344,7 @@ impl App {
         }
         match f {
             Field::Keyboard => self.keyboard = wrap(self.keyboard, KEYBOARDS.len(), delta),
+            Field::SshPassword => self.ssh_password = !self.ssh_password,
             Field::Disk => self.disk = wrap(self.disk, self.disks.len(), delta),
             Field::Iface => {
                 self.iface = wrap(self.iface, self.ifaces.len(), delta);
@@ -401,6 +406,7 @@ impl App {
                         | Field::Disk
                         | Field::Iface
                         | Field::Mode
+                        | Field::SshPassword
                         | Field::Zone),
                     ) => self.cycle(f, d),
                     _ if matches!(k.code, KeyCode::Up | KeyCode::Down) && n > 0 => {
@@ -643,12 +649,20 @@ impl App {
                     "Clave SSH pública (opcional, una línea)",
                     &self.ssh,
                 ));
-                if self.ssh.trim().is_empty() {
-                    l.push(Line::styled(
-                        "  Aviso: sin clave SSH solo se podrá entrar por la consola del equipo.",
-                        Style::new().fg(Color::Yellow),
-                    ));
-                }
+                let yes_no = if self.ssh_password { "sí" } else { "no" };
+                l.extend(self.line(
+                    Field::SshPassword,
+                    "Entrar también por SSH con la contraseña",
+                    &format!("< {yes_no} >"),
+                ));
+                let warning = if self.ssh_password {
+                    "  Aviso: quien adivine esta contraseña controla el equipo desde la red."
+                } else if self.ssh.trim().is_empty() {
+                    "  Aviso: sin clave SSH solo se podrá entrar por la consola del equipo."
+                } else {
+                    ""
+                };
+                l.push(Line::styled(warning, Style::new().fg(Color::Yellow)));
             }
             Screen::Summary => {
                 let a = self.answers();
@@ -672,7 +686,8 @@ impl App {
                 } else {
                     "sí"
                 };
-                l.push(format!("Clave SSH:  {k}").into());
+                let p = if a.ssh_password { "sí" } else { "no" };
+                l.push(format!("SSH:        clave: {k}, contraseña: {p}").into());
                 l.push("".into());
                 l.push("Enter continúa a la confirmación. Esc vuelve.".into());
             }
@@ -887,6 +902,21 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n")
     }
+    #[test]
+    fn ssh_password_is_off_until_chosen() {
+        let mut a = app();
+        a.screen = Screen::Password;
+        assert!(!a.answers().ssh_password && text(&a).contains("< no >"));
+        for _ in 0..3 {
+            a.on_key(key(KeyCode::Tab));
+        }
+        assert_eq!(a.focused(), Some(Field::SshPassword));
+        a.on_key(key(KeyCode::Right));
+        assert!(a.answers().ssh_password && text(&a).contains("controla el equipo"));
+        a.screen = Screen::Summary;
+        assert!(text(&a).contains("contraseña: sí"));
+    }
+
     /// Lleva la TUI hasta la pantalla de confirmación con datos válidos.
     fn to_confirm(a: &mut App) {
         assert_eq!(

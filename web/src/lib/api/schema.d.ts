@@ -1290,6 +1290,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/ssh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cómo entra root por SSH. */
+        get: operations["get_ssh"];
+        /** Deja que root entre con contraseña, o no. */
+        put: operations["put_ssh"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/ssh/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Añade una llave pública. */
+        post: operations["add_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/ssh/keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Quita una llave. Las sesiones ya abiertas con ella siguen. */
+        delete: operations["remove_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/ssh/new-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Crea una llave de acceso y entrega la privada, cifrada con la frase. La anterior creada así deja de valer. */
+        post: operations["create_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/thin-pools": {
         parameters: {
             query?: never;
@@ -2375,6 +2444,12 @@ export interface components {
             /** @description Las que conoce ese equipo. */
             timezones: string[];
         };
+        /** @description Cómo entra root por SSH en un nodo. */
+        HostSsh: {
+            keys: components["schemas"]["SshKey"][];
+            /** @description Le vale su contraseña, además de las llaves. */
+            password: boolean;
+        };
         /** @description Actualizaciones de Debian de un nodo. */
         HostUpdates: {
             /**
@@ -2639,6 +2714,16 @@ export interface components {
              * @description Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.
              */
             vlan?: number | null;
+        };
+        NewSshKey: {
+            fingerprint: string;
+            /** @description En formato OpenSSH, cifrada con la frase. Solo se entrega esta vez. */
+            private_key: string;
+        };
+        /** @description Sin `Debug`: la frase no puede acabar en un registro. */
+        NewSshKeyRequest: {
+            /** @description Cifra la llave privada. No se guarda: sin ella la llave no sirve. */
+            passphrase: string;
         };
         /**
          * @description Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel
@@ -2924,6 +3009,25 @@ export interface components {
             vms: {
                 [key: string]: components["schemas"]["Point"];
             };
+        };
+        /** @description Llave pública que puede entrar. */
+        SshKey: {
+            comment: string;
+            /** @description Como la enseña `ssh-keygen -l`. */
+            fingerprint: string;
+            /** @description La huella en hexadecimal. */
+            id: string;
+            kind: string;
+            /** @description La creó Nidal: al crear otra, deja de valer. */
+            nidal: boolean;
+        };
+        SshKeyRequest: {
+            /** @description La pública, en una línea: `tipo llave [comentario]`. */
+            key: string;
+        };
+        SshRequest: {
+            /** @description Que root pueda entrar con su contraseña, además de con las llaves. */
+            password: boolean;
         };
         StopRequest: {
             /**
@@ -7494,6 +7598,288 @@ export interface operations {
                 content?: never;
             };
             /** @description El nodo no pudo cambiarlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_ssh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSsh"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify, que solo tienen los administradores */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El equipo no tiene servidor SSH, o el nodo no pudo leerlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_ssh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshRequest"];
+            };
+        };
+        responses: {
+            /** @description Como queda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSsh"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify, que solo tienen los administradores */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo cambiarlo, y sigue como estaba */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Como queda */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSsh"];
+                };
+            };
+            /** @description No es una llave pública */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify, que solo tienen los administradores */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya está, o el nodo no pudo añadirla */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Id de la llave */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Como queda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSsh"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify, que solo tienen los administradores */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el nodo o la llave */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo quitarla */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSshKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Nidal no guarda la privada: no se puede volver a pedir */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewSshKey"];
+                };
+            };
+            /** @description La frase es corta */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify, que solo tienen los administradores */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo añadirla */
             409: {
                 headers: {
                     [name: string]: unknown;

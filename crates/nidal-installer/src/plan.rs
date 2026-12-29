@@ -290,6 +290,14 @@ pub fn plan(a: &Answers, disk: &Path, iface: &str, media: &Path) -> Vec<Step> {
             0o600,
         ));
     }
+    if a.ssh_password {
+        v.push(write(
+            "Permitiendo SSH con contraseña",
+            "/etc/ssh/sshd_config.d/05-nidal-root.conf",
+            include_str!("../../nidal-agent/src/ssh-password.conf").into(),
+            0o644,
+        ));
+    }
     v.extend([
         run("Montando /dev", &["mount", "--rbind", "/dev", &t("/dev")]),
         run("Aislando /dev", &["mount", "--make-rslave", &t("/dev")]),
@@ -452,6 +460,19 @@ mod tests {
             Path::new("/m"),
         );
         assert!(!render(&p).contains("authorized_keys"));
+    }
+
+    #[test]
+    fn ssh_password_only_when_asked() {
+        let conf = "/etc/ssh/sshd_config.d/05-nidal-root.conf";
+        let mut a = answers(DHCP, &[]);
+        let render = |a: &Answers| {
+            let p = plan(a, Path::new("/dev/vda"), "enp1s0", Path::new("/m"));
+            render(&p)
+        };
+        assert!(!render(&a).contains(conf));
+        a.ssh_password = true;
+        assert!(render(&a).contains(conf));
     }
 
     #[test]

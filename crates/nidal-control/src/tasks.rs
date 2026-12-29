@@ -198,6 +198,27 @@ async fn run(
     }
 }
 
+/// Apunta en «Tareas» algo ya hecho, para que se vea quién lo hizo. Un fallo solo queda en el log.
+pub async fn record(s: &AppState, user_id: &str, kind: &str, target_id: &str, log: &str) {
+    let t = now();
+    let done = sqlx::query(
+        "INSERT INTO tasks (id, project_id, kind, target_id, status, progress, log, user_id, created_at, started_at, finished_at)
+         VALUES (?1, ?2, ?3, ?4, 'succeeded', 100, ?5, ?6, ?7, ?7, ?7)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(DEFAULT_PROJECT_ID.to_string())
+    .bind(kind)
+    .bind(target_id)
+    .bind(log)
+    .bind(user_id)
+    .bind(t)
+    .execute(&s.pool)
+    .await;
+    if let Err(e) = done {
+        error!("no se pudo apuntar {kind} ({log}): {e}");
+    }
+}
+
 /// Registra la tarea como `running` y ejecuta `job` en segundo plano. Devuelve su id.
 pub async fn spawn<F>(
     s: &AppState,

@@ -93,6 +93,9 @@ pub struct Answers {
     pub password: Sensitive,
     #[serde(default)]
     pub ssh_authorized_keys: Vec<String>,
+    /// Que root entre por SSH con su contraseña, además de con las claves.
+    #[serde(default)]
+    pub ssh_password: bool,
     #[serde(default)]
     pub after: After,
     #[serde(default)]

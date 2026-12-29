@@ -69,7 +69,7 @@ Ola 7: T75
 3. **Secure Boot sin firmar nada propio.** Se usan `shim-signed` y `grub-efi-amd64-signed` de Debian (cadena Microsoft UEFI CA → Debian) en la ISO (`lb config --uefi-secure-boot enable`) y en el disco. Nidal no tiene módulos de kernel, así que la cadena es entera de Debian.
 4. **Disposición del disco:** GPT con `1` BIOS boot de 1 MiB (tipo `21686148-6449-6E6F-744E-656564454649`), `2` ESP FAT32 de 512 MiB y `3` raíz ext4 con el resto. Sin swap, sin LVM y sin `/boot` aparte. `/var/lib/nidal` (DB, imágenes e instancias) vive en la raíz.
 5. **GRUB doble con `grub-cloud-amd64` (trixie, 0.1.1).** Su postinst ejecuta `grub-install --target=i386-pc <disco de /boot>` y `grub-install --target=x86_64-efi --no-nvram --uefi-secure-boot --force-extra-removable`, y repite las dos instalaciones en sus *triggers* cada vez que se actualiza GRUB o shim. El disco arranca en BIOS y en UEFI (con o sin Secure Boot) sin entradas NVRAM: el firmware usa `\EFI\BOOT\BOOTX64.EFI`, que es shim. Sus dependencias (`grub-efi-amd64-bin`, `grub-efi-amd64-signed`, `grub-pc-bin`, `grub2-common`, `shim-signed`) van preinstaladas en el rootfs. El paquete en sí se instala con el disco montado porque su postinst necesita un `/boot` real. El paquete trae un `/etc/default/grub` con `console=tty0 console=ttyS0,115200` y salida `gfxterm serial`. El instalador añade `/etc/default/grub.d/50-nidal.cfg` con `GRUB_CMDLINE_LINUX="console=ttyS0,115200 console=tty0"` (tty0 al final, así la consola principal es la pantalla en hardware real) y `GRUB_TIMEOUT=3`.
-6. **Una sola contraseña** para `root` (consola local) y para el usuario `admin` de la web, de al menos 12 caracteres y tecleada dos veces. `root` no entra por SSH con contraseña (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`). Si no se da clave SSH, solo se entra por consola, y la TUI lo avisa.
+6. **Una sola contraseña** para `root` (consola local) y para el usuario `admin` de la web, de al menos 12 caracteres y tecleada dos veces. `root` no entra por SSH con contraseña (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`). Si no se da clave SSH, solo se entra por consola, y la TUI lo avisa. Desde la v0.52.3 se puede permitir la contraseña, al instalar (`ssh_password`) o en «Sistema»; de fábrica sigue desactivada.
 7. **El admin se crea durante la instalación** con `chroot /target env NIDAL_ADMIN_PASSWORD=… nidal-server --init-only`. La contraseña pasa por el entorno y nunca se escribe en disco. La de root va por la entrada estándar de `chpasswd`. El certificado TLS **no** se genera al instalar: lo genera el primer arranque real, con las IPv4 del host (comportamiento actual).
 8. **Red con `systemd-networkd` + `systemd-resolved`.** En trixie, networkd viene dentro de `systemd` y resolved es un paquete aparte. Se configura una interfaz (`[Match] Name=<iface>`), DHCP o IPv4 estática. Las interfaces sin `.network` (`nidalbr0`, los taps) quedan sin gestionar y siguen siendo del agente.
 9. **El instalador es un generador de pasos tipado**, igual que el generador de QEMU de la Fase 1. `plan.rs` convierte `Answers` + disco en `Vec<Step>` (comando con argumentos sin shell, fichero que escribir o comando en chroot con stdin opcional) y se prueba con snapshots `insta`. `exec.rs` solo ejecuta y registra. `--dry-run` imprime el plan.
@@ -195,6 +195,7 @@ Ola 7: T75
   keyboard = "es"
   password = "…"                              # root (consola) + admin web, >= 12
   ssh_authorized_keys = ["ssh-ed25519 AAAA… ci"]
+  ssh_password = false      # opcional; desde la v0.52.3
   after = "poweroff"                          # o "reboot"
   [network]
   interface = "auto"                          # o un nombre: enp1s0
@@ -388,7 +389,7 @@ Ola 7: T75
        - `test -s /etc/machine-id`;
        - `systemctl is-enabled unattended-upgrades.service` o el timer `apt-daily-upgrade.timer`;
        - en UEFI, `dmesg | grep -qi 'secure boot enabled'`;
-     - `ssh -o PreferredAuthentications=password -o BatchMode=yes` falla;
+     - `ssh` con la contraseña correcta falla, y entra solo al activarla en la API;
      - `nc -z 127.0.0.1` con un tercer puerto reenviado a `9999` del invitado no conecta (cortafuegos).
   8. en el caso estático, `ip -4 addr` muestra `10.0.2.15/24` y `resolvectl dns` muestra `10.0.2.3`.
 - **Aceptación:** pasa en WSL en las dos combinaciones: `uefi-sb + usb + dhcp` y `bios + cdrom + static`.
@@ -461,7 +462,7 @@ Ola 7: T75
 |---|---|---|
 | Contraseñas por defecto | No hay ninguna: la de root y la del admin las pone quien instala (≥ 12). En el live, todas las cuentas bloqueadas | T63, T71 (`passwd -S`, login), T69 |
 | Contraseña en disco o en `ps` | Por stdin a `chpasswd` y por el entorno a `--init-only`; el log la enmascara; nada en `/etc/default/nidal` | T65 (test de que no aparece), revisión de T66 |
-| SSH con contraseña | `PermitRootLogin prohibit-password`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no` | T71 (`BatchMode` con contraseña falla) |
+| SSH con contraseña | `PermitRootLogin prohibit-password`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no` (salvo `ssh_password`, desde la v0.52.3) | T71 (entrar con la contraseña correcta falla) |
 | Claves de host SSH repetidas entre instalaciones | Se borran al construir y se generan en la instalación (`ssh-keygen -A`) | T62 (`unsquashfs -l`), T71 |
 | `machine-id` repetido | Vacío en el rootfs; systemd lo genera en el primer arranque | T62, T71 |
 | Puertos expuestos | `inet nidal_host`: input DROP salvo lo, establecidas, ICMP/ICMPv6, DHCPv6 cliente, 22 y 8443; sin tocar forward ni el NAT del agente | T71 (puerto 9999 cerrado) |

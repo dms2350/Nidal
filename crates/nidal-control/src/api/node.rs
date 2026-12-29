@@ -270,7 +270,7 @@ async fn create_thin_pool(
     Ok(StatusCode::CREATED)
 }
 
-fn find_node(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
+pub(super) fn find_node(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiError> {
     let node = s.nodes.read().unwrap().get(id).cloned();
     node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))
 }

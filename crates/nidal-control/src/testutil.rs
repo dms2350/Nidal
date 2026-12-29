@@ -10,10 +10,11 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
-    HostDns, HostInfo, HostSettings, HostUpdates, ImageError, ImageFormat, ImageInfo, InstanceSpec,
-    LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction, Progress,
-    RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, StaleRam,
-    StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    HostDns, HostInfo, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat, ImageInfo,
+    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction,
+    Progress, RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp,
+    SshChange, StaleRam, StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall,
+    WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -603,6 +604,18 @@ impl NodeApi for FakeNode {
             "set_host_settings {}",
             serde_json::to_string(new)?
         ));
+        Ok(())
+    }
+
+    async fn host_ssh(&self) -> anyhow::Result<Option<HostSsh>> {
+        Ok(Some(HostSsh {
+            password: false,
+            keys: vec![],
+        }))
+    }
+
+    async fn change_ssh(&self, change: &SshChange) -> anyhow::Result<()> {
+        self.record(&format!("change_ssh {change:?}"));
         Ok(())
     }
 

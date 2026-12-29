@@ -437,6 +437,8 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::Power(action) => v(node.power(action).await?)?,
         Call::HostSettings => v(node.host_settings().await?)?,
         Call::SetHostSettings(new) => v(node.set_host_settings(&new).await?)?,
+        Call::HostSsh => v(node.host_ssh().await?)?,
+        Call::ChangeSsh(change) => v(node.change_ssh(&change).await?)?,
         Call::HostUpdates => v(node.host_updates().await?)?,
         Call::StartUpdates(action) => v(node.start_updates(action).await?)?,
         Call::Log(query) => v(node.log(&query).await?)?,

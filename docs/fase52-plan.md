@@ -8,6 +8,7 @@
 - **v0.52.0. Destinos:** varios webhooks y servidores Gotify, con su botón de prueba.
 - **v0.52.1. Reglas:** qué avisos recibe cada destino.
 - **v0.52.2. Correo** por SMTP.
+- **v0.52.3. Acceso SSH del nodo:** llaves y contraseña de root, desde la web.
 
 ## Decisiones de la v0.52.0
 
@@ -46,6 +47,17 @@ Campos del mapeo dejados fuera de la v0.52.2:
 - Destinatarios elegidos entre los usuarios de Nidal: no tienen dirección de correo.
 - Autor: se escribe en el remitente, «Nidal <nidal@ejemplo.com>».
 
+## Decisiones de la v0.52.3
+
+- **D13. La llave se crea en el control y en memoria.** Al nodo solo va la pública, y ni la privada ni la frase tocan el disco, un registro o los argumentos de un proceso. Por eso no se usa `ssh-keygen`, sino la biblioteca `ssh-key`.
+- **D14. La llave de Nidal se reconoce por su comentario.** Crear otra quita la anterior; las demás líneas de `authorized_keys` no se tocan.
+- **D15. La contraseña va en `/etc/ssh/sshd_config.d/05-nidal-root.conf`,** que manda sobre el fichero de la ISO y solo afecta a root. Antes de recargar se comprueba con `sshd -T` que la configuración es válida y hace lo pedido; si no, se vuelve a la de antes.
+- **D16. Solo administradores** (`User.Modify`, que ningún rol propio puede tener): entrar como root da más que cualquier rol.
+- **D17. Cada cambio queda en «Tareas»,** con quién lo hizo. El panel «Eventos» es solo de VMs.
+- **D18. Actualizar no cambia nada:** sin tocarlo, la contraseña sigue desactivada.
+
+Fuera de la v0.52.3: otros usuarios que no sean root, cambiar la contraseña de root y el puerto de SSH.
+
 ## Pruebas
 
 v0.52.0: que cada aviso llega a todos los destinos activos y a ninguno desactivado, que las claves no salen por la API, los permisos, y cambiar un destino sin mandar su clave. En un navegador: crear uno de cada tipo contra un servidor de pruebas, probarlos, editar, desactivar y quitar.
@@ -53,3 +65,5 @@ v0.52.0: que cada aviso llega a todos los destinos activos y a ninguno desactiva
 v0.52.1: el tema de cada aviso, que un destino solo recibe los suyos y que uno anterior los recibe todos. En un navegador: elegir temas, verlos en la tabla y al editar.
 
 v0.52.2: el mensaje que llega a un servidor de mentira, los datos no válidos, que se ve lo que responde el servidor y que la contraseña ni sale ni va a otro servidor. En un navegador, contra un servidor con certificado propio: STARTTLS, TLS, contraseña equivocada y certificado de otro nombre.
+
+v0.52.3: que solo cambia la llave pedida, los permisos del fichero, que solo entra un administrador y que ni la privada ni la frase llegan al nodo o a la base de datos. En un equipo instalado con la ISO, desde un navegador y con `ssh` de verdad: contraseña apagada, encendida y apagada; crear dos llaves; añadir y quitar otra. Lo mismo por la API en `tests/iso-install.sh`.

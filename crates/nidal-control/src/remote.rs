@@ -11,11 +11,11 @@ use futures_util::TryStreamExt;
 use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
-    HostSettings, HostUpdates, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery,
+    HostSettings, HostSsh, HostUpdates, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery,
     InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction,
-    Progress, RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp, StopPlan,
-    TASK_PATH, Task, TaskLine, UpdateAction, UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE,
-    VmCounters, VmFileQuery, VmFirewall,
+    Progress, RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp, SshChange,
+    StopPlan, TASK_PATH, Task, TaskLine, UpdateAction, UploadQuery, UsbDevice, VM_FILE_PATH,
+    VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -356,6 +356,12 @@ impl NodeApi for RemoteNode {
     }
     async fn set_host_settings(&self, new: &SetHostSettings) -> anyhow::Result<()> {
         self.call(Call::SetHostSettings(new.clone())).await
+    }
+    async fn host_ssh(&self) -> anyhow::Result<Option<HostSsh>> {
+        self.call(Call::HostSsh).await
+    }
+    async fn change_ssh(&self, change: &SshChange) -> anyhow::Result<()> {
+        self.call(Call::ChangeSsh(change.clone())).await
     }
     async fn host_updates(&self) -> anyhow::Result<HostUpdates> {
         self.call(Call::HostUpdates).await

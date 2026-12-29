@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.52.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.52.3).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -52,12 +52,12 @@ La ISO instala un Debian 13 mínimo con Nidal listo para usar, sin necesitar red
    gh attestation verify nidal-*-amd64.iso -R dms2350/Nidal   # opcional: prueba que la construyó el CI de este repo
    ```
 2. Grábala en un USB como imagen en bruto: `sudo dd if=nidal-<versión>-amd64.iso of=/dev/sdX bs=4M conv=fsync`, o Rufus en **modo DD**, o balenaEtcher. En una VM, conéctala como CD/DVD.
-3. Arranca desde ella. El instalador pide el teclado, el disco de destino, la red (DHCP o estática), el nombre del equipo, la zona horaria y una contraseña (12 caracteres o más) para `root` y para el usuario web `admin`, y una clave SSH opcional.
+3. Arranca desde ella. El instalador pide el teclado, el disco de destino, la red (DHCP o estática), el nombre del equipo, la zona horaria y una contraseña (12 caracteres o más) para `root` y para el usuario web `admin`, una clave SSH opcional y si se puede entrar por SSH con la contraseña (de fábrica, no).
 4. **Se borra el disco de destino entero**: lo confirmas escribiendo su nombre. No se toca nada más.
 5. Al terminar, retira el USB o el DVD y reinicia. La consola muestra `https://<ip>:8443`.
 
 El sistema instalado:
-- abre solo los puertos 22 (SSH, solo con clave: el acceso con contraseña está desactivado) y 8443 (Nidal). Para abrir otro, añádelo a `tcp dport` en `/etc/nftables.conf` y ejecuta `systemctl reload nftables`;
+- abre solo los puertos 22 (SSH, solo con clave; el acceso con contraseña está desactivado, salvo que lo actives al instalar o en «Sistema») y 8443 (Nidal). Para abrir otro, añádelo a `tcp dport` en `/etc/nftables.conf` y ejecuta `systemctl reload nftables`;
 - instala solas las actualizaciones de seguridad de Debian, pero nunca reinicia por su cuenta: un kernel nuevo necesita `reboot`;
 - actualiza Nidal con el `.deb` de una release nueva (`apt install ./nidal_*.deb`); las VMs siguen funcionando.
 
@@ -74,6 +74,7 @@ timezone = "Europe/Madrid"
 keyboard = "es"
 password = "al-menos-12-caracteres"
 ssh_authorized_keys = ["ssh-ed25519 AAAA... tu@portatil"]
+ssh_password = false                    # true: root entra por SSH también con la contraseña
 after = "reboot"                        # o "poweroff"
 
 [network]
@@ -86,7 +87,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.52.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.52.3-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -274,6 +275,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.52.0**: avisos a varios sitios, desde la web. La página «Avisos», del centro de datos, tiene los destinos a los que Nidal avisa de una tarea que falla o de un nodo con problemas: los webhooks y servidores Gotify que quieras, cada uno con su comentario, y se pueden desactivar sin borrarlos. «Probar» manda un aviso de prueba y, si no llega, dice por qué. Las claves no se vuelven a enseñar. `NIDAL_NOTIFY_WEBHOOK` sigue funcionando y sale en la lista. También en la API (`/api/notify-targets`).
 - **v0.52.1**: qué avisos recibe cada destino. En «Avisos», cada destino elige entre copias que fallan, otras tareas que fallan, nodos y watchdogs, y disco y memoria: por ejemplo, las copias al chat y los nodos caídos al móvil. Los destinos que ya había siguen recibiéndolo todo. También en la API (`topics` en `/api/notify-targets`).
 - **v0.52.2**: avisos por correo. En «Avisos», un destino puede ser un servidor de correo (SMTP), con STARTTLS, TLS o sin cifrar, y hasta 20 destinatarios. «Probar» manda un correo de prueba y, si el servidor no lo acepta, dice por qué. La contraseña no se vuelve a enseñar, no se manda nunca sin cifrar y hay que escribirla otra vez si se cambia de servidor. También en la API (`smtp` en `/api/notify-targets`).
+- **v0.52.3**: acceso SSH al nodo, desde la web. En «Sistema», un administrador ve qué llaves entran como root en ese equipo, añade o quita, y puede crear una: Nidal la entrega una sola vez, cifrada con la frase de paso que elijas, y no guarda ni la llave ni la frase. Crear otra anula la anterior. También se puede permitir entrar con la contraseña de root, en «Sistema» o al instalar; está desactivado de fábrica y al actualizar no cambia. Cada cambio queda en «Tareas», y si la configuración no es válida se vuelve a la de antes. También en la API (`/api/nodes/{id}/ssh`) y en la instalación desatendida (`ssh_password`).
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

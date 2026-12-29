@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.52.2"
+    "version": "0.52.3"
   },
   "paths": {
     "/api/about": {
@@ -3864,6 +3864,253 @@
         }
       }
     },
+    "/api/nodes/{id}/ssh": {
+      "get": {
+        "summary": "Cómo entra root por SSH.",
+        "operationId": "get_ssh",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSsh"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify, que solo tienen los administradores"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El equipo no tiene servidor SSH, o el nodo no pudo leerlo"
+          }
+        }
+      },
+      "put": {
+        "summary": "Deja que root entre con contraseña, o no.",
+        "operationId": "put_ssh",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Como queda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSsh"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify, que solo tienen los administradores"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo cambiarlo, y sigue como estaba"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/ssh/keys": {
+      "post": {
+        "summary": "Añade una llave pública.",
+        "operationId": "add_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Como queda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSsh"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No es una llave pública"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify, que solo tienen los administradores"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya está, o el nodo no pudo añadirla"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/ssh/keys/{key}": {
+      "delete": {
+        "summary": "Quita una llave. Las sesiones ya abiertas con ella siguen.",
+        "operationId": "remove_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Id de la llave",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Como queda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSsh"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify, que solo tienen los administradores"
+          },
+          "404": {
+            "description": "No existe el nodo o la llave"
+          },
+          "409": {
+            "description": "El nodo no pudo quitarla"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/ssh/new-key": {
+      "post": {
+        "summary": "Crea una llave de acceso y entrega la privada, cifrada con la frase. La anterior creada así deja de valer.",
+        "operationId": "create_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSshKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Nidal no guarda la privada: no se puede volver a pedir",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewSshKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La frase es corta"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify, que solo tienen los administradores"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo añadirla"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/thin-pools": {
       "post": {
         "summary": "Hace de un disco vacío un pool de LVM-thin: un almacén de ese nodo para discos de VMs.",
@@ -6848,6 +7095,26 @@
           }
         }
       },
+      "HostSsh": {
+        "type": "object",
+        "description": "Cómo entra root por SSH en un nodo.",
+        "required": [
+          "password",
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshKey"
+            }
+          },
+          "password": {
+            "type": "boolean",
+            "description": "Le vale su contraseña, además de las llaves."
+          }
+        }
+      },
       "HostUpdates": {
         "type": "object",
         "description": "Actualizaciones de Debian de un nodo.",
@@ -7566,6 +7833,35 @@
             "format": "int32",
             "description": "Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.",
             "minimum": 0
+          }
+        }
+      },
+      "NewSshKey": {
+        "type": "object",
+        "required": [
+          "private_key",
+          "fingerprint"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "private_key": {
+            "type": "string",
+            "description": "En formato OpenSSH, cifrada con la frase. Solo se entrega esta vez."
+          }
+        }
+      },
+      "NewSshKeyRequest": {
+        "type": "object",
+        "description": "Sin `Debug`: la frase no puede acabar en un registro.",
+        "required": [
+          "passphrase"
+        ],
+        "properties": {
+          "passphrase": {
+            "type": "string",
+            "description": "Cifra la llave privada. No se guarda: sin ella la llave no sirve."
           }
         }
       },
@@ -8384,6 +8680,61 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "SshKey": {
+        "type": "object",
+        "description": "Llave pública que puede entrar.",
+        "required": [
+          "id",
+          "kind",
+          "fingerprint",
+          "comment",
+          "nidal"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Como la enseña `ssh-keygen -l`."
+          },
+          "id": {
+            "type": "string",
+            "description": "La huella en hexadecimal."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "nidal": {
+            "type": "boolean",
+            "description": "La creó Nidal: al crear otra, deja de valer."
+          }
+        }
+      },
+      "SshKeyRequest": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "La pública, en una línea: `tipo llave [comentario]`."
+          }
+        }
+      },
+      "SshRequest": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "boolean",
+            "description": "Que root pueda entrar con su contraseña, además de con las llaves."
           }
         }
       },
