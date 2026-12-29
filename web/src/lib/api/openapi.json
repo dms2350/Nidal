@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.50.0"
+    "version": "0.50.1"
   },
   "paths": {
     "/api/about": {
@@ -365,6 +365,50 @@
           },
           "409": {
             "description": "Es `local`, aún tiene copias registradas o discos de VMs"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "update_store",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Almacén",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBackupStore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiado. Si algún nodo aún lo usa, lo suelta cuando acaba"
+          },
+          "400": {
+            "description": "Datos no válidos, o con ellos no se puede escribir en el bucket: siguen los de antes"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "404": {
+            "description": "No existe, o es `local`"
+          },
+          "409": {
+            "description": "Tiene VMs encendidas; o es un NFS activado o que algún nodo no ha soltado, y no se puede cambiar su dirección"
           }
         }
       }
@@ -1382,6 +1426,9 @@
           },
           "404": {
             "description": "No existe la VM o el almacén"
+          },
+          "409": {
+            "description": "El almacén está desactivado"
           }
         }
       }
@@ -4737,9 +4784,14 @@
       "BackupStore": {
         "type": "object",
         "required": [
-          "name"
+          "name",
+          "enabled"
         ],
         "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Desactivado, no se monta en ningún nodo."
+          },
           "export": {
             "type": [
               "string",
@@ -7634,6 +7686,7 @@
           "vms",
           "backups",
           "backup_bytes",
+          "enabled",
           "problems"
         ],
         "properties": {
@@ -7645,6 +7698,10 @@
           "backups": {
             "type": "integer",
             "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Desactivado, no se monta en ningún nodo."
           },
           "free": {
             "type": [
@@ -7901,6 +7958,58 @@
           "refresh",
           "install"
         ]
+      },
+      "UpdateBackupStore": {
+        "type": "object",
+        "description": "Solo cambia lo que venga. El nombre, el bucket y su carpeta no se cambian.",
+        "properties": {
+          "access_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "De un S3, como los siguientes."
+          },
+          "export": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "De un NFS, y con él desactivado."
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "De un NFS, y con él desactivado."
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateInstanceRequest": {
         "type": "object",

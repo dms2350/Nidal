@@ -162,7 +162,7 @@ export interface paths {
         delete: operations["delete_store"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_store"];
         trace?: never;
     };
     "/api/backup-stores/{name}/keys": {
@@ -1639,6 +1639,8 @@ export interface components {
             store?: string | null;
         };
         BackupStore: {
+            /** @description Desactivado, no se monta en ningún nodo. */
+            enabled: boolean;
             /** @description Ruta exportada, p. ej. `/srv/nidal`; `null` en los demás. */
             export?: string | null;
             /** @description `local` o el nombre dado al crearlo. */
@@ -2729,6 +2731,8 @@ export interface components {
             backup_bytes: number;
             /** Format: int64 */
             backups: number;
+            /** @description Desactivado, no se monta en ningún nodo. */
+            enabled: boolean;
             /** Format: int64 */
             free?: number | null;
             kind: components["schemas"]["StoreKind"];
@@ -2826,6 +2830,19 @@ export interface components {
         };
         /** @enum {string} */
         UpdateAction: "refresh" | "install";
+        /** @description Solo cambia lo que venga. El nombre, el bucket y su carpeta no se cambian. */
+        UpdateBackupStore: {
+            access_key?: string | null;
+            enabled?: boolean | null;
+            /** @description De un S3, como los siguientes. */
+            endpoint?: string | null;
+            /** @description De un NFS, y con él desactivado. */
+            export?: string | null;
+            region?: string | null;
+            secret_key?: string | null;
+            /** @description De un NFS, y con él desactivado. */
+            server?: string | null;
+        };
         /**
          * @description Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
          *     puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
@@ -3424,6 +3441,66 @@ export interface operations {
                 content?: never;
             };
             /** @description Es `local`, aún tiene copias registradas o discos de VMs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Almacén */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBackupStore"];
+            };
+        };
+        responses: {
+            /** @description Cambiado. Si algún nodo aún lo usa, lo suelta cuando acaba */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Datos no válidos, o con ellos no se puede escribir en el bucket: siguen los de antes */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe, o es `local` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Tiene VMs encendidas; o es un NFS activado o que algún nodo no ha soltado, y no se puede cambiar su dirección */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4606,6 +4683,13 @@ export interface operations {
             };
             /** @description No existe la VM o el almacén */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El almacén está desactivado */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

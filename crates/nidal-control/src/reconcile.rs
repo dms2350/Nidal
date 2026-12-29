@@ -239,7 +239,8 @@ async fn wait_for_store(
             .bind(id.to_string())
             .execute(&s.pool)
             .await?;
-        let why = format!("el almacén {store} no responde: la VM se encenderá sola cuando vuelva");
+        let why =
+            format!("el almacén {store} no está montado: la VM se encenderá sola cuando lo esté");
         warn!(%id, "{why}");
         history::record::<()>(s, id, None, "autostart", &Err(ApiError::Conflict(why))).await;
     }

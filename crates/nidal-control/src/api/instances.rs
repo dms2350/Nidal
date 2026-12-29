@@ -120,7 +120,7 @@ pub(crate) async fn check_disk_store(
                 "el almacén {store} es un S3: solo guarda copias"
             )));
         }
-        return Ok(());
+        return super::backup_stores::check_enabled(s, store).await;
     }
     let node = s.nodes.read().unwrap().get(node_id).cloned();
     match node {
@@ -1267,6 +1267,9 @@ async fn firewall_logged(s: &AppState, id: Uuid) {
 /// Arranca la VM y apunta la CPU y RAM con que arranca, para mostrar los cambios pendientes. Una
 /// hibernada sigue donde estaba, con la CPU y la RAM que ya tenía.
 pub(crate) async fn boot(s: &AppState, spec: &InstanceSpec) -> Result<(), ApiError> {
+    if let Some(store) = &spec.store {
+        super::backup_stores::check_enabled(s, store).await?;
+    }
     let node = s.node_of(spec.id).await?;
     let sid = spec.id.to_string();
     let wake = node.observe(spec.id).await? == ObservedState::Hibernated;

@@ -26,7 +26,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_stores, create_store))
         .routes(routes!(store_status))
-        .routes(routes!(delete_store))
+        .routes(routes!(update_store, delete_store))
         .routes(routes!(change_keys))
 }
 
@@ -40,6 +40,8 @@ pub struct BackupStore {
     pub export: Option<String>,
     /// Bucket S3, sin la clave secreta; `null` en los demás. Solo guarda copias.
     pub s3: Option<S3Target>,
+    /// Desactivado, no se monta en ningún nodo.
+    pub enabled: bool,
 }
 
 /// Un recurso NFS (`server` y `export`) o un bucket S3 (`s3`).
@@ -51,6 +53,22 @@ pub struct CreateBackupStore {
     #[serde(default)]
     pub export: String,
     pub s3: Option<S3Store>,
+}
+
+/// Solo cambia lo que venga. El nombre, el bucket y su carpeta no se cambian.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateBackupStore {
+    pub enabled: Option<bool>,
+    /// De un NFS, y con él desactivado.
+    pub server: Option<String>,
+    /// De un NFS, y con él desactivado.
+    pub export: Option<String>,
+    /// De un S3, como los siguientes.
+    pub endpoint: Option<String>,
+    pub region: Option<String>,
+    pub access_key: Option<String>,
+    pub secret_key: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -66,6 +84,7 @@ struct StoreRow {
     export: String,
     /// JSON de `S3Store`.
     s3: Option<String>,
+    enabled: bool,
 }
 
 fn parse_s3(json: &str) -> Result<S3Store, ApiError> {
@@ -73,9 +92,39 @@ fn parse_s3(json: &str) -> Result<S3Store, ApiError> {
 }
 
 async fn rows(s: &AppState) -> Result<Vec<StoreRow>, sqlx::Error> {
-    sqlx::query_as("SELECT name, server, export, s3 FROM backup_stores ORDER BY name")
+    sqlx::query_as("SELECT name, server, export, s3, enabled FROM backup_stores ORDER BY name")
         .fetch_all(&s.pool)
         .await
+}
+
+async fn row(s: &AppState, name: &str) -> Result<Option<StoreRow>, sqlx::Error> {
+    sqlx::query_as("SELECT name, server, export, s3, enabled FROM backup_stores WHERE name = ?")
+        .bind(name)
+        .fetch_optional(&s.pool)
+        .await
+}
+
+/// 409 si el almacén está desactivado. `local` y los pools no se desactivan.
+pub(crate) async fn check_enabled(s: &AppState, name: &str) -> Result<(), ApiError> {
+    match row(s, name).await? {
+        Some(r) if !r.enabled => Err(ApiError::Conflict(format!(
+            "el almacén {name} está desactivado: actívalo antes"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Lo quita de todos los nodos. Devuelve los que fallaron: (nodo, motivo).
+async fn unmount_everywhere(s: &AppState, name: &str) -> Vec<(String, String)> {
+    let all = s.all_nodes().into_iter().map(|(id, node)| async move {
+        if s.down.since(&id).is_some() {
+            return Some((id, "el nodo no responde".to_owned()));
+        }
+        let e = node.unmount_backup_store(name).await.err()?;
+        tracing::error!(node = %id, "desmontar el almacén {name}: {e:#}");
+        Some((id, format!("{e:#}")))
+    });
+    join_all(all).await.into_iter().flatten().collect()
 }
 
 /// `Some` si el almacén `name` es un S3.
@@ -137,6 +186,7 @@ pub async fn fetch_stores(s: &AppState) -> Result<Vec<BackupStore>, ApiError> {
         server: None,
         export: None,
         s3: None,
+        enabled: true,
     }];
     for r in rows(s).await? {
         let s3 = r.s3.as_deref().map(parse_s3).transpose()?;
@@ -146,6 +196,7 @@ pub async fn fetch_stores(s: &AppState) -> Result<Vec<BackupStore>, ApiError> {
             server: nfs.then_some(r.server),
             export: nfs.then_some(r.export),
             s3: s3.map(|s| s.target),
+            enabled: r.enabled,
         });
     }
     Ok(stores)
@@ -194,6 +245,8 @@ pub struct StoreStatus {
     pub backups: i64,
     /// Lo que ocupan sus copias.
     pub backup_bytes: i64,
+    /// Desactivado, no se monta en ningún nodo.
+    pub enabled: bool,
     /// Nodos que no lo pueden usar ahora.
     pub problems: Vec<StoreProblem>,
 }
@@ -238,6 +291,7 @@ async fn store_status(
             vms: vms.iter().filter(|v| here(&v.0, &v.1)).map(|v| v.2).sum(),
             backups: kept().map(|b| b.2).sum(),
             backup_bytes: kept().map(|b| b.3).sum(),
+            enabled: true,
             problems: vec![],
         }
     };
@@ -290,6 +344,7 @@ async fn store_status(
             StoreKind::Nfs
         };
         let mut store = status(&r.name, kind, None);
+        store.enabled = r.enabled;
         store.target = Some(match s3 {
             Some(t) => {
                 let parts = [t.endpoint, t.bucket, t.prefix];
@@ -299,17 +354,18 @@ async fn store_status(
             None => format!("{}:{}", r.server, r.export),
         });
         for (id, _, mounted) in &nodes {
+            let error = errors.get(&(id.clone(), r.name.clone())).cloned();
             let problem = match mounted.as_ref().map(|m| m.get(&r.name)) {
+                // Desactivado, solo falla si sigue montado porque algo lo usa.
+                Ok(Some(_)) if !r.enabled && error.is_some() => error.unwrap_or_default(),
+                _ if !r.enabled => continue,
                 Ok(Some(Some((total, free)))) => {
                     (store.total, store.free) = (Some(*total), Some(*free));
                     continue;
                 }
                 Ok(Some(None)) if kind == StoreKind::S3 => continue,
                 Ok(Some(None)) => "el servidor NFS no responde".to_owned(),
-                Ok(None) => errors
-                    .get(&(id.clone(), r.name.clone()))
-                    .cloned()
-                    .unwrap_or_else(|| "todavía no está montado".into()),
+                Ok(None) => error.unwrap_or_else(|| "todavía no está montado".into()),
                 Err(e) => e.clone(),
             };
             store.problems.push(StoreProblem {
@@ -377,6 +433,7 @@ async fn create_store(
             server: nfs.then_some(req.server),
             export: nfs.then_some(req.export),
             s3: req.s3.map(|s| s.target),
+            enabled: true,
         }),
     ))
 }
@@ -411,6 +468,112 @@ async fn change_keys(
         .bind(&name)
         .execute(&s.pool)
         .await?;
+    s.stores_changed.notify_one();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(patch, path = "/api/backup-stores/{name}", params(("name" = String, Path, description = "Almacén")), request_body = UpdateBackupStore, responses(
+    (status = 204, description = "Cambiado. Si algún nodo aún lo usa, lo suelta cuando acaba"),
+    (status = 400, description = "Datos no válidos, o con ellos no se puede escribir en el bucket: siguen los de antes"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Allocate"),
+    (status = 404, description = "No existe, o es `local`"),
+    (status = 409, description = "Tiene VMs encendidas; o es un NFS activado o que algún nodo no ha soltado, y no se puede cambiar su dirección"),
+))]
+async fn update_store(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+    Json(req): Json<UpdateBackupStore>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
+    let old = row(&s, &name)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("almacén {name} no encontrado")))?;
+    let mut s3 = old.s3.as_deref().map(parse_s3).transpose()?;
+    let nfs_fields = req.server.is_some() || req.export.is_some();
+    let s3_fields = [&req.endpoint, &req.region, &req.access_key, &req.secret_key]
+        .iter()
+        .any(|f| f.is_some());
+    if s3.is_some() && nfs_fields || s3.is_none() && s3_fields {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: if nfs_fields { "server" } else { "endpoint" },
+            message: "este almacén es de otro tipo".into(),
+        }]));
+    }
+    let mut new = CreateBackupStore {
+        name: name.clone(),
+        server: req.server.unwrap_or_else(|| old.server.clone()),
+        export: req.export.unwrap_or_else(|| old.export.clone()),
+        s3: None,
+    };
+    if let Some(s3) = &mut s3 {
+        let set = |field: &mut String, value: Option<String>| {
+            if let Some(v) = value {
+                *field = v;
+            }
+        };
+        set(&mut s3.target.endpoint, req.endpoint);
+        set(&mut s3.target.region, req.region);
+        set(&mut s3.target.access_key, req.access_key);
+        set(&mut s3.secret_key, req.secret_key);
+    }
+    new.s3 = s3;
+    validate(&new)?;
+
+    let enabled = req.enabled.unwrap_or(old.enabled);
+    if old.enabled && !enabled {
+        // Las que esperan a que se monte están apagadas.
+        let on: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM instances WHERE store = ? AND waiting_store IS NULL
+             AND (desired_state = 'running' OR observed_state NOT IN ('stopped', 'hibernated'))",
+        )
+        .bind(&name)
+        .fetch_one(&s.pool)
+        .await?;
+        if on > 0 {
+            return Err(ApiError::Conflict(format!(
+                "{on} VMs encendidas tienen sus discos en {name}: apágalas antes"
+            )));
+        }
+    }
+    if (&new.server, &new.export) != (&old.server, &old.export) {
+        // Un nodo que siga con la dirección de antes montada escribiría en otro sitio que los demás.
+        if old.enabled {
+            return Err(ApiError::Conflict(format!(
+                "desactiva el almacén {name} antes de cambiar su dirección"
+            )));
+        }
+        if let Some((node, e)) = unmount_everywhere(&s, &name).await.first() {
+            return Err(ApiError::Conflict(format!(
+                "el nodo {} no ha soltado la dirección de antes: {e}",
+                s.node_name(node).await
+            )));
+        }
+    }
+    let json = match &new.s3 {
+        Some(s3) => {
+            if s3_fields {
+                try_s3(&s, &name, s3).await?;
+            }
+            Some(serde_json::to_string(s3).map_err(|e| ApiError::Internal(e.to_string()))?)
+        }
+        None => None,
+    };
+    sqlx::query(
+        "UPDATE backup_stores SET server = ?, export = ?, s3 = ?, enabled = ? WHERE name = ?",
+    )
+    .bind(&new.server)
+    .bind(&new.export)
+    .bind(json)
+    .bind(enabled)
+    .bind(&name)
+    .execute(&s.pool)
+    .await?;
+    if !enabled {
+        // El que no pueda ahora, en la próxima vuelta de `mount_all`.
+        unmount_everywhere(&s, &name).await;
+    }
     s.stores_changed.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -467,20 +630,28 @@ async fn delete_store(
         return Err(ApiError::NotFound(format!("almacén {name} no encontrado")));
     }
     // Después de borrar la fila, para que el reconciliador no lo vuelva a montar.
-    for (node_id, node) in s.all_nodes() {
-        if let Err(e) = node.unmount_backup_store(&name).await {
-            tracing::error!(node = %node_id, "desmontar el almacén {name}: {e:#}");
-        }
-    }
+    unmount_everywhere(&s, &name).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Monta en cada nodo los almacenes NFS y le da los S3 (el agente no hace nada si ya los tiene). Un
-/// fallo se registra y no corta: las copias a ese almacén fallarán con «no está montado». Devuelve
-/// los que fallaron: (nodo, almacén).
+/// Monta en cada nodo los almacenes NFS y le da los S3 (el agente no hace nada si ya los tiene), y le
+/// quita los desactivados. Un fallo se registra y no corta: las copias a ese almacén fallarán con «no
+/// está montado». Devuelve los que no se pueden usar, también los desactivados: (nodo, almacén).
 pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiError> {
     let mut failed = HashMap::new();
-    for store in rows(s).await? {
+    let mut unmounted = HashSet::new();
+    for StoreRow { name, .. } in rows(s).await? {
+        // Se lee otra vez: con uno caído delante puede pasar un minuto, y haber cambiado.
+        let Some(store) = row(s, &name).await? else {
+            continue;
+        };
+        if !store.enabled {
+            unmounted.extend(s.all_nodes().into_iter().map(|(n, _)| (n, name.clone())));
+            for (node_id, e) in unmount_everywhere(s, &name).await {
+                failed.insert((node_id, name.clone()), e);
+            }
+            continue;
+        }
         let s3 = store.s3.as_deref().map(parse_s3).transpose()?;
         for (node_id, node) in s.all_nodes() {
             let r = match &s3 {
@@ -496,26 +667,30 @@ pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiErr
             }
         }
     }
-    let unmounted = failed.keys().cloned().collect();
+    unmounted.extend(failed.keys().cloned());
     *s.store_errors.lock().unwrap() = failed;
     Ok(unmounted)
 }
 
-/// Monta en los nodos `nodes` los NFS donde tienen discos sus VMs. Devuelve los que fallaron, como
-/// `mount_all`.
+/// Monta en los nodos `nodes` los NFS donde tienen discos sus VMs. Devuelve los que no se pueden
+/// usar, como `mount_all`.
 pub async fn mount_for_vms(
     s: &AppState,
     nodes: &HashSet<String>,
 ) -> Result<HashSet<(String, String)>, ApiError> {
     let mut failed = HashSet::new();
-    let used: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT DISTINCT i.node_id, b.name, b.server, b.export
+    let used: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT DISTINCT i.node_id, b.name, b.server, b.export, b.enabled
          FROM instances i JOIN backup_stores b ON b.name = i.store WHERE b.s3 IS NULL",
     )
     .fetch_all(&s.pool)
     .await?;
-    for (node_id, name, server, export) in used {
+    for (node_id, name, server, export, enabled) in used {
         if !nodes.contains(&node_id) {
+            continue;
+        }
+        if !enabled {
+            failed.insert((node_id, name));
             continue;
         }
         let node = super::backups::node_by_id(s, &node_id)?;
@@ -693,6 +868,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stores_are_disabled_and_edited() {
+        use nidal_common::ObservedState;
+        let app = TestApp::new().await;
+        let patch = |name: &str, body| {
+            let url = format!("/api/backup-stores/{name}");
+            let app = &app;
+            async move { app.call("PATCH", &url, Some(body)).await }
+        };
+        let nas = json!({"name": "nas", "server": "viejo.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(nas)).await;
+        let body = json!({"name": "web", "image": "debian-13", "vcpus": 1, "memory_mb": 512});
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let id = uuid::Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
+        sqlx::query("UPDATE instances SET store = 'nas'")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+
+        // Con una VM encendida en él no se desactiva, y activado no cambia de dirección.
+        let (st, v) = patch("nas", json!({"enabled": false})).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        let (st, v) = patch("nas", json!({"server": "nuevo.lan"})).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        app.call(
+            "POST",
+            "/api/instances/web/stop",
+            Some(json!({"force": true})),
+        )
+        .await;
+        app.node.set_state(id, ObservedState::Stopped);
+        let (st, v) = patch("nas", json!({"enabled": false})).await;
+        assert_eq!(st, StatusCode::NO_CONTENT, "{v}");
+        let calls = |what: &str| app.node.calls().iter().filter(|c| *c == what).count();
+        assert_eq!(calls("unmount_backup_store nas"), 1);
+
+        // Desactivado: ni se monta, ni admite copias o discos, ni enciende sus VMs, ni es un fallo.
+        let unusable = super::mount_all(&app.state).await.unwrap();
+        assert!(unusable.contains(&("local".into(), "nas".into())));
+        assert_eq!(calls("mount_backup_store nas viejo.lan:/srv"), 0);
+        for (url, body) in [
+            ("/api/instances/web/start", None),
+            ("/api/instances/web/backup", Some(json!({"store": "nas"}))),
+        ] {
+            let (st, v) = app.call("POST", url, body).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{url}: {v}");
+            assert!(v["error"].as_str().unwrap().contains("desactivado"), "{v}");
+        }
+        let e = crate::api::instances::check_disk_store(&app.state, "local", "nas").await;
+        assert!(
+            matches!(e, Err(crate::error::ApiError::Conflict(_))),
+            "{e:?}"
+        );
+        let (_, v) = app.call("GET", "/api/stores", None).await;
+        assert_eq!(
+            (&v[1]["enabled"], &v[1]["problems"]),
+            (&json!(false), &json!([]))
+        );
+
+        let (st, v) = patch("nas", json!({"server": "no vale"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        let (st, v) = patch("nas", json!({"region": "eu"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "de un S3: {v}");
+        let (st, v) = patch("nas", json!({"server": "nuevo.lan", "enabled": true})).await;
+        assert_eq!(st, StatusCode::NO_CONTENT, "{v}");
+        super::mount_all(&app.state).await.unwrap();
+        assert_eq!(calls("mount_backup_store nas nuevo.lan:/srv"), 1);
+        let (st, v) = app.call("POST", "/api/instances/web/start", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+
+        // Un S3 cambia sin desactivarlo, si con lo nuevo se puede escribir.
+        let nube = json!({"name": "nube", "s3": {"endpoint": "https://s3.example.com", "region": "eu",
+            "bucket": "copias", "access_key": "AK", "secret_key": "secreta1"}});
+        app.call("POST", "/api/backup-stores", Some(nube)).await;
+        let (st, _) = patch("nube", json!({"secret_key": "mala"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = patch("nube", json!({"endpoint": "https://otro.example.com"})).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let s3 = super::s3_store(&app.state, "nube").await.unwrap().unwrap();
+        assert_eq!(
+            (s3.target.endpoint.as_str(), s3.secret_key.as_str()),
+            ("https://otro.example.com", "secreta1")
+        );
+        let (st, _) = patch("local", json!({"enabled": false})).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
     async fn stores_are_listed_created_and_deleted() {
         let app = TestApp::new().await;
         let (st, v) = app.call("GET", "/api/backup-stores", None).await;
@@ -700,7 +963,7 @@ mod tests {
             (st, v),
             (
                 StatusCode::OK,
-                json!([{"name": "local", "server": null, "export": null, "s3": null}])
+                json!([{"name": "local", "server": null, "export": null, "s3": null, "enabled": true}])
             )
         );
 

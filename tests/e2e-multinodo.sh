@@ -468,7 +468,7 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   rm "$RUN_DIR/host-booted"
   start_server --notify-webhook "http://127.0.0.1:$HOOK_PORT"
   api "$SERVER_URL/api/instances/$ID2/events" \
-    | jq -e '.[0] | .action == "autostart" and (.error | contains("no responde"))' >/dev/null \
+    | jq -e '.[0] | .action == "autostart" and (.error | contains("no está montado"))' >/dev/null \
     || fail "la VM no quedó esperando al NAS"
   sleep 35 # una vuelta entera de la reconciliación: no se da por apagada
   api "$SERVER_URL/api/instances/$ID2" \
@@ -522,6 +522,26 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   nidal vm delete e2e-nfs
   [ ! -e "$NFS_DIR/vms/$ID2" ] || fail "borrar la VM no borró sus discos del NFS"
   IP="$IP_NODO"
+  # v0.50.1: con el NAS caído se puede desactivar, y al activarlo se monta desde su dirección nueva.
+  store() { api -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -d "$1" "$SERVER_URL/api/backup-stores/nas"; }
+  [ "$(store '{"export": "/otra"}')" = 409 ] || fail "se cambió la dirección de un almacén activado"
+  nft 'add table ip nidal_e2e_nfs; add chain ip nidal_e2e_nfs in { type filter hook input priority -10; }; add rule ip nidal_e2e_nfs in tcp dport 2049 drop'
+  t0=$SECONDS; st="$(store '{"enabled": false}')"
+  for _ in $(seq 60); do
+    mountpoint -q "$WORK/backup-stores/nas" || mountpoint -q "$WORK2/backup-stores/nas" || break
+    sleep 1
+  done
+  echo "desactivado con el servidor caído en $((SECONDS - t0)) s"
+  nft delete table ip nidal_e2e_nfs
+  [ "$st" = 204 ] || fail "no se pudo desactivar el almacén: $st"
+  ! mountpoint -q "$WORK/backup-stores/nas" || fail "desactivado, sigue montado en el control"
+  ! mountpoint -q "$WORK2/backup-stores/nas" || fail "desactivado, sigue montado en el nodo"
+  mkdir "$NFS_DIR/mudado"
+  [ "$(store "$(jq -nc --arg e "$NFS_DIR/mudado" '{export: $e, enabled: true}')")" = 204 ] || fail "no se pudo cambiar la dirección"
+  for d in "$WORK" "$WORK2"; do
+    for _ in $(seq 60); do mountpoint -q "$d/backup-stores/nas" && break; sleep 1; done
+    findmnt -no SOURCE "$d/backup-stores/nas" | grep -q '/mudado$' || fail "no se montó la dirección nueva en $d"
+  done
   [ "$(api -o /dev/null -w '%{http_code}' -X DELETE "$SERVER_URL/api/backup-stores/nas")" = 204 ] \
     || fail "no se pudo quitar el almacén"
   ! mountpoint -q "$WORK/backup-stores/nas" || fail "el almacén sigue montado en el control"
@@ -540,8 +560,11 @@ if [ -n "${NIDAL_TEST_S3:-}" ]; then
   BID="$(api "$SERVER_URL/api/backups" | jq -r '.[] | select(.store == "nube") | .id')"
   [ -n "$BID" ] || fail "la copia no figura en el almacén nube"
   run_task "/api/backups/$BID/verify" '{}' 300
-  # El otro nodo recibe las claves en la próxima vuelta del reconciliador (cada 30 s).
-  sleep 35
+  # El otro nodo recibe las claves sin esperar a la próxima vuelta del reconciliador.
+  for _ in $(seq 60); do
+    api "$SERVER_URL/api/stores" | jq -e '.[] | select(.name == "nube") | .problems == []' >/dev/null && break
+    sleep 1
+  done
   run_task "/api/backups/$BID/image" "$(jq -nc --arg n "$NODE" '{name: "de-s3", node: $n}')" 300
   [ -f "$WORK2/images/de-s3.qcow2" ] || fail "la imagen no se creó en el nodo"
   api -X DELETE "$SERVER_URL/api/backups/$BID" >/dev/null

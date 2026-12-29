@@ -18,6 +18,19 @@
 - **D4. Un S3 no dice cuánto le queda:** sale lo que ocupan sus copias.
 - **D5. Un almacén nuevo se monta al momento,** sin esperar a la vuelta de cada 30 segundos.
 
+## Decisiones de la v0.50.1
+
+- **D6. Desactivar lo desmonta en todos los nodos y no borra nada.** Sirve para apagar el NAS o cambiarlo de sitio.
+- **D7. No se desactiva con VMs encendidas en él.** Una VM apagada no se puede encender hasta activarlo; las de inicio automático esperan y se encienden solas al activarlo, como con un NAS caído.
+- **D8. La dirección de un NFS se cambia con él desactivado,** y solo si todos los nodos lo han soltado: así ninguno sigue escribiendo en el sitio de antes.
+- **D9. Un S3 cambia de dirección, región y claves sin desactivarlo,** porque Nidal comprueba antes que puede escribir. El bucket y su carpeta no cambian: las copias están allí.
+- **D10. Se fuerza el desmontaje solo si el servidor no contesta en 10 segundos.** Forzarlo corta lo que se esté escribiendo.
+
+Campos del mapeo dejados fuera de la v0.50.1:
+
+- Limitar un almacén a unos nodos: con alta disponibilidad y migración, conviene que lo vean todos.
+- Versión de NFS: el servidor y el nodo eligen la más nueva que tienen los dos.
+
 Campos del mapeo dejados fuera de la v0.50.0:
 
 - Elegir qué guarda cada almacén: cada tipo guarda siempre lo mismo.
@@ -29,3 +42,5 @@ Campos del mapeo dejados fuera de la v0.50.0:
 ## Pruebas
 
 v0.50.0: en un navegador, con un pool de LVM-thin de verdad, un almacén montado con su espacio y uno que no se puede montar: los datos, el motivo del fallo, añadir, quitar y el móvil. Con dos nodos, el reparto de copias, un nodo que falla y un NFS que no contesta, con el nodo de pruebas. Sin probar: un NAS real que deja de contestar.
+
+v0.50.1: en un navegador, desactivar, activar y editar un NFS y un S3. Con dos nodos y NFS de verdad (en la CI), desactivarlo con el servidor sin contestar y activarlo con otra ruta.

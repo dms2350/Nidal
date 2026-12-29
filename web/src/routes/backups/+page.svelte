@@ -209,7 +209,7 @@
 				<div>
 					<label for="new-store" class="mb-1 block text-sm">{t('bk.disksIn')}</label>
 					<select id="new-store" class="input" bind:value={newStore}>
-						{#each stores.filter((s) => !s.s3) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+						{#each stores.filter((s) => !s.s3 && s.enabled) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
 					</select>
 				</div>
 			{/if}

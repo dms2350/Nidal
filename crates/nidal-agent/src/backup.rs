@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{bail, ensure};
+use anyhow::{Context, bail, ensure};
 use futures_util::future::join_all;
 use nidal_common::{
     BackupChain, ImageError, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file,
@@ -34,6 +34,9 @@ use crate::storage::{
 
 /// Lo que se espera a que un servidor NFS diga cuánto le queda; el control espera 5 s.
 const SPACE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// El control puede pedir montar o desmontar dos veces a la vez, y se montaría uno encima del otro.
+static MOUNT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Nombre de fichero de copia aceptable: sin rutas y acabado en `.qcow2`.
 pub fn is_backup_file(name: &str) -> bool {
@@ -102,9 +105,7 @@ pub async fn mount_store(
         is_server(server) && is_export(export),
         "servidor o export NFS no válido"
     );
-    // El control puede pedirlo dos veces a la vez, y se montaría uno encima del otro.
-    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = LOCK.lock().await;
+    let _guard = MOUNT_LOCK.lock().await;
     let dir = store_mount_dir(data_dir, name);
     if is_mounted(&dir).await? {
         return Ok(());
@@ -171,9 +172,27 @@ pub async fn mounted(data_dir: &Path) -> anyhow::Result<HashMap<String, Option<(
 /// Desmonta el almacén y borra su carpeta vacía; si no estaba montado no es un error.
 pub async fn unmount_store(data_dir: &Path, name: &str) -> anyhow::Result<()> {
     check_store_name(name)?;
+    let _guard = MOUNT_LOCK.lock().await;
     let dir = store_mount_dir(data_dir, name);
     if is_mounted(&dir).await? {
-        let out = Command::new("umount").arg(&dir).output().await?;
+        let umount = |args: &[&str]| {
+            let out = Command::new("umount")
+                .args(args)
+                .arg(&dir)
+                .kill_on_drop(true)
+                .output();
+            tokio::time::timeout(Duration::from_secs(10), out)
+        };
+        // Sin contestar en ese plazo, el servidor está caído: solo entonces se fuerza, porque
+        // forzarlo corta lo que se esté escribiendo.
+        let out = match umount(&[]).await {
+            Ok(out) => out?,
+            // Soltado: lo que esperaba era despedirse del servidor.
+            Err(_) if !is_mounted(&dir).await? => return Ok(()),
+            Err(_) => umount(&["-f"])
+                .await
+                .with_context(|| format!("el servidor de {name} no responde al desmontarlo"))??,
+        };
         if !out.status.success() {
             bail!(
                 "no se pudo desmontar el almacén {name}: {}",

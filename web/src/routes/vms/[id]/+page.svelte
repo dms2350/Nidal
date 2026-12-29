@@ -290,7 +290,7 @@
 	onMount(() => {
 		load();
 		api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
-		api<BackupStore[]>('GET', '/api/backup-stores').then((s) => (stores = s), () => {});
+		api<BackupStore[]>('GET', '/api/backup-stores').then((s) => (stores = s.filter((x) => x.enabled)), () => {});
 		api<NodeThinPool[]>('GET', '/api/thin-pools').then((p) => (pools = p), () => {});
 		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
 		api<NetworkView[]>('GET', '/api/networks').then((n) => (networks = n), () => {});

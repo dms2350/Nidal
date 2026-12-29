@@ -22,7 +22,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::api::backup_stores::LOCAL;
+use crate::api::backup_stores::{LOCAL, check_enabled};
 use crate::api::disks::data_disks;
 use crate::api::history;
 use crate::api::instances::{load_spec, resolve_as, sync_dhcp_logged};
@@ -309,6 +309,9 @@ pub async fn do_backup(
     user_id: Option<&str>,
     progress: mpsc::Sender<Progress>,
 ) -> anyhow::Result<()> {
+    if let Err(ApiError::Conflict(e)) = check_enabled(s, store).await {
+        anyhow::bail!(e);
+    }
     let sid = id.to_string();
     // La VM queda bloqueada durante la copia: ni apagarla, ni instantáneas, ni
     // cambios de disco a medias; las demás acciones esperan a que acabe. Tampoco se borra la copia
@@ -545,6 +548,7 @@ pub(crate) async fn check_store(s: &AppState, store: &str) -> Result<(), ApiErro
     (status = 202, body = TaskRef, description = "Tarea `backup`: con la VM encendida, sin pararla"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM o el almacén"),
+    (status = 409, description = "El almacén está desactivado"),
 ))]
 async fn backup_now(
     State(s): State<AppState>,
@@ -557,6 +561,7 @@ async fn backup_now(
         .and_then(|Json(b)| b.store)
         .unwrap_or_else(|| LOCAL.to_owned());
     check_store(&s, &store).await?;
+    check_enabled(&s, &store).await?;
     let (state, user, sid) = (s.clone(), u.user_id.clone(), id.to_string());
     let task = tasks::spawn(
         &s,
