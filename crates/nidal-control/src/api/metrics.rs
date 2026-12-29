@@ -17,13 +17,14 @@ use super::instances::resolve_as;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
-use crate::metrics::{self, HostPoint, NodePoint, Period, Point, Snapshot};
+use crate::metrics::{self, HostPoint, NodePoint, Period, Point, Snapshot, StorePoint};
 use crate::perm::Priv;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(node_metrics))
         .routes(routes!(metrics_of_node))
+        .routes(routes!(metrics_of_store))
         .routes(routes!(instance_metrics))
         .routes(routes!(metrics_stream))
 }
@@ -76,6 +77,34 @@ async fn metrics_of_node(
         Period::Hour => s.metrics.node_history(&id),
         period => metrics::stored_node_history(&s, &id, period, q.max, now()).await?,
     }))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct StoreOwner {
+    /// Id del nodo, si el almacén es de uno solo: su carpeta `local` o un pool de LVM-thin.
+    node: Option<String>,
+}
+
+/// Espacio usado de un almacén, para su gráfica: un punto cada 5 min como mucho.
+#[utoipa::path(get, path = "/api/stores/{name}/metrics",
+    params(("name" = String, Path, description = "Almacén, como en `GET /api/stores`"), StoreOwner, HistoryQuery), responses(
+    (status = 200, body = Vec<StorePoint>, description = "Puntos del periodo, del más antiguo al más reciente; vacío si no hay ninguno de ese almacén"),
+    (status = 400, description = "Periodo no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Audit"),
+))]
+async fn metrics_of_store(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+    Query(owner): Query<StoreOwner>,
+    Query(q): Query<HistoryQuery>,
+) -> Result<Json<Vec<StorePoint>>, ApiError> {
+    u.require(Priv::DatastoreAudit, None)?;
+    let store = (owner.node.as_deref(), name.as_str());
+    let points = metrics::stored_store_history(&s, store, q.period, q.max, now()).await?;
+    Ok(Json(points))
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}/metrics",

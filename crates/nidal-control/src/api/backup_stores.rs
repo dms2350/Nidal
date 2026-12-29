@@ -269,6 +269,11 @@ async fn store_status(
     u: AuthUser,
 ) -> Result<Json<Vec<StoreStatus>>, ApiError> {
     u.require(Priv::DatastoreAudit, None)?;
+    Ok(Json(all_status(&s).await?))
+}
+
+/// Pregunta a todos los nodos a la vez; uno que no contesta cuesta como mucho `BEAT_TIMEOUT`.
+pub(crate) async fn all_status(s: &AppState) -> Result<Vec<StoreStatus>, ApiError> {
     let vms: Vec<(String, String, i64)> =
         sqlx::query_as("SELECT store, node_id, COUNT(*) FROM instances GROUP BY store, node_id")
             .fetch_all(&s.pool)
@@ -336,7 +341,7 @@ async fn store_status(
         }));
     }
     let errors = s.store_errors.lock().unwrap().clone();
-    for r in rows(&s).await? {
+    for r in rows(s).await? {
         let s3 = r.s3.as_deref().map(parse_s3).transpose()?.map(|s| s.target);
         let kind = if s3.is_some() {
             StoreKind::S3
@@ -375,7 +380,7 @@ async fn store_status(
         }
         out.push(store);
     }
-    Ok(Json(out))
+    Ok(out)
 }
 
 #[utoipa::path(post, path = "/api/backup-stores", request_body = CreateBackupStore, responses(
@@ -629,6 +634,10 @@ async fn delete_store(
     if gone == 0 {
         return Err(ApiError::NotFound(format!("almacén {name} no encontrado")));
     }
+    sqlx::query("DELETE FROM store_metrics WHERE store_id = ?")
+        .bind(&name)
+        .execute(&s.pool)
+        .await?;
     // Después de borrar la fila, para que el reconciliador no lo vuelva a montar.
     unmount_everywhere(&s, &name).await;
     Ok(StatusCode::NO_CONTENT)

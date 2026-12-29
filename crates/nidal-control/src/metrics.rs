@@ -18,6 +18,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::api::backup_stores::StoreKind;
+use crate::error::ApiError;
 
 /// 720 puntos cada 5 s = 1 h.
 pub const HISTORY: usize = 720;
@@ -406,25 +408,33 @@ pub async fn collect_once(s: &AppState) {
 struct Table {
     name: &'static str,
     key: &'static str,
-    /// Tabla de lo que se mide.
-    owner: &'static str,
+    /// Tabla de lo que se mide, si la hay.
+    owner: Option<&'static str>,
     columns: &'static [&'static str],
 }
 
 const VMS: Table = Table {
     name: "vm_metrics",
     key: "instance_id",
-    owner: "instances",
+    owner: Some("instances"),
     columns: &["cpu", "mem", "disk_rd", "disk_wr", "net_rx", "net_tx"],
 };
 
 const NODES: Table = Table {
     name: "node_metrics",
     key: "node_id",
-    owner: "nodes",
+    owner: Some("nodes"),
     columns: &[
         "cpu", "io", "load", "mem", "swap", "disk", "net_rx", "net_tx",
     ],
+};
+
+/// Los pools y la carpeta de cada nodo no están en ninguna tabla.
+const STORES: Table = Table {
+    name: "store_metrics",
+    key: "store_id",
+    owner: None,
+    columns: &["used", "total"],
 };
 
 /// Punto de una gráfica con sus medidas en el orden de las columnas de su tabla.
@@ -514,8 +524,11 @@ async fn store_rows(
     for (id, values) in rows {
         // La VM o el nodo pueden haberse borrado desde la última ronda.
         let marks = "?, ".repeat(values.len() + 1);
-        let sql =
-            format!("INSERT OR REPLACE INTO {name} SELECT id, {marks}? FROM {owner} WHERE id = ?");
+        let from = match owner {
+            Some(owner) => format!("{owner} WHERE id = ?"),
+            None => "(SELECT ? AS id)".to_owned(),
+        };
+        let sql = format!("INSERT OR REPLACE INTO {name} SELECT id, {marks}? FROM {from}");
         let mut q = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(WINDOW)
             .bind(window);
@@ -632,6 +645,62 @@ pub async fn stored_node_history(
     Ok(rows.into_iter().map(point).collect())
 }
 
+/// Uso de un almacén, para su gráfica.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, ToSchema)]
+pub struct StorePoint {
+    /// Milisegundos Unix.
+    pub ts: i64,
+    pub used_bytes: u64,
+    /// 0 si no se sabe: un S3 no lo dice.
+    pub total_bytes: u64,
+}
+
+/// Clave de un almacén en `store_metrics`; `node`, si es de uno solo.
+fn store_key(node: Option<&str>, name: &str) -> String {
+    node.map_or(name.to_owned(), |n| format!("{n}/{name}"))
+}
+
+/// Guarda lo que ocupa ahora cada almacén como el tramo que empieza en `window`. El espacio cambia
+/// despacio: basta una muestra por tramo. De un S3, lo que ocupan sus copias.
+async fn store_spaces(s: &AppState, window: i64) -> Result<(), ApiError> {
+    let all = crate::api::backup_stores::all_status(s).await?;
+    let rows = all.iter().filter_map(|st| {
+        let (used, total) = match (st.total, st.free) {
+            (Some(total), Some(free)) => (total.saturating_sub(free) as f64, total as f64),
+            _ if st.kind == StoreKind::S3 => (st.backup_bytes as f64, 0.0),
+            _ => return None,
+        };
+        let key = store_key(st.node.as_deref(), &st.name);
+        Some((key, vec![used, total, used, total]))
+    });
+    let mut tx = s.pool.begin().await?;
+    store_rows(&mut tx, &STORES, window, rows.collect()).await?;
+    Ok(tx.commit().await?)
+}
+
+/// El de la última hora sale también de la base: un punto cada 5 min.
+pub async fn stored_store_history(
+    s: &AppState,
+    (node, name): (Option<&str>, &str),
+    period: Period,
+    max: bool,
+    now: i64,
+) -> Result<Vec<StorePoint>, sqlx::Error> {
+    let stored_as = match period {
+        Period::Hour => Period::Day,
+        p => p,
+    };
+    let rows = stored(s, &STORES, &store_key(node, name), stored_as, max, now).await?;
+    let from = (now - period.span_and_step().0) * 1000;
+    let point = |(ts, v): (i64, Vec<f64>)| StorePoint {
+        ts,
+        used_bytes: v[0] as u64,
+        total_bytes: v[1] as u64,
+    };
+    let rows = rows.into_iter().filter(|(ts, _)| *ts >= from);
+    Ok(rows.map(point).collect())
+}
+
 pub fn spawn_collector(s: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = interval(PERIOD);
@@ -645,6 +714,13 @@ pub fn spawn_collector(s: AppState) -> JoinHandle<()> {
                 if let Err(e) = store_window(&s, current).await {
                     warn!("historial de métricas: {e}");
                 }
+                // Aparte: un NFS que no contesta no debe retrasar las demás muestras.
+                let s = s.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = store_spaces(&s, current).await {
+                        warn!("historial de los almacenes: {e:?}");
+                    }
+                });
                 current = window();
             }
         }
@@ -756,6 +832,43 @@ mod tests {
         app.call("DELETE", "/api/instances/web", None).await;
         collect_once(&app.state).await;
         assert!(app.state.metrics.vm_history(uuid).is_empty());
+    }
+
+    #[tokio::test]
+    async fn store_space_is_kept_per_store_and_node() {
+        let app = TestApp::new().await;
+        *app.node.thin_pools.lock().unwrap() = vec![nidal_common::ThinPool {
+            name: "vg0/vms".into(),
+            size: 100,
+            free: 60,
+        }];
+        let nas = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(nas)).await;
+        let window = now_ms() / 1000 / WINDOW * WINDOW;
+        for (at, free) in [(window - 3 * WINDOW, 700), (window, 400)] {
+            *app.node.mounted.lock().unwrap() = [("nas".into(), Some((1000, free)))].into();
+            store_spaces(&app.state, at).await.unwrap();
+        }
+        // Sin contestar no hay punto: no es que esté vacío.
+        app.node.mounted.lock().unwrap().insert("nas".into(), None);
+        store_spaces(&app.state, window + WINDOW).await.unwrap();
+
+        let get = async |url: &str| {
+            let (st, v) = app.call("GET", url, None).await;
+            assert_eq!(st, StatusCode::OK, "{v}");
+            let used =
+                |p: &serde_json::Value| (p["used_bytes"].as_u64(), p["total_bytes"].as_u64());
+            v.as_array().unwrap().iter().map(used).collect::<Vec<_>>()
+        };
+        let nas = [(Some(300), Some(1000)), (Some(600), Some(1000))];
+        assert_eq!(get("/api/stores/nas/metrics").await, nas);
+        assert_eq!(get("/api/stores/nas/metrics?period=day").await, nas);
+        let pool = "/api/stores/vg0%2Fvms/metrics?node=local&period=day";
+        assert_eq!(get(pool).await, [(Some(40), Some(100)); 3]);
+        assert!(get("/api/stores/vg0%2Fvms/metrics").await.is_empty());
+
+        app.call("DELETE", "/api/backup-stores/nas", None).await;
+        assert!(get("/api/stores/nas/metrics?period=year").await.is_empty());
     }
 
     #[tokio::test]

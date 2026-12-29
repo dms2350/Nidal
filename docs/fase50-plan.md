@@ -31,6 +31,19 @@ Campos del mapeo dejados fuera de la v0.50.1:
 - Limitar un almacén a unos nodos: con alta disponibilidad y migración, conviene que lo vean todos.
 - Versión de NFS: el servidor y el nodo eligen la más nueva que tienen los dos.
 
+## Decisiones de la v0.50.2
+
+- **D11. Una muestra de espacio cada 5 minutos,** en `store_metrics`, con los mismos tramos que las gráficas de los nodos: el espacio cambia despacio. De un almacén que no contesta no se guarda nada, para no pintarlo vacío.
+- **D12. La ficha enseña el contenido y lleva a donde se gestiona:** restaurar, comprobar o borrar copias sigue en «Copias», e imágenes, en «Imágenes». Así no hay dos sitios para lo mismo.
+- **D13. Los pools de LVM-thin tienen ficha, pero no salen en el árbol:** habría que preguntar a todos los nodos cada 5 segundos.
+
+Campos del mapeo dejados fuera de la v0.50.2:
+
+- Permisos por almacén: piden cambiar el modelo de permisos; van con la v0.54.
+- Notas y protección de una copia, y borrar las antiguas de una VM: van con la v0.51.
+- Comprobar el SHA-256 al subir una imagen y consultar una URL antes de descargarla: son de «Imágenes», no del almacén.
+- Plantillas de contenedores: Nidal no tiene contenedores.
+
 Campos del mapeo dejados fuera de la v0.50.0:
 
 - Elegir qué guarda cada almacén: cada tipo guarda siempre lo mismo.
@@ -44,3 +57,5 @@ Campos del mapeo dejados fuera de la v0.50.0:
 v0.50.0: en un navegador, con un pool de LVM-thin de verdad, un almacén montado con su espacio y uno que no se puede montar: los datos, el motivo del fallo, añadir, quitar y el móvil. Con dos nodos, el reparto de copias, un nodo que falla y un NFS que no contesta, con el nodo de pruebas. Sin probar: un NAS real que deja de contestar.
 
 v0.50.1: en un navegador, desactivar, activar y editar un NFS y un S3. Con dos nodos y NFS de verdad (en la CI), desactivarlo con el servidor sin contestar y activarlo con otra ruta.
+
+v0.50.2: en un navegador, con una VM, una copia y un historial de un mes sembrado en la base: la ficha de la carpeta, de un pool, de un NFS que falla y de uno que no existe, el árbol y el móvil.

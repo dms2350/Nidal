@@ -1068,6 +1068,8 @@ pub struct BackupView {
     pub data_disks: Vec<DataDiskView>,
     /// Almacén donde está (`local` o un NFS).
     pub store: String,
+    /// Id del nodo que la hizo: una de `local` solo está en él.
+    pub node: String,
     /// Copia de la que parte, si es incremental: hace falta para restaurarla.
     pub base: Option<Uuid>,
     /// Cuándo se comprobó por última vez.

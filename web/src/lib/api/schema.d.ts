@@ -1372,6 +1372,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stores/{name}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Espacio usado de un almacén, para su gráfica: un punto cada 5 min como mucho. */
+        get: operations["metrics_of_store"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks": {
         parameters: {
             query?: never;
@@ -1685,6 +1702,8 @@ export interface components {
             job?: string | null;
             /** Format: int32 */
             memory_mb: number;
+            /** @description Id del nodo que la hizo: una de `local` solo está en él. */
+            node: string;
             /** Format: int64 */
             size_bytes: number;
             /** @description Almacén donde está (`local` o un NFS). */
@@ -2717,6 +2736,21 @@ export interface components {
         };
         /** @enum {string} */
         StoreKind: "local" | "nfs" | "s3" | "lvm";
+        /** @description Uso de un almacén, para su gráfica. */
+        StorePoint: {
+            /**
+             * Format: int64
+             * @description 0 si no se sabe: un S3 no lo dice.
+             */
+            total_bytes: number;
+            /**
+             * Format: int64
+             * @description Milisegundos Unix.
+             */
+            ts: number;
+            /** Format: int64 */
+            used_bytes: number;
+        };
         StoreProblem: {
             message: string;
             /** @description Id del nodo. */
@@ -7590,6 +7624,60 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StoreStatus"][];
                 };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    metrics_of_store: {
+        parameters: {
+            query?: {
+                /** @description Id del nodo, si el almacén es de uno solo: su carpeta `local` o un pool de LVM-thin. */
+                node?: string;
+                /**
+                 * @description `hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada
+                 *     2 h; `year`, uno al día.
+                 */
+                period?: "hour" | "day" | "week" | "month" | "year";
+                /** @description El máximo de cada tramo en vez de la media. En la última hora no cambia nada. */
+                max?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Almacén, como en `GET /api/stores` */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Puntos del periodo, del más antiguo al más reciente; vacío si no hay ninguno de ese almacén */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorePoint"][];
+                };
+            };
+            /** @description Periodo no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Sin credenciales */
             401: {

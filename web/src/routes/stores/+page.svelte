@@ -3,13 +3,12 @@
 	import { page } from '$app/state';
 	import { api, ApiError, errorText, type BackupStore, type NodeEntry, type StoreStatus } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import StoreState from '#lib/components/StoreState.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
-
-	const KIND = { local: 'st.local', nfs: 'st.nfs', s3: 'st.s3', lvm: 'st.lvm' } as const;
-	const HOLDS = { local: 'st.holdsAll', nfs: 'st.holdsNfs', s3: 'st.holdsS3', lvm: 'st.holdsLvm' } as const;
+	import { storeHolds, storeHref, storeKind } from '#lib/storage.ts';
 
 	let node = $derived(page.url.searchParams.get('node'));
 	let all = $state.raw<StoreStatus[]>([]);
@@ -132,17 +131,11 @@
 			{#each stores as s (`${s.node}/${s.name}`)}
 				{@const actions = !s.node && can('Datastore.Allocate')}
 				<tr class={[(actions || s.problems.length) && '[&>td]:border-b-0']}>
-					<td>{s.name}{#if s.target}<code class="block text-xs">{s.target}</code>{/if}</td>
-					<td>{t(KIND[s.kind])}<span class="block text-xs text-slate-600">{t(HOLDS[s.kind])}</span></td>
+					<td><a class="link" href={storeHref(s.name, s.node ?? node)}>{s.name}</a>{#if s.target}<code class="block text-xs">{s.target}</code>{/if}</td>
+					<td>{t(storeKind[s.kind])}<span class="block text-xs text-slate-600">{t(storeHolds[s.kind])}</span></td>
 					<td>{s.node ? nodeName(s.node) : t('st.allNodes')}</td>
 					<td>
-						{#if !s.enabled}
-							<span class="inline-flex items-center gap-1.5 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-800"><span class="h-1.5 w-1.5 rounded-full bg-slate-500" aria-hidden="true"></span>{t('st.disabled')}</span>
-						{:else if s.problems.length}
-							<span class="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900"><span class="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true"></span>{t('st.fails')}</span>
-						{:else}
-							<span class="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-900"><span class="h-1.5 w-1.5 rounded-full bg-green-500" aria-hidden="true"></span>{t('st.ready')}</span>
-						{/if}
+						<StoreState store={s} />
 					</td>
 					<td>
 						{#if s.total && s.free != null}

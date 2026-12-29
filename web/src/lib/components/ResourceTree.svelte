@@ -4,6 +4,7 @@
 	import type { BackupStore, Instance, NetworkView } from '#lib/api/client.ts';
 	import { byTag, sortVms, type TreeNode, type TreeSort, type TreeView } from '#lib/tree.ts';
 	import { context, type Icon as IconName } from '#lib/menu.ts';
+	import { storeHref } from '#lib/storage.ts';
 	import { saveTree, toggleBranch, treePrefs } from '#lib/stores/treeprefs.svelte.ts';
 	import Icon from './Icon.svelte';
 	import TreeMenu, { type MenuTarget } from './TreeMenu.svelte';
@@ -17,8 +18,11 @@
 	let tagged = $derived(byTag(all));
 	const item = 'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
 	const branch = 'ml-3 border-l border-slate-200 pl-1';
+	// En la ficha de un almacén, el elegido es él, no el nodo desde el que se entró.
+	let onStore = $derived(page.url.pathname.startsWith('/stores/'));
+	const here = (href: string) => (onStore && href === page.url.pathname + page.url.search ? 'page' : undefined);
 	const sel = (kind: string, id?: string) =>
-		(kind === 'dc' ? ctx.kind === 'dc' : ctx.kind === kind && 'id' in ctx && ctx.id === id) ? 'page' : undefined;
+		!onStore && (kind === 'dc' ? ctx.kind === 'dc' : ctx.kind === kind && 'id' in ctx && ctx.id === id) ? 'page' : undefined;
 	let menu = $state.raw<MenuTarget>();
 	function openMenu(e: MouseEvent, what: { vm: Instance } | { node: { id: string; name: string } }) {
 		e.preventDefault();
@@ -67,8 +71,9 @@
 
 {#snippet storeItems(node?: string)}
 	{#each stores as s (s.name)}
+		{@const href = storeHref(s.name, node)}
 		<li class="flex">
-			<a href="/stores{q(node)}" class="{item} text-slate-600" title={t('tree.store', { name: s.name })}>
+			<a {href} class="{item} text-slate-600" aria-current={here(href)} title={t('tree.store', { name: s.name })}>
 				<Icon name="disk" size={14} /><span class="truncate">{s.name}</span>
 			</a>
 		</li>

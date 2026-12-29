@@ -115,6 +115,7 @@ fn parse_disks(json: &str) -> Result<Vec<DataDiskView>, ApiError> {
 #[derive(Default, sqlx::FromRow)]
 struct BackupExtra {
     id: String,
+    node_id: String,
     data_disks: String,
     base_id: Option<String>,
     verified_at: Option<i64>,
@@ -124,7 +125,7 @@ struct BackupExtra {
 async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let mut extra: HashMap<String, BackupExtra> = sqlx::query_as(
-        "SELECT id, data_disks, base_id, verified_at, verify_error FROM backups WHERE project_id = ?",
+        "SELECT id, node_id, data_disks, base_id, verified_at, verify_error FROM backups WHERE project_id = ?",
     )
     .bind(&project)
     .fetch_all(&s.pool)
@@ -168,6 +169,7 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
                 memory_mb: r.memory_mb,
                 disk_gb: r.disk_gb,
                 store: r.store,
+                node: e.node_id,
             })
         })
         .collect()

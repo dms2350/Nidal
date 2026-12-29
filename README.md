@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.50.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.50.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.50.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.50.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -277,6 +277,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.49.5**: Debian updates from the web. In the menu of each node, "Updates" shows the pending packages, with the installed and the new version and the security ones first, and lets you check for them and install them all. It does not remove packages, shut down the VMs or reboot the host: it tells you when a reboot is needed, for example for a new kernel. If something fails, the reason is in the log, in "System". While they are being installed, Nidal refuses to reboot or power off that host. Also in the API (`GET` and `POST /api/nodes/{id}/updates`, with `action`, `refresh` or `install`). The upgrade of Nidal itself now waits for another apt to finish instead of failing. Upgrade the other nodes too: one with an older version refuses it.
 - **v0.50.0**: all the stores on one page. "Stores", in the menu of the datacenter and of each node, shows the folder of each node, its LVM-thin pools and the NFS and S3 stores: what they hold, how much space is left and how many VMs and backups they have. If a node cannot use an NFS or S3 store, it says which one and why; until now that was only in the log. NFS and S3 stores are now added and removed here instead of in "Backups", and a new one is mounted right away. Also in the API (`GET /api/stores`). Upgrade the other nodes too: one with an older version cannot tell which stores it has mounted.
 - **v0.50.1**: enable, disable and edit a store. In "Stores", "Disable" unmounts an NFS or S3 store from all nodes and deletes nothing, for example to power off the NAS; it also works if the server no longer answers. It cannot be done with running VMs on it. While disabled, its VMs cannot be started, no backups are kept in it and it does not count as failing; once enabled, the autostart VMs that were waiting for it start by themselves. "Edit" changes the server and the path of an NFS store, while disabled, and the address, the region and the keys of an S3 store. Also in the API (`PATCH /api/backup-stores/{name}`). Upgrade the other nodes too: with an older version, one can get stuck waiting for an NFS server that does not answer.
+- **v0.50.2**: a page for each store. From the tree, the search box or the "Stores" page, each store opens its own: what it holds, where it comes from, whether some node cannot use it, a chart of the space used by period (hour, day, week, month or year) and its contents: the VMs with their disks on it, its backups and, for the folder of a node, its images. The history starts when you upgrade and is kept for a year. Also in the API (`GET /api/stores/{name}/metrics`, and backups now say which node made them).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

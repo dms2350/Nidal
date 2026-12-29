@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.50.1"
+    "version": "0.50.2"
   },
   "paths": {
     "/api/about": {
@@ -4100,6 +4100,82 @@
         }
       }
     },
+    "/api/stores/{name}/metrics": {
+      "get": {
+        "summary": "Espacio usado de un almacén, para su gráfica: un punto cada 5 min como mucho.",
+        "operationId": "metrics_of_store",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Almacén, como en `GET /api/stores`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "description": "Id del nodo, si el almacén es de uno solo: su carpeta `local` o un pool de LVM-thin.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`hour` (por defecto), un punto cada 5 s; `day`, cada 5 min; `week`, cada 30 min; `month`, cada\n2 h; `year`, uno al día.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Periodo de las gráficas de una VM o de un nodo.",
+              "enum": [
+                "hour",
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "description": "El máximo de cada tramo en vez de la media. En la última hora no cambia nada.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Puntos del periodo, del más antiguo al más reciente; vacío si no hay ninguno de ese almacén",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StorePoint"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Periodo no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Audit"
+          }
+        }
+      }
+    },
     "/api/tasks": {
       "get": {
         "operationId": "list_tasks",
@@ -4861,7 +4937,8 @@
           "memory_mb",
           "disk_gb",
           "data_disks",
-          "store"
+          "store",
+          "node"
         ],
         "properties": {
           "base": {
@@ -4914,6 +4991,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "node": {
+            "type": "string",
+            "description": "Id del nodo que la hizo: una de `local` solo está en él."
           },
           "size_bytes": {
             "type": "integer",
@@ -7660,6 +7741,33 @@
           "s3",
           "lvm"
         ]
+      },
+      "StorePoint": {
+        "type": "object",
+        "description": "Uso de un almacén, para su gráfica.",
+        "required": [
+          "ts",
+          "used_bytes",
+          "total_bytes"
+        ],
+        "properties": {
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 si no se sabe: un S3 no lo dice.",
+            "minimum": 0
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milisegundos Unix."
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "StoreProblem": {
         "type": "object",
