@@ -1,7 +1,7 @@
 //! Copias de seguridad: a mano o con tareas programadas (días de la semana y hora local del
 //! servidor), restaurar sobre la VM (apagada) o convertir una copia en imagen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -299,7 +299,7 @@ pub(crate) fn node_by_id(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, Api
 const MAX_CHAIN: i64 = 30;
 
 /// Última copia de la VM hecha por la tarea (id y fichero), si la siguiente puede partir de ella:
-/// no está dañada y su cadena no llega a `keep_last` copias ni a `MAX_CHAIN`.
+/// no está dañada y su cadena no llega a `MAX_CHAIN` copias ni a las seguidas que guarda la tarea.
 async fn chain_base(
     s: &AppState,
     vm: &str,
@@ -325,7 +325,8 @@ async fn chain_base(
     .bind(&id)
     .fetch_one(&s.pool)
     .await?;
-    Ok((len < i64::from(job.keep_last).min(MAX_CHAIN)).then_some((id, file)))
+    let recent = i64::from(job.keep_last + job.keep_daily);
+    Ok((len < recent.min(MAX_CHAIN)).then_some((id, file)))
 }
 
 /// 409 si el almacén está en un disco de un nodo que no es el de la VM.
@@ -519,19 +520,57 @@ async fn remove_backup(s: &AppState, id: Uuid, b: &BackupRow) -> Result<(), ApiE
     Ok(())
 }
 
-/// Deja las `keep` copias más recientes de la VM hechas por la tarea, y las más antiguas de las que
-/// estas parten. Las protegidas se quedan y no cuentan.
-async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(), ApiError> {
-    let old: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM backups WHERE instance_id = ? AND job_id = ? AND protected = 0
-         ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+/// Día, semana (de lunes a domingo) y mes de `ts` en la hora local del servidor, contados desde 1970.
+fn periods(ts: i64) -> [i64; 3] {
+    let mut tm = local_tm(ts);
+    let month = i64::from(tm.tm_year) * 12 + i64::from(tm.tm_mon);
+    // La fecha local leída como UTC: así los días cambian a medianoche de aquí.
+    // SAFETY: timegm solo lee y normaliza `tm`.
+    let day = unsafe { libc::timegm(&mut tm) }.div_euclid(86400);
+    // El 1 de enero de 1970 fue jueves.
+    [day, (day + 3).div_euclid(7), month]
+}
+
+/// Cuáles de estas copias, de la más nueva a la más vieja, se quedan: las `last` primeras y, por
+/// cada periodo (días, semanas, meses), la más nueva de cada uno que no tenga ya otra guardada.
+fn kept(times: &[i64], last: u32, by_period: [u32; 3]) -> Vec<bool> {
+    let ids: Vec<[i64; 3]> = times.iter().map(|t| periods(*t)).collect();
+    let mut keep: Vec<bool> = (0..times.len()).map(|i| i < last as usize).collect();
+    for (p, max) in by_period.into_iter().enumerate() {
+        let mut seen: HashSet<i64> = (0..ids.len())
+            .filter(|i| keep[*i])
+            .map(|i| ids[i][p])
+            .collect();
+        let mut left = max;
+        for i in 0..ids.len() {
+            if left > 0 && !keep[i] && seen.insert(ids[i][p]) {
+                keep[i] = true;
+                left -= 1;
+            }
+        }
+    }
+    keep
+}
+
+/// Borra las copias de la VM hechas por la tarea que sobran (`kept`), menos las que hacen falta
+/// para restaurar otras. Las protegidas se quedan y no cuentan.
+async fn prune(s: &AppState, instance: Uuid, job: &BackupJob) -> Result<(), ApiError> {
+    let all: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id, created_at FROM backups WHERE instance_id = ? AND job_id = ? AND protected = 0
+         ORDER BY created_at DESC, rowid DESC",
     )
     .bind(instance.to_string())
-    .bind(job.to_string())
-    .bind(keep)
+    .bind(job.id.to_string())
     .fetch_all(&s.pool)
     .await?;
-    for id in old {
+    let times: Vec<i64> = all.iter().map(|b| b.1).collect();
+    let by_period = [job.keep_daily, job.keep_weekly, job.keep_monthly];
+    let keep = kept(&times, job.keep_last, by_period);
+    for (id, _) in all
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(b, k)| (!k).then_some(b))
+    {
         let id = Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))?;
         // De la más nueva a la más vieja: cuando le toca a una, ya no están las que sobran y
         // partían de ella.
@@ -1321,6 +1360,15 @@ async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiErr
     if !(1..=365).contains(&req.keep_last) {
         bad("keep_last", "entre 1 y 365 copias");
     }
+    for (field, n) in [
+        ("keep_daily", req.keep_daily),
+        ("keep_weekly", req.keep_weekly),
+        ("keep_monthly", req.keep_monthly),
+    ] {
+        if n > 365 {
+            bad(field, "365 como mucho");
+        }
+    }
     for vm in &req.instances {
         let sid = vm.to_string();
         let n = sqlx::query_scalar!("SELECT count(*) FROM instances WHERE id = ?", sid)
@@ -1341,10 +1389,11 @@ async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiErr
 async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     // Lo que no lee la consulta con macro.
-    let options: Vec<(String, bool, bool)> =
-        sqlx::query_as("SELECT id, incremental, verify FROM backup_jobs")
-            .fetch_all(&s.pool)
-            .await?;
+    let options: Vec<(String, bool, bool, u32, u32, u32)> = sqlx::query_as(
+        "SELECT id, incremental, verify, keep_daily, keep_weekly, keep_monthly FROM backup_jobs",
+    )
+    .fetch_all(&s.pool)
+    .await?;
     let rows = sqlx::query!(
         r#"SELECT id AS "id!", name AS "name!", days AS "days!", time AS "time!", instances AS "instances!",
                   keep_last AS "keep_last!: u32", enabled AS "enabled!: bool", last_run_at AS "last_run_at?",
@@ -1365,6 +1414,9 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
             Ok(BackupJob {
                 incremental: options.is_some_and(|o| o.1),
                 verify: options.is_some_and(|o| o.2),
+                keep_daily: options.map_or(0, |o| o.3),
+                keep_weekly: options.map_or(0, |o| o.4),
+                keep_monthly: options.map_or(0, |o| o.5),
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 days: mask_days(r.days),
@@ -1466,8 +1518,8 @@ async fn create_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     sqlx::query(
-        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, created_at, store, incremental, verify)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, created_at, store, incremental, verify, keep_daily, keep_weekly, keep_monthly)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(sid)
     .bind(project)
@@ -1481,6 +1533,9 @@ async fn create_job(
     .bind(&req.store)
     .bind(req.incremental)
     .bind(req.verify)
+    .bind(req.keep_daily)
+    .bind(req.keep_weekly)
+    .bind(req.keep_monthly)
     .execute(&s.pool)
     .await
     .map_err(name_conflict)?;
@@ -1513,7 +1568,7 @@ async fn update_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     sqlx::query(
-        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ?, verify = ? WHERE id = ?",
+        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ?, verify = ?, keep_daily = ?, keep_weekly = ?, keep_monthly = ? WHERE id = ?",
     )
     .bind(name)
     .bind(days)
@@ -1524,6 +1579,9 @@ async fn update_job(
     .bind(&req.store)
     .bind(req.incremental)
     .bind(req.verify)
+    .bind(req.keep_daily)
+    .bind(req.keep_weekly)
+    .bind(req.keep_monthly)
     .bind(sid)
     .execute(&s.pool)
     .await
@@ -1613,7 +1671,7 @@ pub async fn run_job(
                 let r = do_backup(&state, *vm, &req, Some(&job), user.as_deref(), tx).await;
                 let line = match &r {
                     Ok(()) => {
-                        if let Err(e) = prune(&state, *vm, job.id, i64::from(job.keep_last)).await {
+                        if let Err(e) = prune(&state, *vm, &job).await {
                             format!("{name}: copia hecha; no se pudieron borrar las viejas: {e:?}")
                         } else {
                             format!("{name}: copia hecha")
@@ -1697,6 +1755,34 @@ mod tests {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
         assert_eq!(mask_days(days_mask(&[0, 3, 6])), [0, 3, 6]);
+    }
+
+    #[test]
+    fn retention_by_period() {
+        // Mediodía local de cada uno de los 100 días anteriores al miércoles 2026-04-15.
+        // SAFETY: `tm` es una estructura de datos simple; mktime la normaliza.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_isdst) = (126, 3, 15, 12, -1);
+        let noon = unsafe { libc::mktime(&mut tm) };
+        let daily: Vec<i64> = (0..100).map(|d| noon - d * 86400).collect();
+        let days = |times: &[i64], last, by| -> Vec<usize> {
+            let keep = kept(times, last, by);
+            (0..times.len()).filter(|i| keep[*i]).collect()
+        };
+        // Solo las últimas, como antes; y nunca más de las que hay.
+        assert_eq!(days(&daily, 3, [0; 3]), [0, 1, 2]);
+        assert_eq!(days(&daily[..2], 7, [7, 4, 6]), [0, 1]);
+        // Días: los siguientes a las últimas.
+        assert_eq!(days(&daily, 2, [3, 0, 0]), [0, 1, 2, 3, 4]);
+        // Semanas: los domingos 12 y 5 de abril; la del 15 ya tiene copia guardada.
+        assert_eq!(days(&daily, 1, [0, 2, 0]), [0, 3, 10]);
+        // Meses: 31 de marzo y 28 de febrero; abril ya la tiene.
+        assert_eq!(days(&daily, 1, [0, 0, 2]), [0, 15, 46]);
+        // Todo a la vez: cada regla cuenta lo que guardaron las anteriores.
+        assert_eq!(days(&daily, 1, [3, 1, 1]), [0, 1, 2, 3, 10, 15]);
+        // Varias el mismo día: la más nueva.
+        let twice = [noon, noon - 60, noon - 86400, noon - 86460];
+        assert_eq!(days(&twice, 1, [1, 0, 0]), [0, 2]);
     }
 
     /// Cada fecha es una en la que `is_due` dice que toca, y no antes.

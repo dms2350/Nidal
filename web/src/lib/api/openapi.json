@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.51.1"
+    "version": "0.51.2"
   },
   "paths": {
     "/api/about": {
@@ -4930,7 +4930,7 @@
       },
       "BackupJob": {
         "type": "object",
-        "description": "Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de\nlas elegidas, guardando las `keep_last` más recientes de cada una.",
+        "description": "Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de\nlas elegidas, guardando las `keep_last` más recientes de cada una y las que digan los periodos.",
         "required": [
           "id",
           "name",
@@ -4938,6 +4938,9 @@
           "time",
           "instances",
           "keep_last",
+          "keep_daily",
+          "keep_weekly",
+          "keep_monthly",
           "enabled",
           "store",
           "incremental",
@@ -4972,9 +4975,27 @@
             },
             "description": "Vacío = todas las VMs."
           },
+          "keep_daily": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Además de las últimas, la más reciente de cada uno de tantos días anteriores con copia.",
+            "minimum": 0
+          },
           "keep_last": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "keep_monthly": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lo mismo, por meses.",
+            "minimum": 0
+          },
+          "keep_weekly": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lo mismo, por semanas (de lunes a domingo).",
             "minimum": 0
           },
           "last_run_at": {
@@ -5040,7 +5061,22 @@
               "format": "uuid"
             }
           },
+          "keep_daily": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
           "keep_last": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep_monthly": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep_weekly": {
             "type": "integer",
             "format": "int32",
             "minimum": 0

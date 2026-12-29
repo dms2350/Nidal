@@ -32,8 +32,24 @@ Campos del mapeo dejados fuera de la v0.51.1:
 - Plantilla de notas en las tareas: la copia ya guarda el nombre de la VM y el de la tarea.
 - Modo y compresión al copiar: siempre sin parar la VM y comprimida.
 
+## Decisiones de la v0.51.2
+
+- **D7. Las reglas se aplican en orden: últimas, días, semanas y meses.** Cada una guarda la copia más reciente de cada periodo que no tenga ya otra guardada, así que «3 últimas y 7 días» son 7 días más, no los mismos.
+- **D8. Los periodos van en la hora local del servidor,** como los horarios, y la semana empieza el lunes.
+- **D9. Cuentan los periodos con copia,** no los del calendario: si una VM pasa un mes sin copiarse, las viejas no caducan.
+- **D10. La cadena de incrementales llega hasta las últimas más las diarias,** con 30 como mucho. Si solo contaran las últimas, «1 última y 7 días» haría siempre copias completas. A cambio, una copia semanal o mensual puede retener las anteriores de las que parte.
+
+Campos del mapeo dejados fuera de la v0.51.2:
+
+- Retención por horas y por años: las tareas van una vez al día como mucho, y 12 meses o más ya cubren el año.
+- Guardar todas: 365 últimas es lo mismo en la práctica.
+- Retención por almacén y borrar a mano las que sobran de una VM: la retención es de cada tarea, y se aplica sola.
+- Límite de velocidad, excluir VMs y «ejecutar si se perdió»: lo último ya pasa si el servidor vuelve ese mismo día; lo demás no se ha pedido.
+
 ## Pruebas
 
 v0.51.0: que cada fecha calculada es una en la que el planificador lanza la tarea. En un navegador: las fechas al cambiar días y hora, crear una tarea y las VMs sin copia antes y después.
 
 v0.51.1: que la tarea no borra una protegida ni la cuenta, los permisos, y que una tarea nueva espera a su hora. En un navegador: copia con nota y protegida desde la ficha de la VM, cambiar la nota, quitar la protección y borrar.
+
+v0.51.2: qué copias quedan con cada regla, sueltas y juntas, también con varias el mismo día, y una tarea que ejecuta y borra. En un navegador: crear una tarea con los cuatro valores, editarla y verla en la tabla.

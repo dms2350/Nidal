@@ -32,6 +32,9 @@
 	let time = $state('03:00');
 	let picked = $state<string[]>([]);
 	let keep = $state(7);
+	let daily = $state(0);
+	let weekly = $state(0);
+	let monthly = $state(0);
 	let enabled = $state(true);
 	let incremental = $state(false);
 	let verify = $state(false);
@@ -140,6 +143,9 @@
 		time = j?.time ?? '03:00';
 		picked = j ? [...j.instances] : [];
 		keep = j?.keep_last ?? 7;
+		daily = j?.keep_daily ?? 0;
+		weekly = j?.keep_weekly ?? 0;
+		monthly = j?.keep_monthly ?? 0;
 		enabled = j?.enabled ?? true;
 		incremental = j?.incremental ?? false;
 		verify = j?.verify ?? false;
@@ -151,7 +157,7 @@
 		e.preventDefault();
 		error = null;
 		fieldErr = {};
-		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, enabled, store: jstore, incremental, verify };
+		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, keep_daily: daily, keep_weekly: weekly, keep_monthly: monthly, enabled, store: jstore, incremental, verify };
 		try {
 			if (editId) await api('PUT', `/api/backup-jobs/${editId}`, body);
 			else await api('POST', '/api/backup-jobs', body);
@@ -261,7 +267,7 @@
 					<td>{j.name}{#if !j.enabled}{' '}<span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'}{' '}<span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
 					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
 					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
-					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental}{' '}<span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify}{' '}<span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
+					<td>{[t('bk.perVm', { n: j.keep_last }), j.keep_daily && t('bk.nDaily', { n: j.keep_daily }), j.keep_weekly && t('bk.nWeekly', { n: j.keep_weekly }), j.keep_monthly && t('bk.nMonthly', { n: j.keep_monthly })].filter(Boolean).join(' + ')}{#if j.incremental}{' '}<span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify}{' '}<span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
 					<td>{formatTime(j.next_run_at)}</td>
 				</tr>
@@ -300,7 +306,23 @@
 				<input id="jkeep" type="number" min="1" max="365" class="input" bind:value={keep} aria-invalid={!!fieldErr.keep_last} />
 				{#if fieldErr.keep_last}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_last}</p>{/if}
 			</div>
+			<div>
+				<label for="jdaily" class="mb-1 block text-sm font-medium">{t('bk.keepDaily')}</label>
+				<input id="jdaily" type="number" min="0" max="365" required class="input" bind:value={daily} aria-invalid={!!fieldErr.keep_daily} />
+				{#if fieldErr.keep_daily}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_daily}</p>{/if}
+			</div>
+			<div>
+				<label for="jweekly" class="mb-1 block text-sm font-medium">{t('bk.keepWeekly')}</label>
+				<input id="jweekly" type="number" min="0" max="365" required class="input" bind:value={weekly} aria-invalid={!!fieldErr.keep_weekly} />
+				{#if fieldErr.keep_weekly}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_weekly}</p>{/if}
+			</div>
+			<div>
+				<label for="jmonthly" class="mb-1 block text-sm font-medium">{t('bk.keepMonthly')}</label>
+				<input id="jmonthly" type="number" min="0" max="365" required class="input" bind:value={monthly} aria-invalid={!!fieldErr.keep_monthly} />
+				{#if fieldErr.keep_monthly}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_monthly}</p>{/if}
+			</div>
 		</div>
+		<p class="text-sm text-slate-600">{t('bk.keepHelp')}</p>
 		<fieldset>
 			<legend class="mb-1 text-sm font-medium">{t('bk.days')}</legend>
 			<div class="flex flex-wrap gap-3">

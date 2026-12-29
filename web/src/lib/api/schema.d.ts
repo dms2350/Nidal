@@ -1665,7 +1665,7 @@ export interface components {
         };
         /**
          * @description Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
-         *     las elegidas, guardando las `keep_last` más recientes de cada una.
+         *     las elegidas, guardando las `keep_last` más recientes de cada una y las que digan los periodos.
          */
         BackupJob: {
             /** @description Días de la semana, 0 = domingo … 6 = sábado. */
@@ -1677,8 +1677,23 @@ export interface components {
             incremental: boolean;
             /** @description Vacío = todas las VMs. */
             instances: string[];
+            /**
+             * Format: int32
+             * @description Además de las últimas, la más reciente de cada uno de tantos días anteriores con copia.
+             */
+            keep_daily: number;
             /** Format: int32 */
             keep_last: number;
+            /**
+             * Format: int32
+             * @description Lo mismo, por meses.
+             */
+            keep_monthly: number;
+            /**
+             * Format: int32
+             * @description Lo mismo, por semanas (de lunes a domingo).
+             */
+            keep_weekly: number;
             /**
              * Format: int64
              * @description `null` si no se ha ejecutado nunca.
@@ -1703,7 +1718,13 @@ export interface components {
             incremental?: boolean;
             instances?: string[];
             /** Format: int32 */
+            keep_daily?: number;
+            /** Format: int32 */
             keep_last: number;
+            /** Format: int32 */
+            keep_monthly?: number;
+            /** Format: int32 */
+            keep_weekly?: number;
             name: string;
             /** @description Almacén de destino; sin él, `local`. */
             store?: string;

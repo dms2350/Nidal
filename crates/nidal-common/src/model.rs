@@ -1082,7 +1082,7 @@ pub struct BackupView {
 }
 
 /// Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
-/// las elegidas, guardando las `keep_last` más recientes de cada una.
+/// las elegidas, guardando las `keep_last` más recientes de cada una y las que digan los periodos.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BackupJob {
     pub id: Uuid,
@@ -1094,6 +1094,12 @@ pub struct BackupJob {
     /// Vacío = todas las VMs.
     pub instances: Vec<Uuid>,
     pub keep_last: u32,
+    /// Además de las últimas, la más reciente de cada uno de tantos días anteriores con copia.
+    pub keep_daily: u32,
+    /// Lo mismo, por semanas (de lunes a domingo).
+    pub keep_weekly: u32,
+    /// Lo mismo, por meses.
+    pub keep_monthly: u32,
     pub enabled: bool,
     /// `null` si no se ha ejecutado nunca.
     pub last_run_at: Option<i64>,
@@ -1115,6 +1121,12 @@ pub struct BackupJobRequest {
     #[serde(default)]
     pub instances: Vec<Uuid>,
     pub keep_last: u32,
+    #[serde(default)]
+    pub keep_daily: u32,
+    #[serde(default)]
+    pub keep_weekly: u32,
+    #[serde(default)]
+    pub keep_monthly: u32,
     #[serde(default = "yes")]
     pub enabled: bool,
     /// Almacén de destino; sin él, `local`.

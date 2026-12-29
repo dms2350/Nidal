@@ -1577,6 +1577,48 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// La tarea guarda también una copia por periodo, y borra las demás.
+    #[tokio::test]
+    async fn jobs_keep_one_backup_per_period() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let job = |daily: u32| {
+            Some(
+                json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 1, "keep_daily": daily, "keep_monthly": 2}),
+            )
+        };
+        let (st, v) = app.call("POST", "/api/backup-jobs", job(366)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(v["fields"][0]["field"], "keep_daily");
+        let (_, j) = app.call("POST", "/api/backup-jobs", job(9)).await;
+        let url = format!("/api/backup-jobs/{}", j["id"].as_str().unwrap());
+        let (_, j) = app.call("PUT", &url, job(2)).await;
+        assert_eq!(
+            [&j["keep_daily"], &j["keep_weekly"], &j["keep_monthly"]],
+            [2, 0, 2]
+        );
+        let run = async || {
+            let (_, v) = app.call("POST", &format!("{url}/run"), None).await;
+            assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        };
+        // Una copia cada 40 días hacia atrás: siempre en días y meses distintos.
+        for age in (0..6).rev() {
+            run().await;
+            sqlx::query("UPDATE backups SET created_at = created_at - ? WHERE created_at > unixepoch() - 3600")
+                .bind(age * 40 * 86400)
+                .execute(&app.pool)
+                .await
+                .unwrap();
+        }
+        // La última, dos de otros días y dos de otros meses.
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 5, "{list}");
+        run().await;
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 5, "{list}");
+    }
+
     /// Una copia vuelve como VM nueva, con la configuración de entonces, aunque la original ya no
     /// exista; si algo falla no queda nada a medias.
     #[tokio::test]

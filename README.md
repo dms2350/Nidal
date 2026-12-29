@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.51.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.51.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.51.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.51.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -282,6 +282,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.50.4**: keep the backups on another disk of the node. "Create store", in "Physical disks", now asks what it is for: VM disks, as in v0.50.3, or backups. For backups, it formats the disk (ext4) and leaves it as one more store, only for the VMs of that node: this way the backups survive a failure of the disk of the VMs, but not the loss of the host; NFS and S3 are still there for that. It also works for scheduled backups; the one of a VM on another node fails and says why. It can be disabled and removed without deleting anything. Also in the API (`POST /api/nodes/{id}/disk-stores`). Upgrade the other nodes too: one with an older version refuses it.
 - **v0.51.0**: know when each backup is due. "Backups" says when each scheduled job will run, and while you create or edit one it shows its next 10 dates before you save it. It also points out the VMs that no active job backs up, with a link to each one; templates do not count. Also in the API (`next_run_at` in `GET /api/backup-jobs`, and `GET /api/backup-schedule?days=1,3&time=03:00`).
 - **v0.51.1**: notes and protection for each backup. In "Backups" you can write what each one is for ("before the upgrade") and protect the ones you do not want to lose: a protected backup is not deleted, neither by hand nor when its scheduled job discards the old ones, and it does not count towards those the job keeps. Also when you back up a VM from its page, and the notes show there and on the page of the store. Besides, a scheduled job that has never run no longer shows the date it was created as "Last". Also in the API (`PATCH /api/backups/{id}`, and `notes` and `protected` in `POST /api/instances/{id}/backup`).
+- **v0.51.2**: keep one backup per day, week and month. Besides the last backups of each VM, a scheduled job can keep the most recent one of each earlier day, week and month, for as many as you say: for example, the last 3, 7 days, 4 weeks and 6 months. This way you can go far back without keeping them all. Existing jobs stay the same until you change them. With incremental backups, the earlier ones that each one builds on are kept too. Also in the API (`keep_daily`, `keep_weekly` and `keep_monthly` in `/api/backup-jobs`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

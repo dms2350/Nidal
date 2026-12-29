@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.51.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.51.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -86,7 +86,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.51.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.51.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -270,6 +270,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.50.4**: guardar las copias en otro disco del nodo. «Crear almacén», en «Discos físicos», pregunta ahora para qué es: discos de VMs, como en la v0.50.3, o copias. Para copias, da formato al disco (ext4) y lo deja como un almacén más, solo para las VMs de ese nodo: así las copias sobreviven a una avería del disco de las VMs, aunque no a la pérdida del equipo; para eso siguen estando NFS y S3. Vale también para las copias programadas; la de una VM que esté en otro nodo falla y dice por qué. Se puede desactivar y quitar sin borrar nada. También en la API (`POST /api/nodes/{id}/disk-stores`). Actualiza también los demás nodos: uno con una versión anterior lo rechaza.
 - **v0.51.0**: saber cuándo toca cada copia. «Copias» dice cuándo se ejecutará cada tarea programada, y al crear o editar una enseña sus próximas 10 fechas antes de guardarla. También avisa de las VMs que ninguna tarea activa copia, con un enlace a cada una; las plantillas no cuentan. También en la API (`next_run_at` en `GET /api/backup-jobs`, y `GET /api/backup-schedule?days=1,3&time=03:00`).
 - **v0.51.1**: notas y protección de cada copia. En «Copias» se puede escribir para qué es cada una («antes de actualizar») y proteger las que no quieras perder: una copia protegida no se borra, ni a mano ni cuando su tarea programada tira las que sobran, y no cuenta para las que esta guarda. También al hacer una copia desde la ficha de la VM, y las notas se ven ahí y en la ficha del almacén. Además, una tarea programada que nunca se ha ejecutado ya no enseña como «Última» la fecha en que se creó. También en la API (`PATCH /api/backups/{id}`, y `notes` y `protected` en `POST /api/instances/{id}/backup`).
+- **v0.51.2**: guardar una copia por día, semana y mes. Una tarea programada puede guardar, además de las últimas copias de cada VM, la más reciente de cada día, semana y mes anterior, tantos como se diga: por ejemplo, las 3 últimas, 7 días, 4 semanas y 6 meses. Así se puede volver muy atrás sin guardarlas todas. Las tareas que ya había siguen igual hasta que las cambies. Con copias incrementales se guardan también las anteriores de las que parte cada una. También en la API (`keep_daily`, `keep_weekly` y `keep_monthly` en `/api/backup-jobs`).
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
