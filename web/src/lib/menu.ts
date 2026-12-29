@@ -66,6 +66,7 @@ export const DC_MENU: Item[] = [
 		label: 'nav.storage',
 		icon: 'disk',
 		children: [
+			{ href: '/stores', label: 'nav.stores', icon: 'server', need: 'Datastore.Audit' },
 			{ href: '/backups', label: 'nav.backups', icon: 'backup' },
 			{ href: '/images', label: 'nav.images', icon: 'image', need: 'Datastore.Audit' },
 			{ href: '/storage', label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' }
@@ -79,6 +80,7 @@ export function nodeMenu(id: string): Item[] {
 	return [
 		{ href: `/nodes/${encodeURIComponent(id)}`, label: 'tab.summary', icon: 'home' },
 		{ href: `/vms${q}`, label: 'nav.vms', icon: 'vm' },
+		{ href: `/stores${q}`, label: 'nav.stores', icon: 'server', need: 'Datastore.Audit' },
 		{ href: `/images${q}`, label: 'nav.images', icon: 'image', need: 'Datastore.Audit' },
 		{ href: `/storage${q}`, label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' },
 		{ href: `/disks${q}`, label: 'nav.hostDisks', icon: 'gauge', need: 'Sys.Audit' },

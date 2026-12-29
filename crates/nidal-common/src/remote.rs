@@ -227,6 +227,8 @@ pub enum Call {
         s3: S3Store,
     },
     UnmountBackupStore(String),
+    /// Nueva en la v0.50.0: un nodo anterior la rechaza.
+    MountedStores,
 }
 
 /// Métodos del `NodeApi` que informan de su avance.

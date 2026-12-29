@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.49.5"
+    "version": "0.50.0"
   },
   "paths": {
     "/api/about": {
@@ -4026,6 +4026,33 @@
         }
       }
     },
+    "/api/stores": {
+      "get": {
+        "summary": "Todos los almacenes de todos los nodos, con su espacio y su contenido.",
+        "operationId": "store_status",
+        "responses": {
+          "200": {
+            "description": "Los de cada nodo primero",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StoreStatus"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Audit"
+          }
+        }
+      }
+    },
     "/api/tasks": {
       "get": {
         "operationId": "list_tasks",
@@ -7570,6 +7597,103 @@
           "force": {
             "type": "boolean",
             "description": "Apagado inmediato (como cortar la corriente) en vez de ACPI. Con la VM hibernada, descarta la\nmemoria guardada."
+          }
+        }
+      },
+      "StoreKind": {
+        "type": "string",
+        "enum": [
+          "local",
+          "nfs",
+          "s3",
+          "lvm"
+        ]
+      },
+      "StoreProblem": {
+        "type": "object",
+        "required": [
+          "node",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string",
+            "description": "Id del nodo."
+          }
+        }
+      },
+      "StoreStatus": {
+        "type": "object",
+        "description": "Un almacén, con lo que guarda y cómo está.",
+        "required": [
+          "name",
+          "kind",
+          "vms",
+          "backups",
+          "backup_bytes",
+          "problems"
+        ],
+        "properties": {
+          "backup_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lo que ocupan sus copias."
+          },
+          "backups": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "free": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StoreKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id del nodo que lo tiene; `null` si es de todos."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoreProblem"
+            },
+            "description": "Nodos que no lo pueden usar ahora."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "De dónde sale, en un NFS o un S3."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "En bytes; `null` si no se sabe. Un S3 no lo dice.",
+            "minimum": 0
+          },
+          "vms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "VMs con sus discos aquí."
           }
         }
       },

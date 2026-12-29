@@ -433,13 +433,15 @@ if command -v exportfs >/dev/null && command -v mount.nfs >/dev/null; then
   exportfs -o rw,sync,no_root_squash,no_subtree_check "127.0.0.1:$NFS_DIR"
   jpost /api/backup-stores "$(jq -nc --arg e "$NFS_DIR" '{name: "nas", server: "127.0.0.1", export: $e}')" \
     | jq -e '.name == "nas"' >/dev/null || fail "no se creó el almacén"
-  # El reconciliador lo monta en cada nodo en su próxima vuelta (cada 30 s).
+  # El reconciliador lo monta en cada nodo sin esperar a su próxima vuelta.
   for _ in $(seq 90); do
     mountpoint -q "$WORK/backup-stores/nas" && mountpoint -q "$WORK2/backup-stores/nas" && break
     sleep 1
   done
   mountpoint -q "$WORK/backup-stores/nas" || fail "el control no montó el almacén"
   mountpoint -q "$WORK2/backup-stores/nas" || fail "el nodo no montó el almacén"
+  api "$SERVER_URL/api/stores" | jq -e '.[] | select(.name == "nas") | .problems == [] and .free > 0 and .total >= .free' >/dev/null \
+    || fail "el estado del almacén no cuadra: $(api "$SERVER_URL/api/stores")"
   run_task "/api/instances/$ID/backup" '{"store": "nas"}' 300
   ls "$NFS_DIR"/e2e-nodo-*.qcow2 >/dev/null || fail "la copia no está en el servidor NFS"
   BID="$(api "$SERVER_URL/api/backups" | jq -r '.[] | select(.store == "nas") | .id')"

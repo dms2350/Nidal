@@ -18,6 +18,7 @@ export type BackupView = S['BackupView'];
 export type BackupJob = S['BackupJob'];
 export type BackupJobRequest = S['BackupJobRequest'];
 export type BackupStore = S['BackupStore'];
+export type StoreStatus = S['StoreStatus'];
 export type NodeThinPool = S['NodeThinPool'];
 export type Firewall = S['Firewall'];
 export type Quota = S['Quota'];

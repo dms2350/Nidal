@@ -84,6 +84,8 @@ pub struct FakeNode {
     pub thin_pools: Mutex<Vec<nidal_common::ThinPool>>,
     /// `mount_backup_store` falla (el NAS no responde).
     pub fail_mount: AtomicBool,
+    /// `mounted_stores`: almacenes montados y su espacio.
+    pub mounted: Mutex<HashMap<String, Option<(u64, u64)>>>,
     /// `move_disks` a este almacén falla.
     pub full_store: Mutex<Option<String>>,
     /// Nombres de las VMs arrancadas, en orden.
@@ -911,6 +913,10 @@ impl NodeApi for FakeNode {
             anyhow::bail!("SignatureDoesNotMatch");
         }
         Ok(())
+    }
+
+    async fn mounted_stores(&self) -> anyhow::Result<HashMap<String, Option<(u64, u64)>>> {
+        Ok(guard(&self.mounted).clone())
     }
 
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {

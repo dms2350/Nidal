@@ -1462,6 +1462,11 @@ impl NodeApi for Agent {
         self.s3.lock().unwrap().insert(name.to_owned(), s3.clone());
         Ok(())
     }
+    async fn mounted_stores(&self) -> anyhow::Result<HashMap<String, Option<(u64, u64)>>> {
+        let mut all = backup::mounted(&self.data_dir).await?;
+        all.extend(self.s3.lock().unwrap().keys().map(|n| (n.clone(), None)));
+        Ok(all)
+    }
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
         self.s3.lock().unwrap().remove(name);
         backup::unmount_store(&self.data_dir, name).await

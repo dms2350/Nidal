@@ -1,13 +1,15 @@
 //! Almacenes de copias de seguridad: `local` (la carpeta de cada nodo, siempre presente),
 //! recursos NFS que cada nodo monta (plan en docs/fase5-plan.md) y buckets S3 (docs/fase42-plan.md).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use futures_util::future::join_all;
 use nidal_common::{FieldError, S3Store, S3Target, is_export, is_hostname, is_server, validate_s3};
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -15,6 +17,7 @@ use utoipa_axum::routes;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
+use crate::ha::BEAT_TIMEOUT;
 use crate::perm::Priv;
 
 pub const LOCAL: &str = "local";
@@ -22,6 +25,7 @@ pub const LOCAL: &str = "local";
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_stores, create_store))
+        .routes(routes!(store_status))
         .routes(routes!(delete_store))
         .routes(routes!(change_keys))
 }
@@ -160,6 +164,164 @@ async fn list_stores(
     Ok(Json(fetch_stores(&s).await?))
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreKind {
+    /// La carpeta de datos de un nodo: imágenes, copias y discos de VMs.
+    Local,
+    /// Copias y discos de VMs, desde todos los nodos.
+    Nfs,
+    /// Solo copias, desde todos los nodos.
+    S3,
+    /// Pool de volúmenes finos de un nodo: solo discos de VMs.
+    Lvm,
+}
+
+/// Un almacén, con lo que guarda y cómo está.
+#[derive(Serialize, ToSchema)]
+pub struct StoreStatus {
+    pub name: String,
+    pub kind: StoreKind,
+    /// Id del nodo que lo tiene; `null` si es de todos.
+    pub node: Option<String>,
+    /// De dónde sale, en un NFS o un S3.
+    pub target: Option<String>,
+    /// En bytes; `null` si no se sabe. Un S3 no lo dice.
+    pub total: Option<u64>,
+    pub free: Option<u64>,
+    /// VMs con sus discos aquí.
+    pub vms: i64,
+    pub backups: i64,
+    /// Lo que ocupan sus copias.
+    pub backup_bytes: i64,
+    /// Nodos que no lo pueden usar ahora.
+    pub problems: Vec<StoreProblem>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StoreProblem {
+    /// Id del nodo.
+    pub node: String,
+    pub message: String,
+}
+
+/// Todos los almacenes de todos los nodos, con su espacio y su contenido.
+#[utoipa::path(get, path = "/api/stores", responses(
+    (status = 200, body = Vec<StoreStatus>, description = "Los de cada nodo primero"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Audit"),
+))]
+async fn store_status(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<StoreStatus>>, ApiError> {
+    u.require(Priv::DatastoreAudit, None)?;
+    let vms: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT store, node_id, COUNT(*) FROM instances GROUP BY store, node_id")
+            .fetch_all(&s.pool)
+            .await?;
+    let backups: Vec<(String, String, i64, i64)> = sqlx::query_as(
+        "SELECT store, node_id, COUNT(*), COALESCE(SUM(size_bytes), 0) FROM backups GROUP BY store, node_id",
+    )
+    .fetch_all(&s.pool)
+    .await?;
+    let status = |name: &str, kind, node: Option<&str>| {
+        let here = |store: &str, id: &str| store == name && node.is_none_or(|n| n == id);
+        let kept = || backups.iter().filter(|b| here(&b.0, &b.1));
+        StoreStatus {
+            name: name.to_owned(),
+            kind,
+            node: node.map(str::to_owned),
+            target: None,
+            total: None,
+            free: None,
+            vms: vms.iter().filter(|v| here(&v.0, &v.1)).map(|v| v.2).sum(),
+            backups: kept().map(|b| b.2).sum(),
+            backup_bytes: kept().map(|b| b.3).sum(),
+            problems: vec![],
+        }
+    };
+
+    let nodes = join_all(s.all_nodes().into_iter().map(|(id, node)| {
+        let down = s.down.since(&id).is_some();
+        async move {
+            if down {
+                return (id, vec![], Err("el nodo no responde".to_owned()));
+            }
+            let (info, mounted) = tokio::join!(
+                timeout(BEAT_TIMEOUT, node.host_info()),
+                timeout(BEAT_TIMEOUT, node.mounted_stores()),
+            );
+            let pools = info.ok().and_then(Result::ok).map(|i| i.thin_pools);
+            let mounted = match mounted {
+                Ok(r) => r.map_err(|e| format!("{e:#}")),
+                Err(_) => Err("el nodo no responde".to_owned()),
+            };
+            (id, pools.unwrap_or_default(), mounted)
+        }
+    }))
+    .await;
+
+    let mut out = vec![];
+    for (id, pools, _) in &nodes {
+        let mut local = status(LOCAL, StoreKind::Local, Some(id));
+        if s.down.since(id).is_some() {
+            local.problems.push(StoreProblem {
+                node: id.clone(),
+                message: "el nodo no responde".into(),
+            });
+        } else if let Some(usage) = s.metrics.node_usage(id) {
+            local.total = Some(usage.point.disk_total_bytes);
+            local.free = Some(usage.point.disk_total_bytes - usage.point.disk_used_bytes);
+        }
+        out.push(local);
+        out.extend(pools.iter().map(|p| StoreStatus {
+            total: Some(p.size),
+            free: Some(p.free),
+            ..status(&p.name, StoreKind::Lvm, Some(id))
+        }));
+    }
+    let errors = s.store_errors.lock().unwrap().clone();
+    for r in rows(&s).await? {
+        let s3 = r.s3.as_deref().map(parse_s3).transpose()?.map(|s| s.target);
+        let kind = if s3.is_some() {
+            StoreKind::S3
+        } else {
+            StoreKind::Nfs
+        };
+        let mut store = status(&r.name, kind, None);
+        store.target = Some(match s3 {
+            Some(t) => {
+                let parts = [t.endpoint, t.bucket, t.prefix];
+                let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+                parts.join("/")
+            }
+            None => format!("{}:{}", r.server, r.export),
+        });
+        for (id, _, mounted) in &nodes {
+            let problem = match mounted.as_ref().map(|m| m.get(&r.name)) {
+                Ok(Some(Some((total, free)))) => {
+                    (store.total, store.free) = (Some(*total), Some(*free));
+                    continue;
+                }
+                Ok(Some(None)) if kind == StoreKind::S3 => continue,
+                Ok(Some(None)) => "el servidor NFS no responde".to_owned(),
+                Ok(None) => errors
+                    .get(&(id.clone(), r.name.clone()))
+                    .cloned()
+                    .unwrap_or_else(|| "todavía no está montado".into()),
+                Err(e) => e.clone(),
+            };
+            store.problems.push(StoreProblem {
+                node: id.clone(),
+                message: problem,
+            });
+        }
+        out.push(store);
+    }
+    Ok(Json(out))
+}
+
 #[utoipa::path(post, path = "/api/backup-stores", request_body = CreateBackupStore, responses(
     (status = 201, body = BackupStore),
     (status = 400, description = "Datos no válidos, o no se puede escribir en el bucket"),
@@ -206,6 +368,7 @@ async fn create_store(
         sqlx::Error::Database(d) if d.is_unique_violation() => taken(),
         _ => e.into(),
     })?;
+    s.stores_changed.notify_one();
     let nfs = req.s3.is_none();
     Ok((
         StatusCode::CREATED,
@@ -248,7 +411,7 @@ async fn change_keys(
         .bind(&name)
         .execute(&s.pool)
         .await?;
-    // Los demás nodos las reciben en la próxima vuelta del reconciliador.
+    s.stores_changed.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -316,7 +479,7 @@ async fn delete_store(
 /// fallo se registra y no corta: las copias a ese almacén fallarán con «no está montado». Devuelve
 /// los que fallaron: (nodo, almacén).
 pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiError> {
-    let mut failed = HashSet::new();
+    let mut failed = HashMap::new();
     for store in rows(s).await? {
         let s3 = store.s3.as_deref().map(parse_s3).transpose()?;
         for (node_id, node) in s.all_nodes() {
@@ -329,11 +492,13 @@ pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiErr
             };
             if let Err(e) = r {
                 tracing::error!(node = %node_id, "montar el almacén {}: {e:#}", store.name);
-                failed.insert((node_id, store.name.clone()));
+                failed.insert((node_id, store.name.clone()), format!("{e:#}"));
             }
         }
     }
-    Ok(failed)
+    let unmounted = failed.keys().cloned().collect();
+    *s.store_errors.lock().unwrap() = failed;
+    Ok(unmounted)
 }
 
 /// Monta en los nodos `nodes` los NFS donde tienen discos sus VMs. Devuelve los que fallaron, como
@@ -435,6 +600,96 @@ mod tests {
         let (st, _) = app.call("DELETE", "/api/backup-stores/nube", None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);
         assert_eq!(calls("unmount_backup_store nube"), 1);
+    }
+
+    #[tokio::test]
+    async fn status_joins_every_node_and_says_what_fails() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        let nodes = || app.state.nodes.write().unwrap();
+        nodes().insert("n2".into(), other.clone());
+        *other.thin_pools.lock().unwrap() = vec![nidal_common::ThinPool {
+            name: "vg0/vms".into(),
+            size: 100,
+            free: 60,
+        }];
+        let nas = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
+        app.call("POST", "/api/backup-stores", Some(nas)).await;
+        let nube = json!({"name": "nube", "s3": {"endpoint": "https://s3.example.com", "region": "eu",
+            "bucket": "copias", "access_key": "AK", "secret_key": "secreta1"}});
+        app.call("POST", "/api/backup-stores", Some(nube)).await;
+        for (id, node, store, size) in [
+            ("b1", "local", "local", 1),
+            ("b2", "n2", "local", 2),
+            ("b3", "local", "nas", 4),
+            ("b4", "n2", "nas", 8),
+        ] {
+            sqlx::query(
+                "INSERT INTO backups (id, project_id, instance_name, created_at, size_bytes, file, vcpus, memory_mb, disk_gb, store, node_id)
+                 VALUES (?1, (SELECT id FROM projects LIMIT 1), 'web', 0, ?2, ?1, 1, 512, 10, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(size)
+            .bind(store)
+            .bind(node)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+        // El local tiene los dos; en n2, el NFS no se monta y del S3 aún no sabe nada.
+        *app.node.mounted.lock().unwrap() =
+            [("nas".into(), Some((1000, 400))), ("nube".into(), None)].into();
+        other
+            .fail_mount
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        super::mount_all(&app.state).await.unwrap();
+
+        let (st, v) = app.call("GET", "/api/stores", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(!v.to_string().contains("secreta1"), "{v}");
+        let brief: Vec<_> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                json!([
+                    r["name"],
+                    r["kind"],
+                    r["node"],
+                    r["free"],
+                    r["backups"],
+                    r["backup_bytes"]
+                ])
+            })
+            .collect();
+        assert_eq!(
+            json!(brief),
+            json!([
+                ["local", "local", "local", null, 1, 1],
+                ["local", "local", "n2", null, 1, 2],
+                ["vg0/vms", "lvm", "n2", 60, 0, 0],
+                ["nas", "nfs", null, 400, 2, 12],
+                ["nube", "s3", null, null, 0, 0],
+            ])
+        );
+        assert_eq!(v[3]["target"], "nas.lan:/srv");
+        assert_eq!(
+            v[3]["problems"],
+            json!([{"node": "n2", "message": "fallo programado"}])
+        );
+        assert_eq!(v[4]["target"], "https://s3.example.com/copias");
+        assert_eq!(
+            v[4]["problems"],
+            json!([{"node": "n2", "message": "todavía no está montado"}])
+        );
+        // Montado, pero sin contestar.
+        app.node.mounted.lock().unwrap().insert("nas".into(), None);
+        let (_, v) = app.call("GET", "/api/stores", None).await;
+        assert_eq!(
+            v[3]["problems"][0]["message"],
+            "el servidor NFS no responde"
+        );
+        assert_eq!(v[3]["total"], serde_json::Value::Null);
     }
 
     #[tokio::test]

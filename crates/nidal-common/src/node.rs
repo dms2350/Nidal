@@ -305,6 +305,9 @@ pub trait NodeApi: Send + Sync {
     /// Da al nodo el almacén S3 `name` y sus claves. Si es nuevo o ha cambiado, falla si no se puede
     /// escribir y borrar en él.
     async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()>;
+    /// Los que tiene montados o de los que tiene las claves (sin `local`), con lo que les cabe y lo que
+    /// les queda, en bytes. Sin ello, un S3, que no lo dice, o un NFS que no contesta.
+    async fn mounted_stores(&self) -> anyhow::Result<HashMap<String, Option<(u64, u64)>>>;
     /// Desmonta u olvida el almacén `name`; si no lo tenía no es un error.
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()>;
     /// Guarda el disco de una VM parada como imagen qcow2 plana.

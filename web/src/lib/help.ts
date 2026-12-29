@@ -94,6 +94,10 @@ export const HELP = {
 		es: { title: 'Redes', body: ['Red interna: Nidal reparte las IPs y las VMs salen a Internet por el host. Cada nodo tiene la suya, así que dos VMs en nodos distintos no se ven por ella.', 'Red local (puente): las VMs son un equipo más de tu red física. Una VLAN va por ese mismo cable, y el switch tiene que llevarla etiquetada.'] },
 		en: { title: 'Networks', body: ['Internal network: Nidal hands out the IPs and VMs reach the Internet through the host. Each node has its own, so two VMs on different nodes do not see each other through it.', 'Local network (bridge): VMs are just another machine on your physical network. A VLAN uses that same cable, and the switch must carry it tagged.'] }
 	},
+	stores: {
+		es: { title: 'Almacenes', body: ['Dónde se guarda todo: la carpeta de cada nodo, sus pools de LVM-thin y los almacenes NFS y S3, que son de todos los nodos.', 'Un NFS o un S3 que algún nodo no pueda usar dice en cuál y por qué. Nidal lo vuelve a intentar solo cada medio minuto.', 'Quitar un almacén no borra lo que haya en él, y no se puede mientras tenga discos de VMs, copias o tareas programadas.'] },
+		en: { title: 'Stores', body: ['Where everything is kept: the folder of each node, its LVM-thin pools, and the NFS and S3 stores, which belong to all nodes.', 'An NFS or S3 store that some node cannot use says which one and why. Nidal tries again by itself every half minute.', 'Removing a store does not delete what is in it, and it cannot be done while it holds VM disks, backups or scheduled jobs.'] }
+	},
 	backups: {
 		es: { title: 'Copias', body: ['Se hacen con la VM encendida y guardan todos sus discos. Con el QEMU Guest Agent dentro de la VM salen más limpias: congela un instante sus sistemas de ficheros.', 'Una copia en el mismo host no te salva si se rompe el host: usa un almacén NFS o S3. Y comprueba las copias de vez en cuando.', 'Una copia se puede restaurar sobre su VM, apagada, o como una VM nueva.'] },
 		en: { title: 'Backups', body: ['They are made with the VM running and include all its disks. With the QEMU Guest Agent inside the VM they are cleaner: it freezes the filesystems for a moment.', 'A backup on the same host does not help if the host breaks: use an NFS or S3 store. And verify your backups now and then.', 'A backup can be restored over its VM, powered off, or as a new VM.'] }
@@ -119,6 +123,7 @@ const PAGES: Record<string, HelpId> = {
 	quota: 'quota',
 	firewall: 'firewall',
 	network: 'network',
+	stores: 'stores',
 	backups: 'backups',
 	images: 'images'
 };

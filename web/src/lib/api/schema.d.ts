@@ -1355,6 +1355,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Todos los almacenes de todos los nodos, con su espacio y su contenido. */
+        get: operations["store_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks": {
         parameters: {
             query?: never;
@@ -2695,6 +2712,43 @@ export interface components {
              *     memoria guardada.
              */
             force?: boolean;
+        };
+        /** @enum {string} */
+        StoreKind: "local" | "nfs" | "s3" | "lvm";
+        StoreProblem: {
+            message: string;
+            /** @description Id del nodo. */
+            node: string;
+        };
+        /** @description Un almacén, con lo que guarda y cómo está. */
+        StoreStatus: {
+            /**
+             * Format: int64
+             * @description Lo que ocupan sus copias.
+             */
+            backup_bytes: number;
+            /** Format: int64 */
+            backups: number;
+            /** Format: int64 */
+            free?: number | null;
+            kind: components["schemas"]["StoreKind"];
+            name: string;
+            /** @description Id del nodo que lo tiene; `null` si es de todos. */
+            node?: string | null;
+            /** @description Nodos que no lo pueden usar ahora. */
+            problems: components["schemas"]["StoreProblem"][];
+            /** @description De dónde sale, en un NFS o un S3. */
+            target?: string | null;
+            /**
+             * Format: int64
+             * @description En bytes; `null` si no se sabe. Un S3 no lo dice.
+             */
+            total?: number | null;
+            /**
+             * Format: int64
+             * @description VMs con sus discos aquí.
+             */
+            vms: number;
         };
         /** @description Respuesta de las operaciones que lanzan una tarea (202). */
         TaskRef: {
@@ -7428,6 +7482,40 @@ export interface operations {
             };
             /** @description Es un rol predefinido, o algún usuario o grupo lo tiene */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    store_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Los de cada nodo primero */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStatus"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Audit */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

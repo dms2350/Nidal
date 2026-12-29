@@ -541,7 +541,7 @@ pub fn spawn_stores(state: AppState) -> JoinHandle<()> {
             if let Err(e) = r {
                 error!("almacenes: {e:?}");
             }
-            tokio::time::sleep(PERIOD).await;
+            let _ = tokio::time::timeout(PERIOD, state.stores_changed.notified()).await;
         }
     })
 }

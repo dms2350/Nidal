@@ -536,6 +536,9 @@ impl NodeApi for RemoteNode {
         })
         .await
     }
+    async fn mounted_stores(&self) -> anyhow::Result<HashMap<String, Option<(u64, u64)>>> {
+        self.call(Call::MountedStores).await
+    }
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
         self.call(Call::UnmountBackupStore(name.to_owned())).await
     }

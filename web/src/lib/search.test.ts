@@ -17,7 +17,7 @@ describe('searchRows', () => {
 	it('también redes y almacenes', () => {
 		const nets = [{ name: 'lan' }] as NetworkView[];
 		const stores = [{ name: 'nas' }] as BackupStore[];
-		expect(searchRows([], [], 'na', nets, stores).map((x) => x.href)).toEqual(['/backups']);
+		expect(searchRows([], [], 'na', nets, stores).map((x) => x.href)).toEqual(['/stores']);
 		expect(searchRows([], [], 'red', nets, stores).map((x) => x.name)).toEqual(['lan']);
 	});
 

@@ -6,10 +6,12 @@
 //! qcow2 temporales, que después se comprimen; apagada, basta `qemu-img convert`. El clonado de una
 //! VM encendida usa el mismo mecanismo (`clone_disks`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, ensure};
+use futures_util::future::join_all;
 use nidal_common::{
     BackupChain, ImageError, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file,
     backup_state_file, is_export, is_hostname, is_image_name, is_server,
@@ -29,6 +31,9 @@ use crate::storage::{
     StorageError, convert, copied_size, copy_state, drop_all_snapshot_state, drop_snapshots,
     ensure_space, instance_dir, prepare, qemu_img, virtual_size, vm_disks,
 };
+
+/// Lo que se espera a que un servidor NFS diga cuánto le queda; el control espera 5 s.
+const SPACE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Nombre de fichero de copia aceptable: sin rutas y acabado en `.qcow2`.
 pub fn is_backup_file(name: &str) -> bool {
@@ -138,6 +143,29 @@ pub async fn store_dir(data_dir: &Path, store: &str) -> anyhow::Result<PathBuf> 
         "el almacén de copias {store} no está montado"
     );
     Ok(dir)
+}
+
+/// Almacenes montados, con lo que les cabe y lo que les queda; `None` si su servidor no contesta.
+pub async fn mounted(data_dir: &Path) -> anyhow::Result<HashMap<String, Option<(u64, u64)>>> {
+    let mut names = vec![];
+    // Listar la carpeta de los puntos de montaje no pregunta nada a los servidores.
+    match tokio::fs::read_dir(data_dir.join("backup-stores")).await {
+        Ok(mut dirs) => {
+            while let Some(d) = dirs.next_entry().await? {
+                names.extend(d.file_name().into_string().ok());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let info = tokio::fs::read_to_string("/proc/self/mountinfo").await?;
+    names.retain(|n| is_mount_point(&info, &store_mount_dir(data_dir, n)));
+    let ask = names.into_iter().map(|name| async {
+        let dir = store_mount_dir(data_dir, &name);
+        let space = tokio::time::timeout(SPACE_TIMEOUT, crate::metrics::disk_space(&dir)).await;
+        (name, space.ok().and_then(Result::ok))
+    });
+    Ok(join_all(ask).await.into_iter().collect())
 }
 
 /// Desmonta el almacén y borra su carpeta vacía; si no estaba montado no es un error.

@@ -101,6 +101,10 @@ pub struct AppState {
     pub ca: Option<Arc<ca::ControlCa>>,
     /// Nodos remotos que no responden al latido (alta disponibilidad).
     pub down: Arc<ha::Down>,
+    /// Despierta al bucle que los monta: hay uno nuevo o ha cambiado.
+    pub stores_changed: Arc<tokio::sync::Notify>,
+    /// Por qué no se pudo montar cada almacén la última vez, por (nodo, almacén).
+    pub store_errors: Arc<Mutex<HashMap<(String, String), String>>>,
     /// VMs que se encenderán cuando pase la espera de la anterior.
     pub delayed: Arc<Mutex<HashSet<Uuid>>>,
     /// VMs a las que se está esperando para apagarse: avisar corta la espera y la corriente.
@@ -127,6 +131,8 @@ impl AppState {
             notify_webhook: None,
             ca: None,
             down: Arc::default(),
+            stores_changed: Arc::default(),
+            store_errors: Arc::default(),
             delayed: Arc::default(),
             stopping: Arc::default(),
         }

@@ -19,7 +19,7 @@ export function searchRows(nodes: NodeEntry[], vms: Instance[], q: string, netwo
 		...nodes.map((n) => ({ kind: 'node' as const, id: n.id, name: n.name, href: `/nodes/${encodeURIComponent(n.id)}`, node: n.name, vms: n.instances })),
 		...vms.map((v) => ({ kind: 'vm' as const, id: v.id, name: v.name, href: `/vms/${v.id}`, node: nodes.find((n) => n.id === v.node)?.name ?? v.node, vm: v })),
 		...networks.map((n) => ({ kind: 'net' as const, id: n.name, name: n.name, href: '/network', node: '' })),
-		...stores.map((s) => ({ kind: 'store' as const, id: s.name, name: s.name, href: '/backups', node: '' }))
+		...stores.map((s) => ({ kind: 'store' as const, id: s.name, name: s.name, href: '/stores', node: '' }))
 	];
 	const words = q.toLowerCase().split(/\s+/).filter(Boolean);
 	const text = (r: SearchRow) => [r.name, KIND[r.kind], r.node, r.vm?.observed_state ?? '', ...(r.vm?.tags ?? [])].join(' ').toLowerCase();

@@ -68,7 +68,7 @@
 {#snippet storeItems(node?: string)}
 	{#each stores as s (s.name)}
 		<li class="flex">
-			<a href="/backups{q(node)}" class="{item} text-slate-600" title={t('tree.store', { name: s.name })}>
+			<a href="/stores{q(node)}" class="{item} text-slate-600" title={t('tree.store', { name: s.name })}>
 				<Icon name="disk" size={14} /><span class="truncate">{s.name}</span>
 			</a>
 		</li>

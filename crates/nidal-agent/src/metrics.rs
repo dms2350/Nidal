@@ -192,6 +192,7 @@ pub async fn disk_space(dir: &Path) -> anyhow::Result<(u64, u64)> {
     let out = Command::new("df")
         .args(["-B1", "--output=size,avail"])
         .arg(dir)
+        .kill_on_drop(true)
         .output()
         .await
         .context("no se pudo ejecutar df")?;
