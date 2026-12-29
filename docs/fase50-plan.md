@@ -58,6 +58,18 @@ Campos del mapeo dejados fuera de la v0.50.3:
 - Elegir entre LVM y LVM-thin: Nidal solo usa volúmenes finos.
 - ZFS y RAID: fuera por ligereza, como en la v0.50.0.
 
+## Decisiones de la v0.50.4
+
+- **D18. Solo guarda copias, y solo de las VMs de su nodo.** Para discos de VMs ya está LVM-thin. Sus copias se restauran y se convierten en imagen en ese nodo, como las de la carpeta local.
+- **D19. Es una fila más de `backup_stores`,** con el nodo y el UUID del sistema de ficheros (migración 0057): se monta por el UUID, porque `/dev/sdb` puede cambiar de nombre. Si el disco no está, el almacén falla y no se escribe en la carpeta vacía de debajo.
+- **D20. ext4 en el disco entero, sin particiones:** ya está en todos los nodos.
+- **D21. Quitarlo no borra nada,** y avisa de que desde la web no se puede volver a usar ese disco: para eso está desactivarlo.
+
+Campos del mapeo dejados fuera de la v0.50.4:
+
+- Elegir el sistema de ficheros (ext4 o xfs): para copias da lo mismo.
+- Volver a añadir un disco que ya tiene copias: se monta a mano.
+
 Campos del mapeo dejados fuera de la v0.50.0:
 
 - Elegir qué guarda cada almacén: cada tipo guarda siempre lo mismo.
@@ -75,3 +87,5 @@ v0.50.1: en un navegador, desactivar, activar y editar un NFS y un S3. Con dos n
 v0.50.2: en un navegador, con una VM, una copia y un historial de un mes sembrado en la base: la ficha de la carpeta, de un pool, de un NFS que falla y de uno que no existe, el árbol y el móvil.
 
 v0.50.3: en un navegador, con dos discos virtuales, uno vacío y otro con ext4: solo el vacío lo ofrece, un nombre no válido, crear el pool y abrir su ficha; por la API, los que no están vacíos o no existen. Con LVM de verdad (también en la CI): un disco con datos y uno donde no cabe se quedan como estaban. Sin probar: un disco físico.
+
+v0.50.4: en un navegador, con un disco virtual: crearlo, una copia de una VM, comprobarla, restaurarla, desactivar, activar y quitar. Con dos nodos de pruebas, que el otro ni lo monta ni guarda copias en él. Con discos en ficheros (también en la CI), el formato y el montaje, y que sin el disco no se monta nada. Sin probar: un disco físico.

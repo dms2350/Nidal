@@ -656,7 +656,7 @@ pub struct StorePoint {
 }
 
 /// Clave de un almacén en `store_metrics`; `node`, si es de uno solo.
-fn store_key(node: Option<&str>, name: &str) -> String {
+pub(crate) fn store_key(node: Option<&str>, name: &str) -> String {
     node.map_or(name.to_owned(), |n| format!("{n}/{name}"))
 }
 

@@ -186,6 +186,10 @@ pub trait NodeApi: Send + Sync {
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>>;
     /// Hace del disco `disk` un pool de volúmenes finos, `<name>/vms`. Se niega si no está vacío.
     async fn create_thin_pool(&self, disk: &str, name: &str) -> anyhow::Result<()>;
+    /// Da al disco `disk` un sistema de ficheros con ese UUID. Se niega si no está vacío.
+    async fn format_disk(&self, disk: &str, uuid: Uuid) -> anyhow::Result<()>;
+    /// Monta como almacén de copias el sistema de ficheros con ese UUID, si no lo está ya.
+    async fn mount_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()>;
     /// Servicios de Nidal en el nodo, sin los de cada VM.
     async fn services(&self) -> anyhow::Result<Vec<Service>>;
     /// Reinicia uno de ellos sin tocar las VMs. El de Nidal se reinicia después de contestar.

@@ -1136,6 +1136,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/disk-stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Da formato a un disco vacío y lo deja como almacén de copias de ese nodo. */
+        post: operations["create_disk_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/disks": {
         parameters: {
             query?: never;
@@ -1679,6 +1696,8 @@ export interface components {
             export?: string | null;
             /** @description `local` o el nombre dado al crearlo. */
             name: string;
+            /** @description Id del nodo que tiene el disco, si es la carpeta de un disco: solo guarda copias de sus VMs. */
+            node?: string | null;
             s3?: components["schemas"]["S3Target"] | null;
             /** @description Servidor NFS (nombre o IP); `null` en los demás. */
             server?: string | null;
@@ -1799,6 +1818,12 @@ export interface components {
             name: string;
             s3?: components["schemas"]["S3Store"] | null;
             server?: string;
+        };
+        CreateDiskStore: {
+            /** @description Disco vacío del nodo, como `/dev/sdb`. */
+            disk: string;
+            /** @description Nombre del almacén. */
+            name: string;
         };
         CreateGroup: {
             name: string;
@@ -2758,7 +2783,7 @@ export interface components {
             force?: boolean;
         };
         /** @enum {string} */
-        StoreKind: "local" | "nfs" | "s3" | "lvm";
+        StoreKind: "local" | "nfs" | "s3" | "lvm" | "disk";
         /** @description Uso de un almacén, para su gráfica. */
         StorePoint: {
             /**
@@ -3469,7 +3494,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Borrado (lo que haya en el recurso NFS o en el bucket no se toca) */
+            /** @description Borrado (lo que haya en el recurso NFS, en el bucket o en el disco no se toca) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -4745,7 +4770,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description El almacén está desactivado */
+            /** @description El almacén está desactivado, o en un disco de otro nodo */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6708,6 +6733,66 @@ export interface operations {
             };
             /** @description El nodo no responde */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_disk_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDiskStore"];
+            };
+        };
+        responses: {
+            /** @description Creado; se monta al momento */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify o Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el nodo */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El disco no está vacío o no existe, ya hay un almacén con ese nombre, o el nodo no pudo */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

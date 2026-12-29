@@ -19,6 +19,7 @@
 	let dialog = $state<HTMLDialogElement>();
 	/** Disco vacío donde se va a crear un almacén. */
 	let target = $state('');
+	let purpose = $state<'vms' | 'backups'>('vms');
 	let name = $state('');
 	let typed = $state('');
 	let busy = $state(false);
@@ -40,8 +41,8 @@
 		busy = true;
 		failed = null;
 		try {
-			await api('POST', `/api/nodes/${encodeURIComponent(id)}/thin-pools`, { disk: typed, name });
-			created = { name: `${name}/vms`, node: id };
+			await api('POST', `/api/nodes/${encodeURIComponent(id)}/${purpose === 'vms' ? 'thin-pools' : 'disk-stores'}`, { disk: typed, name });
+			created = { name: purpose === 'vms' ? `${name}/vms` : name, node: id };
 			dialog?.close();
 			if (id === node) load(id);
 		} catch (e) {
@@ -145,12 +146,16 @@
 <dialog bind:this={dialog} class="m-auto w-full max-w-md rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="pool-h">
 	<form class="grid gap-3" onsubmit={create}>
 		<h2 id="pool-h">{t('hd.createTitle', { disk: target })}</h2>
-		<p class="text-sm">{t('hd.createHelp')}</p>
+		<div>
+			<label for="pool-use" class="block text-sm">{t('st.holds')}</label>
+			<select id="pool-use" class="input" bind:value={purpose}><option value="vms">{t('hd.forVms')}</option><option value="backups">{t('hd.forBackups')}</option></select>
+		</div>
+		<p class="text-sm">{t(purpose === 'vms' ? 'hd.vmsHelp' : 'hd.backupsHelp')} {t('hd.createHelp')}</p>
 		<ErrorBanner message={failed} />
 		<div>
 			<label for="pool-name" class="block text-sm">{t('col.name')}</label>
 			<input id="pool-name" class="input" bind:value={name} autocomplete="off" maxlength="63" placeholder="datos" required />
-			<p class="mt-1 text-xs text-slate-600">{t('hd.createName', { name: name || 'datos' })}</p>
+			<p class="mt-1 text-xs text-slate-600">{t('hd.nameHelp')}{#if purpose === 'vms'}{' '}{t('hd.createName', { name: name || 'datos' })}{/if}</p>
 		</div>
 		<div>
 			<label for="pool-disk" class="block text-sm">{t('pw.type', { name: target })}</label>

@@ -107,7 +107,7 @@
 	}
 
 	async function remove(s: StoreStatus) {
-		if (!confirm(t('bk.confirmDeleteStore', { name: s.name }))) return;
+		if (!confirm(t(s.kind === 'disk' ? 'st.confirmRemoveDisk' : 'bk.confirmDeleteStore', { name: s.name }))) return;
 		error = null;
 		try {
 			await api('DELETE', `/api/backup-stores/${s.name}`);
@@ -129,7 +129,7 @@
 		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('col.node')}</th><th>{t('col.state')}</th><th>{t('st.space')}</th><th>VMs</th><th>{t('nav.backups')}</th></tr></thead>
 		<tbody>
 			{#each stores as s (`${s.node}/${s.name}`)}
-				{@const actions = !s.node && can('Datastore.Allocate')}
+				{@const actions = s.kind !== 'local' && s.kind !== 'lvm' && can('Datastore.Allocate')}
 				<tr class={[(actions || s.problems.length) && '[&>td]:border-b-0']}>
 					<td><a class="link" href={storeHref(s.name, s.node ?? node)}>{s.name}</a>{#if s.target}<code class="block text-xs">{s.target}</code>{/if}</td>
 					<td>{t(storeKind[s.kind])}<span class="block text-xs text-slate-600">{t(storeHolds[s.kind])}</span></td>
@@ -144,7 +144,7 @@
 							<span class="text-xs text-slate-600">{t('st.free', { free: formatBytes(s.free), total: formatBytes(s.total) })}</span>
 						{:else}–{/if}
 					</td>
-					<td>{s.kind === 's3' ? '–' : s.vms}</td>
+					<td>{s.kind === 's3' || s.kind === 'disk' ? '–' : s.vms}</td>
 					<td>{#if s.kind === 'lvm'}–{:else}{s.backups}{#if s.backups}{' '}<span class="text-xs text-slate-600">({formatBytes(s.backup_bytes)})</span>{/if}{/if}</td>
 				</tr>
 				{#if actions || s.problems.length}
@@ -153,7 +153,7 @@
 							{#each s.problems as p (p.node)}<p class="mb-2 text-sm text-red-800">{#if !s.node}{nodeName(p.node)}:{' '}{/if}{p.message}</p>{/each}
 							{#if actions}
 								<div class="flex gap-1">
-									<button type="button" class="btn btn-sm" aria-label={t('st.editLabel', { name: s.name })} onclick={() => edit(s)}>{t('common.edit')}</button>
+									{#if s.kind !== 'disk'}<button type="button" class="btn btn-sm" aria-label={t('st.editLabel', { name: s.name })} onclick={() => edit(s)}>{t('common.edit')}</button>{/if}
 									<button type="button" class="btn btn-sm" disabled={busy} aria-label={t(s.enabled ? 'st.disableLabel' : 'st.enableLabel', { name: s.name })} onclick={() => toggle(s)}>{t(s.enabled ? 'st.disable' : 'st.enable')}</button>
 									<button type="button" class="btn btn-sm btn-danger" aria-label={t('st.removeLabel', { name: s.name })} onclick={() => remove(s)}>{t('st.remove')}</button>
 								</div>

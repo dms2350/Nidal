@@ -430,6 +430,8 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::UsbDevices => v(node.usb_devices().await?)?,
         Call::HostDisks => v(node.host_disks().await?)?,
         Call::CreateThinPool { disk, name } => v(node.create_thin_pool(&disk, &name).await?)?,
+        Call::FormatDisk { disk, uuid } => v(node.format_disk(&disk, uuid).await?)?,
+        Call::MountDiskStore { name, uuid } => v(node.mount_disk_store(&name, uuid).await?)?,
         Call::Services => v(node.services().await?)?,
         Call::RestartService(name) => v(node.restart_service(&name).await?)?,
         Call::Power(action) => v(node.power(action).await?)?,

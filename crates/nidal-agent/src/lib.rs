@@ -1031,6 +1031,14 @@ impl NodeApi for Agent {
         disks::create_pool(disk, name).await
     }
 
+    async fn format_disk(&self, disk: &str, uuid: Uuid) -> anyhow::Result<()> {
+        disks::format(disk, uuid).await
+    }
+
+    async fn mount_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()> {
+        backup::mount_disk(&self.data_dir, name, uuid).await
+    }
+
     async fn services(&self) -> anyhow::Result<Vec<Service>> {
         services::list().await
     }

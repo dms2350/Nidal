@@ -13,6 +13,7 @@ use tokio::time::timeout;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
+use uuid::Uuid;
 
 use crate::AppState;
 use crate::auth::{AuthUser, now};
@@ -28,6 +29,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(store_status))
         .routes(routes!(update_store, delete_store))
         .routes(routes!(change_keys))
+        .routes(routes!(create_disk_store))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -42,6 +44,8 @@ pub struct BackupStore {
     pub s3: Option<S3Target>,
     /// Desactivado, no se monta en ningún nodo.
     pub enabled: bool,
+    /// Id del nodo que tiene el disco, si es la carpeta de un disco: solo guarda copias de sus VMs.
+    pub node: Option<String>,
 }
 
 /// Un recurso NFS (`server` y `export`) o un bucket S3 (`s3`).
@@ -85,6 +89,21 @@ struct StoreRow {
     /// JSON de `S3Store`.
     s3: Option<String>,
     enabled: bool,
+    /// Nodo que tiene el disco, y el UUID de su sistema de ficheros; `None` en los demás.
+    node_id: Option<String>,
+    disk: Option<String>,
+}
+
+impl StoreRow {
+    fn disk(&self) -> Result<Option<Uuid>, ApiError> {
+        let uuid = self.disk.as_deref().map(Uuid::parse_str).transpose();
+        uuid.map_err(|e| ApiError::Internal(format!("disco del almacén {}: {e}", self.name)))
+    }
+
+    /// ¿Lo usa ese nodo? Uno en un disco es solo del suyo.
+    fn is_on(&self, node: &str) -> bool {
+        self.node_id.as_deref().is_none_or(|n| n == node)
+    }
 }
 
 fn parse_s3(json: &str) -> Result<S3Store, ApiError> {
@@ -92,16 +111,20 @@ fn parse_s3(json: &str) -> Result<S3Store, ApiError> {
 }
 
 async fn rows(s: &AppState) -> Result<Vec<StoreRow>, sqlx::Error> {
-    sqlx::query_as("SELECT name, server, export, s3, enabled FROM backup_stores ORDER BY name")
-        .fetch_all(&s.pool)
-        .await
+    sqlx::query_as(
+        "SELECT name, server, export, s3, enabled, node_id, disk FROM backup_stores ORDER BY name",
+    )
+    .fetch_all(&s.pool)
+    .await
 }
 
 async fn row(s: &AppState, name: &str) -> Result<Option<StoreRow>, sqlx::Error> {
-    sqlx::query_as("SELECT name, server, export, s3, enabled FROM backup_stores WHERE name = ?")
-        .bind(name)
-        .fetch_optional(&s.pool)
-        .await
+    sqlx::query_as(
+        "SELECT name, server, export, s3, enabled, node_id, disk FROM backup_stores WHERE name = ?",
+    )
+    .bind(name)
+    .fetch_optional(&s.pool)
+    .await
 }
 
 /// 409 si el almacén está desactivado. `local` y los pools no se desactivan.
@@ -112,6 +135,11 @@ pub(crate) async fn check_enabled(s: &AppState, name: &str) -> Result<(), ApiErr
         ))),
         _ => Ok(()),
     }
+}
+
+/// Nodo que tiene el almacén en un disco suyo; `None` si es de otro tipo.
+pub(crate) async fn disk_node(s: &AppState, name: &str) -> Result<Option<String>, sqlx::Error> {
+    Ok(row(s, name).await?.and_then(|r| r.node_id))
 }
 
 /// Lo quita de todos los nodos. Devuelve los que fallaron: (nodo, motivo).
@@ -150,15 +178,26 @@ async fn try_s3(s: &AppState, name: &str, s3: &S3Store) -> Result<(), ApiError> 
         })
 }
 
-fn validate(req: &CreateBackupStore) -> Result<(), ApiError> {
-    let mut errs = Vec::new();
-    if !is_hostname(&req.name) || req.name == LOCAL {
-        errs.push(FieldError {
-            field: "name",
-            message: "minúsculas, cifras y guiones, empezando por letra; `local` está reservado"
-                .into(),
-        });
+fn name_error(name: &str) -> Option<FieldError> {
+    (!is_hostname(name) || name == LOCAL).then(|| FieldError {
+        field: "name",
+        message: "minúsculas, cifras y guiones, empezando por letra; `local` está reservado".into(),
+    })
+}
+
+fn taken(name: &str) -> ApiError {
+    ApiError::Conflict(format!("ya existe el almacén {name}"))
+}
+
+fn insert_error(name: &str, e: sqlx::Error) -> ApiError {
+    match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => taken(name),
+        _ => e.into(),
     }
+}
+
+fn validate(req: &CreateBackupStore) -> Result<(), ApiError> {
+    let mut errs = Vec::from_iter(name_error(&req.name));
     if let Some(s3) = &req.s3 {
         errs.extend(validate_s3(s3));
     } else if !is_server(&req.server) {
@@ -187,16 +226,18 @@ pub async fn fetch_stores(s: &AppState) -> Result<Vec<BackupStore>, ApiError> {
         export: None,
         s3: None,
         enabled: true,
+        node: None,
     }];
     for r in rows(s).await? {
         let s3 = r.s3.as_deref().map(parse_s3).transpose()?;
-        let nfs = s3.is_none();
+        let nfs = s3.is_none() && r.disk.is_none();
         stores.push(BackupStore {
             name: r.name,
             server: nfs.then_some(r.server),
             export: nfs.then_some(r.export),
             s3: s3.map(|s| s.target),
             enabled: r.enabled,
+            node: r.node_id,
         });
     }
     Ok(stores)
@@ -226,6 +267,8 @@ pub enum StoreKind {
     S3,
     /// Pool de volúmenes finos de un nodo: solo discos de VMs.
     Lvm,
+    /// Carpeta en un disco de un nodo: solo copias de sus VMs.
+    Disk,
 }
 
 /// Un almacén, con lo que guarda y cómo está.
@@ -345,12 +388,14 @@ pub(crate) async fn all_status(s: &AppState) -> Result<Vec<StoreStatus>, ApiErro
         let s3 = r.s3.as_deref().map(parse_s3).transpose()?.map(|s| s.target);
         let kind = if s3.is_some() {
             StoreKind::S3
+        } else if r.disk.is_some() {
+            StoreKind::Disk
         } else {
             StoreKind::Nfs
         };
-        let mut store = status(&r.name, kind, None);
+        let mut store = status(&r.name, kind, r.node_id.as_deref());
         store.enabled = r.enabled;
-        store.target = Some(match s3 {
+        store.target = r.disk.is_none().then(|| match s3 {
             Some(t) => {
                 let parts = [t.endpoint, t.bucket, t.prefix];
                 let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
@@ -358,7 +403,7 @@ pub(crate) async fn all_status(s: &AppState) -> Result<Vec<StoreStatus>, ApiErro
             }
             None => format!("{}:{}", r.server, r.export),
         });
-        for (id, _, mounted) in &nodes {
+        for (id, _, mounted) in nodes.iter().filter(|n| r.is_on(&n.0)) {
             let error = errors.get(&(id.clone(), r.name.clone())).cloned();
             let problem = match mounted.as_ref().map(|m| m.get(&r.name)) {
                 // Desactivado, solo falla si sigue montado porque algo lo usa.
@@ -369,6 +414,7 @@ pub(crate) async fn all_status(s: &AppState) -> Result<Vec<StoreStatus>, ApiErro
                     continue;
                 }
                 Ok(Some(None)) if kind == StoreKind::S3 => continue,
+                Ok(Some(None)) if kind == StoreKind::Disk => "el disco no responde".to_owned(),
                 Ok(Some(None)) => "el servidor NFS no responde".to_owned(),
                 Ok(None) => error.unwrap_or_else(|| "todavía no está montado".into()),
                 Err(e) => e.clone(),
@@ -397,12 +443,11 @@ async fn create_store(
 ) -> Result<(StatusCode, Json<BackupStore>), ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
     validate(&req)?;
-    let taken = || ApiError::Conflict(format!("ya existe el almacén {}", req.name));
     let mut json = None;
     if let Some(s3) = &req.s3 {
         // Antes de dárselo al nodo, que lo cambiaría por el que ya hay.
         if super::backups::check_store(&s, &req.name).await.is_ok() {
-            return Err(taken());
+            return Err(taken(&req.name));
         }
         try_s3(&s, &req.name, s3).await?;
         json = Some(serde_json::to_string(s3).map_err(|e| ApiError::Internal(e.to_string()))?);
@@ -425,10 +470,7 @@ async fn create_store(
     .bind(now())
     .execute(&s.pool)
     .await
-    .map_err(|e| match &e {
-        sqlx::Error::Database(d) if d.is_unique_violation() => taken(),
-        _ => e.into(),
-    })?;
+    .map_err(|e| insert_error(&req.name, e))?;
     s.stores_changed.notify_one();
     let nfs = req.s3.is_none();
     Ok((
@@ -439,8 +481,62 @@ async fn create_store(
             export: nfs.then_some(req.export),
             s3: req.s3.map(|s| s.target),
             enabled: true,
+            node: None,
         }),
     ))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct CreateDiskStore {
+    /// Disco vacío del nodo, como `/dev/sdb`.
+    disk: String,
+    /// Nombre del almacén.
+    name: String,
+}
+
+/// Da formato a un disco vacío y lo deja como almacén de copias de ese nodo.
+#[utoipa::path(post, path = "/api/nodes/{id}/disk-stores", params(("id" = String, Path, description = "Id del nodo")), request_body = CreateDiskStore, responses(
+    (status = 201, description = "Creado; se monta al momento"),
+    (status = 400, description = "Nombre no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify o Datastore.Allocate"),
+    (status = 404, description = "No existe el nodo"),
+    (status = 409, description = "El disco no está vacío o no existe, ya hay un almacén con ese nombre, o el nodo no pudo"),
+))]
+async fn create_disk_store(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<CreateDiskStore>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    u.require(Priv::DatastoreAllocate, None)?;
+    let node = super::backups::node_by_id(&s, &id)?;
+    if let Some(e) = name_error(&req.name) {
+        return Err(ApiError::Validation(vec![e]));
+    }
+    let uuid = Uuid::new_v4();
+    // Antes que el disco: reserva el nombre. Hasta que tenga formato, montarlo falla sin más.
+    sqlx::query(
+        "INSERT INTO backup_stores (name, server, export, node_id, disk, created_at) VALUES (?, '', '', ?, ?, ?)",
+    )
+    .bind(&req.name)
+    .bind(&id)
+    .bind(uuid.to_string())
+    .bind(now())
+    .execute(&s.pool)
+    .await
+    .map_err(|e| insert_error(&req.name, e))?;
+    if let Err(e) = node.format_disk(&req.disk, uuid).await {
+        sqlx::query("DELETE FROM backup_stores WHERE name = ?")
+            .bind(&req.name)
+            .execute(&s.pool)
+            .await?;
+        return Err(ApiError::Conflict(format!("{e:#}")));
+    }
+    tracing::info!(node = %id, "el usuario {} creó el almacén {} en {}", u.user_id, req.name, req.disk);
+    s.stores_changed.notify_one();
+    Ok(StatusCode::CREATED)
 }
 
 #[utoipa::path(put, path = "/api/backup-stores/{name}/keys", params(("name" = String, Path, description = "Almacén S3")), request_body = S3Keys, responses(
@@ -500,7 +596,8 @@ async fn update_store(
     let s3_fields = [&req.endpoint, &req.region, &req.access_key, &req.secret_key]
         .iter()
         .any(|f| f.is_some());
-    if s3.is_some() && nfs_fields || s3.is_none() && s3_fields {
+    let nfs = s3.is_none() && old.disk.is_none();
+    if !nfs && nfs_fields || s3.is_none() && s3_fields {
         return Err(ApiError::Validation(vec![FieldError {
             field: if nfs_fields { "server" } else { "endpoint" },
             message: "este almacén es de otro tipo".into(),
@@ -524,7 +621,9 @@ async fn update_store(
         set(&mut s3.secret_key, req.secret_key);
     }
     new.s3 = s3;
-    validate(&new)?;
+    if old.disk.is_none() {
+        validate(&new)?;
+    }
 
     let enabled = req.enabled.unwrap_or(old.enabled);
     if old.enabled && !enabled {
@@ -584,7 +683,7 @@ async fn update_store(
 }
 
 #[utoipa::path(delete, path = "/api/backup-stores/{name}", params(("name" = String, Path, description = "Almacén")), responses(
-    (status = 204, description = "Borrado (lo que haya en el recurso NFS o en el bucket no se toca)"),
+    (status = 204, description = "Borrado (lo que haya en el recurso NFS, en el bucket o en el disco no se toca)"),
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta Datastore.Allocate"),
     (status = 404, description = "No existe"),
@@ -626,6 +725,7 @@ async fn delete_store(
             "{vms} VMs tienen sus discos en {name}: bórralas antes"
         )));
     }
+    let node = disk_node(&s, &name).await?;
     let gone = sqlx::query("DELETE FROM backup_stores WHERE name = ?")
         .bind(&name)
         .execute(&s.pool)
@@ -635,7 +735,7 @@ async fn delete_store(
         return Err(ApiError::NotFound(format!("almacén {name} no encontrado")));
     }
     sqlx::query("DELETE FROM store_metrics WHERE store_id = ?")
-        .bind(&name)
+        .bind(crate::metrics::store_key(node.as_deref(), &name))
         .execute(&s.pool)
         .await?;
     // Después de borrar la fila, para que el reconciliador no lo vuelva a montar.
@@ -662,10 +762,15 @@ pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiErr
             continue;
         }
         let s3 = store.s3.as_deref().map(parse_s3).transpose()?;
+        let disk = store.disk()?;
         for (node_id, node) in s.all_nodes() {
-            let r = match &s3 {
-                Some(s3) => node.set_s3_store(&store.name, s3).await,
-                None => {
+            if !store.is_on(&node_id) {
+                continue;
+            }
+            let r = match (&s3, disk) {
+                (Some(s3), _) => node.set_s3_store(&store.name, s3).await,
+                (None, Some(disk)) => node.mount_disk_store(&store.name, disk).await,
+                (None, None) => {
                     node.mount_backup_store(&store.name, &store.server, &store.export)
                         .await
                 }
@@ -964,6 +1069,89 @@ mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
+    /// Un almacén en un disco es de un solo nodo: no se monta en los demás ni guarda copias de sus VMs.
+    #[tokio::test]
+    async fn a_disk_store_belongs_to_one_node() {
+        let app = TestApp::new().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        let nodes = || app.state.nodes.write().unwrap();
+        nodes().insert("n2".into(), other.clone());
+        let url = "/api/nodes/n2/disk-stores";
+        let body = |disk: &str, name: &str| Some(json!({ "disk": disk, "name": name }));
+        let (st, _) = app.call("POST", url, body("/dev/sda", "local")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, v) = app.call("POST", url, body("/dev/sdb", "copias")).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains("no está vacío"), "{v}");
+        // El nombre queda libre si el nodo se niega.
+        let (st, v) = app.call("POST", url, body("/dev/sda", "copias")).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let (st, _) = app.call("POST", url, body("/dev/sda", "copias")).await;
+        assert_eq!(st, StatusCode::CONFLICT, "ya existe");
+        let formats = |c: &&String| c.starts_with("format_disk");
+        assert_eq!(other.calls().iter().filter(formats).count(), 2);
+
+        super::mount_all(&app.state).await.unwrap();
+        let mount = "mount_disk_store copias".to_owned();
+        assert!(other.calls().contains(&mount));
+        assert!(!app.node.calls().contains(&mount));
+        *other.mounted.lock().unwrap() = [("copias".into(), Some((1000, 400)))].into();
+        let (_, v) = app.call("GET", "/api/stores", None).await;
+        let store = v.as_array().unwrap().last().unwrap();
+        assert_eq!(
+            (
+                &store["kind"],
+                &store["node"],
+                &store["free"],
+                &store["target"]
+            ),
+            (&json!("disk"), &json!("n2"), &json!(400), &json!(null))
+        );
+        assert_eq!(store["problems"], json!([]), "el otro nodo no cuenta");
+        let (_, v) = app.call("GET", "/api/backup-stores", None).await;
+        assert_eq!(
+            (&v[1]["node"], &v[1]["server"]),
+            (&json!("n2"), &json!(null))
+        );
+
+        let e = crate::api::instances::check_disk_store(&app.state, "n2", "copias").await;
+        assert!(
+            matches!(e, Err(crate::error::ApiError::Conflict(_))),
+            "{e:?}"
+        );
+        let vm = json!({"name": "web", "image": "debian-13", "vcpus": 1, "memory_mb": 512, "node": "local", "ssh_keys": [crate::testutil::TEST_KEY]});
+        let (st, v) = app.call("POST", "/api/instances", Some(vm)).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let into = Some(json!({ "store": "copias" }));
+        let (st, v) = app.call("POST", "/api/instances/web/backup", into).await;
+        assert_eq!(st, StatusCode::CONFLICT, "la VM está en otro nodo: {v}");
+
+        let patch = async |body| {
+            app.call("PATCH", "/api/backup-stores/copias", Some(body))
+                .await
+                .0
+        };
+        assert_eq!(
+            patch(json!({"server": "nas"})).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            patch(json!({"enabled": false})).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            patch(json!({"enabled": true})).await,
+            StatusCode::NO_CONTENT
+        );
+        let (st, _) = app.call("DELETE", "/api/backup-stores/copias", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert!(
+            other
+                .calls()
+                .contains(&"unmount_backup_store copias".to_owned())
+        );
+    }
+
     #[tokio::test]
     async fn stores_are_listed_created_and_deleted() {
         let app = TestApp::new().await;
@@ -972,7 +1160,7 @@ mod tests {
             (st, v),
             (
                 StatusCode::OK,
-                json!([{"name": "local", "server": null, "export": null, "s3": null, "enabled": true}])
+                json!([{"name": "local", "server": null, "export": null, "s3": null, "enabled": true, "node": null}])
             )
         );
 

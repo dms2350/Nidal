@@ -650,6 +650,18 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn format_disk(&self, disk: &str, _uuid: Uuid) -> anyhow::Result<()> {
+        self.record(&format!("format_disk {disk}"));
+        anyhow::ensure!(disk == "/dev/sda", "el disco {disk} no está vacío");
+        Ok(())
+    }
+
+    async fn mount_disk_store(&self, name: &str, _uuid: Uuid) -> anyhow::Result<()> {
+        self.record(&format!("mount_disk_store {name}"));
+        anyhow::ensure!(!self.fail_mount.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
         let device = |port: &str, id: &str, in_use| UsbDevice {
             port: port.into(),

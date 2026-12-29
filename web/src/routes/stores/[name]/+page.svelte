@@ -127,7 +127,7 @@
 		<Chart range={period === 'hour' ? undefined : PERIODS[period]} title={t(store.kind === 's3' ? 'st.backupSpace' : 'st.space')} unit="bytes" max={store.total ?? undefined} series={[{ label: t('st.used'), color: 'violet', samples: pick(points, (p) => p.used_bytes) }]} />
 	</div>
 
-	{#if store.kind !== 's3'}
+	{#if store.kind !== 's3' && store.kind !== 'disk'}
 		<section class="card table-wrap mt-4" aria-labelledby="vms-h">
 			<h2 id="vms-h">{t('st.vmsHere')}</h2>
 			{#if vms.length}

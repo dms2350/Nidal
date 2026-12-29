@@ -70,8 +70,8 @@
 {/snippet}
 
 {#snippet storeItems(node?: string)}
-	{#each stores as s (s.name)}
-		{@const href = storeHref(s.name, node)}
+	{#each stores.filter((s) => !node || !s.node || s.node === node) as s (s.name)}
+		{@const href = storeHref(s.name, s.node ?? node)}
 		<li class="flex">
 			<a {href} class="{item} text-slate-600" aria-current={here(href)} title={t('tree.store', { name: s.name })}>
 				<Icon name="disk" size={14} /><span class="truncate">{s.name}</span>

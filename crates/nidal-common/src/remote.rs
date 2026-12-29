@@ -174,6 +174,15 @@ pub enum Call {
         disk: String,
         name: String,
     },
+    /// Nuevas en la v0.50.4: un nodo anterior las rechaza.
+    FormatDisk {
+        disk: String,
+        uuid: Uuid,
+    },
+    MountDiskStore {
+        name: String,
+        uuid: Uuid,
+    },
     /// Nuevas en la v0.49.2: un nodo anterior las rechaza.
     Services,
     RestartService(String),

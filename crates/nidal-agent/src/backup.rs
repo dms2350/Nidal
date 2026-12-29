@@ -105,21 +105,38 @@ pub async fn mount_store(
         is_server(server) && is_export(export),
         "servidor o export NFS no válido"
     );
+    // retry=0 y el límite de tiempo: un NAS caído no deja colgado al reconciliador.
+    let options = "nosuid,nodev,noexec,retry=0";
+    mount(data_dir, name, "nfs", options, &nfs_source(server, export)).await
+}
+
+/// Monta como almacén el disco con ese UUID, si no lo está ya.
+pub async fn mount_disk(data_dir: &Path, name: &str, uuid: Uuid) -> anyhow::Result<()> {
+    check_store_name(name)?;
+    let src = format!("UUID={uuid}");
+    mount(data_dir, name, "ext4", "nosuid,nodev,noexec", &src).await
+}
+
+async fn mount(
+    data_dir: &Path,
+    name: &str,
+    fs: &str,
+    options: &str,
+    src: &str,
+) -> anyhow::Result<()> {
     let _guard = MOUNT_LOCK.lock().await;
     let dir = store_mount_dir(data_dir, name);
     if is_mounted(&dir).await? {
         return Ok(());
     }
     tokio::fs::create_dir_all(&dir).await?;
-    let src = nfs_source(server, export);
-    // retry=0 y el límite de tiempo: un NAS caído no deja colgado al reconciliador.
     let mount = Command::new("mount")
-        .args(["-t", "nfs", "-o", "nosuid,nodev,noexec,retry=0", &src])
+        .args(["-t", fs, "-o", options, src])
         .arg(&dir)
         .kill_on_drop(true)
         .output();
     let Ok(out) = tokio::time::timeout(Duration::from_secs(30), mount).await else {
-        bail!("el servidor NFS de {name} ({src}) no responde");
+        bail!("el almacén {name} ({src}) no responde");
     };
     let out = out?;
     if !out.status.success() {

@@ -97,7 +97,7 @@
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
 			// Otro nodo puede tener más CPUs que el local.
 			if (nodes.length > 1) hostCpus = 64;
-			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local' && !s.s3 && s.enabled);
+			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local' && !s.s3 && !s.node && s.enabled);
 			pools = await api<NodeThinPool[]>('GET', '/api/thin-pools').catch(() => []);
 		} catch (e) {
 			error = errorText(e);

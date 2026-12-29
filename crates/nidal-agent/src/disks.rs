@@ -1,6 +1,7 @@
 //! Discos físicos del nodo: qué hay (`lsblk`), en qué se usan y su salud (`smartctl`), y estrenar uno
 //! vacío como almacén.
 
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -9,7 +10,8 @@ use nidal_common::{DiskHealth, HostDisk, SmartValue, is_hostname};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
+use uuid::Uuid;
 
 use crate::lvm;
 
@@ -186,24 +188,58 @@ pub async fn list() -> anyhow::Result<Vec<HostDisk>> {
     Ok(disks)
 }
 
-/// Estrena el disco `path` como pool de volúmenes finos `<name>/vms`. Se vuelve a mirar aquí que está
-/// vacío: desde que se eligió en la web pueden haberlo usado, o ser ya otro disco.
-pub async fn create_pool(path: &str, name: &str) -> anyhow::Result<()> {
+/// Reserva el disco `path` para estrenarlo. Se vuelve a mirar aquí que está vacío: desde que se eligió
+/// en la web pueden haberlo usado, o ser ya otro disco.
+async fn claim(path: &str) -> anyhow::Result<MutexGuard<'static, ()>> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
-    let _one = ONE_AT_A_TIME.lock().await;
-    if !is_hostname(name) {
-        bail!("nombre no válido: {name:?}");
-    }
+    let one = ONE_AT_A_TIME.lock().await;
     let disks = parse_lsblk(&lsblk(&[]).await?)?;
     match disks.iter().find(|d| d.path == path) {
         None => bail!("este nodo no tiene el disco {path}"),
         Some(d) if !d.empty => bail!("el disco {path} no está vacío"),
-        Some(_) => pool_on(path, name).await,
+        Some(_) => Ok(one),
     }
 }
 
+/// Estrena el disco `path` como pool de volúmenes finos `<name>/vms`.
+pub async fn create_pool(path: &str, name: &str) -> anyhow::Result<()> {
+    if !is_hostname(name) {
+        bail!("nombre no válido: {name:?}");
+    }
+    let _one = claim(path).await?;
+    pool_on(path, name).await
+}
+
+/// Estrena el disco `path` con un sistema de ficheros, sin particiones.
+pub async fn format(path: &str, uuid: Uuid) -> anyhow::Result<()> {
+    let _one = claim(path).await?;
+    format_blank(path, uuid).await
+}
+
+async fn format_blank(path: &str, uuid: Uuid) -> anyhow::Result<()> {
+    check_blank(path).await?;
+    // Sin límite de tiempo: en un disco grande tarda. `-m 0`: solo escribe root, sobra la reserva.
+    let out = Command::new("mkfs.ext4")
+        .args(["-q", "-m", "0", "-U", &uuid.to_string(), path])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .context("no se pudo ejecutar mkfs.ext4")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("no se pudo dar formato a {path}: {}", stderr.trim());
+    }
+    Ok(())
+}
+
 async fn pool_on(path: &str, name: &str) -> anyhow::Result<()> {
-    // `lsblk` dice lo que udev vio al conectar el disco; esto lo lee ahora.
+    check_blank(path).await?;
+    Ok(lvm::create_pool(path, name).await?)
+}
+
+/// `lsblk` dice lo que udev vio al conectar el disco; esto lo lee ahora.
+async fn check_blank(path: &str) -> anyhow::Result<()> {
     let out = run("wipefs", &["--noheadings", "--output", "TYPE", path]).await?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -214,7 +250,7 @@ async fn pool_on(path: &str, name: &str) -> anyhow::Result<()> {
     if !found.is_empty() {
         bail!("el disco {path} no está vacío: tiene {}", found.join(", "));
     }
-    Ok(lvm::create_pool(path, name).await?)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -341,10 +377,10 @@ mod tests {
         );
     }
 
-    /// Uno vacío pasa a ser un pool que Nidal ve; uno con datos, o donde no cabe, se queda como estaba.
+    /// Uno vacío pasa a ser un pool o una carpeta que Nidal ve; uno con datos, o donde no cabe, se queda como estaba.
     #[tokio::test]
     #[ignore = "requiere root, dispositivos loop y LVM"]
-    async fn only_an_empty_disk_becomes_a_pool() {
+    async fn only_an_empty_disk_becomes_a_store() {
         const VG: &str = "nidalestreno";
         fn sh(script: &str) -> String {
             let out = std::process::Command::new("sh")
@@ -393,6 +429,23 @@ mod tests {
         let pool = pools.iter().find(|p| p.name == format!("{VG}/vms"));
         assert!(pool.is_some_and(|p| p.free > 800 << 20), "{pools:?}");
         pool_on(&empty.0, "otro").await.unwrap_err();
+
+        let (folder, id) = (disk("carpeta", "64M"), Uuid::new_v4());
+        format_blank(&used.0, id).await.unwrap_err();
+        format_blank(&folder.0, id).await.unwrap();
+        let data = dir.path().join("datos");
+        for _ in 0..2 {
+            crate::backup::mount_disk(&data, "copias", id)
+                .await
+                .unwrap();
+        }
+        let mounted = crate::backup::mounted(&data).await.unwrap();
+        assert!(mounted["copias"].is_some_and(|(total, _)| total > 50 << 20));
+        assert!(crate::backup::store_dir(&data, "copias").await.is_ok());
+        crate::backup::unmount_store(&data, "copias").await.unwrap();
+        let gone = crate::backup::mount_disk(&data, "copias", Uuid::new_v4()).await;
+        assert!(gone.is_err(), "sin el disco no se monta nada");
+        assert!(crate::backup::store_dir(&data, "copias").await.is_err());
 
         // Para `lsblk` un loop no es un disco.
         let e = create_pool(&empty.0, VG).await.unwrap_err().to_string();

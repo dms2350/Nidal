@@ -93,11 +93,13 @@
 	let pools = $state<NodeThinPool[]>([]);
 	// Adónde se pueden mover los discos: con HA, solo a un almacén compartido.
 	let moveTargets = $derived(
-		[...stores.filter((s) => !s.s3).map((s) => s.name), ...pools.filter((p) => p.node === vm?.node).map((p) => p.name)].filter(
+		[...stores.filter((s) => !s.s3 && !s.node).map((s) => s.name), ...pools.filter((p) => p.node === vm?.node).map((p) => p.name)].filter(
 			(s) => s !== vm?.store && (!vm?.ha || isSharedStore(s))
 		)
 	);
 	let backupStore = $state('local');
+	// Uno en un disco solo sirve a las VMs de su nodo.
+	let backupStores = $derived(stores.filter((s) => !s.node || s.node === vm?.node));
 
 	let live = $derived(vm ? (metrics.vms[vm.id] ?? []) : []);
 	let points = $derived(period === 'hour' ? live : history);
@@ -594,10 +596,10 @@
 			</table>
 		{/if}
 		<div class="flex flex-wrap items-center gap-3">
-			{#if stores.length > 1}
+			{#if backupStores.length > 1}
 				<label class="flex items-center gap-2 text-sm">{t('bk.store')}
 					<select class="input w-auto" bind:value={backupStore}>
-						{#each stores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+						{#each backupStores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
 					</select>
 				</label>
 			{/if}

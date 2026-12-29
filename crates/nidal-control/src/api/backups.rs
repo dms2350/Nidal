@@ -22,7 +22,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::api::backup_stores::{LOCAL, check_enabled};
+use crate::api::backup_stores::{LOCAL, check_enabled, disk_node};
 use crate::api::disks::data_disks;
 use crate::api::history;
 use crate::api::instances::{load_spec, resolve_as, sync_dhcp_logged};
@@ -226,8 +226,10 @@ struct BackupRow {
     data_disks: String,
     /// Almacén donde está el fichero (`local`, un NFS o un S3).
     store: String,
-    /// Nodo que la hizo: el único que tiene las copias del almacén `local`.
+    /// Nodo que la hizo.
     node_id: String,
+    /// Solo la tiene ese nodo: está en `local` o en un disco suyo.
+    one_node: bool,
     /// JSON de `CONFIG_SQL`; `None` en las copias anteriores a la v0.27.
     config: Option<String>,
 }
@@ -235,11 +237,7 @@ struct BackupRow {
 impl BackupRow {
     /// Nodo que tiene el fichero; a los demás almacenes llegan todos, así que basta el local.
     fn home(&self) -> &str {
-        if self.store == LOCAL {
-            &self.node_id
-        } else {
-            LOCAL
-        }
+        if self.one_node { &self.node_id } else { LOCAL }
     }
 
     fn instance_id(&self) -> Result<Option<Uuid>, ApiError> {
@@ -253,7 +251,8 @@ impl BackupRow {
 
 async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
     sqlx::query_as(
-        "SELECT instance_id, instance_name, vcpus, memory_mb, file, disk_gb, data_disks, store, node_id, config
+        "SELECT instance_id, instance_name, vcpus, memory_mb, file, disk_gb, data_disks, store, node_id, config,
+                store = 'local' OR store IN (SELECT name FROM backup_stores WHERE node_id IS NOT NULL) AS one_node
          FROM backups WHERE id = ?",
     )
     .bind(id.to_string())
@@ -301,6 +300,24 @@ async fn chain_base(
     Ok((len < i64::from(job.keep_last).min(MAX_CHAIN)).then_some((id, file)))
 }
 
+/// 409 si el almacén está en un disco de un nodo que no es el de la VM.
+async fn check_reachable(s: &AppState, vm: Uuid, store: &str) -> Result<(), ApiError> {
+    let Some(home) = disk_node(s, store).await? else {
+        return Ok(());
+    };
+    let node: Option<String> = sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
+        .bind(vm.to_string())
+        .fetch_one(&s.pool)
+        .await?;
+    if node.as_deref().unwrap_or(LOCAL) == home {
+        return Ok(());
+    }
+    Err(ApiError::Conflict(format!(
+        "el almacén {store} está en un disco del nodo {}, y la VM está en otro",
+        s.node_name(&home).await
+    )))
+}
+
 /// Copia de los discos de la VM, sus variables UEFI y su TPM, guardada en la tabla `backups`. La
 /// usan la API y las tareas programadas (`job`).
 pub async fn do_backup(
@@ -335,6 +352,9 @@ pub async fn do_backup(
         local_time(created).2,
         &Uuid::new_v4().simple().to_string()[..6]
     );
+    if let Err(ApiError::Conflict(e)) = check_reachable(s, id, store).await {
+        anyhow::bail!(e);
+    }
     let node = s.node_of(id).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let disks = data_disks(s, Some(&sid))
         .await
@@ -550,7 +570,7 @@ pub(crate) async fn check_store(s: &AppState, store: &str) -> Result<(), ApiErro
     (status = 202, body = TaskRef, description = "Tarea `backup`: con la VM encendida, sin pararla"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe la VM o el almacén"),
-    (status = 409, description = "El almacén está desactivado"),
+    (status = 409, description = "El almacén está desactivado, o en un disco de otro nodo"),
 ))]
 async fn backup_now(
     State(s): State<AppState>,
@@ -564,6 +584,7 @@ async fn backup_now(
         .unwrap_or_else(|| LOCAL.to_owned());
     check_store(&s, &store).await?;
     check_enabled(&s, &store).await?;
+    check_reachable(&s, id, &store).await?;
     let (state, user, sid) = (s.clone(), u.user_id.clone(), id.to_string());
     let task = tasks::spawn(
         &s,
@@ -796,9 +817,9 @@ async fn restore_backup(
             .fetch_optional(&s.pool)
             .await?
             .ok_or_else(|| ApiError::NotFound(format!("no existe la VM {vm}")))?;
-    if b.store == LOCAL && vm_node.as_deref().unwrap_or(LOCAL) != b.node_id {
+    if b.one_node && vm_node.as_deref().unwrap_or(LOCAL) != b.node_id {
         return Err(ApiError::Conflict(format!(
-            "esta copia está en el almacén local del nodo {} y la VM ya no está en él",
+            "esta copia solo está en el nodo {} y la VM ya no está en él",
             s.node_name(&b.node_id).await
         )));
     }
@@ -893,9 +914,9 @@ async fn backup_to_vm(
     }
     let node_id = req.node.as_deref().unwrap_or(b.home()).to_owned();
     let node = node_by_id(&s, &node_id)?;
-    if b.store == LOCAL && node_id != b.node_id {
+    if b.one_node && node_id != b.node_id {
         return Err(ApiError::Conflict(format!(
-            "esta copia está en el almacén local del nodo {}: solo se puede usar en él",
+            "esta copia solo está en el nodo {}: solo se puede usar en él",
             s.node_name(&b.node_id).await
         )));
     }
@@ -1138,9 +1159,9 @@ async fn backup_to_image(
     let file = backup_disk_file(&b.file, req.disk);
     let node_id = req.node.as_deref().unwrap_or(b.home());
     let node = node_by_id(&s, node_id)?;
-    if b.store == LOCAL && node_id != b.node_id {
+    if b.one_node && node_id != b.node_id {
         return Err(ApiError::Conflict(format!(
-            "esta copia está en el almacén local del nodo {}: solo se puede usar en él",
+            "esta copia solo está en el nodo {}: solo se puede usar en él",
             s.node_name(&b.node_id).await
         )));
     }

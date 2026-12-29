@@ -197,7 +197,7 @@
 				<!-- svelte-ignore a11y_autofocus -->
 				<input id="new-name" class="input" bind:value={newName} required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="63" autofocus />
 			</div>
-			{#if fresh.store !== 'local' && nodes.length > 1}
+			{#if fresh.store !== 'local' && !stores.find((s) => s.name === fresh?.store)?.node && nodes.length > 1}
 				<div>
 					<label for="new-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
 					<select id="new-node" class="input" bind:value={newNode}>
@@ -209,7 +209,7 @@
 				<div>
 					<label for="new-store" class="mb-1 block text-sm">{t('bk.disksIn')}</label>
 					<select id="new-store" class="input" bind:value={newStore}>
-						{#each stores.filter((s) => !s.s3 && s.enabled) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+						{#each stores.filter((s) => !s.s3 && !s.node && s.enabled) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
 					</select>
 				</div>
 			{/if}
@@ -291,7 +291,7 @@
 			<div class="max-w-xs">
 				<label for="jstore" class="mb-1 block text-sm font-medium">{t('bk.store')}</label>
 				<select id="jstore" class="input" bind:value={jstore}>
-					{#each stores as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+					{#each stores as s (s.name)}<option value={s.name}>{s.name}{#if s.node}{' '}({t('bk.onlyNode', { node: nodes.find((n) => n.id === s.node)?.name ?? s.node })}){/if}</option>{/each}
 				</select>
 			</div>
 		{/if}

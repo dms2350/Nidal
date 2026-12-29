@@ -334,6 +334,14 @@ impl NodeApi for RemoteNode {
         let (disk, name) = (disk.to_owned(), name.to_owned());
         self.call(Call::CreateThinPool { disk, name }).await
     }
+    async fn format_disk(&self, disk: &str, uuid: Uuid) -> anyhow::Result<()> {
+        let disk = disk.to_owned();
+        self.call(Call::FormatDisk { disk, uuid }).await
+    }
+    async fn mount_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()> {
+        let name = name.to_owned();
+        self.call(Call::MountDiskStore { name, uuid }).await
+    }
     async fn services(&self) -> anyhow::Result<Vec<Service>> {
         self.call(Call::Services).await
     }

@@ -106,8 +106,8 @@ async fn has_pool(node: &dyn nidal_common::NodeApi, pool: &str) -> bool {
     info.is_ok_and(|i| i.thin_pools.iter().any(|p| p.name == pool))
 }
 
-/// 404 si `store` no es `local`, ni un almacén, ni un pool del nodo `node_id`; 409 si es un S3, que no
-/// admite discos de VMs.
+/// 404 si `store` no es `local`, ni un almacén, ni un pool del nodo `node_id`; 409 si es un S3 o un disco para copias, que no
+/// admiten discos de VMs.
 pub(crate) async fn check_disk_store(
     s: &AppState,
     node_id: &str,
@@ -118,6 +118,11 @@ pub(crate) async fn check_disk_store(
         if super::backup_stores::s3_store(s, store).await?.is_some() {
             return Err(ApiError::Conflict(format!(
                 "el almacén {store} es un S3: solo guarda copias"
+            )));
+        }
+        if super::backup_stores::disk_node(s, store).await?.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "el almacén {store} solo guarda copias"
             )));
         }
         return super::backup_stores::check_enabled(s, store).await;

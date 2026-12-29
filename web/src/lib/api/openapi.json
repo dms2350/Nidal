@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.50.3"
+    "version": "0.50.4"
   },
   "paths": {
     "/api/about": {
@@ -352,7 +352,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Borrado (lo que haya en el recurso NFS o en el bucket no se toca)"
+            "description": "Borrado (lo que haya en el recurso NFS, en el bucket o en el disco no se toca)"
           },
           "401": {
             "description": "Sin credenciales"
@@ -1428,7 +1428,7 @@
             "description": "No existe la VM o el almacén"
           },
           "409": {
-            "description": "El almacén está desactivado"
+            "description": "El almacén está desactivado, o en un disco de otro nodo"
           }
         }
       }
@@ -3291,6 +3291,53 @@
         }
       }
     },
+    "/api/nodes/{id}/disk-stores": {
+      "post": {
+        "summary": "Da formato a un disco vacío y lo deja como almacén de copias de ese nodo.",
+        "operationId": "create_disk_store",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDiskStore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Creado; se monta al momento"
+          },
+          "400": {
+            "description": "Nombre no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify o Datastore.Allocate"
+          },
+          "404": {
+            "description": "No existe el nodo"
+          },
+          "409": {
+            "description": "El disco no está vacío o no existe, ya hay un almacén con ese nombre, o el nodo no pudo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/disks": {
       "get": {
         "summary": "Discos físicos de un nodo: en qué se usan y su salud.",
@@ -4926,6 +4973,13 @@
             "type": "string",
             "description": "`local` o el nombre dado al crearlo."
           },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id del nodo que tiene el disco, si es la carpeta de un disco: solo guarda copias de sus VMs."
+          },
           "s3": {
             "oneOf": [
               {
@@ -5248,6 +5302,23 @@
           },
           "server": {
             "type": "string"
+          }
+        }
+      },
+      "CreateDiskStore": {
+        "type": "object",
+        "required": [
+          "disk",
+          "name"
+        ],
+        "properties": {
+          "disk": {
+            "type": "string",
+            "description": "Disco vacío del nodo, como `/dev/sdb`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Nombre del almacén."
           }
         }
       },
@@ -7803,7 +7874,8 @@
           "local",
           "nfs",
           "s3",
-          "lvm"
+          "lvm",
+          "disk"
         ]
       },
       "StorePoint": {
