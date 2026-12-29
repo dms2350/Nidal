@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.52.3).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.53.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -87,7 +87,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.52.3-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.53.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -276,6 +276,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.52.1**: qué avisos recibe cada destino. En «Avisos», cada destino elige entre copias que fallan, otras tareas que fallan, nodos y watchdogs, y disco y memoria: por ejemplo, las copias al chat y los nodos caídos al móvil. Los destinos que ya había siguen recibiéndolo todo. También en la API (`topics` en `/api/notify-targets`).
 - **v0.52.2**: avisos por correo. En «Avisos», un destino puede ser un servidor de correo (SMTP), con STARTTLS, TLS o sin cifrar, y hasta 20 destinatarios. «Probar» manda un correo de prueba y, si el servidor no lo acepta, dice por qué. La contraseña no se vuelve a enseñar, no se manda nunca sin cifrar y hay que escribirla otra vez si se cambia de servidor. También en la API (`smtp` en `/api/notify-targets`).
 - **v0.52.3**: acceso SSH al nodo, desde la web. En «Sistema», un administrador ve qué llaves entran como root en ese equipo, añade o quita, y puede crear una: Nidal la entrega una sola vez, cifrada con la frase de paso que elijas, y no guarda ni la llave ni la frase. Crear otra anula la anterior. También se puede permitir entrar con la contraseña de root, en «Sistema» o al instalar; está desactivado de fábrica y al actualizar no cambia. Cada cambio queda en «Tareas», y si la configuración no es válida se vuelve a la de antes. También en la API (`/api/nodes/{id}/ssh`) y en la instalación desatendida (`ssh_password`).
+- **v0.53.0**: página «Alta disponibilidad». En el centro de datos se ve qué VMs están protegidas y qué pasaría con cada una si cae su nodo, cómo están los nodos y sus watchdogs, y las últimas recuperaciones. Desde ahí se protege una VM o se deja de proteger, con ella apagada. Avisa si solo hay un nodo o si una VM está en el nodo de control, que no se recupera.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

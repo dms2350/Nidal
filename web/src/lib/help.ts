@@ -102,6 +102,10 @@ export const HELP = {
 		es: { title: 'Copias', body: ['Se hacen con la VM encendida y guardan todos sus discos. Con el QEMU Guest Agent dentro de la VM salen más limpias: congela un instante sus sistemas de ficheros.', 'Una copia en el mismo host no te salva si se rompe el host: usa un almacén NFS o S3. Y comprueba las copias de vez en cuando.', 'Una copia se puede restaurar sobre su VM, apagada, o como una VM nueva.'] },
 		en: { title: 'Backups', body: ['They are made with the VM running and include all its disks. With the QEMU Guest Agent inside the VM they are cleaner: it freezes the filesystems for a moment.', 'A backup on the same host does not help if the host breaks: use an NFS or S3 store. And verify your backups now and then.', 'A backup can be restored over its VM, powered off, or as a new VM.'] }
 	},
+	ha: {
+		es: { title: 'Alta disponibilidad', body: ['Protege una VM de que se rompa su nodo: si deja de responder 2 minutos, Nidal la enciende en otro. La VM arranca de nuevo, como tras un corte de luz.', 'Hacen falta dos nodos y los discos en un almacén compartido. El nodo de control es el que recupera a los demás: si cae él, no se recupera nada.', 'Un nodo aislado apaga sus VMs protegidas al minuto, para que no estén en marcha en dos sitios. Con un watchdog también funciona si se cuelga el equipo.'] },
+		en: { title: 'High availability', body: ['It protects a VM from its node breaking: if the node stops responding for 2 minutes, Nidal starts the VM on another one. The VM boots again, as after a power cut.', 'You need two nodes and the disks on a shared store. The control node is the one that recovers the others: if it goes down, nothing is recovered.', 'An isolated node shuts down its protected VMs after a minute, so that they never run in two places. With a watchdog it also works if the host hangs.'] }
+	},
 	notifications: {
 		es: { title: 'Avisos', body: ['Nidal avisa de cada tarea que falla (también las copias), de un nodo que deja de responder o vuelve, de su watchdog y de la falta de disco o de memoria. Cada destino activo recibe los avisos que tenga marcados.', 'Un webhook recibe un POST en JSON, con el texto en «text»: sirve tal cual para Slack o Mattermost. En Gotify, crea una aplicación y copia su clave. Para el correo (SMTP) hacen falta los datos de tu proveedor; muchos piden una contraseña de aplicación, no la de tu cuenta.', 'Usa «Probar» al crear un destino: un aviso que no se puede enviar solo deja rastro en el registro del servidor.'] },
 		en: { title: 'Notifications', body: ['Nidal notifies you of each task that fails (backups too), of a node that stops responding or comes back, of its watchdog and of low disk or memory. Each enabled target gets the notices selected for it.', 'A webhook gets a JSON POST, with the message in "text": it works as is for Slack or Mattermost. In Gotify, create an application and copy its token. Mail (SMTP) needs the details of your provider; many ask for an app password, not the one of your account.', 'Use "Test" when you create a target: a notice that cannot be sent only leaves a trace in the server log.'] }
@@ -129,6 +133,7 @@ const PAGES: Record<string, HelpId> = {
 	network: 'network',
 	stores: 'stores',
 	backups: 'backups',
+	ha: 'ha',
 	notifications: 'notifications',
 	images: 'images'
 };
