@@ -1093,6 +1093,8 @@ pub struct BackupJob {
     pub keep_last: u32,
     pub enabled: bool,
     pub last_run_at: Option<i64>,
+    /// Cuándo le toca; `null` si no está activa.
+    pub next_run_at: Option<i64>,
     /// Almacén donde se guardan sus copias.
     pub store: String,
     /// Guarda solo lo que cambió desde la copia anterior, si la VM no se ha apagado entre las dos.

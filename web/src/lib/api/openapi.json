@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.50.4"
+    "version": "0.51.0"
   },
   "paths": {
     "/api/about": {
@@ -270,6 +270,70 @@
           },
           "404": {
             "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/backup-schedule": {
+      "get": {
+        "summary": "Cuándo se ejecutaría una tarea con ese horario (segundos Unix), sin crearla.",
+        "operationId": "preview_schedule",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "Días separados por comas, 0 = domingo … 6 = sábado.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "1,3,5"
+          },
+          {
+            "name": "time",
+            "in": "path",
+            "description": "`HH:MM`, hora local del servidor.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "count",
+            "in": "path",
+            "description": "Cuántas, de 1 a 100; sin él, 10.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
           }
         }
       }
@@ -4874,6 +4938,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "next_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cuándo le toca; `null` si no está activa."
           },
           "store": {
             "type": "string",

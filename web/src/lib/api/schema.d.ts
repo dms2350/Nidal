@@ -133,6 +133,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backup-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cuándo se ejecutaría una tarea con ese horario (segundos Unix), sin crearla. */
+        get: operations["preview_schedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backup-stores": {
         parameters: {
             query?: never;
@@ -1665,6 +1682,11 @@ export interface components {
             /** Format: int64 */
             last_run_at?: number | null;
             name: string;
+            /**
+             * Format: int64
+             * @description Cuándo le toca; `null` si no está activa.
+             */
+            next_run_at?: number | null;
             /** @description Almacén donde se guardan sus copias. */
             store: string;
             /** @description `HH:MM`, hora local del servidor. */
@@ -3390,6 +3412,56 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Días separados por comas, 0 = domingo … 6 = sábado.
+                 * @example 1,3,5
+                 */
+                days: string;
+                /** @description `HH:MM`, hora local del servidor. */
+                time: string;
+                /** @description Cuántas, de 1 a 100; sin él, 10. */
+                count: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number[];
+                };
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

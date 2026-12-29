@@ -46,11 +46,10 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_jobs, create_job))
         .routes(routes!(update_job, delete_job))
         .routes(routes!(run_job_now))
+        .routes(routes!(preview_schedule))
 }
 
-/// Hora local del servidor de `ts`: día de la semana (0 = domingo), minuto del día y la marca
-/// `AAAAMMDD-HHMMSS` para los nombres de fichero.
-pub fn local_time(ts: i64) -> (u8, u32, String) {
+fn local_tm(ts: i64) -> libc::tm {
     let t = ts as libc::time_t;
     unsafe extern "C" {
         safe fn tzset();
@@ -60,6 +59,13 @@ pub fn local_time(ts: i64) -> (u8, u32, String) {
     // SAFETY: `tm` es una estructura de datos simple; localtime_r solo escribe en ella.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&t, &mut tm) };
+    tm
+}
+
+/// Hora local del servidor de `ts`: día de la semana (0 = domingo), minuto del día y la marca
+/// `AAAAMMDD-HHMMSS` para los nombres de fichero.
+pub fn local_time(ts: i64) -> (u8, u32, String) {
+    let tm = local_tm(ts);
     let stamp = format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}",
         tm.tm_year + 1900,
@@ -97,6 +103,23 @@ fn is_due(
     }
     let slot = now - i64::from(minute - at_minute) * 60 - now.rem_euclid(60);
     last_run.is_none_or(|t| t < slot)
+}
+
+/// Las próximas `n` veces que toca después de `from`, en la hora local del servidor.
+fn next_runs(days: i64, at_minute: u32, from: i64, n: usize) -> Vec<i64> {
+    let today = local_tm(from);
+    // Con un solo día a la semana hacen falta `n` semanas.
+    let slots = (0..=7 * n as i32).filter_map(|day| {
+        let mut tm = today;
+        tm.tm_mday += day;
+        (tm.tm_hour, tm.tm_min) = ((at_minute / 60) as i32, (at_minute % 60) as i32);
+        // Que mire él si ese día es horario de verano.
+        (tm.tm_sec, tm.tm_isdst) = (0, -1);
+        // SAFETY: mktime solo lee y normaliza `tm`.
+        let at = unsafe { libc::mktime(&mut tm) };
+        (at > from && days & (1 << tm.tm_wday) != 0).then_some(at)
+    });
+    slots.take(n).collect()
 }
 
 // ---------------------------------------------------------------------------- copias
@@ -1251,8 +1274,11 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
     )
     .fetch_all(&s.pool)
     .await?;
+    let now = now();
     rows.into_iter()
         .map(|r| {
+            let next = || next_runs(r.days, parse_time(&r.time)?, now, 1).pop();
+            let next_run_at = r.enabled.then(next).flatten();
             let options = options.iter().find(|o| o.0 == r.id);
             Ok(BackupJob {
                 incremental: options.is_some_and(|o| o.1),
@@ -1266,6 +1292,7 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
                 keep_last: r.keep_last,
                 enabled: r.enabled,
                 last_run_at: r.last_run_at,
+                next_run_at,
                 store: r.store,
             })
         })
@@ -1298,6 +1325,43 @@ async fn list_jobs(
 ) -> Result<Json<Vec<BackupJob>>, ApiError> {
     u.require(Priv::SysAudit, None)?;
     Ok(Json(fetch_jobs(&s, None).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct ScheduleQuery {
+    /// Días separados por comas, 0 = domingo … 6 = sábado.
+    #[param(example = "1,3,5")]
+    days: String,
+    /// `HH:MM`, hora local del servidor.
+    time: String,
+    /// Cuántas, de 1 a 100; sin él, 10.
+    count: Option<usize>,
+}
+
+/// Cuándo se ejecutaría una tarea con ese horario (segundos Unix), sin crearla.
+#[utoipa::path(get, path = "/api/backup-schedule", params(ScheduleQuery), responses(
+    (status = 200, body = Vec<i64>),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+))]
+async fn preview_schedule(
+    u: AuthUser,
+    Query(q): Query<ScheduleQuery>,
+) -> Result<Json<Vec<i64>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let days: Option<Vec<u8>> = q.days.split(',').map(|d| d.parse().ok()).collect();
+    let days = days.filter(|d| d.iter().all(|d| *d < 7));
+    let count = q.count.unwrap_or(10);
+    match (days, parse_time(&q.time)) {
+        (Some(days), Some(at)) if (1..=100).contains(&count) => {
+            Ok(Json(next_runs(days_mask(&days), at, now(), count)))
+        }
+        _ => Err(ApiError::Validation(vec![FieldError {
+            field: "time",
+            message: "días de 0 a 6, hora en formato HH:MM y de 1 a 100 fechas".into(),
+        }])),
+    }
 }
 
 #[utoipa::path(post, path = "/api/backup-jobs", request_body = BackupJobRequest, responses(
@@ -1540,6 +1604,58 @@ mod tests {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
         assert_eq!(mask_days(days_mask(&[0, 3, 6])), [0, 3, 6]);
+    }
+
+    /// Cada fecha es una en la que `is_due` dice que toca, y no antes.
+    #[test]
+    fn next_runs_match_the_scheduler() {
+        let from = 1_000_000_040;
+        for (days, per_week) in [(1 << 1, 1), (0b0101010, 3), (0x7f, 7)] {
+            for at in [0, 210, 1439] {
+                let runs = next_runs(days, at, from, 10);
+                assert_eq!(runs.len(), 10);
+                assert!(runs[0] > from && runs.is_sorted());
+                assert!(runs[per_week] - runs[0] <= 7 * 86400 + 3600);
+                for run in runs {
+                    let (wday, minute, _) = local_time(run);
+                    assert_eq!(minute, at);
+                    assert!(is_due(days, at, Some(from), run, wday, minute));
+                }
+            }
+        }
+        assert!(next_runs(0, 0, from, 3).is_empty());
+    }
+
+    #[tokio::test]
+    async fn jobs_say_when_they_run_next() {
+        let app = crate::testutil::TestApp::new().await;
+        let job = |enabled: bool| {
+            Some(
+                serde_json::json!({ "name": "noche", "days": [1, 4], "time": "03:00", "keep_last": 7, "enabled": enabled }),
+            )
+        };
+        let (_, j) = app.call("POST", "/api/backup-jobs", job(true)).await;
+        let url = "/api/backup-schedule?days=1,4&time=03:00";
+        let (st, all) = app.call("GET", url, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (all.as_array().unwrap().len(), &all[0]),
+            (10, &j["next_run_at"])
+        );
+        let edit = format!("/api/backup-jobs/{}", j["id"].as_str().unwrap());
+        let (_, j) = app.call("PUT", &edit, job(false)).await;
+        assert!(j["next_run_at"].is_null(), "{j}");
+        for bad in [
+            "days=7&time=03:00",
+            "days=&time=03:00",
+            "days=1&time=3",
+            "days=1&time=03:00&count=0",
+        ] {
+            let (st, _) = app
+                .call("GET", &format!("/api/backup-schedule?{bad}"), None)
+                .await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+        }
     }
 
     #[test]

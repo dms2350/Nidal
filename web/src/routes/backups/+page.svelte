@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance, type NodeEntry } from '#lib/api/client.ts';
+	import { uncovered } from '#lib/backups.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { formatBytes, formatTime } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -36,6 +37,16 @@
 	let verify = $state(false);
 	let jstore = $state('local');
 	let fieldErr = $state<Record<string, string>>({});
+	/** Próximas veces con el horario del formulario. */
+	let runs = $state<number[]>([]);
+	let missing = $derived(uncovered(vms, jobs, stores));
+	$effect(() => {
+		const query = days.length && time ? `days=${days.join(',')}&time=${time}` : '';
+		let stale = false;
+		runs = [];
+		if (query && can('Sys.Audit')) api<number[]>('GET', `/api/backup-schedule?${query}`).then((r) => stale || (runs = r), () => {});
+		return () => (stale = true);
+	});
 
 	async function load() {
 		try {
@@ -225,7 +236,7 @@
 <section class="card table-wrap mt-4" aria-labelledby="jobs-h">
 	<h2 id="jobs-h" class="mb-2">{t('taskKind.backup_job')}</h2>
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>VMs</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>VMs</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th><th>{t('bk.next')}</th></tr></thead>
 		<tbody>
 			{#each jobs as j (j.id)}
 				<tr class={['[&>td]:border-b-0', !j.enabled && 'opacity-60']}>
@@ -234,19 +245,24 @@
 					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
 					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental} <span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify} <span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
+					<td>{formatTime(j.next_run_at)}</td>
 				</tr>
 				<tr>
-					<td colspan="5" class="pt-0">
+					<td colspan="6" class="pt-0">
 						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backup-jobs/${j.id}/run`)}>{t('bk.runNow')}</button>
 						<button type="button" class="btn" onclick={() => edit(j)}>{t('common.edit')}</button>
 						<button type="button" class="btn btn-danger" onclick={() => removeJob(j)} aria-label={t('bk.deleteJobLabel', { name: j.name })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="5" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
+				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
+
+	{#if loaded && missing.length}
+		<p class="mt-3 text-sm whitespace-normal"><strong>{t('bk.uncovered')}</strong>{' '}{#each missing as v, i (v.id)}{i ? ', ' : ''}<a class="link" href="/vms/{v.id}">{v.name}</a>{/each}</p>
+	{/if}
 
 	<form class="mt-4 flex flex-col gap-3 border-t border-slate-700 pt-4" onsubmit={saveJob}>
 		<h3 class="font-medium">{editId ? t('bk.editJob', { name }) : t('bk.newJob')}</h3>
@@ -276,6 +292,12 @@
 			</div>
 			{#if fieldErr.days}<p class="mt-1 text-sm text-red-400">{fieldErr.days}</p>{/if}
 		</fieldset>
+		{#if runs.length}
+			<details class="text-sm">
+				<summary>{t('bk.nextRuns', { time: formatTime(runs[0]) })}</summary>
+				<ol class="mt-1 list-decimal pl-6">{#each runs as r (r)}<li>{formatTime(r)}</li>{/each}</ol>
+			</details>
+		{/if}
 		<fieldset>
 			<legend class="mb-1 text-sm font-medium">VMs <span class="font-normal text-slate-600">({t('bk.vmsHelp')})</span></legend>
 			<div class="flex flex-wrap gap-3">
