@@ -2141,6 +2141,8 @@ export interface components {
             sha256?: string | null;
             url: string;
         };
+        /** @enum {string} */
+        Encryption: "none" | "starttls" | "tls";
         /** @description Una acción sobre una VM, en el registro de todas. */
         EventEntry: {
             action: string;
@@ -2729,7 +2731,7 @@ export interface components {
             notes: string;
         };
         NotifyTarget: {
-            /** @description De un webhook, solo el servidor: el resto de la URL suele llevar su clave. */
+            /** @description De un webhook, solo el servidor: el resto de la URL suele llevar su clave. De un correo, a quién va. */
             address: string;
             comment: string;
             enabled: boolean;
@@ -2739,6 +2741,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["TargetKind"];
             name: string;
+            smtp?: components["schemas"]["Smtp"] | null;
             /** @description Qué avisos recibe. */
             topics: components["schemas"]["Topic"][];
         };
@@ -2747,11 +2750,15 @@ export interface components {
             enabled?: boolean;
             kind: components["schemas"]["TargetKind"];
             name: string;
-            /** @description Clave de la aplicación en Gotify; igual que `url`. */
+            smtp?: components["schemas"]["Smtp"] | null;
+            /**
+             * @description Clave de la aplicación en Gotify o contraseña del correo; igual que `url`. Al cambiar de servidor de correo hay
+             *     que volver a darla.
+             */
             token?: string | null;
             /** @description Qué avisos recibe; sin ella, todos. */
             topics?: components["schemas"]["Topic"][];
-            /** @description Obligatoria al crear; al cambiar, sin ella sigue la que hay. */
+            /** @description Obligatoria al crear, menos en un correo; al cambiar, sin ella sigue la que hay. */
             url?: string | null;
         };
         /** @enum {string} */
@@ -2897,6 +2904,17 @@ export interface components {
             /** Format: int64 */
             worst?: number | null;
         };
+        /** @description Servidor de correo. La contraseña va aparte, en `token`. */
+        Smtp: {
+            encryption: components["schemas"]["Encryption"];
+            from: string;
+            /** Format: int32 */
+            port: number;
+            server: string;
+            to: string[];
+            /** @description Vacío, sin autenticación. */
+            username?: string;
+        };
         /** @description Lo que recibe cada cliente SSE. */
         Snapshot: {
             host?: components["schemas"]["HostPoint"] | null;
@@ -2969,7 +2987,7 @@ export interface components {
             vms: number;
         };
         /** @enum {string} */
-        TargetKind: "webhook" | "gotify";
+        TargetKind: "webhook" | "gotify" | "smtp";
         /** @description Respuesta de las operaciones que lanzan una tarea (202). */
         TaskRef: {
             task_id: string;

@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.52.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.52.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -88,7 +88,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.52.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.52.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -120,7 +120,7 @@ Cloud images: `sudo bash scripts/fetch-image.sh /var/lib/nidal` downloads and ve
   - `lan` (bridge): the VM joins your physical network like any other machine and gets its IP from the router. It shows up by itself when the host has a `br0` bridge (the ISO creates it at install time). On a hand-installed Debian, create `br0` with the physical interface in it and restart `nidal-server`; another name is set with `NIDAL_LAN_BRIDGE`. Optionally give the VM a fixed IP when creating it (`--ip 192.168.1.50/24 --gateway 192.168.1.1`), which can be changed or removed later in the Hardware tab: cloud images get it through cloud-init, and for an ISO the panel shows what to type in the installer. Without one, the panel shows the IP the VM is seen using on the network (learned from its ARP traffic) and its MAC, for a DHCP reservation on the router.
 - **Live resources**: while a VM runs you can add vCPUs, RAM (in 128 MiB blocks) and space on its disks, attach or remove data disks (virtio bus) and NICs, and move a NIC to another network, without restarting it; the guest brings the new CPU and RAM online (Windows and most current Linux do it by themselves). Shrinking CPU or RAM while it runs is saved as a pending change and applied at the next start. VMs started with a version older than 0.2.5 need one stop and start.
 - **About** page with the installed version; a newer release on GitHub is flagged in red and installed with one button (the `.deb` is checked against the release `SHA256SUMS`; progress in `journalctl -u nidal-upgrade`). `NIDAL_UPDATE_CHECK=false` turns the check off.
-- **Notifications**: Nidal notifies you of every failed task (download, import, backup...), of a secondary node that stops responding for a minute or comes back, of a watchdog that cannot be used and of a node low on disk or memory. The targets, webhooks and Gotify servers, are added in the "Notifications" page; `NIDAL_NOTIFY_WEBHOOK` also works for one webhook. A webhook gets a JSON POST, and its `text` field works as-is with chats such as Slack or Mattermost.
+- **Notifications**: Nidal notifies you of every failed task (download, import, backup...), of a secondary node that stops responding for a minute or comes back, of a watchdog that cannot be used and of a node low on disk or memory. The targets (webhooks, Gotify servers and mail over SMTP) are added in the "Notifications" page; `NIDAL_NOTIFY_WEBHOOK` also works for one webhook. A webhook gets a JSON POST, and its `text` field works as-is with chats such as Slack or Mattermost.
 - REST API with OpenAPI (`/api/openapi.json`), HTTPS only, session cookie or revocable API tokens; `Origin` checked on cookie sessions.
 - **Users and permissions**: roles with fine-grained privileges (VM.PowerMgmt, VM.Console, VM.Config…) node-wide or per VM; each user only sees what they have rights on.
 - Post-quantum TLS: hybrid X25519 + ML-KEM-768 key exchange is preferred (with classic fallback for old clients), protecting recorded traffic against future quantum decryption.
@@ -285,6 +285,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.51.2**: keep one backup per day, week and month. Besides the last backups of each VM, a scheduled job can keep the most recent one of each earlier day, week and month, for as many as you say: for example, the last 3, 7 days, 4 weeks and 6 months. This way you can go far back without keeping them all. Existing jobs stay the same until you change them. With incremental backups, the earlier ones that each one builds on are kept too. Also in the API (`keep_daily`, `keep_weekly` and `keep_monthly` in `/api/backup-jobs`).
 - **v0.52.0**: notifications to several places, from the web. The "Notifications" page of the datacenter has the targets Nidal notifies when a task fails or a node has problems: as many webhooks and Gotify servers as you want, each with its comment, and they can be disabled without deleting them. "Test" sends a test notice and, if it does not get there, says why. The tokens are never shown again. `NIDAL_NOTIFY_WEBHOOK` still works and shows in the list. Also in the API (`/api/notify-targets`).
 - **v0.52.1**: which notices each target gets. In "Notifications", each target chooses among failed backups, other failed tasks, nodes and watchdogs, and disk and memory: for example, backups to the chat and nodes that go down to your phone. Existing targets still get everything. Also in the API (`topics` in `/api/notify-targets`).
+- **v0.52.2**: notices by mail. In "Notifications", a target can be a mail server (SMTP), with STARTTLS, TLS or no encryption, and up to 20 recipients. "Test" sends a test mail and, if the server does not accept it, says why. The password is never shown again, is never sent unencrypted and has to be typed again if you change the server. Also in the API (`smtp` in `/api/notify-targets`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -13,6 +13,7 @@ axum = { workspace = true, features = ["ws"] }
 axum-extra.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+lettre.workspace = true
 rcgen = { workspace = true, features = ["x509-parser"] }
 libc.workspace = true
 serde.workspace = true

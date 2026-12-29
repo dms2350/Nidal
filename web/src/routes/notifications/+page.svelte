@@ -5,7 +5,8 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 
-	const KIND = { webhook: 'Webhook', gotify: 'Gotify' } as const;
+	const KIND = { webhook: 'Webhook', gotify: 'Gotify', smtp: 'SMTP' } as const;
+	const PORT = { starttls: 587, tls: 465, none: 25 } as const;
 	const TOPICS = ['backups', 'tasks', 'nodes', 'space'] as const;
 
 	let targets = $state.raw<NotifyTarget[]>([]);
@@ -21,6 +22,12 @@
 	let kind = $state<NotifyTarget['kind']>('webhook');
 	let url = $state('');
 	let token = $state('');
+	let server = $state('');
+	let port = $state<number | null>(587);
+	let encryption = $state<keyof typeof PORT>('starttls');
+	let username = $state('');
+	let from = $state('');
+	let to = $state('');
 	let comment = $state('');
 	let enabled = $state(true);
 	let topics = $state<NotifyTarget['topics']>([...TOPICS]);
@@ -41,6 +48,12 @@
 		name = x?.name ?? '';
 		kind = x?.kind ?? 'webhook';
 		url = token = '';
+		server = x?.smtp?.server ?? '';
+		encryption = x?.smtp?.encryption ?? 'starttls';
+		port = x?.smtp?.port ?? PORT[encryption];
+		username = x?.smtp?.username ?? '';
+		from = x?.smtp?.from ?? '';
+		to = x?.smtp?.to.join(', ') ?? '';
 		comment = x?.comment ?? '';
 		enabled = x?.enabled ?? true;
 		topics = [...(x?.topics ?? TOPICS)];
@@ -66,7 +79,8 @@
 		e.preventDefault();
 		act(async () => {
 			// Sin URL o clave escritas, siguen las que hay.
-			const body = { name, kind, url: url || undefined, token: token || undefined, comment, enabled, topics };
+			const smtp = kind === 'smtp' ? { server, port: port ?? 0, encryption, username, from, to: to.split(',') } : undefined;
+			const body = { name, kind, url: url || undefined, token: token || undefined, smtp, comment, enabled, topics };
 			if (editing) await api('PUT', `/api/notify-targets/${editing.id}`, body);
 			else await api('POST', '/api/notify-targets', body);
 			edit(null);
@@ -89,6 +103,14 @@
 		});
 	}
 </script>
+
+{#snippet secret(label: 'nt.token' | 'nt.password')}
+	<div>
+		<label for="ntoken" class="mb-1 block text-sm font-medium">{t(label)}</label>
+		<input id="ntoken" class="input" type="password" autocomplete="off" bind:value={token} placeholder={editing ? t('nt.keep') : undefined} aria-invalid={!!fieldErr.token} />
+		{#if fieldErr.token}<p class="mt-1 text-sm text-red-400">{fieldErr.token}</p>{/if}
+	</div>
+{/snippet}
 
 <svelte:head><title>{t('nav.notifications')} · Nidal</title></svelte:head>
 
@@ -131,7 +153,7 @@
 {#if can('Sys.Modify')}
 	<form class="card mt-4 grid gap-3 sm:grid-cols-3" bind:this={form} onsubmit={save}>
 		<h2 class="sm:col-span-3">{editing ? t('nt.editLabel', { name: editing.name }) : t('nt.add')}</h2>
-		{#if editing}<p class="text-sm text-slate-600 sm:col-span-3">{t('nt.keepHelp')}</p>{/if}
+		{#if editing}<p class="text-sm text-slate-600 sm:col-span-3">{t(kind === 'smtp' ? 'nt.keepMail' : 'nt.keepHelp')}</p>{/if}
 		<div>
 			<label for="nkind" class="mb-1 block text-sm font-medium">{t('bk.kind')}</label>
 			<select id="nkind" class="input" bind:value={kind} disabled={!!editing}>{#each Object.entries(KIND) as [k, label] (k)}<option value={k}>{label}</option>{/each}</select>
@@ -146,17 +168,47 @@
 			<input id="ncomment" class="input" bind:value={comment} maxlength="200" aria-invalid={!!fieldErr.comment} />
 			{#if fieldErr.comment}<p class="mt-1 text-sm text-red-400">{fieldErr.comment}</p>{/if}
 		</div>
+		{#if kind === 'smtp'}
+			<div>
+				<label for="nserver" class="mb-1 block text-sm font-medium">{t('nt.server')}</label>
+				<input id="nserver" class="input" autocomplete="off" bind:value={server} placeholder="smtp.ejemplo.com" aria-invalid={!!fieldErr.server} />
+				{#if fieldErr.server}<p class="mt-1 text-sm text-red-400">{fieldErr.server}</p>{/if}
+			</div>
+			<div>
+				<label for="nenc" class="mb-1 block text-sm font-medium">{t('nt.encryption')}</label>
+				<select id="nenc" class="input" bind:value={encryption} onchange={() => (port = PORT[encryption])} aria-invalid={!!fieldErr.encryption}>
+					<option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="none">{t('nt.noEncryption')}</option>
+				</select>
+				{#if fieldErr.encryption}<p class="mt-1 text-sm text-red-400">{fieldErr.encryption}</p>{/if}
+			</div>
+			<div>
+				<label for="nport" class="mb-1 block text-sm font-medium">{t('nt.port')}</label>
+				<input id="nport" class="input" autocomplete="off" bind:value={port} type="number" min="1" max="65535" required aria-invalid={!!fieldErr.port} />
+				{#if fieldErr.port}<p class="mt-1 text-sm text-red-400">{fieldErr.port}</p>{/if}
+			</div>
+			<div>
+				<label for="nuser" class="mb-1 block text-sm font-medium">{t('nt.username')}</label>
+				<input id="nuser" class="input" autocomplete="off" bind:value={username} aria-invalid={!!fieldErr.username} />
+				{#if fieldErr.username}<p class="mt-1 text-sm text-red-400">{fieldErr.username}</p>{/if}
+			</div>
+			{@render secret('nt.password')}
+			<div>
+				<label for="nfrom" class="mb-1 block text-sm font-medium">{t('nt.from')}</label>
+				<input id="nfrom" class="input" autocomplete="off" bind:value={from} placeholder="nidal@ejemplo.com" aria-invalid={!!fieldErr.from} />
+				{#if fieldErr.from}<p class="mt-1 text-sm text-red-400">{fieldErr.from}</p>{/if}
+			</div>
+			<div class="sm:col-span-3">
+				<label for="nto" class="mb-1 block text-sm font-medium">{t('nt.to')}</label>
+				<input id="nto" class="input" autocomplete="off" bind:value={to} aria-invalid={!!fieldErr.to} />
+				{#if fieldErr.to}<p class="mt-1 text-sm text-red-400">{fieldErr.to}</p>{/if}
+			</div>
+		{:else}
 		<div class="sm:col-span-2">
 			<label for="nurl" class="mb-1 block text-sm font-medium">{t(kind === 'gotify' ? 'nt.gotifyUrl' : 'nt.url')}</label>
 			<input id="nurl" class="input" autocomplete="off" bind:value={url} placeholder={editing ? t('nt.keep') : kind === 'gotify' ? 'https://gotify.lan' : 'https://hooks.lan/nidal'} aria-invalid={!!fieldErr.url} />
 			{#if fieldErr.url}<p class="mt-1 text-sm text-red-400">{fieldErr.url}</p>{/if}
 		</div>
-		{#if kind === 'gotify'}
-			<div>
-				<label for="ntoken" class="mb-1 block text-sm font-medium">{t('nt.token')}</label>
-				<input id="ntoken" class="input" type="password" autocomplete="off" bind:value={token} placeholder={editing ? t('nt.keep') : undefined} aria-invalid={!!fieldErr.token} />
-				{#if fieldErr.token}<p class="mt-1 text-sm text-red-400">{fieldErr.token}</p>{/if}
-			</div>
+		{#if kind === 'gotify'}{@render secret('nt.token')}{/if}
 		{/if}
 		<fieldset class="sm:col-span-3">
 			<legend class="mb-1 text-sm font-medium">{t('nt.topics')}</legend>

@@ -1,11 +1,17 @@
-//! Destinos de los avisos (docs/fase52-plan.md): webhooks y servidores Gotify, además del webhook de
+//! Destinos de los avisos (docs/fase52-plan.md): webhooks, servidores Gotify y correo, además del webhook de
 //! `NIDAL_NOTIFY_WEBHOOK`. Cada aviso va a todos los activos.
 
+use std::net::IpAddr;
 use std::time::Duration;
 
+use anyhow::Context;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use lettre::message::{Mailbox, header::ContentType};
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use nidal_common::FieldError;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -36,6 +42,30 @@ enum TargetKind {
     /// POST con el aviso en JSON.
     Webhook,
     Gotify,
+    /// Correo por SMTP.
+    Smtp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum Encryption {
+    None,
+    /// Empieza sin cifrar y pasa a TLS; si el servidor no lo admite, no se envía.
+    Starttls,
+    Tls,
+}
+
+/// Servidor de correo. La contraseña va aparte, en `token`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+struct Smtp {
+    server: String,
+    port: u16,
+    encryption: Encryption,
+    /// Vacío, sin autenticación.
+    #[serde(default)]
+    username: String,
+    from: String,
+    to: Vec<String>,
 }
 
 /// De qué trata un aviso.
@@ -86,10 +116,13 @@ fn all_topics() -> Vec<Topic> {
 /// Lo que hace falta para enviar; no sale nunca de la API.
 #[derive(Clone, Serialize, Deserialize)]
 struct Config {
+    /// Vacía en un correo.
     url: String,
-    /// De una aplicación de Gotify; vacío en un webhook.
+    /// De una aplicación de Gotify, o la contraseña del correo; vacío en un webhook.
     #[serde(default)]
     token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    smtp: Option<Smtp>,
 }
 
 impl TryFrom<String> for Config {
@@ -118,8 +151,10 @@ struct NotifyTarget {
     id: Uuid,
     name: String,
     kind: TargetKind,
-    /// De un webhook, solo el servidor: el resto de la URL suele llevar su clave.
+    /// De un webhook, solo el servidor: el resto de la URL suele llevar su clave. De un correo, a quién va.
     address: String,
+    /// Solo en un correo, sin la contraseña.
+    smtp: Option<Smtp>,
     comment: String,
     enabled: bool,
     /// Qué avisos recibe.
@@ -132,10 +167,13 @@ struct NotifyTarget {
 struct NotifyTargetRequest {
     name: String,
     kind: TargetKind,
-    /// Obligatoria al crear; al cambiar, sin ella sigue la que hay.
+    /// Obligatoria al crear, menos en un correo; al cambiar, sin ella sigue la que hay.
     url: Option<String>,
-    /// Clave de la aplicación en Gotify; igual que `url`.
+    /// Clave de la aplicación en Gotify o contraseña del correo; igual que `url`. Al cambiar de servidor de correo hay
+    /// que volver a darla.
     token: Option<String>,
+    /// Obligatorio al crear un correo; igual que `url`.
+    smtp: Option<Smtp>,
     #[serde(default)]
     comment: String,
     #[serde(default = "yes")]
@@ -157,6 +195,7 @@ fn env_target(url: &str) -> Target {
         config: Config {
             url: url.into(),
             token: String::new(),
+            smtp: None,
         },
         comment: String::new(),
         enabled: true,
@@ -202,6 +241,50 @@ pub(crate) async fn broadcast(pool: SqlitePool, webhook: Option<String>, body: V
     futures_util::future::join_all(sends).await;
 }
 
+fn mailbox(s: &str) -> Option<Mailbox> {
+    s.trim().parse().ok()
+}
+
+async fn send_mail(smtp: &Smtp, password: &str, text: &str) -> anyhow::Result<()> {
+    // El asunto es la primera línea, sin pasarse.
+    let subject: String = text
+        .lines()
+        .next()
+        .unwrap_or("Nidal")
+        .chars()
+        .take(120)
+        .collect();
+    let mut mail = Message::builder()
+        .from(mailbox(&smtp.from).context("remitente no válido")?)
+        .subject(subject)
+        .message_id(None)
+        .header(ContentType::TEXT_PLAIN);
+    for to in &smtp.to {
+        mail = mail.to(mailbox(to).context("destinatario no válido")?);
+    }
+    let tls = match smtp.encryption {
+        Encryption::None => Tls::None,
+        Encryption::Starttls => Tls::Required(TlsParameters::new(smtp.server.clone())?),
+        Encryption::Tls => Tls::Wrapper(TlsParameters::new(smtp.server.clone())?),
+    };
+    let mut server = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.server)
+        .port(smtp.port)
+        .tls(tls)
+        .timeout(Some(Duration::from_secs(10)));
+    if !smtp.username.is_empty() {
+        server = server.credentials(Credentials::new(smtp.username.clone(), password.into()));
+    }
+    // El plazo de la biblioteca es por orden: este es el de todo el envío.
+    let server = server.build();
+    let sent = server.send(mail.body(text.to_owned())?);
+    tokio::time::timeout(Duration::from_secs(30), sent)
+        .await
+        .context("el servidor de correo tarda demasiado")?
+        // Su texto ya lleva la causa: con la cadena entera saldría repetida.
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(())
+}
+
 async fn send(t: &Target, body: &Value) -> anyhow::Result<()> {
     let http = reqwest::Client::new();
     let req = match t.kind {
@@ -218,6 +301,15 @@ async fn send(t: &Target, body: &Value) -> anyhow::Result<()> {
                     "priority": if good { 4 } else { 8 },
                 }))
         }
+        TargetKind::Smtp => {
+            let smtp = t
+                .config
+                .smtp
+                .as_ref()
+                .context("faltan los datos del correo")?;
+            let text = body["text"].as_str().unwrap_or_default();
+            return send_mail(smtp, &t.config.token, text).await;
+        }
     };
     let sent = req.timeout(Duration::from_secs(10)).send().await;
     // Sin la URL, que puede llevar la clave.
@@ -229,6 +321,14 @@ async fn send(t: &Target, body: &Value) -> anyhow::Result<()> {
 fn view(t: Target) -> Result<NotifyTarget, ApiError> {
     let address = match t.kind {
         TargetKind::Gotify => t.config.url,
+        TargetKind::Smtp => t
+            .config
+            .smtp
+            .iter()
+            .flat_map(|m| &m.to)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", "),
         TargetKind::Webhook => Url::parse(&t.config.url)
             .map(|u| u.origin().ascii_serialization())
             .unwrap_or_default(),
@@ -239,11 +339,55 @@ fn view(t: Target) -> Result<NotifyTarget, ApiError> {
         name: t.name,
         kind: t.kind,
         address,
+        smtp: t.config.smtp,
         comment: t.comment,
         enabled: t.enabled,
         topics: t.topics.0,
         fixed: id.is_nil(),
     })
+}
+
+fn tidy(m: &Smtp) -> Smtp {
+    let to = m.to.iter().map(|t| t.trim().to_owned());
+    Smtp {
+        server: m.server.trim().to_owned(),
+        username: m.username.trim().to_owned(),
+        from: m.from.trim().to_owned(),
+        to: to.filter(|t| !t.is_empty()).collect(),
+        ..*m
+    }
+}
+
+fn check_smtp(m: &Smtp, password: &str, bad: &mut impl FnMut(&'static str, &str)) {
+    // Un nombre es válido si la URL lo entiende entero como servidor, sin puerto, usuario ni ruta.
+    let is_name = Url::parse(&format!("http://{}", m.server)).is_ok_and(|u| {
+        u.host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&m.server))
+    });
+    if !is_name && m.server.parse::<IpAddr>().is_err() {
+        bad(
+            "server",
+            "un nombre como smtp.ejemplo.com, o una dirección IP",
+        );
+    }
+    if m.port == 0 {
+        bad("port", "de 1 a 65535");
+    }
+    if !m.username.is_empty() && m.encryption == Encryption::None {
+        bad(
+            "encryption",
+            "con usuario hace falta cifrado: la contraseña viajaría a la vista",
+        );
+    }
+    if !m.username.is_empty() && password.is_empty() {
+        bad("token", "la contraseña de ese usuario en este servidor");
+    }
+    if mailbox(&m.from).is_none() {
+        bad("from", "una dirección como nidal@ejemplo.com");
+    }
+    if m.to.is_empty() || m.to.len() > 20 || m.to.iter().any(|t| mailbox(t).is_none()) {
+        bad("to", "de 1 a 20 direcciones, separadas por comas");
+    }
 }
 
 /// Comprueba la petición y devuelve lo que se guarda; `old` es lo que había, si se está cambiando.
@@ -254,12 +398,26 @@ fn config(req: &NotifyTargetRequest, old: Option<Config>) -> Result<Config, ApiE
             .unwrap_or_default()
             .to_owned()
     };
+    let old_smtp = old.as_ref().and_then(|o| o.smtp.as_ref());
+    let smtp = match req.kind {
+        TargetKind::Smtp => req.smtp.as_ref().or(old_smtp).map(tidy),
+        _ => None,
+    };
     let c = Config {
-        url: given(&req.url, old.as_ref().map(|o| &o.url)),
-        token: match req.kind {
-            TargetKind::Gotify => given(&req.token, old.as_ref().map(|o| &o.token)),
-            TargetKind::Webhook => String::new(),
+        url: match req.kind {
+            TargetKind::Smtp => String::new(),
+            _ => given(&req.url, old.as_ref().map(|o| &o.url)),
         },
+        token: match (req.kind, &smtp) {
+            (TargetKind::Gotify, _) => given(&req.token, old.as_ref().map(|o| &o.token)),
+            (TargetKind::Smtp, Some(new)) if !new.username.is_empty() => {
+                // La contraseña guardada no va a otro servidor.
+                let same = old_smtp.is_some_and(|o| (&o.server, o.port) == (&new.server, new.port));
+                given(&req.token, old.as_ref().filter(|_| same).map(|o| &o.token))
+            }
+            _ => String::new(),
+        },
+        smtp,
     };
     let mut errs = vec![];
     let mut bad = |field, message: &str| {
@@ -278,7 +436,12 @@ fn config(req: &NotifyTargetRequest, old: Option<Config>) -> Result<Config, ApiE
         bad("topics", "elige al menos uno, o desactiva el destino");
     }
     let url = Url::parse(&c.url).ok();
-    if !url.is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()) {
+    if req.kind == TargetKind::Smtp {
+        match &c.smtp {
+            Some(m) => check_smtp(m, &c.token, &mut bad),
+            None => bad("server", "faltan los datos del servidor de correo"),
+        }
+    } else if !url.is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()) {
         bad("url", "una dirección http:// o https://");
     }
     let ascii = c.token.chars().all(|c| c.is_ascii_graphic());
@@ -502,6 +665,151 @@ mod tests {
         assert_eq!(hook.recv().await.unwrap()["event"], "disk_low");
         let (_, list) = app.call("GET", api, None).await;
         assert_eq!(list[0]["topics"].as_array().unwrap().len(), 4);
+    }
+
+    /// Servidor SMTP de mentira, sin cifrado: devuelve cada mensaje entero, con sus órdenes.
+    async fn mail_server() -> (u16, tokio::sync::mpsc::Receiver<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let (r, mut w) = sock.into_split();
+                let mut lines = BufReader::new(r).lines();
+                let (mut all, mut data) = (String::new(), false);
+                w.write_all(b"220 hola\r\n").await.unwrap();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    all += &format!("{l}\n");
+                    let answer = match &*l {
+                        "." => {
+                            data = false;
+                            tx.send(std::mem::take(&mut all)).await.ok();
+                            "250 recibido"
+                        }
+                        _ if data => continue,
+                        "DATA" => {
+                            data = true;
+                            "354 sigue"
+                        }
+                        "QUIT" => "221 adios",
+                        l if l.contains("nadie@") => "550 no existe",
+                        _ => "250 vale",
+                    };
+                    w.write_all(format!("{answer}\r\n").as_bytes()).await.ok();
+                }
+            }
+        });
+        (port, rx)
+    }
+
+    #[tokio::test]
+    async fn a_mail_gets_the_notice_and_its_password_stays() {
+        let (port, mut inbox) = mail_server().await;
+        let app = TestApp::new().await;
+        let api = "/api/notify-targets";
+        let with = |extra: Value| {
+            let mut m = json!({"server": "127.0.0.1", "port": port, "encryption": "none",
+                "from": "Nidal <nidal@casa.lan>", "to": ["ana@casa.lan", " luis@casa.lan "]});
+            m.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            m
+        };
+        let body = |smtp: Value, token: Option<&str>| {
+            Some(json!({"name": "correo", "kind": "smtp", "smtp": smtp, "token": token}))
+        };
+        for (smtp, field) in [
+            (Value::Null, "server"),
+            (with(json!({"server": ""})), "server"),
+            (with(json!({"server": "a.lan:25"})), "server"),
+            (with(json!({"server": "a.lan/x"})), "server"),
+            (with(json!({"port": 0})), "port"),
+            (with(json!({"username": "ana"})), "encryption"),
+            (
+                with(json!({"username": "ana", "encryption": "tls"})),
+                "token",
+            ),
+            (with(json!({"from": "nidal"})), "from"),
+            (with(json!({"from": "a@b.lan\r\nBcc: c@d.lan"})), "from"),
+            (with(json!({"to": []})), "to"),
+            (with(json!({"to": ["ana"]})), "to"),
+        ] {
+            let token = (field == "encryption").then_some("secreta");
+            let (st, v) = app.call("POST", api, body(smtp, token)).await;
+            assert_eq!(
+                (st, &v["fields"][0]["field"]),
+                (StatusCode::BAD_REQUEST, &json!(field)),
+                "{v}"
+            );
+        }
+
+        let (st, v) = app.call("POST", api, body(with(json!({})), None)).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        assert_eq!(v["address"], "ana@casa.lan, luis@casa.lan");
+        let one = format!("{api}/{}", v["id"].as_str().unwrap());
+        let text = "Nidal: falló la tarea\nsegunda línea";
+        broadcast(
+            app.pool.clone(),
+            None,
+            json!({"event": "disk_low", "text": text}),
+        )
+        .await;
+        let got = inbox.recv().await.unwrap();
+        for want in [
+            "MAIL FROM:<nidal@casa.lan>",
+            "RCPT TO:<ana@casa.lan>",
+            "RCPT TO:<luis@casa.lan>",
+            "Subject: ",
+            "Message-ID: ",
+            "Date: ",
+        ] {
+            assert!(got.contains(want), "falta {want}: {got}");
+        }
+
+        // Lo que responde el servidor se ve al probar.
+        let smtp = with(json!({"to": ["nadie@casa.lan"]}));
+        assert_eq!(
+            app.call("PUT", &one, body(smtp, None)).await.0,
+            StatusCode::OK
+        );
+        let (st, v) = app.call("POST", &format!("{one}/test"), None).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(
+            v["error"].as_str().unwrap().matches("no existe").count(),
+            1,
+            "{v}"
+        );
+
+        // La contraseña no sale, sigue si no se manda, y no va a otro servidor.
+        let auth =
+            |server: &str| with(json!({"server": server, "username": "ana", "encryption": "tls"}));
+        let (st, v) = app
+            .call("PUT", &one, body(auth("a.lan"), Some("secreta")))
+            .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(!v.to_string().contains("secreta"), "{v}");
+        assert_eq!(
+            app.call("PUT", &one, body(auth("a.lan"), None)).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.call("PUT", &one, body(Value::Null, None)).await.0,
+            StatusCode::OK
+        );
+        let saved: String = sqlx::query_scalar("SELECT config FROM notify_targets")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert!(
+            saved.contains("secreta") && saved.contains("a.lan"),
+            "{saved}"
+        );
+        let (st, v) = app.call("PUT", &one, body(auth("b.lan"), None)).await;
+        assert_eq!(
+            (st, &v["fields"][0]["field"]),
+            (StatusCode::BAD_REQUEST, &json!("token"))
+        );
     }
 
     /// Avisos llegan a todos los destinos activos, y las claves no salen por la API.

@@ -34,8 +34,22 @@ Campos del mapeo dejados fuera de la v0.52.1:
 - Condiciones por equipo, por tarea, por gravedad, por horario y con expresiones regulares.
 - Avisar también cuando una copia sale bien: Nidal solo avisa de problemas y de que se han arreglado.
 
+## Decisiones de la v0.52.2
+
+- **D9. Con la biblioteca `lettre`,** no a mano: el correo necesita TLS, autenticación y cabeceras bien codificadas.
+- **D10. Con usuario hace falta cifrado,** y con STARTTLS no se envía si el servidor no lo admite. Sin usuario se puede enviar sin cifrar, a un servidor de la red local.
+- **D11. La contraseña guardada no va a otro servidor:** al cambiar de servidor o de puerto hay que escribirla otra vez.
+- **D12. El certificado se comprueba** con las autoridades del equipo. Uno propio se añade a Debian con `update-ca-certificates`.
+
+Campos del mapeo dejados fuera de la v0.52.2:
+
+- Destinatarios elegidos entre los usuarios de Nidal: no tienen dirección de correo.
+- Autor: se escribe en el remitente, «Nidal <nidal@ejemplo.com>».
+
 ## Pruebas
 
 v0.52.0: que cada aviso llega a todos los destinos activos y a ninguno desactivado, que las claves no salen por la API, los permisos, y cambiar un destino sin mandar su clave. En un navegador: crear uno de cada tipo contra un servidor de pruebas, probarlos, editar, desactivar y quitar.
 
 v0.52.1: el tema de cada aviso, que un destino solo recibe los suyos y que uno anterior los recibe todos. En un navegador: elegir temas, verlos en la tabla y al editar.
+
+v0.52.2: el mensaje que llega a un servidor de mentira, los datos no válidos, que se ve lo que responde el servidor y que la contraseña ni sale ni va a otro servidor. En un navegador, contra un servidor con certificado propio: STARTTLS, TLS, contraseña equivocada y certificado de otro nombre.

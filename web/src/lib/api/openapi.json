@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.52.1"
+    "version": "0.52.2"
   },
   "paths": {
     "/api/about": {
@@ -6206,6 +6206,14 @@
           }
         }
       },
+      "Encryption": {
+        "type": "string",
+        "enum": [
+          "none",
+          "starttls",
+          "tls"
+        ]
+      },
       "EventEntry": {
         "type": "object",
         "description": "Una acción sobre una VM, en el registro de todas.",
@@ -7793,7 +7801,7 @@
         "properties": {
           "address": {
             "type": "string",
-            "description": "De un webhook, solo el servidor: el resto de la URL suele llevar su clave."
+            "description": "De un webhook, solo el servidor: el resto de la URL suele llevar su clave. De un correo, a quién va."
           },
           "comment": {
             "type": "string"
@@ -7814,6 +7822,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "smtp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Smtp",
+                "description": "Solo en un correo, sin la contraseña."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "topics": {
             "type": "array",
@@ -7843,12 +7862,23 @@
           "name": {
             "type": "string"
           },
+          "smtp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Smtp",
+                "description": "Obligatorio al crear un correo; igual que `url`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "token": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Clave de la aplicación en Gotify; igual que `url`."
+            "description": "Clave de la aplicación en Gotify o contraseña del correo; igual que `url`. Al cambiar de servidor de correo hay\nque volver a darla."
           },
           "topics": {
             "type": "array",
@@ -7862,7 +7892,7 @@
               "string",
               "null"
             ],
-            "description": "Obligatoria al crear; al cambiar, sin ella sigue la que hay."
+            "description": "Obligatoria al crear, menos en un correo; al cambiar, sin ella sigue la que hay."
           }
         }
       },
@@ -8286,6 +8316,43 @@
           }
         }
       },
+      "Smtp": {
+        "type": "object",
+        "description": "Servidor de correo. La contraseña va aparte, en `token`.",
+        "required": [
+          "server",
+          "port",
+          "encryption",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "encryption": {
+            "$ref": "#/components/schemas/Encryption"
+          },
+          "from": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "server": {
+            "type": "string"
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "username": {
+            "type": "string",
+            "description": "Vacío, sin autenticación."
+          }
+        }
+      },
       "Snapshot": {
         "type": "object",
         "description": "Lo que recibe cada cliente SSE.",
@@ -8463,7 +8530,8 @@
         "type": "string",
         "enum": [
           "webhook",
-          "gotify"
+          "gotify",
+          "smtp"
         ]
       },
       "TaskRef": {
