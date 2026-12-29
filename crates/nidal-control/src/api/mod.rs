@@ -1479,6 +1479,104 @@ mod tests {
         assert_eq!(st, StatusCode::NO_CONTENT);
     }
 
+    /// Una copia protegida no se borra ni cuenta para las que guarda su tarea; las notas se cambian
+    /// con VM.Backup y la protección, solo con Datastore.Allocate.
+    #[tokio::test]
+    async fn protected_backups_stay() {
+        let app = TestApp::new().await;
+        app.call("POST", "/api/instances", Some(create_body(Some("web"))))
+            .await;
+        let first = json!({"notes": "antes de actualizar", "protected": true});
+        let (_, v) = post(&app, "backup", Some(first.clone())).await;
+        assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        let list = async || app.call("GET", "/api/backups", None).await.1;
+        let manual = list().await[0].clone();
+        assert_eq!(manual["notes"], "antes de actualizar");
+        assert_eq!(manual["protected"], true);
+        let url = |b: &Value| format!("/api/backups/{}", b["id"].as_str().unwrap());
+
+        let job = json!({"name": "n", "days": [1], "time": "03:00", "keep_last": 1});
+        let (_, j) = app.call("POST", "/api/backup-jobs", Some(job)).await;
+        assert_eq!(j["last_run_at"], Value::Null, "aún no se ha ejecutado");
+        let run = format!("/api/backup-jobs/{}/run", j["id"].as_str().unwrap());
+        let run = async || {
+            let (_, v) = app.call("POST", &run, None).await;
+            assert_eq!(finish(&app, &v).await["status"], "succeeded");
+        };
+        run().await;
+        let all = list().await;
+        let kept = all.as_array().unwrap().iter().find(|b| b["job"] == "n");
+        let kept = kept.unwrap().clone();
+        let patch = async |b: &Value, body: Value| app.call("PATCH", &url(b), Some(body)).await.0;
+        assert_eq!(
+            patch(&kept, json!({"protected": true})).await,
+            StatusCode::NO_CONTENT
+        );
+        run().await;
+        run().await;
+        let all = list().await;
+        assert_eq!(all.as_array().unwrap().len(), 3, "{all}");
+        assert!(
+            all.as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b["id"] == kept["id"])
+        );
+
+        for b in [&manual, &kept] {
+            let (st, _) = app.call("DELETE", &url(b), None).await;
+            assert_eq!(st, StatusCode::CONFLICT);
+        }
+        assert_eq!(
+            patch(&kept, json!({"notes": "x".repeat(1001)})).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let (uid, token) = app.user_with_token("ana").await;
+        let notes = Some(json!({"notes": "de ana"}));
+        let as_ana = async |method: &str, uri: &str, body: Option<Value>| {
+            app.call_as(&token, method, uri, body).await.0
+        };
+        assert_eq!(
+            as_ana("PATCH", &url(&manual), notes.clone()).await,
+            StatusCode::NOT_FOUND
+        );
+        app.call(
+            "POST",
+            &format!("/api/users/{uid}/grants"),
+            Some(json!({"role": "VMUser", "vm": "web"})),
+        )
+        .await;
+        assert_eq!(
+            as_ana("PATCH", &url(&manual), notes).await,
+            StatusCode::NO_CONTENT
+        );
+        let off = Some(json!({"protected": false}));
+        assert_eq!(
+            as_ana("PATCH", &url(&manual), off).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            as_ana("POST", "/api/instances/web/backup", Some(first)).await,
+            StatusCode::FORBIDDEN
+        );
+
+        // Cambiar una cosa no toca la otra; sin protección, ya se borra.
+        assert_eq!(
+            patch(&manual, json!({"protected": false})).await,
+            StatusCode::NO_CONTENT
+        );
+        let all = list().await;
+        let now = all.as_array().unwrap().iter();
+        let now = now.clone().find(|b| b["id"] == manual["id"]).unwrap();
+        assert_eq!(
+            (&now["notes"], &now["protected"]),
+            (&json!("de ana"), &json!(false))
+        );
+        let (st, _) = app.call("DELETE", &url(&manual), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+
     /// Una copia vuelve como VM nueva, con la configuración de entonces, aunque la original ya no
     /// exista; si algo falla no queda nada a medias.
     #[tokio::test]

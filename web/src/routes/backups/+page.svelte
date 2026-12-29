@@ -118,6 +118,21 @@
 		}
 	}
 
+	async function patch(b: BackupView, body: { notes?: string; protected?: boolean }) {
+		error = null;
+		try {
+			await api('PATCH', `/api/backups/${b.id}`, body);
+			await load();
+		} catch (e) {
+			error = errorText(e);
+		}
+	}
+
+	function editNotes(b: BackupView) {
+		const notes = prompt(t('bk.notesPrompt'), b.notes);
+		if (notes !== null) patch(b, { notes: notes.trim() });
+	}
+
 	function edit(j: BackupJob | null) {
 		editId = j?.id ?? null;
 		name = j?.name ?? '';
@@ -179,8 +194,8 @@
 				<!-- Las acciones, en una segunda línea: en la misma quedarían fuera de la vista. -->
 				<tr class="[&>td]:border-b-0">
 					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
-					<td>{formatTime(b.created_at)}</td>
-					<td>{formatBytes(b.size_bytes)}{#if b.base} <span class="text-xs text-slate-600" title={t('bk.incrementalTitle')}>({t('bk.incrementalMark')})</span>{/if}</td>
+					<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}</td>
+					<td>{formatBytes(b.size_bytes)}{#if b.base}{' '}<span class="text-xs text-slate-600" title={t('bk.incrementalTitle')}>({t('bk.incrementalMark')})</span>{/if}</td>
 					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
@@ -188,11 +203,14 @@
 				</tr>
 				<tr>
 					<td colspan="7" class="pt-0">
+						{#if b.notes}<p class="mb-2 text-sm break-words whitespace-pre-wrap">{b.notes}</p>{/if}
 						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
 						{#if can('VM.Allocate')}<button type="button" class="btn" disabled={busy} onclick={() => openNew(b)}>{t('bk.toVm')}</button>{/if}
 						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
 						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backups/${b.id}/verify`)}>{t('bk.verify')}</button>
-						<button type="button" class="btn btn-danger" onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: b.instance_name, time: formatTime(b.created_at) })}>{t('common.delete')}</button>
+						<button type="button" class="btn" onclick={() => editNotes(b)}>{t('bk.notes')}</button>
+						{#if can('Datastore.Allocate')}<button type="button" class="btn" onclick={() => patch(b, { protected: !b.protected })}>{t(b.protected ? 'bk.unprotect' : 'bk.protect')}</button>{/if}
+						<button type="button" class="btn btn-danger" disabled={b.protected} title={b.protected ? t('bk.protectedTitle') : undefined} onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: b.instance_name, time: formatTime(b.created_at) })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
@@ -240,10 +258,10 @@
 		<tbody>
 			{#each jobs as j (j.id)}
 				<tr class={['[&>td]:border-b-0', !j.enabled && 'opacity-60']}>
-					<td>{j.name}{#if !j.enabled} <span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'} <span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
+					<td>{j.name}{#if !j.enabled}{' '}<span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'}{' '}<span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
 					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
 					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
-					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental} <span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify} <span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
+					<td>{t('bk.perVm', { n: j.keep_last })}{#if j.incremental}{' '}<span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify}{' '}<span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
 					<td>{formatTime(j.next_run_at)}</td>
 				</tr>

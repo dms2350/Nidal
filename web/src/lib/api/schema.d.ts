@@ -227,7 +227,7 @@ export interface paths {
         delete: operations["delete_backup"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_backup"];
         trace?: never;
     };
     "/api/backups/{id}/image": {
@@ -1679,7 +1679,10 @@ export interface components {
             instances: string[];
             /** Format: int32 */
             keep_last: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description `null` si no se ha ejecutado nunca.
+             */
             last_run_at?: number | null;
             name: string;
             /**
@@ -1708,8 +1711,17 @@ export interface components {
             verify?: boolean;
         };
         BackupNowRequest: {
+            notes?: string;
+            /** @description Que no se pueda borrar; pide Datastore.Allocate. */
+            protected?: boolean;
             /** @description Almacén de destino; sin él, `local`. */
             store?: string | null;
+        };
+        /** @description Lo que no se manda no cambia. */
+        BackupPatch: {
+            notes?: string | null;
+            /** @description Pide Datastore.Allocate, como borrarla. */
+            protected?: boolean | null;
         };
         BackupStore: {
             /** @description Desactivado, no se monta en ningún nodo. */
@@ -1762,6 +1774,9 @@ export interface components {
             memory_mb: number;
             /** @description Id del nodo que la hizo: una de `local` solo está en él. */
             node: string;
+            notes: string;
+            /** @description No se puede borrar, ni la borra su tarea al sobrar. */
+            protected: boolean;
             /** Format: int64 */
             size_bytes: number;
             /** @description Almacén donde está (`local` o un NFS). */
@@ -3786,8 +3801,61 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente) */
+            /** @description Está protegida, otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Copia */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupPatch"];
+            };
+        };
+        responses: {
+            /** @description Cambiada */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Notas demasiado largas */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta VM.Backup en su VM, o Datastore.Allocate para cambiar la protección */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4828,8 +4896,22 @@ export interface operations {
                     "application/json": components["schemas"]["TaskRef"];
                 };
             };
+            /** @description Notas demasiado largas */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta VM.Backup, o Datastore.Allocate para protegerla */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -98,6 +98,8 @@
 		)
 	);
 	let backupStore = $state('local');
+	let backupNotes = $state('');
+	let backupProtected = $state(false);
 	// Uno en un disco solo sirve a las VMs de su nodo.
 	let backupStores = $derived(stores.filter((s) => !s.node || s.node === vm?.node));
 
@@ -244,7 +246,7 @@
 		error = null;
 		snapBusy = true;
 		try {
-			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`, { store: backupStore });
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/backup`, { store: backupStore, notes: backupNotes.trim(), protected: backupProtected });
 			await goto(`/tasks/${res.task_id}`);
 		} catch (e) {
 			error = errorText(e);
@@ -587,10 +589,10 @@
 		<p class="mb-2 text-sm text-slate-600">{t('vmd.bkIntro')}</p>
 		{#if backups.length}
 			<table class="mb-2 w-full text-sm">
-				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-4 font-normal">{t('bk.date')}</th><th class="py-1 pr-4 font-normal">{t('col.size')}</th><th class="py-1 font-normal">{t('bk.origin')}</th></tr></thead>
+				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-4 font-normal">{t('bk.date')}</th><th class="py-1 pr-4 font-normal">{t('col.size')}</th><th class="py-1 pr-4 font-normal">{t('bk.origin')}</th><th class="py-1 font-normal">{t('bk.notes')}</th></tr></thead>
 				<tbody>
 					{#each backups.slice(0, 5) as b (b.id)}
-						<tr><td class="py-1 pr-4 whitespace-nowrap">{formatTime(b.created_at)}</td><td class="py-1 pr-4">{formatBytes(b.size_bytes)}</td><td class="py-1">{b.job ?? t('bk.manual')}</td></tr>
+						<tr><td class="py-1 pr-4 whitespace-nowrap">{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}</td><td class="py-1 pr-4">{formatBytes(b.size_bytes)}</td><td class="py-1 pr-4">{b.job ?? t('bk.manual')}</td><td class="py-1 break-words">{b.notes}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -603,6 +605,8 @@
 					</select>
 				</label>
 			{/if}
+			<label class="flex items-center gap-2 text-sm">{t('bk.notes')} <input class="input w-auto" maxlength="1000" bind:value={backupNotes} /></label>
+			{#if can('Datastore.Allocate')}<label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={backupProtected} /> {t('bk.protectNew')}</label>{/if}
 			<button type="button" class="btn btn-primary" disabled={snapBusy} onclick={backupNow}>{t('vmd.backupNow')}</button>
 			<a class="link text-sm" href="/backups">{backups.length > 1 ? t('vmd.seeN', { n: backups.length }) : backups.length ? t('vmd.seeOne') : t('vmd.schedule')}</a>
 		</div>

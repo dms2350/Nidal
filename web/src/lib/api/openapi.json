@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.51.0"
+    "version": "0.51.1"
   },
   "paths": {
     "/api/about": {
@@ -586,7 +586,49 @@
             "description": "No existe"
           },
           "409": {
-            "description": "Otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente)"
+            "description": "Está protegida, otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente)"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "update_backup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Copia",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiada"
+          },
+          "400": {
+            "description": "Notas demasiado largas"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta VM.Backup en su VM, o Datastore.Allocate para cambiar la protección"
+          },
+          "404": {
+            "description": "No existe"
           }
         }
       }
@@ -1485,8 +1527,14 @@
               }
             }
           },
+          "400": {
+            "description": "Notas demasiado largas"
+          },
           "401": {
             "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta VM.Backup, o Datastore.Allocate para protegerla"
           },
           "404": {
             "description": "No existe la VM o el almacén"
@@ -4934,7 +4982,8 @@
               "integer",
               "null"
             ],
-            "format": "int64"
+            "format": "int64",
+            "description": "`null` si no se ha ejecutado nunca."
           },
           "name": {
             "type": "string"
@@ -5014,12 +5063,38 @@
       "BackupNowRequest": {
         "type": "object",
         "properties": {
+          "notes": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean",
+            "description": "Que no se pueda borrar; pide Datastore.Allocate."
+          },
           "store": {
             "type": [
               "string",
               "null"
             ],
             "description": "Almacén de destino; sin él, `local`."
+          }
+        }
+      },
+      "BackupPatch": {
+        "type": "object",
+        "description": "Lo que no se manda no cambia.",
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protected": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Pide Datastore.Allocate, como borrarla."
           }
         }
       },
@@ -5111,7 +5186,9 @@
           "disk_gb",
           "data_disks",
           "store",
-          "node"
+          "node",
+          "notes",
+          "protected"
         ],
         "properties": {
           "base": {
@@ -5168,6 +5245,13 @@
           "node": {
             "type": "string",
             "description": "Id del nodo que la hizo: una de `local` solo está en él."
+          },
+          "notes": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean",
+            "description": "No se puede borrar, ni la borra su tarea al sobrar."
           },
           "size_bytes": {
             "type": "integer",

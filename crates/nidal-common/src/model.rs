@@ -1076,6 +1076,9 @@ pub struct BackupView {
     pub verified_at: Option<i64>,
     /// Por qué está dañada (ella o una de las que parte), según esa comprobación.
     pub verify_error: Option<String>,
+    pub notes: String,
+    /// No se puede borrar, ni la borra su tarea al sobrar.
+    pub protected: bool,
 }
 
 /// Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
@@ -1092,6 +1095,7 @@ pub struct BackupJob {
     pub instances: Vec<Uuid>,
     pub keep_last: u32,
     pub enabled: bool,
+    /// `null` si no se ha ejecutado nunca.
     pub last_run_at: Option<i64>,
     /// Cuándo le toca; `null` si no está activa.
     pub next_run_at: Option<i64>,

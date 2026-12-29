@@ -158,7 +158,7 @@
 						{#each backups as b (b.id)}
 							<tr>
 								<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}?tab=copias">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
-								<td>{formatTime(b.created_at)}</td>
+								<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}{#if b.notes}<span class="block text-xs text-slate-600 whitespace-normal">{b.notes}</span>{/if}</td>
 								<td>{formatBytes(b.size_bytes)}</td>
 								<td>{b.job ?? t('bk.manual')}</td>
 							</tr>

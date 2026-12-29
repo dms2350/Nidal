@@ -38,7 +38,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_backups))
         .routes(routes!(backup_now))
-        .routes(routes!(delete_backup))
+        .routes(routes!(update_backup, delete_backup))
         .routes(routes!(verify_backup))
         .routes(routes!(restore_backup))
         .routes(routes!(backup_to_vm))
@@ -143,12 +143,14 @@ struct BackupExtra {
     base_id: Option<String>,
     verified_at: Option<i64>,
     verify_error: Option<String>,
+    notes: String,
+    protected: bool,
 }
 
 async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let mut extra: HashMap<String, BackupExtra> = sqlx::query_as(
-        "SELECT id, node_id, data_disks, base_id, verified_at, verify_error FROM backups WHERE project_id = ?",
+        "SELECT id, node_id, data_disks, base_id, verified_at, verify_error, notes, protected FROM backups WHERE project_id = ?",
     )
     .bind(&project)
     .fetch_all(&s.pool)
@@ -182,6 +184,8 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
                 base: e.base_id.as_deref().map(id).transpose()?,
                 verified_at: e.verified_at,
                 verify_error: e.verify_error,
+                notes: e.notes,
+                protected: e.protected,
                 id: id(&r.id)?,
                 instance_id: r.instance_id.as_deref().map(id).transpose()?,
                 instance_name: r.instance_name,
@@ -253,6 +257,7 @@ struct BackupRow {
     node_id: String,
     /// Solo la tiene ese nodo: está en `local` o en un disco suyo.
     one_node: bool,
+    protected: bool,
     /// JSON de `CONFIG_SQL`; `None` en las copias anteriores a la v0.27.
     config: Option<String>,
 }
@@ -274,7 +279,7 @@ impl BackupRow {
 
 async fn fetch_backup(s: &AppState, id: Uuid) -> Result<BackupRow, ApiError> {
     sqlx::query_as(
-        "SELECT instance_id, instance_name, vcpus, memory_mb, file, disk_gb, data_disks, store, node_id, config,
+        "SELECT instance_id, instance_name, vcpus, memory_mb, file, disk_gb, data_disks, store, node_id, config, protected,
                 store = 'local' OR store IN (SELECT name FROM backup_stores WHERE node_id IS NOT NULL) AS one_node
          FROM backups WHERE id = ?",
     )
@@ -346,11 +351,12 @@ async fn check_reachable(s: &AppState, vm: Uuid, store: &str) -> Result<(), ApiE
 pub async fn do_backup(
     s: &AppState,
     id: Uuid,
-    store: &str,
+    req: &BackupNowRequest,
     job: Option<&BackupJob>,
     user_id: Option<&str>,
     progress: mpsc::Sender<Progress>,
 ) -> anyhow::Result<()> {
+    let store = req.store.as_deref().unwrap_or(LOCAL);
     if let Err(ApiError::Conflict(e)) = check_enabled(s, store).await {
         anyhow::bail!(e);
     }
@@ -434,7 +440,7 @@ pub async fn do_backup(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE backups SET store = ?, data_disks = ?, config = ?, base_id = ?,
+        "UPDATE backups SET store = ?, data_disks = ?, config = ?, base_id = ?, notes = ?, protected = ?,
            node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?), 'local')
          WHERE id = ?",
     )
@@ -442,6 +448,8 @@ pub async fn do_backup(
     .bind(serde_json::to_string(&disks)?)
     .bind(config)
     .bind(base_id)
+    .bind(&req.notes)
+    .bind(req.protected)
     .bind(&sid)
     .bind(&bid)
     .execute(&mut *tx)
@@ -512,10 +520,10 @@ async fn remove_backup(s: &AppState, id: Uuid, b: &BackupRow) -> Result<(), ApiE
 }
 
 /// Deja las `keep` copias más recientes de la VM hechas por la tarea, y las más antiguas de las que
-/// estas parten.
+/// estas parten. Las protegidas se quedan y no cuentan.
 async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(), ApiError> {
     let old: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM backups WHERE instance_id = ? AND job_id = ?
+        "SELECT id FROM backups WHERE instance_id = ? AND job_id = ? AND protected = 0
          ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?",
     )
     .bind(instance.to_string())
@@ -527,8 +535,10 @@ async fn prune(s: &AppState, instance: Uuid, job: Uuid, keep: i64) -> Result<(),
         let id = Uuid::parse_str(&id).map_err(|e| ApiError::Internal(e.to_string()))?;
         // De la más nueva a la más vieja: cuando le toca a una, ya no están las que sobran y
         // partían de ella.
-        if !is_base(s, id).await? {
-            remove_backup(s, id, &fetch_backup(s, id).await?).await?;
+        let b = fetch_backup(s, id).await?;
+        // Pudo protegerse mientras se borraban las demás.
+        if !b.protected && !is_base(s, id).await? {
+            remove_backup(s, id, &b).await?;
         }
     }
     Ok(())
@@ -568,10 +578,27 @@ async fn list_backups(
     Ok(Json(all))
 }
 
-#[derive(Deserialize, ToSchema)]
-struct BackupNowRequest {
+#[derive(Default, Deserialize, ToSchema)]
+pub struct BackupNowRequest {
     /// Almacén de destino; sin él, `local`.
     store: Option<String>,
+    #[serde(default)]
+    notes: String,
+    /// Que no se pueda borrar; pide Datastore.Allocate.
+    #[serde(default)]
+    protected: bool,
+}
+
+const MAX_NOTES: usize = 1000;
+
+fn check_notes(notes: &str) -> Result<(), ApiError> {
+    if notes.chars().count() <= MAX_NOTES {
+        return Ok(());
+    }
+    Err(ApiError::Validation(vec![FieldError {
+        field: "notes",
+        message: format!("como mucho {MAX_NOTES} caracteres"),
+    }]))
 }
 
 /// 404 si el almacén no es `local` ni está en `backup_stores`.
@@ -591,7 +618,9 @@ pub(crate) async fn check_store(s: &AppState, store: &str) -> Result<(), ApiErro
 #[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID o nombre")),
     request_body = Option<BackupNowRequest>, responses(
     (status = 202, body = TaskRef, description = "Tarea `backup`: con la VM encendida, sin pararla"),
+    (status = 400, description = "Notas demasiado largas"),
     (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta VM.Backup, o Datastore.Allocate para protegerla"),
     (status = 404, description = "No existe la VM o el almacén"),
     (status = 409, description = "El almacén está desactivado, o en un disco de otro nodo"),
 ))]
@@ -602,12 +631,15 @@ async fn backup_now(
     body: Option<Json<BackupNowRequest>>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let id = resolve_as(&s, &u, &key, Priv::VmBackup).await?;
-    let store = body
-        .and_then(|Json(b)| b.store)
-        .unwrap_or_else(|| LOCAL.to_owned());
-    check_store(&s, &store).await?;
-    check_enabled(&s, &store).await?;
-    check_reachable(&s, id, &store).await?;
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    check_notes(&req.notes)?;
+    if req.protected {
+        u.require(Priv::DatastoreAllocate, None)?;
+    }
+    let store = req.store.as_deref().unwrap_or(LOCAL);
+    check_store(&s, store).await?;
+    check_enabled(&s, store).await?;
+    check_reachable(&s, id, store).await?;
     let (state, user, sid) = (s.clone(), u.user_id.clone(), id.to_string());
     let task = tasks::spawn(
         &s,
@@ -615,20 +647,72 @@ async fn backup_now(
         "backup",
         Some(&sid),
         move |progress| {
-            Box::pin(
-                async move { do_backup(&state, id, &store, None, Some(&user), progress).await },
-            )
+            Box::pin(async move { do_backup(&state, id, &req, None, Some(&user), progress).await })
         },
     )
     .await?;
     Ok(accepted(task))
 }
 
+/// Que pueda ver la copia y usarla: con VM.Backup en su VM o con Datastore.Allocate.
+fn require_use(u: &AuthUser, id: Uuid, b: &BackupRow) -> Result<(), ApiError> {
+    let on_vm = |p: Priv| {
+        b.instance_id
+            .as_deref()
+            .is_some_and(|vm| u.can(p, Some(vm)))
+    };
+    if !u.can(Priv::DatastoreAudit, None) && !on_vm(Priv::VmAudit) {
+        return Err(ApiError::NotFound(format!("no existe la copia {id}")));
+    }
+    if !on_vm(Priv::VmBackup) {
+        u.require(Priv::DatastoreAllocate, None)?;
+    }
+    Ok(())
+}
+
+/// Lo que no se manda no cambia.
+#[derive(Deserialize, ToSchema)]
+struct BackupPatch {
+    notes: Option<String>,
+    /// Pide Datastore.Allocate, como borrarla.
+    protected: Option<bool>,
+}
+
+#[utoipa::path(patch, path = "/api/backups/{id}", params(("id" = Uuid, Path, description = "Copia")),
+    request_body = BackupPatch, responses(
+    (status = 204, description = "Cambiada"),
+    (status = 400, description = "Notas demasiado largas"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta VM.Backup en su VM, o Datastore.Allocate para cambiar la protección"),
+    (status = 404, description = "No existe"),
+))]
+async fn update_backup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<BackupPatch>,
+) -> Result<StatusCode, ApiError> {
+    require_use(&u, id, &fetch_backup(&s, id).await?)?;
+    if req.protected.is_some() {
+        u.require(Priv::DatastoreAllocate, None)?;
+    }
+    check_notes(req.notes.as_deref().unwrap_or_default())?;
+    sqlx::query(
+        "UPDATE backups SET notes = COALESCE(?, notes), protected = COALESCE(?, protected) WHERE id = ?",
+    )
+    .bind(req.notes)
+    .bind(req.protected)
+    .bind(id.to_string())
+    .execute(&s.pool)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[utoipa::path(delete, path = "/api/backups/{id}", params(("id" = Uuid, Path, description = "Copia")), responses(
     (status = 204, description = "Borrada"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "Otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente)"),
+    (status = 409, description = "Está protegida, otras copias incrementales parten de ella, o la VM está ocupada (puede ser su copia siguiente)"),
 ))]
 async fn delete_backup(
     State(s): State<AppState>,
@@ -637,6 +721,11 @@ async fn delete_backup(
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
     let b = fetch_backup(&s, id).await?;
+    if b.protected {
+        return Err(ApiError::Conflict(
+            "la copia está protegida: quítale antes la protección".into(),
+        ));
+    }
     let incremental: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM backups b JOIN backup_jobs j ON j.id = b.job_id
                         WHERE b.id = ? AND j.incremental = 1)",
@@ -793,20 +882,13 @@ async fn verify_backup(
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let b = fetch_backup(&s, id).await?;
-    let vm = b.instance_id.as_deref();
-    let on_vm = |p: Priv| vm.is_some_and(|vm| u.can(p, Some(vm)));
-    if !u.can(Priv::DatastoreAudit, None) && !on_vm(Priv::VmAudit) {
-        return Err(ApiError::NotFound(format!("no existe la copia {id}")));
-    }
-    if !on_vm(Priv::VmBackup) {
-        u.require(Priv::DatastoreAllocate, None)?;
-    }
+    require_use(&u, id, &b)?;
     let state = s.clone();
     let task = tasks::spawn(
         &s,
         Some(&u.user_id),
         "backup_verify",
-        Some(vm.unwrap_or(&b.instance_name)),
+        Some(b.instance_id.as_deref().unwrap_or(&b.instance_name)),
         move |progress| Box::pin(async move { verify_chain(&state, id, progress).await }),
     )
     .await?;
@@ -1383,10 +1465,9 @@ async fn create_job(
     let (days, name) = (days_mask(&req.days), req.name.trim().to_owned());
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
-    // last_run_at = ahora: la primera copia es en la próxima hora programada, no al crearla.
     sqlx::query(
-        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, last_run_at, created_at, store, incremental, verify)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, created_at, store, incremental, verify)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(sid)
     .bind(project)
@@ -1396,7 +1477,6 @@ async fn create_job(
     .bind(instances)
     .bind(req.keep_last)
     .bind(req.enabled)
-    .bind(t)
     .bind(t)
     .bind(&req.store)
     .bind(req.incremental)
@@ -1516,6 +1596,10 @@ pub async fn run_job(
     };
     let state = s.clone();
     let user = user_id.map(str::to_owned);
+    let req = BackupNowRequest {
+        store: Some(job.store.clone()),
+        ..Default::default()
+    };
     tasks::spawn(s, user_id, "backup_job", Some(&sid), move |progress| {
         Box::pin(async move {
             let mut failed = 0;
@@ -1526,7 +1610,7 @@ pub async fn run_job(
                 // El avance de cada copia no se mezcla con el del conjunto.
                 let (tx, mut rx) = mpsc::channel(16);
                 tokio::spawn(async move { while rx.recv().await.is_some() {} });
-                let r = do_backup(&state, *vm, &job.store, Some(&job), user.as_deref(), tx).await;
+                let r = do_backup(&state, *vm, &req, Some(&job), user.as_deref(), tx).await;
                 let line = match &r {
                     Ok(()) => {
                         if let Err(e) = prune(&state, *vm, job.id, i64::from(job.keep_last)).await {
@@ -1570,9 +1654,18 @@ pub async fn run_job(
 /// Lanza las tareas programadas a las que les toca.
 pub async fn run_due(s: &AppState, now: i64) -> Result<(), ApiError> {
     let (wday, minute, _) = local_time(now);
+    let created: HashMap<String, i64> = sqlx::query_as("SELECT id, created_at FROM backup_jobs")
+        .fetch_all(&s.pool)
+        .await?
+        .into_iter()
+        .collect();
     for job in fetch_jobs(s, None).await? {
         let at = parse_time(&job.time).unwrap_or(u32::MAX);
-        if job.enabled && is_due(days_mask(&job.days), at, job.last_run_at, now, wday, minute) {
+        // La primera es en la próxima hora programada, no al crearla.
+        let last = job
+            .last_run_at
+            .or_else(|| created.get(&job.id.to_string()).copied());
+        if job.enabled && is_due(days_mask(&job.days), at, last, now, wday, minute) {
             run_job(s, job, None).await?;
         }
     }
@@ -1656,6 +1749,21 @@ mod tests {
                 .await;
             assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
         }
+    }
+
+    /// Una tarea recién creada, con la hora de hoy ya pasada, espera a la siguiente.
+    #[tokio::test]
+    async fn a_new_job_waits_for_its_time() {
+        let app = crate::testutil::TestApp::new().await;
+        let body = serde_json::json!({ "name": "n", "days": [0, 1, 2, 3, 4, 5, 6], "time": "00:00", "keep_last": 7 });
+        let (_, j) = app.call("POST", "/api/backup-jobs", Some(body)).await;
+        let last = async || fetch_jobs(&app.state, None).await.unwrap()[0].last_run_at;
+        run_due(&app.state, now()).await.unwrap();
+        assert_eq!(last().await, None);
+        run_due(&app.state, j["next_run_at"].as_i64().unwrap())
+            .await
+            .unwrap();
+        assert!(last().await.is_some());
     }
 
     #[test]

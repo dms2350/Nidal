@@ -21,6 +21,19 @@ Campos del mapeo dejados fuera de la v0.51.0:
 - Ventana de detalle de una tarea: la tabla ya lo dice todo.
 - Correo por tarea: los avisos van por webhook.
 
+## Decisiones de la v0.51.1
+
+- **D4. Una copia protegida no cuenta para las que guarda su tarea.** Si contara, proteger las suficientes dejaría a la tarea sin sitio para copias nuevas.
+- **D5. Proteger pide el mismo permiso que borrar** (Datastore.Allocate): si no, quien solo usa una VM podría llenar el almacén con copias que nadie tira. Las notas, con hacer copias de la VM basta.
+- **D6. Una tarea sin ejecutar no tiene «Última».** La primera sigue siendo en la próxima hora programada: se cuenta desde su creación.
+
+Campos del mapeo dejados fuera de la v0.51.1:
+
+- Plantilla de notas en las tareas: la copia ya guarda el nombre de la VM y el de la tarea.
+- Modo y compresión al copiar: siempre sin parar la VM y comprimida.
+
 ## Pruebas
 
 v0.51.0: que cada fecha calculada es una en la que el planificador lanza la tarea. En un navegador: las fechas al cambiar días y hora, crear una tarea y las VMs sin copia antes y después.
+
+v0.51.1: que la tarea no borra una protegida ni la cuenta, los permisos, y que una tarea nueva espera a su hora. En un navegador: copia con nota y protegida desde la ficha de la VM, cambiar la nota, quitar la protección y borrar.
