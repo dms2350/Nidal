@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.51.2"
+    "version": "0.52.0"
   },
   "paths": {
     "/api/about": {
@@ -4088,6 +4088,187 @@
         }
       }
     },
+    "/api/notify-targets": {
+      "get": {
+        "operationId": "list_targets",
+        "responses": {
+          "200": {
+            "description": "Sin las claves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NotifyTarget"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyTargetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyTarget"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Ya hay uno con ese nombre"
+          }
+        }
+      }
+    },
+    "/api/notify-targets/{id}": {
+      "put": {
+        "operationId": "update_target",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Destino",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyTargetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyTarget"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos, o se pide otro tipo"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya hay otro con ese nombre, o es el de la configuración"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_target",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Destino",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Es el de la configuración"
+          }
+        }
+      }
+    },
+    "/api/notify-targets/{id}/test": {
+      "post": {
+        "operationId": "test_target",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Destino",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Lo ha aceptado, aunque esté desactivado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No se pudo enviar, y por qué"
+          }
+        }
+      }
+    },
     "/api/quota": {
       "get": {
         "operationId": "get_quota",
@@ -7597,6 +7778,79 @@
           }
         }
       },
+      "NotifyTarget": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "address",
+          "comment",
+          "enabled",
+          "fixed"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "De un webhook, solo el servidor: el resto de la URL suele llevar su clave."
+          },
+          "comment": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "fixed": {
+            "type": "boolean",
+            "description": "Es el de `NIDAL_NOTIFY_WEBHOOK`: se cambia en la configuración del servidor."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "NotifyTargetRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TargetKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Clave de la aplicación en Gotify; igual que `url`."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Obligatoria al crear; al cambiar, sin ella sigue la que hay."
+          }
+        }
+      },
       "ObservedState": {
         "type": "string",
         "enum": [
@@ -8189,6 +8443,13 @@
             "description": "VMs con sus discos aquí."
           }
         }
+      },
+      "TargetKind": {
+        "type": "string",
+        "enum": [
+          "webhook",
+          "gotify"
+        ]
       },
       "TaskRef": {
         "type": "object",

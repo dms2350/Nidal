@@ -9,8 +9,8 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use crate::api::history;
 use crate::api::instances::{boot, load_spec, to_db};
+use crate::api::{history, notify};
 use crate::auth::now;
 use crate::error::ApiError;
 use crate::{AppState, tasks};
@@ -45,7 +45,7 @@ pub struct Down(
     Mutex<HashMap<String, i64>>,
     /// Último intento de recuperar cada VM (segundos Unix).
     Mutex<HashMap<Uuid, i64>>,
-    /// Problemas de cada nodo, ya avisados por webhook si lo hay: (nodo, `node_down`,
+    /// Problemas de cada nodo, ya avisados: (nodo, `node_down`,
     /// `watchdog_failed`, `disk_low`, `pool_low` o `memory_low`).
     Mutex<HashSet<(String, &'static str)>>,
     /// Nodos que volvieron tras un silencio en el que pudo saltar su autocerco: id → cuándo.
@@ -110,7 +110,7 @@ async fn beat_one(s: &AppState, id: &str, node: &dyn NodeApi) {
 }
 
 /// Apunta los problemas del nodo (no responde, su watchdog no se puede usar, le queda poco disco o
-/// poca memoria) y avisa por webhook una vez de cada uno, y otra al arreglarse.
+/// poca memoria) y avisa una vez de cada uno, y otra al arreglarse.
 async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
     let gib = |n: u64| format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64);
     let mut problems = Vec::new();
@@ -156,9 +156,6 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
         if !changed {
             continue;
         }
-        let Some(url) = &s.notify_webhook else {
-            continue;
-        };
         let name: String = sqlx::query_scalar("SELECT name FROM nodes WHERE id = ?")
             .bind(id)
             .fetch_one(&s.pool)
@@ -206,7 +203,8 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
             "node": name,
             "text": format!("Nidal: {text}"),
         });
-        tokio::spawn(tasks::notify(url.clone(), body));
+        let webhook = s.notify_webhook.clone();
+        tokio::spawn(notify::broadcast(s.pool.clone(), webhook, body));
     }
 }
 

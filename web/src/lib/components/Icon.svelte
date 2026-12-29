@@ -24,7 +24,8 @@
 		move: 'M5 12h14M15 8l4 4-4 4M9 4L5 8l4 4',
 		lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
 		gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5',
-		tag: 'M3 3h9l9 9-9 9-9-9zM7.5 7.5h.01'
+		tag: 'M3 3h9l9 9-9 9-9-9zM7.5 7.5h.01',
+		bell: 'M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4'
 	};
 	let { name, size = 16 }: { name: Icon; size?: number } = $props();
 </script>

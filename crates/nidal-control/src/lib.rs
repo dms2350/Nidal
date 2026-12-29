@@ -94,8 +94,7 @@ pub struct AppState {
     pub lan_bridge: String,
     /// Consulta de la última versión publicada (página "Acerca de").
     pub update_check: Arc<api::about::UpdateCheck>,
-    /// URL a la que se envía un POST JSON cuando falla una tarea (copias incluidas)
-    /// o un nodo remoto.
+    /// Destino de avisos de la configuración del servidor; los demás están en `notify_targets`.
     pub notify_webhook: Option<String>,
     /// CA que firma los certificados de los nodos que se unen; sin ella no se admiten nodos.
     pub ca: Option<Arc<ca::ControlCa>>,

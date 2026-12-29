@@ -102,6 +102,10 @@ export const HELP = {
 		es: { title: 'Copias', body: ['Se hacen con la VM encendida y guardan todos sus discos. Con el QEMU Guest Agent dentro de la VM salen más limpias: congela un instante sus sistemas de ficheros.', 'Una copia en el mismo host no te salva si se rompe el host: usa un almacén NFS o S3. Y comprueba las copias de vez en cuando.', 'Una copia se puede restaurar sobre su VM, apagada, o como una VM nueva.'] },
 		en: { title: 'Backups', body: ['They are made with the VM running and include all its disks. With the QEMU Guest Agent inside the VM they are cleaner: it freezes the filesystems for a moment.', 'A backup on the same host does not help if the host breaks: use an NFS or S3 store. And verify your backups now and then.', 'A backup can be restored over its VM, powered off, or as a new VM.'] }
 	},
+	notifications: {
+		es: { title: 'Avisos', body: ['Nidal avisa de cada tarea que falla (también las copias), de un nodo que deja de responder o vuelve, de su watchdog y de la falta de disco o de memoria. Cada aviso va a todos los destinos activos.', 'Un webhook recibe un POST en JSON, con el texto en «text»: sirve tal cual para Slack o Mattermost. En Gotify, crea una aplicación y copia su clave.', 'Usa «Probar» al crear un destino: un aviso que no se puede enviar solo deja rastro en el registro del servidor.'] },
+		en: { title: 'Notifications', body: ['Nidal notifies you of each task that fails (backups too), of a node that stops responding or comes back, of its watchdog and of low disk or memory. Each notice goes to every enabled target.', 'A webhook gets a JSON POST, with the message in "text": it works as is for Slack or Mattermost. In Gotify, create an application and copy its token.', 'Use "Test" when you create a target: a notice that cannot be sent only leaves a trace in the server log.'] }
+	},
 	images: {
 		es: { title: 'Imágenes', body: ['Las imágenes cloud son discos ya instalados de los que salen VMs nuevas; las ISOs se usan como CD. Cada nodo tiene las suyas.', 'También se puede importar un disco de otra plataforma, como un .vmdk o una OVA de un solo disco.'] },
 		en: { title: 'Images', body: ['Cloud images are already installed disks that new VMs come from; ISOs are used as CDs. Each node has its own.', 'You can also import a disk from another platform, such as a .vmdk or an OVA with a single disk.'] }
@@ -125,6 +129,7 @@ const PAGES: Record<string, HelpId> = {
 	network: 'network',
 	stores: 'stores',
 	backups: 'backups',
+	notifications: 'notifications',
 	images: 'images'
 };
 

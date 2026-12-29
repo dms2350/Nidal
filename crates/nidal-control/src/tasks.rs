@@ -17,6 +17,7 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::api::notify;
 use crate::auth::now;
 use crate::error::ApiError;
 
@@ -115,7 +116,7 @@ impl Pending {
     }
 }
 
-/// Datos de la tarea para el aviso por webhook si falla.
+/// Datos de la tarea para el aviso si falla.
 struct Notice {
     webhook: Option<String>,
     kind: String,
@@ -177,9 +178,7 @@ async fn run(
             .await
             // Sin filas cambiadas la tarea ya estaba cerrada (cancelada a mano): no se avisa.
             .inspect(|r| {
-                if r.rows_affected() == 1
-                    && let Some(url) = &notice.webhook
-                {
+                if r.rows_affected() == 1 {
                     let body = serde_json::json!({
                         "event": "task_failed",
                         "task_id": sid,
@@ -189,27 +188,13 @@ async fn run(
                         "text": format!("Nidal: falló la tarea {} ({}): {msg}", notice.kind,
                             notice.target_id.as_deref().unwrap_or("-")),
                     });
-                    tokio::spawn(notify(url.clone(), body));
+                    tokio::spawn(notify::broadcast(pool.clone(), notice.webhook.clone(), body));
                 }
             })
         }
     };
     if let Err(e) = done {
         error!(task = sid, "no se pudo cerrar la tarea: {e}");
-    }
-}
-
-/// Envía el aviso por POST JSON; un fallo solo queda en el log.
-pub(crate) async fn notify(url: String, body: serde_json::Value) {
-    let r = reqwest::Client::new()
-        .post(&url)
-        .timeout(Duration::from_secs(10))
-        .json(&body)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status);
-    if let Err(e) = r {
-        error!("no se pudo enviar el aviso al webhook: {}", e.without_url());
     }
 }
 

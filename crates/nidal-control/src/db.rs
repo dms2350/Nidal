@@ -259,6 +259,7 @@ mod tests {
             "node_metrics",
             "store_metrics",
             "backup_stores",
+            "notify_targets",
             // Interna de la alta disponibilidad (una fila por VM recuperada y nodo caído).
             "ha_cleanup",
             // Cuelga de `instances`, que sí lo tiene.

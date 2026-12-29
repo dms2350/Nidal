@@ -7,7 +7,7 @@ export type Ctx = { kind: 'dc' } | { kind: 'node'; id: string } | { kind: 'vm'; 
 export type Icon =
 	| 'home' | 'search' | 'notes' | 'tasks' | 'server' | 'users' | 'shield' | 'disk' | 'backup'
 	| 'image' | 'net' | 'info' | 'vm' | 'console' | 'chip' | 'sliders' | 'camera' | 'history'
-	| 'move' | 'lock' | 'gauge' | 'tag';
+	| 'move' | 'lock' | 'gauge' | 'tag' | 'bell';
 
 // Lo que se usa de la URL (la de `page` es de solo lectura).
 type Loc = { pathname: string; searchParams: { get(k: string): string | null } };
@@ -72,6 +72,7 @@ export const DC_MENU: Item[] = [
 			{ href: '/storage', label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' }
 		]
 	},
+	{ href: '/notifications', label: 'nav.notifications', icon: 'bell', need: 'Sys.Audit' },
 	{ href: '/about', label: 'nav.about', icon: 'info' }
 ];
 
