@@ -77,8 +77,11 @@ fn parse_lsblk(json: &[u8]) -> anyhow::Result<Vec<HostDisk>> {
         let mut uses = vec![];
         b.uses(&mut uses);
         HostDisk {
+            empty: uses.is_empty()
+                && b.children.is_empty()
+                && b.pttype.is_none()
+                && b.fstype.is_none(),
             uses,
-            empty: b.children.is_empty() && b.pttype.is_none() && b.fstype.is_none(),
             path: b.path,
             model: text(b.model),
             serial: text(b.serial),
@@ -157,14 +160,21 @@ async fn health(path: &str) -> Option<DiskHealth> {
     }
 }
 
-pub async fn list() -> anyhow::Result<Vec<HostDisk>> {
+/// `only`: solo esos discos; vacío, todos.
+async fn lsblk(only: &[&str]) -> anyhow::Result<Vec<u8>> {
     let columns = "PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,PTTYPE,FSTYPE,MOUNTPOINTS";
-    let out = run("lsblk", &["--json", "--bytes", "-o", columns]).await?;
+    // Sin `--tree`, y sin la columna NAME, la lista sale plana: las particiones no cuelgan de su disco.
+    let args = ["--json", "--tree", "--bytes", "-o", columns];
+    let out = run("lsblk", &[&args, only].concat()).await?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         bail!("lsblk falló: {}", stderr.trim());
     }
-    let mut disks = parse_lsblk(&out.stdout)?;
+    Ok(out.stdout)
+}
+
+pub async fn list() -> anyhow::Result<Vec<HostDisk>> {
+    let mut disks = parse_lsblk(&lsblk(&[]).await?)?;
     let found = join_all(disks.iter().map(|d| health(&d.path))).await;
     for (d, h) in disks.iter_mut().zip(found) {
         d.health = h;
@@ -210,6 +220,7 @@ mod tests {
             sda,
             block("/dev/sdb", "disk", 500, Value::Null, json!([null])),
             block("/dev/sdc", "disk", 500, json!("ext4"), json!([null])),
+            block("/dev/sdd", "disk", 500, json!("linux_raid_member"), json!([null])),
             block("/dev/nbd0", "disk", 0, Value::Null, json!([null])),
             block("/dev/zram0", "disk", 9, json!("swap"), json!(["[SWAP]"])),
             block("/dev/sr0", "rom", 9, Value::Null, json!([null])),
@@ -218,12 +229,81 @@ mod tests {
         let paths: Vec<_> = disks.iter().map(|d| (d.path.as_str(), d.empty)).collect();
         assert_eq!(
             paths,
-            [("/dev/sda", false), ("/dev/sdb", true), ("/dev/sdc", false)]
+            [
+                ("/dev/sda", false),
+                ("/dev/sdb", true),
+                ("/dev/sdc", false),
+                ("/dev/sdd", false)
+            ]
         );
         assert_eq!(disks[0].uses, ["LVM", "/", "/srv", "swap"]);
         assert_eq!(disks[0].model.as_deref(), Some("Disco X"));
         assert_eq!(disks[0].serial, None);
         assert!(disks[2].uses.is_empty());
+        assert_eq!(disks[3].uses, ["RAID"]);
+    }
+
+    /// Con el `lsblk` de verdad: tres discos de prueba en ficheros.
+    #[tokio::test]
+    #[ignore = "requiere root, dispositivos loop y LVM"]
+    async fn real_disks_with_partitions_or_lvm_are_not_empty() {
+        fn sh(script: &str) -> String {
+            let out = std::process::Command::new("sh")
+                .args(["-ec", script])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{script}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        }
+        struct Loops(Vec<String>, String);
+        impl Drop for Loops {
+            fn drop(&mut self) {
+                let (mount, vg) = (format!("{}/m", self.1), VG);
+                let _ = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(format!(
+                        "umount {mount}; vgremove -qfy {vg}; losetup -d {}",
+                        self.0.join(" ")
+                    ))
+                    .output();
+            }
+        }
+        const VG: &str = "nidalprueba";
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().display().to_string();
+        let mut loops = Loops(vec![], d.clone());
+        for (name, table) in [
+            ("vacio", ""),
+            ("partes", "printf 'label: gpt\n,20M,U\n,,L\n' | sfdisk -q"),
+            ("lvm", ""),
+        ] {
+            sh(&format!("truncate -s 64M {d}/{name}"));
+            if !table.is_empty() {
+                sh(&format!("{table} {d}/{name}"));
+            }
+            loops.0.push(sh(&format!("losetup -Pf --show {d}/{name}")));
+        }
+        let [empty, parts, lvm] = &loops.0[..] else {
+            unreachable!()
+        };
+        sh(&format!(
+            "udevadm settle; mkfs.ext4 -q {parts}p2; mkdir {d}/m; mount {parts}p2 {d}/m
+             vgcreate -q {VG} {lvm}; lvcreate -q -an -Zn -L 8M -n a {VG}; udevadm settle"
+        ));
+        let out = lsblk(&[empty, parts, lvm]).await.unwrap();
+        // Para `lsblk` son «loop», y aquí solo cuentan los discos.
+        let out = String::from_utf8(out).unwrap();
+        let disks = parse_lsblk(out.replace("\"loop\"", "\"disk\"").as_bytes()).unwrap();
+        let got: Vec<_> = disks.iter().map(|d| (d.empty, d.uses.clone())).collect();
+        assert_eq!(
+            got,
+            [
+                (true, vec![]),
+                (false, vec![format!("{d}/m")]),
+                (false, vec!["LVM".to_owned()])
+            ],
+            "{out}"
+        );
     }
 
     #[test]
