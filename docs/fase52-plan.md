@@ -23,6 +23,19 @@ Campos del mapeo dejados fuera de la v0.52.0:
 - Sendmail: pide un servidor de correo en el equipo.
 - Restaurar los destinos de fábrica: no hay ninguno.
 
+## Decisiones de la v0.52.1
+
+- **D6. Las reglas son casillas en cada destino,** no una lista aparte: con cuatro temas se dice lo mismo sin tener que casar reglas y destinos.
+- **D7. Un destino sin temas no se guarda:** para eso está desactivarlo.
+- **D8. «Probar» no mira los temas,** solo si el destino funciona.
+
+Campos del mapeo dejados fuera de la v0.52.1:
+
+- Condiciones por equipo, por tarea, por gravedad, por horario y con expresiones regulares.
+- Avisar también cuando una copia sale bien: Nidal solo avisa de problemas y de que se han arreglado.
+
 ## Pruebas
 
 v0.52.0: que cada aviso llega a todos los destinos activos y a ninguno desactivado, que las claves no salen por la API, los permisos, y cambiar un destino sin mandar su clave. En un navegador: crear uno de cada tipo contra un servidor de pruebas, probarlos, editar, desactivar y quitar.
+
+v0.52.1: el tema de cada aviso, que un destino solo recibe los suyos y que uno anterior los recibe todos. En un navegador: elegir temas, verlos en la tabla y al editar.

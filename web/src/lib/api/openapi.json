@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.52.0"
+    "version": "0.52.1"
   },
   "paths": {
     "/api/about": {
@@ -7787,6 +7787,7 @@
           "address",
           "comment",
           "enabled",
+          "topics",
           "fixed"
         ],
         "properties": {
@@ -7813,6 +7814,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "description": "Qué avisos recibe."
           }
         }
       },
@@ -7841,6 +7849,13 @@
               "null"
             ],
             "description": "Clave de la aplicación en Gotify; igual que `url`."
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "description": "Qué avisos recibe; sin ella, todos."
           },
           "url": {
             "type": [
@@ -8648,6 +8663,16 @@
             "format": "int64"
           }
         }
+      },
+      "Topic": {
+        "type": "string",
+        "description": "De qué trata un aviso.",
+        "enum": [
+          "backups",
+          "tasks",
+          "nodes",
+          "space"
+        ]
       },
       "UpdateAction": {
         "type": "string",

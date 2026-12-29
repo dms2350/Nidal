@@ -2739,6 +2739,8 @@ export interface components {
             id: string;
             kind: components["schemas"]["TargetKind"];
             name: string;
+            /** @description Qué avisos recibe. */
+            topics: components["schemas"]["Topic"][];
         };
         NotifyTargetRequest: {
             comment?: string;
@@ -2747,6 +2749,8 @@ export interface components {
             name: string;
             /** @description Clave de la aplicación en Gotify; igual que `url`. */
             token?: string | null;
+            /** @description Qué avisos recibe; sin ella, todos. */
+            topics?: components["schemas"]["Topic"][];
             /** @description Obligatoria al crear; al cambiar, sin ella sigue la que hay. */
             url?: string | null;
         };
@@ -3040,6 +3044,11 @@ export interface components {
             /** Format: int64 */
             revoked_at?: number | null;
         };
+        /**
+         * @description De qué trata un aviso.
+         * @enum {string}
+         */
+        Topic: "backups" | "tasks" | "nodes" | "space";
         /** @enum {string} */
         UpdateAction: "refresh" | "install";
         /** @description Solo cambia lo que venga. El nombre, el bucket y su carpeta no se cambian. */

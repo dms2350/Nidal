@@ -6,6 +6,7 @@
 	import { can } from '#lib/session.svelte.ts';
 
 	const KIND = { webhook: 'Webhook', gotify: 'Gotify' } as const;
+	const TOPICS = ['backups', 'tasks', 'nodes', 'space'] as const;
 
 	let targets = $state.raw<NotifyTarget[]>([]);
 	let loaded = $state(false);
@@ -22,6 +23,7 @@
 	let token = $state('');
 	let comment = $state('');
 	let enabled = $state(true);
+	let topics = $state<NotifyTarget['topics']>([...TOPICS]);
 	let fieldErr = $state<Record<string, string>>({});
 
 	async function load() {
@@ -41,6 +43,7 @@
 		url = token = '';
 		comment = x?.comment ?? '';
 		enabled = x?.enabled ?? true;
+		topics = [...(x?.topics ?? TOPICS)];
 		fieldErr = {};
 		if (x) form?.scrollIntoView({ block: 'nearest' });
 	}
@@ -63,7 +66,7 @@
 		e.preventDefault();
 		act(async () => {
 			// Sin URL o clave escritas, siguen las que hay.
-			const body = { name, kind, url: url || undefined, token: token || undefined, comment, enabled };
+			const body = { name, kind, url: url || undefined, token: token || undefined, comment, enabled, topics };
 			if (editing) await api('PUT', `/api/notify-targets/${editing.id}`, body);
 			else await api('POST', '/api/notify-targets', body);
 			edit(null);
@@ -96,7 +99,7 @@
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('nt.address')}</th><th>{t('col.state')}</th><th>{t('nt.comment')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('nt.address')}</th><th>{t('col.state')}</th><th>{t('nt.topics')}</th><th>{t('nt.comment')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
 		<tbody>
 			{#each targets as x (x.id)}
 				<tr class={[!x.enabled && 'opacity-60']}>
@@ -104,6 +107,7 @@
 					<td>{KIND[x.kind]}</td>
 					<td><code class="text-xs">{x.address}</code></td>
 					<td>{t(x.enabled ? 'nt.on' : 'nt.off')}</td>
+					<td class="text-sm whitespace-normal">{x.topics.length === TOPICS.length ? t('nt.allTopics') : x.topics.map((k) => t(`nt.topic.${k}`)).join(', ')}</td>
 					<td class="text-sm whitespace-normal">{x.fixed ? t('nt.fixed') : x.comment}</td>
 					{#if can('Sys.Modify')}
 						<td>
@@ -118,7 +122,7 @@
 					{/if}
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{error ? '–' : loaded ? t('nt.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{error ? '–' : loaded ? t('nt.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -154,6 +158,13 @@
 				{#if fieldErr.token}<p class="mt-1 text-sm text-red-400">{fieldErr.token}</p>{/if}
 			</div>
 		{/if}
+		<fieldset class="sm:col-span-3">
+			<legend class="mb-1 text-sm font-medium">{t('nt.topics')}</legend>
+			<div class="flex flex-wrap gap-3">
+				{#each TOPICS as k (k)}<label class="flex items-center gap-1"><input type="checkbox" bind:group={topics} value={k} /> {t(`nt.topic.${k}`)}</label>{/each}
+			</div>
+			{#if fieldErr.topics}<p class="mt-1 text-sm text-red-400">{fieldErr.topics}</p>{/if}
+		</fieldset>
 		<label class="flex items-center gap-2 sm:col-span-3"><input type="checkbox" bind:checked={enabled} /> {t('nt.on')}</label>
 		<div class="flex gap-2 sm:col-span-3">
 			<button class="btn btn-primary" disabled={busy}>{t(editing ? 'common.save' : 'nt.add')}</button>
