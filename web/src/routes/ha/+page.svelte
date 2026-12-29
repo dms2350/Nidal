@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, errorText, type Instance, type NodeEntry, type NodeView, type TaskView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import HaRules from '#lib/components/HaRules.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { canProtect, haStatus } from '#lib/ha.ts';
@@ -125,6 +126,8 @@
 	{/if}
 	{#if loaded}<p id="ha-off" class="mt-2 text-xs text-slate-600">{t('ha.needs')}</p>{/if}
 </section>
+
+{#if loaded}<HaRules {vms} {nodes} />{/if}
 
 {#if recoveries.length}
 	<section class="card table-wrap mt-4" aria-labelledby="ha-rec">

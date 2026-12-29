@@ -7,6 +7,7 @@ pub mod console;
 pub mod disks;
 pub mod firewall;
 pub mod groups;
+pub mod ha_rules;
 pub mod history;
 pub mod images;
 pub mod instances;
@@ -46,6 +47,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(console::routes())
         .merge(users::routes())
         .merge(groups::routes())
+        .merge(ha_rules::routes())
 }
 
 #[cfg(test)]

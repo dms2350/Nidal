@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.53.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.53.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -89,7 +89,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.53.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.53.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -289,6 +289,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.52.2**: notices by mail. In "Notifications", a target can be a mail server (SMTP), with STARTTLS, TLS or no encryption, and up to 20 recipients. "Test" sends a test mail and, if the server does not accept it, says why. The password is never shown again, is never sent unencrypted and has to be typed again if you change the server. Also in the API (`smtp` in `/api/notify-targets`).
 - **v0.52.3**: SSH access to the node, from the web. In "System", an administrator sees which keys get into that host as root, adds or removes them, and can create one: Nidal hands it over only once, encrypted with the passphrase you choose, and keeps neither the key nor the passphrase. Creating another one cancels the previous one. You can also allow the root password, in "System" or when installing; it is off by default and upgrading does not change it. Each change shows in "Tasks", and if the configuration is not valid the previous one is restored. Also in the API (`/api/nodes/{id}/ssh`) and in unattended installs (`ssh_password`).
 - **v0.53.0**: "High availability" page. In the datacenter you can see which VMs are protected and what would happen to each one if its node goes down, how the nodes and their watchdogs are, and the latest recoveries. You protect a VM or stop protecting it from there, with the VM stopped. It warns you if there is only one node or if a VM is on the control node, which is not recovered.
+- **v0.53.1**: affinity rules. In "High availability" you choose on which nodes a protected VM is started when it is recovered, and which VMs go together on one node or on different nodes: for example, two servers that stand in for each other. A rule can be a preference or mandatory; if it is mandatory and no node complies, the VM is not recovered, and the task says why. The page warns you if a rule does not comply now. Starting or migrating by hand does not look at the rules. Also in the API (`/api/ha-rules`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

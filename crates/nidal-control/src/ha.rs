@@ -9,6 +9,7 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use crate::api::ha_rules::{self, HaRuleKind};
 use crate::api::instances::{boot, load_spec, to_db};
 use crate::api::{history, notify};
 use crate::auth::now;
@@ -50,6 +51,8 @@ pub struct Down(
     Mutex<HashSet<(String, &'static str)>>,
     /// Nodos que volvieron tras un silencio en el que pudo saltar su autocerco: id → cuándo.
     Mutex<HashMap<String, i64>>,
+    /// Turno para recuperar las VMs con reglas de ir juntas o separadas: cada una mira dónde quedaron las otras.
+    tokio::sync::Mutex<()>,
 );
 
 impl Down {
@@ -282,6 +285,8 @@ async fn lives_in(s: &AppState, id: &str, node: &str) -> sqlx::Result<bool> {
 const RECOVER_AFTER: i64 = 120;
 /// Tras un intento fallido, no se reintenta con la misma VM hasta pasado esto.
 const RETRY_AFTER: i64 = 300;
+/// Lo que espera una VM su turno: un nodo atascado con otra no puede dejarla sin recuperar.
+const TURN: Duration = Duration::from_secs(300);
 
 /// Enciende en otro nodo las VMs HA (deseadas encendidas) de los nodos caídos hace más de
 /// `RECOVER_AFTER`. Cada VM, en una tarea `vm_ha_recover`.
@@ -355,12 +360,26 @@ pub async fn recover(s: &AppState) {
     }
 }
 
-/// Adopta y arranca la VM en el nodo en línea con menos VMs que tenga sus imágenes; si falla,
-/// en el siguiente. Devuelve el nodo donde quedó.
+/// Adopta y arranca la VM en el nodo en línea que mejor cumpla sus reglas de afinidad y, a igualdad, con menos
+/// VMs, que tenga sus imágenes; si falla, en el siguiente. Devuelve el nodo donde quedó.
 async fn recover_one(s: &AppState, id: Uuid, from: &str) -> anyhow::Result<String> {
     let spec = load_spec(s, id)
         .await
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let sid = id.to_string();
+    // shortcut: no mira las reglas de nodos de las VMs que van con ella; hará falta si no basta con ponerlas en la misma.
+    let rules = ha_rules::of_vm(s, &sid).await?;
+    let _turn = if rules.iter().any(|r| r.kind != HaRuleKind::Nodes) {
+        tokio::time::timeout(TURN, s.down.4.lock()).await.ok()
+    } else {
+        None
+    };
+    // Con la espera pudo volver, y con la VM en marcha: encenderla en otro la duplicaría.
+    anyhow::ensure!(
+        s.down.since(from).is_some(),
+        "su nodo ha vuelto a responder: no hace falta recuperarla"
+    );
+    let at = ha_rules::placement(s).await?;
     let counts: HashMap<String, i64> =
         sqlx::query_as("SELECT node_id, COUNT(*) FROM instances GROUP BY node_id")
             .fetch_all(&s.pool)
@@ -372,8 +391,17 @@ async fn recover_one(s: &AppState, id: Uuid, from: &str) -> anyhow::Result<Strin
         .into_iter()
         .filter(|(n, _)| n != from && s.down.since(n).is_none())
         .collect();
-    nodes.sort_by_key(|(n, _)| counts.get(n).copied().unwrap_or(0));
-    let sid = id.to_string();
+    let broken = |n: &str, strict| {
+        let of = rules.iter().filter(move |r| r.strict == strict);
+        of.filter(|r| !r.holds(&sid, n, &at)).collect::<Vec<_>>()
+    };
+    let mut barred = std::collections::BTreeSet::new();
+    nodes.retain(|(n, _)| {
+        let broken = broken(n, true);
+        barred.extend(broken.iter().map(|r| format!("«{}»", r.name)));
+        broken.is_empty()
+    });
+    nodes.sort_by_key(|(n, _)| (broken(n, false).len(), counts.get(n).copied().unwrap_or(0)));
     let wanted: Vec<&String> = std::iter::once(&spec.image)
         .chain(spec.cdroms.iter().flatten())
         .collect();
@@ -419,6 +447,12 @@ async fn recover_one(s: &AppState, id: Uuid, from: &str) -> anyhow::Result<Strin
         }
         info!(%id, from = %from, to = %to, "VM HA recuperada");
         return Ok(to);
+    }
+    if !barred.is_empty() {
+        let names = Vec::from_iter(barred).join(", ");
+        anyhow::bail!(
+            "ningún nodo de los que cumplen las reglas de afinidad pudo encender la VM (obligatorias: {names})"
+        );
     }
     anyhow::bail!("ningún nodo en línea pudo encender la VM")
 }
@@ -536,6 +570,7 @@ mod tests {
             nodes.insert("n2".into(), n2.clone());
             nodes.insert("n3".into(), n3.clone());
         }
+        app.state.down.0.lock().unwrap().insert("n2".into(), 0);
         let node = async || -> String {
             sqlx::query_scalar("SELECT node_id FROM instances")
                 .fetch_one(&app.state.pool)
@@ -567,6 +602,93 @@ mod tests {
             .await
             .unwrap();
         v["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    /// Las reglas eligen el nodo: juntas, separadas aunque se recuperen a la vez, y una
+    /// obligatoria que nadie cumple deja la VM sin recuperar.
+    #[tokio::test]
+    async fn recovery_follows_the_affinity_rules() {
+        let app = TestApp::new().await;
+        let a = ha_vm(&app, "n2").await;
+        let mut ids = vec![a];
+        for name in ["b", "c"] {
+            let body = serde_json::json!({"name": name, "image": "debian-13", "vcpus": 1,
+                "memory_mb": 512, "ssh_keys": [crate::testutil::TEST_KEY], "store": "nas"});
+            let (_, v) = app.call("POST", "/api/instances", Some(body)).await;
+            ids.push(v["id"].as_str().unwrap().parse().unwrap());
+        }
+        {
+            let mut nodes = app.state.nodes.write().unwrap();
+            nodes.clear();
+            for n in ["n2", "n3", "n4"] {
+                let node = Arc::new(FakeNode::default());
+                node.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+                nodes.insert(n.into(), node);
+            }
+        }
+        for n in ["n3", "n4"] {
+            sqlx::query("INSERT INTO nodes (id, name, url, created_at) VALUES (?1, ?1, 'https://' || ?1, 0)")
+                .bind(n)
+                .execute(&app.state.pool)
+                .await
+                .unwrap();
+        }
+        app.state.down.0.lock().unwrap().insert("n2".into(), 0);
+        // a y b estaban en n2; c, en marcha en n3 o n4.
+        let place = async |c: &str| {
+            sqlx::query("UPDATE instances SET node_id = iif(name = 'c', ?, 'n2'), ha = 1, desired_state = 'running'")
+                .bind(c)
+                .execute(&app.state.pool)
+                .await
+                .unwrap();
+        };
+        let rule = async |body: serde_json::Value| {
+            sqlx::query("DELETE FROM ha_rules")
+                .execute(&app.state.pool)
+                .await
+                .unwrap();
+            let (st, v) = app.call("POST", "/api/ha-rules", Some(body)).await;
+            assert_eq!(st, StatusCode::CREATED, "{v}");
+        };
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        for (with, apart) in [("n3", "n4"), ("n4", "n3")] {
+            place(with).await;
+            rule(serde_json::json!({"name": "r", "kind": "separate", "vms": [a, c]})).await;
+            assert_eq!(recover_one(&app.state, a, "n2").await.unwrap(), apart);
+            place(with).await;
+            rule(serde_json::json!({"name": "r", "kind": "together", "vms": [a, c]})).await;
+            assert_eq!(recover_one(&app.state, a, "n2").await.unwrap(), with);
+            place(with).await;
+            rule(serde_json::json!({"name": "r", "kind": "nodes", "vms": [a], "nodes": [with]}))
+                .await;
+            assert_eq!(recover_one(&app.state, a, "n2").await.unwrap(), with);
+            // Las dos a la vez: sin turno, las dos irían al nodo más vacío.
+            place(with).await;
+            rule(
+                serde_json::json!({"name": "r", "kind": "separate", "vms": [a, b], "strict": true}),
+            )
+            .await;
+            let (x, y) = tokio::join!(
+                recover_one(&app.state, a, "n2"),
+                recover_one(&app.state, b, "n2")
+            );
+            assert_ne!(x.unwrap(), y.unwrap());
+        }
+        // El nodo pedido no está: preferente, va a otro; obligatoria, se queda.
+        let mut only =
+            serde_json::json!({"name": "sala", "kind": "nodes", "vms": [a], "nodes": ["local"]});
+        place("n3").await;
+        rule(only.clone()).await;
+        assert_eq!(recover_one(&app.state, a, "n2").await.unwrap(), "n4");
+        only["strict"] = true.into();
+        place("n3").await;
+        rule(only).await;
+        let e = recover_one(&app.state, a, "n2").await.unwrap_err();
+        assert!(e.to_string().contains("«sala»"), "{e}");
+        // Volvió mientras esperaba su turno: no se enciende en otro.
+        app.state.down.0.lock().unwrap().clear();
+        rule(serde_json::json!({"name": "r", "kind": "together", "vms": [a, b]})).await;
+        assert!(recover_one(&app.state, a, "n2").await.is_err());
     }
 
     /// Cada problema de un nodo se avisa una vez, y otra al arreglarse; un corte corto, nunca.

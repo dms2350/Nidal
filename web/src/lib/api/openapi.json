@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.53.0"
+    "version": "0.53.1"
   },
   "paths": {
     "/api/about": {
@@ -1147,6 +1147,149 @@
           },
           "404": {
             "description": "No pertenecía al grupo"
+          }
+        }
+      }
+    },
+    "/api/ha-rules": {
+      "get": {
+        "operationId": "list_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HaRule"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HaRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HaRule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Ya hay una con ese nombre, u otra pide lo contrario"
+          }
+        }
+      }
+    },
+    "/api/ha-rules/{id}": {
+      "put": {
+        "operationId": "update_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Regla",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HaRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HaRule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya hay otra con ese nombre, u otra pide lo contrario"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Regla",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
           }
         }
       }
@@ -6725,6 +6868,109 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "HaRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "vms",
+          "nodes",
+          "strict",
+          "enabled",
+          "comment",
+          "ok"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HaRuleKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Solo en una de tipo `nodes`."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "¿La cumplen ahora las VMs en marcha?"
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "Obligatoria: si ningún nodo la cumple, la VM no se recupera."
+          },
+          "vms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "HaRuleKind": {
+        "type": "string",
+        "enum": [
+          "nodes",
+          "together",
+          "separate"
+        ]
+      },
+      "HaRuleRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "vms"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HaRuleKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Obligatorio si es de nodos; en las demás no cuenta.",
+            "uniqueItems": true
+          },
+          "strict": {
+            "type": "boolean"
+          },
+          "vms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Una o más si es de nodos; si no, dos o más.",
+            "uniqueItems": true
           }
         }
       },
