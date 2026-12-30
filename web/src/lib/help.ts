@@ -114,6 +114,10 @@ export const HELP = {
 		es: { title: 'Avisos', body: ['Nidal avisa de cada tarea que falla (también las copias), de un nodo que deja de responder o vuelve, de su watchdog y de la falta de disco o de memoria. Cada destino activo recibe los avisos que tenga marcados.', 'Un webhook recibe un POST en JSON, con el texto en «text»: sirve tal cual para Slack o Mattermost. En Gotify, crea una aplicación y copia su clave. Para el correo (SMTP) hacen falta los datos de tu proveedor; muchos piden una contraseña de aplicación, no la de tu cuenta.', 'Usa «Probar» al crear un destino: un aviso que no se puede enviar solo deja rastro en el registro del servidor.'] },
 		en: { title: 'Notifications', body: ['Nidal notifies you of each task that fails (backups too), of a node that stops responding or comes back, of its watchdog and of low disk or memory. Each enabled target gets the notices selected for it.', 'A webhook gets a JSON POST, with the message in "text": it works as is for Slack or Mattermost. In Gotify, create an application and copy its token. Mail (SMTP) needs the details of your provider; many ask for an app password, not the one of your account.', 'Use "Test" when you create a target: a notice that cannot be sent only leaves a trace in the server log.'] }
 	},
+	metrics: {
+		es: { title: 'Servidores de métricas', body: ['Cada 10 segundos Nidal manda a cada servidor activo el uso de cada nodo y de cada VM en marcha, por ejemplo para verlo en Grafana. Las gráficas de Nidal no dependen de ellos.', 'InfluxDB: la versión 2 o 3, o algo que acepte su API de escritura v2. La clave solo necesita permiso para escribir en ese bucket. Las medidas son nidal_node y nidal_vm. Graphite: texto por TCP, en rutas como nidal.vm.web.cpu_pct, sin cifrar ni clave: úsalo solo en tu red.', 'Lo que un servidor no recibe mientras está caído se pierde.'] },
+		en: { title: 'Metric servers', body: ['Every 10 seconds Nidal sends each enabled server the usage of each node and each running VM, for example to see it in Grafana. The Nidal charts do not depend on them.', 'InfluxDB: version 2 or 3, or anything that accepts its v2 write API. The token only needs permission to write to that bucket. The measurements are nidal_node and nidal_vm. Graphite: plain text over TCP, in paths such as nidal.vm.web.cpu_pct, with no encryption or key: use it only on your own network.', 'Whatever a server does not receive while it is down is lost.'] }
+	},
 	images: {
 		es: { title: 'Imágenes', body: ['Las imágenes cloud son discos ya instalados de los que salen VMs nuevas; las ISOs se usan como CD. Cada nodo tiene las suyas.', 'También se puede importar un disco de otra plataforma, como un .vmdk o una OVA de un solo disco.'] },
 		en: { title: 'Images', body: ['Cloud images are already installed disks that new VMs come from; ISOs are used as CDs. Each node has its own.', 'You can also import a disk from another platform, such as a .vmdk or an OVA with a single disk.'] }
@@ -144,6 +148,7 @@ const PAGES: Record<string, HelpId> = {
 	backups: 'backups',
 	ha: 'ha',
 	notifications: 'notifications',
+	'metric-servers': 'metrics',
 	images: 'images'
 };
 

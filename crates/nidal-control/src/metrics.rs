@@ -265,6 +265,10 @@ impl Metrics {
             .unwrap_or_default()
     }
 
+    pub fn last_vm_point(&self, id: Uuid) -> Option<Point> {
+        self.state().vms.get(&id)?.points.back().copied()
+    }
+
     pub fn vm_history(&self, id: Uuid) -> Vec<Point> {
         self.state()
             .vms

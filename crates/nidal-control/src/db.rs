@@ -263,6 +263,7 @@ mod tests {
             "store_metrics",
             "backup_stores",
             "notify_targets",
+            "metric_servers",
             "ha_rules",
             "ha_rule_vms",
             "ha_rule_nodes",

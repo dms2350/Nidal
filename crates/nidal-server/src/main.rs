@@ -228,6 +228,7 @@ async fn main() -> anyhow::Result<()> {
     reconcile::spawn_stores(state.clone());
     nidal_control::api::backups::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
+    nidal_control::api::metric_servers::spawn_sender(state.clone());
 
     let tls = RustlsConfig::from_config(Arc::new(tls::server_config(&files, None)?));
     let app = nidal_control::router(state).fallback(web::serve);

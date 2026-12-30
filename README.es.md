@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.56.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.57.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -87,7 +87,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.56.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.57.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -286,6 +286,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.56.0**: ficha de cada red. Desde «Redes», el árbol o el buscador se abre una página con sus datos y las tarjetas que tiene conectadas: de qué VM es cada una, su IP, su MAC y su modelo. En una red interna se puede elegir qué IPs reparte Nidal y dejar otras libres para ponerlas a mano; las ya asignadas no cambian. Cada red admite un comentario. También en la API (`PUT /api/networks/{name}`).
 - **v0.56.1**: buscador con columnas. En «Buscar» se ve el uso de CPU, memoria y disco de cada VM, nodo y almacén, se eligen las columnas (también IP, CPU, memoria, disco, alta disponibilidad o inicio automático) y se ordena por cualquiera. Las columnas y el orden se guardan en el navegador. Ahora también se busca por IP, y salen los almacenes de cada nodo.
 - **v0.56.2**: unir un equipo desde la web. «Unir un nodo» da un texto que se pega en la web del equipo nuevo, en «Nodos», «Unir este equipo a otro Nidal»: sin copiar certificados ni usar la consola. El equipo tiene que estar vacío y pasa a gestionarse desde el otro Nidal; su web deja de responder. Para que vuelva a ser independiente basta con borrar una carpeta, y recupera sus usuarios y ajustes. La orden `nidal node join` sigue valiendo. También en la API (`POST /api/join`).
+- **v0.57.0**: servidores de métricas. Nidal puede mandar cada 10 segundos el uso de cada nodo y de cada VM en marcha a InfluxDB (2 o 3) o a Graphite, por ejemplo para verlo en Grafana. En «Servidores de métricas» se añaden, se prueban y se ve si el último envío falló y por qué. Sin ninguno, nada cambia: Nidal sigue guardando su propio historial. También en la API (`/api/metric-servers`).
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

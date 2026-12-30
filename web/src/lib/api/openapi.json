@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.56.2"
+    "version": "0.57.0"
   },
   "paths": {
     "/api/about": {
@@ -3648,6 +3648,168 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/metric-servers": {
+      "get": {
+        "operationId": "list_servers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MetricServer"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Creado"
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Ya hay uno con ese nombre"
+          }
+        }
+      }
+    },
+    "/api/metric-servers/{id}": {
+      "put": {
+        "operationId": "update_server",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del servidor",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiado"
+          },
+          "400": {
+            "description": "Datos no válidos; al cambiar la dirección hay que volver a dar la clave"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Ya hay uno con ese nombre"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_server",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del servidor",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado; lo que ya recibió sigue allí"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/metric-servers/{id}/test": {
+      "post": {
+        "operationId": "test_server",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del servidor",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ha recibido las últimas medidas"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No se le pudieron mandar"
           }
         }
       }
@@ -8847,6 +9009,99 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "MetricKind": {
+        "type": "string",
+        "enum": [
+          "influxdb",
+          "graphite"
+        ]
+      },
+      "MetricServer": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "address",
+          "org",
+          "bucket",
+          "prefix",
+          "enabled"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "InfluxDB: su URL. Graphite: `servidor:puerto`."
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por qué falló el último envío; sin él, fue bien o aún no ha habido ninguno."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "org": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Principio de cada ruta de Graphite."
+          }
+        }
+      },
+      "MetricServerRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "org": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Obligatoria al crear uno de InfluxDB. Al cambiar, sin ella sigue la que hay, si la dirección es la misma."
           }
         }
       },
