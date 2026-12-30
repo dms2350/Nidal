@@ -42,7 +42,7 @@
 			<h1>Virtual machines on your own server,<br>without a whole platform</h1>
 			<p>Nidal runs KVM virtual machines on a Linux server with a web UI, a REST API and a CLI. One Rust binary, its own installer ISO, no database server and no extra runtime.</p>
 			<div class="actions">
-				<a class="btn btn-primary" href="https://github.com/dms2350/Nidal/releases/latest">Download the ISO</a>
+				<a class="btn btn-primary" href="https://github.com/dms2350/Nidal/releases/latest">Download the ISO<span id="version"></span></a>
 				<a class="btn" href="https://github.com/dms2350/Nidal">View on GitHub</a>
 			</div>
 		</div>
@@ -64,15 +64,15 @@
 				<div class="card"><h3>Consoles and metrics in the browser</h3><p>Serial and graphical consoles that never expose the VNC port, and live CPU, memory, disk and network charts for the host and every VM.</p></div>
 				<div class="card"><h3>Hot-plug hardware</h3><p>While the VM runs, add vCPUs, RAM, disks, network cards and USB devices, grow its disks, limit its speed or move a card to another network.</p></div>
 				<div class="card"><h3>Templates and clones</h3><p>Turn a VM into a template and make full or linked clones. A linked clone is ready almost at once and only takes up what it writes. You can also clone a running VM.</p></div>
-				<div class="card"><h3>Hibernate and shut down in order</h3><p>Hibernate a VM to free its memory and pick up where it was. When the server starts or shuts down, its VMs do so in the order you choose.</p></div>
+				<div class="card"><h3>Hibernate and shut down in order <span class="new">New</span></h3><p>Hibernate a VM to free its memory and pick up where it was. When the server starts or shuts down, its VMs do so in the order you choose.</p></div>
 				<div class="card"><h3>Snapshots and backups</h3><p>Live backups of the whole VM, by hand or on a schedule, full or incremental, to the local disk, NFS or S3. Keep one per day, week and month, protect the ones you care about, check that they are not damaged and restore them in place or as a new VM.</p></div>
 				<div class="card"><h3>TPM and Secure Boot</h3><p>A virtual TPM 2.0 and Secure Boot per VM. The keys follow the VM in snapshots, backups, clones and migrations.</p></div>
 				<div class="card"><h3>Networks your way</h3><p>Internal networks with NAT and DHCP, isolated from each other; a bridge to your LAN, with an optional fixed IP; and VLAN networks.</p></div>
-				<div class="card"><h3>Firewall</h3><p>Inbound and outbound rules per VM, reusable rule groups and address lists, plus shared rules for the whole datacenter.</p></div>
-				<div class="card"><h3>Look after the server from the web</h3><p>Disk health, services and logs, Debian updates, time and DNS, restart and shutdown. For SSH, Nidal can create an access key encrypted with your passphrase, and never keeps it.</p></div>
-				<div class="card"><h3>Users, roles and two-factor</h3><p>Built-in or custom roles, for the whole node or a single VM, users that expire and two-factor sign-in. People only see what is theirs, and quotas cap CPU, RAM and disk.</p></div>
+				<div class="card"><h3>Firewall <span class="new">New</span></h3><p>Inbound and outbound rules per VM, reusable rule groups and address lists, plus shared rules for the whole datacenter.</p></div>
+				<div class="card"><h3>Look after the server from the web <span class="new">New</span></h3><p>Disk health, services and logs, Debian updates, time and DNS, restart and shutdown. For SSH, Nidal can create an access key encrypted with your passphrase, and never keeps it.</p></div>
+				<div class="card"><h3>Users, roles and two-factor <span class="new">New</span></h3><p>Built-in or custom roles, for the whole node or a single VM, users that expire and two-factor sign-in. People only see what is theirs, and quotas cap CPU, RAM and disk.</p></div>
 				<div class="card"><h3>Several nodes</h3><p>Manage several servers from one panel and move VMs between them. With disks on NFS there is live migration and high availability, with rules to keep VMs together or apart: a preview, not yet tested on several real servers.</p></div>
-				<div class="card"><h3>API, alerts and upgrades</h3><p>REST API with OpenAPI, revocable tokens and a CLI, over HTTPS only. It alerts you by mail, Gotify or webhook if a task fails or a node goes down, and upgrades with one button that checks the package first.</p></div>
+				<div class="card"><h3>API, alerts and upgrades <span class="new">New</span></h3><p>REST API with OpenAPI, revocable tokens and a CLI, over HTTPS only. It alerts you by mail, Gotify or webhook if a task fails or a node goes down, and upgrades with one button that checks the package first.</p></div>
 			</div>
 		</section>
 
@@ -140,6 +140,13 @@
 		Nidal · <a href="https://github.com/dms2350/Nidal">GitHub</a> · <a href="https://github.com/dms2350/Nidal/blob/main/LICENSE">AGPL-3.0</a> · <a href="es/" hreflang="es" lang="es">Leer en español</a>
 	</footer>
 </div>
+<script>
+	// La última versión, en el botón de descarga. Si GitHub no contesta, el botón se queda como está.
+	fetch('https://api.github.com/repos/dms2350/Nidal/releases/latest')
+		.then((r) => (r.ok ? r.json() : null))
+		.then((r) => { if (r) document.getElementById('version').textContent = ' ' + r.tag_name; })
+		.catch(() => {});
+</script>
 <script data-goatcounter="https://nidal.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </body>
 </html>

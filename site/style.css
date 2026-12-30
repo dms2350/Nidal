@@ -261,3 +261,13 @@ footer {
 		content: "Próximamente: ";
 	}
 }
+
+.new {
+	display: inline-block;
+	padding: 0.1em 0.55em;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: 0.7em;
+	vertical-align: middle;
+}
