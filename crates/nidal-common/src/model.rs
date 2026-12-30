@@ -1212,6 +1212,9 @@ pub enum FwDirection {
 /// Regla del cortafuegos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct FirewallRule {
+    /// Desactivada se guarda, pero no se aplica.
+    #[serde(default = "yes")]
+    pub enabled: bool,
     /// Entrada (`in`, por defecto) o salida (`out`).
     #[serde(default)]
     pub direction: FwDirection,
@@ -1220,10 +1223,10 @@ pub struct FirewallRule {
     /// Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos.
     #[serde(default)]
     pub port: Option<String>,
-    /// Red de origen IPv4 (`192.168.1.0/24` o una IP); solo en reglas de entrada. Vacío = cualquiera.
+    /// Red de origen IPv4 (`192.168.1.0/24` o una IP) o una lista de direcciones (`@oficina`); solo en reglas de entrada. Vacío = cualquiera.
     #[serde(default)]
     pub source: Option<String>,
-    /// Red de destino IPv4; solo en reglas de salida. Vacío = cualquiera.
+    /// Red de destino IPv4 o lista de direcciones; solo en reglas de salida. Vacío = cualquiera.
     #[serde(default)]
     pub dest: Option<String>,
     #[serde(default)]
@@ -1237,6 +1240,9 @@ pub struct FirewallRule {
 pub struct Firewall {
     pub enabled: bool,
     pub rules: Vec<FirewallRule>,
+    /// Grupos de reglas que se miran detrás de las propias, en este orden.
+    #[serde(default)]
+    pub groups: Vec<String>,
 }
 
 /// Lo que el agente aplica: el cortafuegos activo de cada VM.

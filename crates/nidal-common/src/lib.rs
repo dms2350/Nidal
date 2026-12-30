@@ -17,11 +17,12 @@ pub use remote::{
     VM_FILE_SIZE, VmFileQuery,
 };
 pub use validate::{
-    FieldError, MAX_FW_RULES, cidrs_overlap, download_url, firewall_errors, is_export, is_hostname,
-    is_image_name, is_iso_name, is_public_ip, is_server, is_shared_store, is_snapshot_name,
-    is_ssh_key, is_thin_pool, is_usb_ref, normalize_mac, parse_cidr4, parse_ports, validate,
-    validate_cloud_init, validate_cpu_limit, validate_disk_options, validate_dns,
-    validate_download_url, validate_rate, validate_s3, validate_static_ip, validate_update,
+    FieldError, MAX_FW_ADDRESSES, MAX_FW_RULES, cidrs_overlap, download_url, firewall_errors,
+    is_export, is_hostname, is_image_name, is_iso_name, is_public_ip, is_server, is_shared_store,
+    is_snapshot_name, is_ssh_key, is_thin_pool, is_usb_ref, list_name, normalize_mac, parse_cidr4,
+    parse_ports, validate, validate_cloud_init, validate_cpu_limit, validate_disk_options,
+    validate_dns, validate_download_url, validate_rate, validate_s3, validate_static_ip,
+    validate_update,
 };
 
 use serde::{Deserialize, Serialize};

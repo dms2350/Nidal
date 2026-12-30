@@ -63,7 +63,15 @@ export const DC_MENU: Item[] = [
 			{ href: '/quota', label: 'nav.quota', icon: 'gauge', need: 'Sys.Audit' }
 		]
 	},
-	{ href: '/firewall', label: 'nav.firewall', icon: 'shield', need: 'Sys.Audit' },
+	{
+		href: '',
+		label: 'nav.firewall',
+		icon: 'shield',
+		children: [
+			{ href: '/firewall', label: 'nav.fwRules', icon: 'shield', need: 'Sys.Audit' },
+			{ href: '/firewall-groups', label: 'nav.fwGroups', icon: 'tag', need: 'Sys.Audit' }
+		]
+	},
 	{ href: '/network', label: 'nav.networks', icon: 'net' },
 	{
 		href: '',

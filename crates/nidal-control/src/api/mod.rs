@@ -3230,7 +3230,7 @@ mod tests {
         app.call("POST", "/api/instances", Some(create_body(Some("web"))))
             .await;
         let (_, fw) = app.call("GET", "/api/instances/web/firewall", None).await;
-        assert_eq!(fw, json!({"enabled": false, "rules": []}));
+        assert_eq!(fw, json!({"enabled": false, "rules": [], "groups": []}));
         let bad = json!({"enabled": true, "rules": [{"action": "accept", "proto": "icmp", "port": "22"}]});
         let (st, v) = app
             .call("PUT", "/api/instances/web/firewall", Some(bad))
@@ -3289,7 +3289,7 @@ mod tests {
         app.call("POST", "/api/instances", Some(create_body(Some("db"))))
             .await;
         let (_, fw) = app.call("GET", "/api/firewall", None).await;
-        assert_eq!(fw, json!({"enabled": false, "rules": []}));
+        assert_eq!(fw, json!({"enabled": false, "rules": [], "groups": []}));
         let bad = json!({"enabled": true, "rules": [{"action": "accept", "proto": "icmp", "port": "22"}]});
         let (st, _) = app.call("PUT", "/api/firewall", Some(bad)).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);

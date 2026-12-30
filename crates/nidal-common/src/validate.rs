@@ -612,6 +612,14 @@ pub fn cidrs_overlap((a, a_len): (Ipv4Addr, u8), (b, b_len): (Ipv4Addr, u8)) -> 
 
 pub const MAX_FW_RULES: usize = 100;
 
+/// Direcciones de una lista del cortafuegos: cada regla que la usa se despliega en una por dirección.
+pub const MAX_FW_ADDRESSES: usize = 100;
+
+/// Lista a la que apunta una dirección de una regla (`@oficina`).
+pub fn list_name(addr: &str) -> Option<&str> {
+    addr.strip_prefix('@')
+}
+
 /// Errores de un cortafuegos (campo `rules`, con el número de regla en el mensaje).
 pub fn firewall_errors(fw: &crate::Firewall) -> Vec<FieldError> {
     let mut errs = vec![];
@@ -640,8 +648,11 @@ pub fn firewall_errors(fw: &crate::Firewall) -> Vec<FieldError> {
         };
         if let Some(a) = addr.as_deref().filter(|a| !a.is_empty())
             && parse_cidr4(a).is_none()
+            && list_name(a).is_none_or(str::is_empty)
         {
-            bad(format!("regla {n}: {name} IPv4 como 192.168.1.0/24"));
+            bad(format!(
+                "regla {n}: {name} IPv4 como 192.168.1.0/24, o una lista como @oficina"
+            ));
         }
         if other.as_deref().is_some_and(|a| !a.is_empty()) {
             bad(format!("regla {n}: una regla {hint}"));
@@ -1175,6 +1186,7 @@ mod tests {
             assert_eq!(parse_cidr4(bad), None, "{bad}");
         }
         let rule = |proto, port: &str, source: &str| FirewallRule {
+            enabled: true,
             direction: FwDirection::In,
             action: FwAction::Accept,
             proto,
@@ -1188,12 +1200,15 @@ mod tests {
             rules: vec![
                 rule(FwProto::Tcp, "22", "192.168.1.0/24"),
                 rule(FwProto::Icmp, "", ""),
+                rule(FwProto::Tcp, "22", "@oficina"),
             ],
+            groups: vec![],
         };
         assert!(firewall_errors(&ok).is_empty());
         let bad = Firewall {
             enabled: true,
-            rules: vec![rule(FwProto::Icmp, "22", ""), rule(FwProto::Udp, "0", "x")],
+            rules: vec![rule(FwProto::Icmp, "22", ""), rule(FwProto::Udp, "0", "@")],
+            groups: vec![],
         };
         let errs = firewall_errors(&bad);
         assert_eq!(errs.len(), 3, "{errs:?}");
@@ -1207,6 +1222,7 @@ mod tests {
                 dest: dest.map(Into::into),
                 ..rule(FwProto::Tcp, "25", "")
             }],
+            groups: vec![],
         };
         assert!(firewall_errors(&out(None, Some("10.0.0.0/8"))).is_empty());
         assert_eq!(firewall_errors(&out(None, Some("x"))).len(), 1);

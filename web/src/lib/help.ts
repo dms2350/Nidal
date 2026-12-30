@@ -91,8 +91,8 @@ export const HELP = {
 		en: { title: 'Quotas', body: ['A limit on the CPU, RAM and disk that can be assigned across all VMs, running or not. Once reached, no more can be created or enlarged; shrinking and deleting always work.'] }
 	},
 	firewall: {
-		es: { title: 'Cortafuegos', body: ['Estas reglas van delante de las propias de cada VM que tiene el cortafuegos activado, y gana la primera que coincide. Las de una sola VM, y activarlo, están en su ficha.'] },
-		en: { title: 'Firewall', body: ['These rules go before the own rules of each VM that has its firewall enabled, and the first match wins. Those of a single VM, and enabling it, are on its page.'] }
+		es: { title: 'Cortafuegos', body: ['Estas reglas van delante de las propias de cada VM que tiene el cortafuegos activado, y gana la primera que coincide. Las de una sola VM, y activarlo, están en su ficha.', 'Un grupo es un conjunto de reglas con nombre que se marca en el cortafuegos de varias VMs: al cambiarlo, cambia en todas. Se mira detrás de las reglas propias, así que una regla de la VM puede ser una excepción.', 'Una lista reúne direcciones con un nombre, y una regla la usa como origen o destino, por ejemplo @oficina. Ni un grupo ni una lista se pueden borrar mientras se usen.'] },
+		en: { title: 'Firewall', body: ['These rules go before the own rules of each VM that has its firewall enabled, and the first match wins. Those of a single VM, and enabling it, are on its page.', 'A group is a named set of rules that you tick in the firewall of several VMs: change it and it changes in all of them. It goes after the own rules, so a rule of the VM can be an exception.', 'A list gathers addresses under a name, and a rule uses it as source or destination, for example @office. Neither a group nor a list can be deleted while in use.'] }
 	},
 	network: {
 		es: { title: 'Redes', body: ['Red interna: Nidal reparte las IPs y las VMs salen a Internet por el host. Cada nodo tiene la suya, así que dos VMs en nodos distintos no se ven por ella.', 'Red local (puente): las VMs son un equipo más de tu red física. Una VLAN va por ese mismo cable, y el switch tiene que llevarla etiquetada.'] },
@@ -138,6 +138,7 @@ const PAGES: Record<string, HelpId> = {
 	account: 'users',
 	quota: 'quota',
 	firewall: 'firewall',
+	'firewall-groups': 'firewall',
 	network: 'network',
 	stores: 'stores',
 	backups: 'backups',

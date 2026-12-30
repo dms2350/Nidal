@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.54.2"
+    "version": "0.55.0"
   },
   "paths": {
     "/api/about": {
@@ -1005,6 +1005,198 @@
           },
           "403": {
             "description": "Falta Sys.Modify"
+          }
+        }
+      }
+    },
+    "/api/firewall/groups": {
+      "get": {
+        "operationId": "list_groups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FirewallGroup"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit, o VM.Config en alguna VM"
+          }
+        }
+      }
+    },
+    "/api/firewall/groups/{name}": {
+      "put": {
+        "operationId": "put_group",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre del grupo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Creado o cambiado, y aplicado donde se usa"
+          },
+          "400": {
+            "description": "Nombre o regla no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_group",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre del grupo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Algún cortafuegos lo usa"
+          }
+        }
+      }
+    },
+    "/api/firewall/lists": {
+      "get": {
+        "operationId": "list_lists",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FirewallList"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit, o VM.Config en alguna VM"
+          }
+        }
+      }
+    },
+    "/api/firewall/lists/{name}": {
+      "put": {
+        "operationId": "put_list",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la lista",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallListRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Creada o cambiada, y aplicada donde se usa"
+          },
+          "400": {
+            "description": "Nombre o dirección no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_list",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la lista",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Borrada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Alguna regla la usa"
           }
         }
       }
@@ -7065,11 +7257,111 @@
           "enabled": {
             "type": "boolean"
           },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Grupos de reglas que se miran detrás de las propias, en este orden."
+          },
           "rules": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FirewallRule"
             }
+          }
+        }
+      },
+      "FirewallGroup": {
+        "type": "object",
+        "description": "Grupo de reglas para usar en varios cortafuegos.",
+        "required": [
+          "name",
+          "comment",
+          "rules",
+          "uses"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirewallRule"
+            }
+          },
+          "uses": {
+            "type": "integer",
+            "description": "En cuántos cortafuegos está.",
+            "minimum": 0
+          }
+        }
+      },
+      "FirewallGroupRequest": {
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirewallRule"
+            }
+          }
+        }
+      },
+      "FirewallList": {
+        "type": "object",
+        "description": "Lista de direcciones para usar en las reglas como `@nombre`.",
+        "required": [
+          "name",
+          "comment",
+          "addresses",
+          "uses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comment": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "uses": {
+            "type": "integer",
+            "description": "En cuántos cortafuegos y grupos está.",
+            "minimum": 0
+          }
+        }
+      },
+      "FirewallListRequest": {
+        "type": "object",
+        "required": [
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IPs o redes IPv4."
+          },
+          "comment": {
+            "type": "string"
           }
         }
       },
@@ -7092,11 +7384,15 @@
               "string",
               "null"
             ],
-            "description": "Red de destino IPv4; solo en reglas de salida. Vacío = cualquiera."
+            "description": "Red de destino IPv4 o lista de direcciones; solo en reglas de salida. Vacío = cualquiera."
           },
           "direction": {
             "$ref": "#/components/schemas/FwDirection",
             "description": "Entrada (`in`, por defecto) o salida (`out`)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Desactivada se guarda, pero no se aplica."
           },
           "port": {
             "type": [
@@ -7113,7 +7409,7 @@
               "string",
               "null"
             ],
-            "description": "Red de origen IPv4 (`192.168.1.0/24` o una IP); solo en reglas de entrada. Vacío = cualquiera."
+            "description": "Red de origen IPv4 (`192.168.1.0/24` o una IP) o una lista de direcciones (`@oficina`); solo en reglas de entrada. Vacío = cualquiera."
           }
         }
       },

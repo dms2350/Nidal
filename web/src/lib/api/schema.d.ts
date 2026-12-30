@@ -374,6 +374,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/firewall/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_groups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/groups/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_group"];
+        post?: never;
+        delete: operations["delete_group"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_lists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/lists/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_list"];
+        post?: never;
+        delete: operations["delete_list"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups": {
         parameters: {
             query?: never;
@@ -2387,20 +2451,49 @@ export interface components {
          */
         Firewall: {
             enabled: boolean;
+            /** @description Grupos de reglas que se miran detrás de las propias, en este orden. */
+            groups?: string[];
             rules: components["schemas"]["FirewallRule"][];
+        };
+        /** @description Grupo de reglas para usar en varios cortafuegos. */
+        FirewallGroup: {
+            comment: string;
+            name: string;
+            rules: components["schemas"]["FirewallRule"][];
+            /** @description En cuántos cortafuegos está. */
+            uses: number;
+        };
+        FirewallGroupRequest: {
+            comment?: string;
+            rules: components["schemas"]["FirewallRule"][];
+        };
+        /** @description Lista de direcciones para usar en las reglas como `@nombre`. */
+        FirewallList: {
+            addresses: string[];
+            comment: string;
+            name: string;
+            /** @description En cuántos cortafuegos y grupos está. */
+            uses: number;
+        };
+        FirewallListRequest: {
+            /** @description IPs o redes IPv4. */
+            addresses: string[];
+            comment?: string;
         };
         /** @description Regla del cortafuegos. */
         FirewallRule: {
             action: components["schemas"]["FwAction"];
             comment?: string;
-            /** @description Red de destino IPv4; solo en reglas de salida. Vacío = cualquiera. */
+            /** @description Red de destino IPv4 o lista de direcciones; solo en reglas de salida. Vacío = cualquiera. */
             dest?: string | null;
             /** @description Entrada (`in`, por defecto) o salida (`out`). */
             direction?: components["schemas"]["FwDirection"];
+            /** @description Desactivada se guarda, pero no se aplica. */
+            enabled?: boolean;
             /** @description Puerto o rango (`22`, `8000-8100`); solo con tcp o udp. Vacío = todos. */
             port?: string | null;
             proto: components["schemas"]["FwProto"];
-            /** @description Red de origen IPv4 (`192.168.1.0/24` o una IP); solo en reglas de entrada. Vacío = cualquiera. */
+            /** @description Red de origen IPv4 (`192.168.1.0/24` o una IP) o una lista de direcciones (`@oficina`); solo en reglas de entrada. Vacío = cualquiera. */
             source?: string | null;
         };
         /** @enum {string} */
@@ -4768,6 +4861,262 @@ export interface operations {
             };
             /** @description Falta Sys.Modify */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallGroup"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit, o VM.Config en alguna VM */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre del grupo */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description Creado o cambiado, y aplicado donde se usa */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre o regla no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre del grupo */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Algún cortafuegos lo usa */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_lists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallList"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit, o VM.Config en alguna VM */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre de la lista */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallListRequest"];
+            };
+        };
+        responses: {
+            /** @description Creada o cambiada, y aplicada donde se usa */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre o dirección no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre de la lista */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrada */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Alguna regla la usa */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -167,6 +167,7 @@ mod tests {
 
     fn r(action: FwAction, proto: FwProto, port: &str, source: &str) -> FirewallRule {
         FirewallRule {
+            enabled: true,
             direction: FwDirection::In,
             action,
             proto,
