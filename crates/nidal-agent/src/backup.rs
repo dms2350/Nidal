@@ -441,7 +441,7 @@ pub async fn live(
 }
 
 /// Nombre del mapa de bits con lo que cambió en un disco desde la copia `file`.
-fn bitmap(chain: &BackupChain, file: &str) -> String {
+pub(crate) fn bitmap(chain: &BackupChain, file: &str) -> String {
     format!("nidal-{}-{file}", chain.job)
 }
 
@@ -468,7 +468,7 @@ pub fn base_of(blocks: &Value, dir: &Path, device: &str, chain: &BackupChain) ->
 }
 
 /// Quita de todos los discos los mapas de la tarea de `chain` que cumplan `which`.
-async fn drop_bitmaps(
+pub(crate) async fn drop_bitmaps(
     qmp: &mut Qmp<UnixStream>,
     chain: &BackupChain,
     which: impl Fn(&str) -> bool,
@@ -510,7 +510,7 @@ pub async fn clone_disks(
 
 /// Qué lleva cada copia de `copy_to_temps`.
 #[derive(Clone, Copy)]
-enum What<'a> {
+pub(crate) enum What<'a> {
     /// El disco entero.
     Full,
     /// Lo que la VM escribió, apoyado en la misma base que su origen.
@@ -518,12 +518,14 @@ enum What<'a> {
     /// Lo que cambió desde la copia anterior, apoyado en ella; si no se sabe, el disco entero. QEMU
     /// empieza a apuntar lo que cambia desde esta copia, la del fichero dado.
     Chain(&'a BackupChain, &'a str),
+    /// Como `Chain`, sin apoyarse en ningún fichero: la réplica anterior está en otro nodo.
+    Since(&'a BackupChain, &'a str),
 }
 
 /// Copia a temporales de `dir` los discos `devices` de una VM encendida, todos en el mismo
 /// instante, y hace que QEMU los suelte pase lo que pase. Devuelve cada temporal con el fichero en
-/// el que se apoya. `prefix` distingue los nodos de QEMU de cada operación.
-async fn copy_to_temps(
+/// el que se apoya (en `Since`, la réplica de la que parte). `prefix` distingue los nodos de QEMU de cada operación.
+pub(crate) async fn copy_to_temps(
     dir: &Path,
     qmp: &mut Qmp<UnixStream>,
     qga: &Path,
@@ -564,8 +566,12 @@ async fn copy_to_temps(
                 What::Full => None,
                 What::Top => image["backing-filename"].as_str().map(str::to_owned),
                 What::Chain(chain, _) => base_of(&blocks, dir, device, chain),
+                What::Since(chain, _) => chain.base.clone().filter(|base| {
+                    let known = bitmap(chain, base);
+                    bitmaps(&blocks, device).any(|b| b == known)
+                }),
             };
-            if let Some(base) = &base {
+            if let Some(base) = base.as_ref().filter(|_| !matches!(what, What::Since(..))) {
                 args.extend(["-F", "qcow2", "-b", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
             }
             // De una copia incremental no se sabe cuánto ocupará: solo se vigila.
@@ -594,7 +600,7 @@ async fn copy_to_temps(
                 "sync": if matches!(what, What::Top) { "top" } else { "full" },
                 "auto-dismiss": false
             });
-            if let What::Chain(chain, file) = what {
+            if let What::Chain(chain, file) | What::Since(chain, file) = what {
                 marks.push(json!({ "type": "block-dirty-bitmap-add", "data": {
                     "node": device, "name": bitmap(chain, file)
                 }}));

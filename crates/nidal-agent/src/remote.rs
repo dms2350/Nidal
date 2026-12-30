@@ -253,6 +253,11 @@ async fn run_task(
         } => node.verify_backup(&store, &file, &data_disks, p).await?,
         Task::Hibernate(spec) => node.hibernate(&spec, p).await?,
         Task::SnapshotRam { spec, name } => node.snapshot_ram(&spec, &name, p).await?,
+        Task::ReplicaExport { id, base } => {
+            return Ok(Some(node.replica_export(id, base, p).await?));
+        }
+        Task::ReplicaApply(id) => node.replica_apply(id, p).await?,
+        Task::ReplicaAdopt(spec) => node.replica_adopt(&spec, p).await?,
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,
         Task::MoveDisks { id, store } => node.move_disks(id, store.as_deref(), p).await?,
         Task::CloneVmFiles { src, id, linked } => node.clone_vm_files(src, id, linked, p).await?,
@@ -461,6 +466,9 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         } => v(node.mount_backup_store(&name, &server, &export).await?)?,
         Call::SetS3Store { name, s3 } => v(node.set_s3_store(&name, &s3).await?)?,
         Call::MountedStores => v(node.mounted_stores().await?)?,
+        Call::ReplicaSent { id, keep } => v(node.replica_sent(id, keep).await?)?,
+        Call::ReplicaMark(id) => v(node.replica_mark(id).await?)?,
+        Call::ReplicaDelete(id) => v(node.replica_delete(id).await?)?,
         Call::UnmountBackupStore(name) => v(node.unmount_backup_store(&name).await?)?,
     })
 }

@@ -5396,6 +5396,236 @@
         }
       }
     },
+    "/api/replicas": {
+      "get": {
+        "operationId": "list_replicas",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Replica"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "post": {
+        "summary": "Empieza a replicar una VM en otro nodo; la primera vez viaja entera.",
+        "operationId": "create_replica",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReplica"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replica"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "La VM o el nodo no existen"
+          },
+          "409": {
+            "description": "Ya se replica, está en ese nodo o sus discos no son locales"
+          }
+        }
+      }
+    },
+    "/api/replicas/{vm}": {
+      "put": {
+        "operationId": "update_replica",
+        "parameters": [
+          {
+            "name": "vm",
+            "in": "path",
+            "description": "VM",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplicaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replica"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No se replica"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_replica",
+        "parameters": [
+          {
+            "name": "vm",
+            "in": "path",
+            "description": "VM",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ya no se replica; el nodo borra la copia en cuanto responda"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No se replica"
+          },
+          "409": {
+            "description": "La necesita su alta disponibilidad"
+          }
+        }
+      }
+    },
+    "/api/replicas/{vm}/run": {
+      "post": {
+        "operationId": "run_replica",
+        "parameters": [
+          {
+            "name": "vm",
+            "in": "path",
+            "description": "VM",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `vm_replica` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No se replica"
+          },
+          "409": {
+            "description": "Ya se está replicando"
+          }
+        }
+      }
+    },
+    "/api/replicas/{vm}/start": {
+      "post": {
+        "summary": "Enciende la réplica en su nodo porque el de la VM no responde. Se pierde lo escrito desde la última\nréplica. Si el nodo de la VM vuelve, para la suya, aparta sus discos sin borrarlos y pasa a guardar la réplica.",
+        "operationId": "start_replica",
+        "parameters": [
+          {
+            "name": "vm",
+            "in": "path",
+            "description": "VM",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `vm_replica_start` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No se replica"
+          },
+          "409": {
+            "description": "El nodo de la VM responde o lleva menos de un minuto sin responder, o no hay una réplica entera"
+          }
+        }
+      }
+    },
     "/api/roles": {
       "get": {
         "operationId": "list_roles",
@@ -7111,7 +7341,7 @@
           },
           "ha": {
             "type": "boolean",
-            "description": "Alta disponibilidad; exige los discos en un almacén compartido (`store`). Por defecto no."
+            "description": "Alta disponibilidad; al crearla exige los discos en un almacén compartido (`store`). Por defecto no."
           },
           "image": {
             "type": "string"
@@ -8563,6 +8793,7 @@
           "node_name",
           "store",
           "ha",
+          "replicated",
           "cpu",
           "tpm",
           "secure_boot",
@@ -8765,6 +8996,10 @@
           "protection": {
             "type": "boolean",
             "description": "Protegida contra borrado: no se puede borrar ni quitarle discos."
+          },
+          "replicated": {
+            "type": "boolean",
+            "description": "¿Se copian sus discos a otro nodo cada poco? (`/api/replicas`)"
           },
           "rtc_local": {
             "type": "boolean",
@@ -9372,6 +9607,30 @@
           }
         ]
       },
+      "NewReplica": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReplicaRequest"
+          },
+          {
+            "type": "object",
+            "required": [
+              "instance_id",
+              "node_id"
+            ],
+            "properties": {
+              "instance_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "node_id": {
+                "type": "string",
+                "description": "Nodo que guardará la réplica."
+              }
+            }
+          }
+        ]
+      },
       "NewSshKey": {
         "type": "object",
         "required": [
@@ -9972,6 +10231,110 @@
               "type": "string"
             },
             "description": "Cada una vale una vez. Solo se muestran en esta respuesta."
+          }
+        }
+      },
+      "Replica": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "instance_name",
+          "source",
+          "source_name",
+          "node_id",
+          "node_name",
+          "every_min",
+          "enabled",
+          "comment",
+          "running",
+          "can_start"
+        ],
+        "properties": {
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Lo que se mandó la última vez; 0 si no había cambiado nada."
+          },
+          "can_start": {
+            "type": "boolean",
+            "description": "¿Se puede encender la réplica? Solo si el nodo de la VM lleva un minuto sin responder."
+          },
+          "comment": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por qué falló la última."
+          },
+          "every_min": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "De cuándo son los discos de la réplica; sin ella, aún no hay ninguna entera."
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Nodo que guarda la réplica."
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean",
+            "description": "¿Se está replicando ahora?"
+          },
+          "source": {
+            "type": "string",
+            "description": "Nodo donde está la VM."
+          },
+          "source_name": {
+            "type": "string"
+          },
+          "took_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "ReplicaRequest": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "every_min": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Cada cuántos minutos.",
+            "minimum": 0
           }
         }
       },

@@ -147,10 +147,13 @@ JOIN="$(jpost /api/nodes/tokens '{}' | jq -r .token)"
 [ "$JOIN" != null ] || fail "no se creó el token"
 nidal node join "$SERVER_URL" "$JOIN" --name nodo2 --url "https://localhost:$AGENT_PORT" \
   --ca-cert "$WORK/tls/ca.pem" --data-dir "$WORK2"
-"$SERVER_BIN" --agent-only --client-ca "$WORK2/tls/control-ca.pem" --data-dir "$WORK2" \
-  --run-dir "$RUN_DIR2" --listen "127.0.0.1:$AGENT_PORT" --watchdog "$WORK2/sin-watchdog" \
-  >>"$WORK2/agent.log" 2>&1 &
-AGENT_PID=$!
+start_agent() {
+  "$SERVER_BIN" --agent-only --client-ca "$WORK2/tls/control-ca.pem" --data-dir "$WORK2" \
+    --run-dir "$RUN_DIR2" --listen "127.0.0.1:$AGENT_PORT" --watchdog "$WORK2/sin-watchdog" \
+    >>"$WORK2/agent.log" 2>&1 &
+  AGENT_PID=$!
+}
+start_agent
 NODE="$(api "$SERVER_URL/api/nodes" | jq -r '.[] | select(.name == "nodo2") | .id')"
 [ -n "$NODE" ] || fail "nodo2 no figura en /api/nodes"
 # Sin certificado de cliente el agente no responde a nadie.
@@ -182,6 +185,50 @@ log "3. copiar la imagen al nodo"
 run_task /api/images/debian-13/copy "$(jq -nc --arg n "$NODE" '{node: $n}')" 300
 api "$SERVER_URL/api/images" | jq -e --arg n "$NODE" 'any(.[]; .name == "debian-13" and (.nodes | index($n)))' >/dev/null \
   || fail "debian-13 no figura en $NODE"
+
+log "3b. v0.58: réplica de una VM del nodo en el control, y encenderla cuando el nodo cae"
+vm="$(jpost /api/instances "$(jq -nc --arg n "$NODE" --arg k "$(cat "$WORK/key.pub")" \
+  '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-replica", node: $n, tpm: true, guest_agent: false, ssh_keys: [$k]}')")"
+REP="$(echo "$vm" | jq -r .id)"
+[ "$REP" != null ] || fail "no se creó la VM: $vm"
+IP="$(echo "$vm" | jq -r .ip)"
+wait_ssh 120 || fail "SSH no respondió en la VM que se replica"
+ssh_vm 'sudo cloud-init status --wait >/dev/null; echo una | sudo tee /var/una >/dev/null; sync' || true
+replica() { api "$SERVER_URL/api/replicas" | jq -r ".[0].$1"; }
+espera_replica() { # espera_replica <condición de jq> <máx s>
+  for _ in $(seq "$2"); do api "$SERVER_URL/api/replicas" | jq -e ".[0] | $1" >/dev/null && return 0; sleep 1; done
+  fail "la réplica no llegó a «$1» en $2 s: $(api "$SERVER_URL/api/replicas")"
+}
+# La primera la lanza el control, entera; la segunda solo lleva lo que cambió.
+jpost /api/replicas "$(jq -nc --arg v "$REP" '{instance_id: $v, node_id: "local", every_min: 10080}')" | jq -e .instance_id >/dev/null \
+  || fail "no se creó la réplica"
+espera_replica .last_ok_at 180
+ENTERA="$(replica bytes)"
+ssh_vm 'echo dos | sudo tee /var/dos >/dev/null; sync'
+run_task "/api/replicas/$REP/run" '{}' 180
+CAMBIOS="$(replica bytes)"
+[ "$CAMBIOS" -gt 0 ] && [ "$CAMBIOS" -lt $((ENTERA / 3)) ] || fail "la segunda réplica no es solo de cambios: $CAMBIOS de $ENTERA"
+[ -f "$WORK/replicas/$REP/disk0.qcow2" ] || fail "el control no tiene la réplica"
+ssh_vm 'echo tres | sudo tee /var/tres >/dev/null; sync'
+code="$(api -o /dev/null -w '%{http_code}' -X POST "$SERVER_URL/api/replicas/$REP/start")"
+[ "$code" = 409 ] || fail "encender la réplica con el nodo en línea dio HTTP $code"
+# Corte de luz en el nodo.
+kill -KILL "$AGENT_PID"; wait "$AGENT_PID" 2>/dev/null || true
+systemctl kill -s KILL "nidal-vm-$REP" "nidal-tpm-$REP" 2>/dev/null || true
+for _ in $(seq 20); do systemctl is-active --quiet "nidal-vm-$REP" "nidal-tpm-$REP" || break; sleep 0.5; done
+espera_replica .can_start 100
+run_task "/api/replicas/$REP/start" '{}' 60
+[ "$(api "$SERVER_URL/api/instances/$REP" | jq -r .node)" = local ] || fail "la VM no pasó al control"
+wait_ssh 120 || fail "SSH no respondió en la VM encendida desde su réplica"
+ssh_vm '[ "$(cat /var/una)" = una ] && [ "$(cat /var/dos)" = dos ] && [ ! -e /var/tres ]' || fail "los discos no son los de la última réplica"
+[ "$(replica node_id)" = "$NODE" ] || fail "la réplica no quedó al revés"
+nidal vm delete e2e-replica
+# El nodo vuelve: suelta la VM y aparta sus discos. Al final, porque los dos comparten las unidades del host.
+start_agent
+for _ in $(seq 40); do [ -f "$WORK2/replaced/$REP-1/disk0.qcow2" ] && break; sleep 1; done
+[ -f "$WORK2/replaced/$REP-1/disk0.qcow2" ] || fail "el nodo no apartó los discos de la VM"
+[ ! -e "$WORK2/instances/$REP" ] || fail "la VM sigue en el nodo que volvió"
+[ -z "${SOLO_REPLICA:-}" ] || { log "OK (solo la réplica)"; exit 0; }
 
 log "4. VM en el nodo remoto"
 vm="$(jpost /api/instances "$(jq -nc --arg n "$NODE" --arg k "$(cat "$WORK/key.pub")" \

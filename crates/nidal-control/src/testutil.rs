@@ -12,9 +12,9 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
     HostDns, HostInfo, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat, ImageInfo,
     InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction,
-    Progress, RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp,
-    SshChange, StaleRam, StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall,
-    WatchdogState,
+    Progress, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, RuntimeInfo, S3Store, Service,
+    SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan, UpdateAction,
+    UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -104,6 +104,8 @@ pub struct FakeNode {
     pub slow_download: AtomicBool,
     /// Ficheros de cada VM (`read_vm_file` y `write_vm_file`); sin entrada se lee el nombre.
     pub vm_files: Mutex<HashMap<(Uuid, String), Vec<u8>>>,
+    /// Marca de la réplica que tiene de cada VM.
+    pub replicas: Mutex<HashMap<Uuid, Uuid>>,
     pub release: Notify,
     ticks: AtomicU64,
 }
@@ -781,6 +783,83 @@ impl NodeApi for FakeNode {
     ) -> anyhow::Result<()> {
         let how = if linked { " enlazado" } else { "" };
         self.record(&format!("clone_vm_files de {src}{how}"));
+        Ok(())
+    }
+
+    async fn replica_export(
+        &self,
+        id: Uuid,
+        base: Option<Uuid>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        self.record("replica_export");
+        // Como el de verdad, más avances de los que caben en el canal.
+        for p in 0..20 {
+            let _ = progress.send(Progress::Percent(p)).await;
+        }
+        if self.observe_state(id) != ObservedState::Running && base.is_some() {
+            return Ok(0);
+        }
+        let manifest = ReplicaManifest {
+            mark: Uuid::new_v4(),
+            base,
+            disks: vec![ReplicaDisk {
+                slot: 0,
+                full: base.is_none(),
+            }],
+            state: vec![],
+        };
+        let file = format!("{REPLICA_PREFIX}{}", ReplicaManifest::FILE);
+        guard(&self.vm_files).insert((id, file), serde_json::to_vec(&manifest)?);
+        Ok(if base.is_some() { 10 } else { 1000 })
+    }
+
+    async fn replica_sent(&self, _id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()> {
+        self.record(if keep.is_some() {
+            "replica_sent"
+        } else {
+            "replica_sent nada"
+        });
+        Ok(())
+    }
+
+    async fn replica_mark(&self, id: Uuid) -> anyhow::Result<Option<Uuid>> {
+        if self.down.load(Ordering::SeqCst) {
+            anyhow::bail!("el nodo no responde");
+        }
+        Ok(guard(&self.replicas).get(&id).copied())
+    }
+
+    async fn replica_apply(
+        &self,
+        id: Uuid,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record("replica_apply");
+        let file = format!("{REPLICA_PREFIX}{}", ReplicaManifest::FILE);
+        let json = guard(&self.vm_files).get(&(id, file)).cloned();
+        let json = json.ok_or_else(|| anyhow::anyhow!("sin manifiesto"))?;
+        let manifest: ReplicaManifest = serde_json::from_slice(&json)?;
+        guard(&self.replicas).insert(id, manifest.mark);
+        Ok(())
+    }
+
+    async fn replica_adopt(
+        &self,
+        spec: &InstanceSpec,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record("replica_adopt");
+        if guard(&self.replicas).remove(&spec.id).is_none() {
+            anyhow::bail!("este nodo no tiene una réplica entera de la VM");
+        }
+        guard(&self.vms).insert(spec.id, ObservedState::Stopped);
+        Ok(())
+    }
+
+    async fn replica_delete(&self, id: Uuid) -> anyhow::Result<()> {
+        self.record("replica_delete");
+        guard(&self.replicas).remove(&id);
         Ok(())
     }
 

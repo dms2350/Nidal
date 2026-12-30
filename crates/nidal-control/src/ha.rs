@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::api::ha_rules::{self, HaRuleKind};
 use crate::api::instances::{boot, load_spec, to_db};
-use crate::api::{history, notify};
+use crate::api::{history, notify, replicas};
 use crate::auth::now;
 use crate::error::ApiError;
 use crate::{AppState, tasks};
@@ -64,6 +64,11 @@ impl Down {
     pub(crate) fn fenced(&self, node: &str) -> bool {
         let back = self.3.lock().unwrap().get(node).copied();
         back.is_some_and(|at| now() - at < RESTART_WITHIN)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_for_test(&self, node: &str, since: i64) {
+        self.0.lock().unwrap().insert(node.to_owned(), since);
     }
 
     /// ¿Tiene el nodo el problema `problem`?
@@ -225,10 +230,10 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
 /// el autocerco no llegó a pararlas, `release_instance` las destruye). Si falla, en la siguiente
 /// vuelta.
 async fn cleanup(s: &AppState, node_id: &str, node: &dyn NodeApi) {
-    // Solo si la VM no ha vuelto a este nodo desde entonces.
+    // Solo si la VM no ha vuelto a este nodo desde entonces. Si se borró, también: aquí puede seguir en marcha.
     let ids: Vec<String> = match sqlx::query_scalar(
-        "SELECT c.instance_id FROM ha_cleanup c JOIN instances i ON i.id = c.instance_id
-         WHERE c.node_id = ? AND i.node_id != c.node_id",
+        "SELECT c.instance_id FROM ha_cleanup c LEFT JOIN instances i ON i.id = c.instance_id
+         WHERE c.node_id = ? AND i.node_id IS NOT c.node_id",
     )
     .bind(node_id)
     .fetch_all(&s.pool)
@@ -269,10 +274,10 @@ async fn cleanup(s: &AppState, node_id: &str, node: &dyn NodeApi) {
             error!(node = %node_id, "limpieza HA: {e}");
         }
     }
-    // Las de VMs que volvieron a este nodo o se borraron.
+    // Las de VMs que volvieron a este nodo.
     let r = sqlx::query(
-        "DELETE FROM ha_cleanup WHERE node_id = ?1 AND NOT EXISTS (
-             SELECT 1 FROM instances i WHERE i.id = instance_id AND i.node_id != ?1)",
+        "DELETE FROM ha_cleanup WHERE node_id = ?1 AND EXISTS (
+             SELECT 1 FROM instances i WHERE i.id = instance_id AND i.node_id = ?1)",
     )
     .bind(node_id)
     .execute(&s.pool)
@@ -347,10 +352,14 @@ pub async fn recover(s: &AppState) {
             }
             s.down.1.lock().unwrap().insert(id, t);
             let (state, from) = (s.clone(), node.clone());
-            let r = tasks::spawn(s, None, "vm_ha_recover", Some(&sid), move |_| {
+            let r = tasks::spawn(s, None, "vm_ha_recover", Some(&sid), move |progress| {
                 Box::pin(async move {
                     let _guard = guard;
-                    let r = recover_one(&state, id, &from).await;
+                    let r = if replicas::covers(&state, &id.to_string()).await? {
+                        replicas::recover(&state, id, &from, &progress).await
+                    } else {
+                        recover_one(&state, id, &from).await.map(drop)
+                    };
                     let api = r
                         .as_ref()
                         .map(drop)
@@ -359,7 +368,7 @@ pub async fn recover(s: &AppState) {
                     if r.is_ok() {
                         state.down.1.lock().unwrap().remove(&id);
                     }
-                    r.map(drop)
+                    r
                 })
             })
             .await;

@@ -72,7 +72,7 @@ struct Smtp {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 enum Topic {
-    /// Copias que fallan, al hacerlas, comprobarlas o restaurarlas.
+    /// Copias que fallan, al hacerlas, comprobarlas o restaurarlas, y réplicas que fallan o vuelven a ir bien.
     Backups,
     /// Las demás tareas que fallan.
     Tasks,
@@ -91,6 +91,7 @@ impl Topic {
                 kind if kind.starts_with("backup") => Topic::Backups,
                 _ => Topic::Tasks,
             },
+            event if event.starts_with("replica_") => Topic::Backups,
             event
                 if ["node_", "watchdog_", "kvm_"]
                     .iter()
@@ -636,6 +637,7 @@ mod tests {
             (json!({"event": "node_up"}), Topic::Nodes),
             (json!({"event": "watchdog_failed"}), Topic::Nodes),
             (json!({"event": "kvm_missing"}), Topic::Nodes),
+            (json!({"event": "replica_failed"}), Topic::Backups),
             (json!({"event": "pool_low"}), Topic::Space),
             (json!({"event": "memory_ok"}), Topic::Space),
         ] {

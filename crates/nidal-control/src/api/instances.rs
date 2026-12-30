@@ -289,6 +289,7 @@ async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String,
 struct Later {
     store: String,
     ha: bool,
+    replicated: bool,
     cpu: String,
     template: bool,
     linked_to: Option<String>,
@@ -340,7 +341,8 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut later: std::collections::HashMap<String, Later> = sqlx::query(
         "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot,
                 COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) AS node_name, state,
-                display, balloon, cpu_limit, usb, rtc_local, boot_order, start_delay, shutdown_timeout
+                display, balloon, cpu_limit, usb, rtc_local, boot_order, start_delay, shutdown_timeout,
+                EXISTS (SELECT 1 FROM replicas WHERE instance_id = instances.id AND removed = 0) AS replicated
            FROM instances WHERE (? IS NULL OR id = ?)",
     )
     .bind(only.as_deref())
@@ -396,6 +398,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 data_disks: disks.remove(&r.id).unwrap_or_default(),
                 store: l.store,
                 ha: l.ha,
+                replicated: l.replicated,
                 cpu: l.cpu,
                 tpm: l.tpm,
                 secure_boot: l.secure_boot,
@@ -818,7 +821,7 @@ async fn write_cloud_init(s: &AppState, id: Uuid, new: &CloudInit) -> Result<(),
     Ok(())
 }
 
-/// HA solo con discos compartidos (D1) y con la VM apagada (D2): el agente lee la marca al
+/// HA solo con discos compartidos (D1) o replicados en otro nodo, y con la VM apagada (D2): el agente lee la marca al
 /// arrancarla, así nunca hay una VM HA encendida sin cerco.
 async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
     let sid = id.to_string();
@@ -830,10 +833,11 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
     if ha == current {
         return Ok(());
     }
-    if ha && !is_shared_store(&store) {
+    if ha && !is_shared_store(&store) && !super::replicas::covers(s, &sid).await? {
         return Err(ApiError::Validation(vec![FieldError {
             field: "ha",
-            message: "la alta disponibilidad necesita los discos en un almacén compartido".into(),
+            message: "la alta disponibilidad necesita los discos en un almacén compartido, o replicar la VM en otro nodo"
+                .into(),
         }]));
     }
     if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {

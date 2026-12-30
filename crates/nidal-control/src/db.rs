@@ -267,6 +267,8 @@ mod tests {
             "ha_rules",
             "ha_rule_vms",
             "ha_rule_nodes",
+            // Cuelga de `instances`, aunque sin clave ajena.
+            "replicas",
             // Interna de la alta disponibilidad (una fila por VM recuperada y nodo caído).
             "ha_cleanup",
             // Cuelga de `instances`, que sí lo tiene.

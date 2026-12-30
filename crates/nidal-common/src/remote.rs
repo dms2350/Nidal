@@ -246,6 +246,13 @@ pub enum Call {
     UnmountBackupStore(String),
     /// Nueva en la v0.50.0: un nodo anterior la rechaza.
     MountedStores,
+    /// Nuevas en la v0.58.0: un nodo anterior las rechaza.
+    ReplicaSent {
+        id: Uuid,
+        keep: Option<Uuid>,
+    },
+    ReplicaMark(Uuid),
+    ReplicaDelete(Uuid),
 }
 
 /// Métodos del `NodeApi` que informan de su avance.
@@ -297,6 +304,13 @@ pub enum Task {
         spec: Box<InstanceSpec>,
         name: String,
     },
+    /// Nuevas en la v0.58.0: un nodo anterior las rechaza.
+    ReplicaExport {
+        id: Uuid,
+        base: Option<Uuid>,
+    },
+    ReplicaApply(Uuid),
+    ReplicaAdopt(Box<InstanceSpec>),
     CloneDisk {
         id: Uuid,
         image: String,

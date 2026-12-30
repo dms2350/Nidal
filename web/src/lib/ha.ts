@@ -1,7 +1,7 @@
 import type { Instance, NodeEntry } from '#lib/api/client.ts';
 import { isSharedStore } from '#lib/format.ts';
 
-type Vm = Pick<Instance, 'node' | 'ha' | 'store' | 'template' | 'desired_state' | 'usb'>;
+type Vm = Pick<Instance, 'node' | 'ha' | 'store' | 'template' | 'desired_state' | 'usb' | 'replicated'>;
 
 /**
  * Qué pasaría si cae el nodo de una VM protegida: `control`, nada, porque es el que recupera a las demás;
@@ -13,5 +13,8 @@ export function haStatus(vm: Vm, nodes: Pick<NodeEntry, 'id' | 'online'>[]): 'co
 	return nodes.some((n) => n.id === vm.node && !n.online) ? 'down' : 'ready';
 }
 
+/** ¿Podría encenderse en otro nodo? Con los discos en un almacén compartido, o en local y replicados. */
+export const canMove = (vm: Pick<Instance, 'store' | 'replicated'>) => isSharedStore(vm.store) || (vm.store === 'local' && vm.replicated);
+
 /** Lo que pide la API para protegerla, sin contar que esté apagada. */
-export const canProtect = (vm: Vm) => !vm.ha && !vm.template && !vm.usb.length && isSharedStore(vm.store);
+export const canProtect = (vm: Vm) => !vm.ha && !vm.template && !vm.usb.length && canMove(vm);

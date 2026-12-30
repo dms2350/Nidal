@@ -1748,6 +1748,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/replicas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_replicas"];
+        put?: never;
+        /** Empieza a replicar una VM en otro nodo; la primera vez viaja entera. */
+        post: operations["create_replica"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/replicas/{vm}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_replica"];
+        post?: never;
+        delete: operations["delete_replica"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/replicas/{vm}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_replica"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/replicas/{vm}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enciende la réplica en su nodo porque el de la VM no responde. Se pierde lo escrito desde la última
+         *     réplica. Si el nodo de la VM vuelve, para la suya, aparta sus discos sin borrarlos y pasa a guardar la réplica.
+         */
+        post: operations["start_replica"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/roles": {
         parameters: {
             query?: never;
@@ -2343,7 +2412,7 @@ export interface components {
              *     defecto sí. Sin claves o desde una ISO no hay cloud-init y no cuenta.
              */
             guest_agent?: boolean | null;
-            /** @description Alta disponibilidad; exige los discos en un almacén compartido (`store`). Por defecto no. */
+            /** @description Alta disponibilidad; al crearla exige los discos en un almacén compartido (`store`). Por defecto no. */
             ha?: boolean;
             image: string;
             /**
@@ -2938,6 +3007,8 @@ export interface components {
             observed_state: components["schemas"]["ObservedState"];
             /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */
             protection: boolean;
+            /** @description ¿Se copian sus discos a otro nodo cada poco? (`/api/replicas`) */
+            replicated: boolean;
             /** @description El reloj de la VM va en la hora local del nodo, no en UTC. */
             rtc_local: boolean;
             /** @description Secure Boot. */
@@ -3158,6 +3229,12 @@ export interface components {
              * @description Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.
              */
             vlan?: number | null;
+        };
+        NewReplica: components["schemas"]["ReplicaRequest"] & {
+            /** Format: uuid */
+            instance_id: string;
+            /** @description Nodo que guardará la réplica. */
+            node_id: string;
         };
         NewSshKey: {
             fingerprint: string;
@@ -3389,6 +3466,47 @@ export interface components {
         RecoveryCodes: {
             /** @description Cada una vale una vez. Solo se muestran en esta respuesta. */
             recovery_codes: string[];
+        };
+        Replica: {
+            /**
+             * Format: int64
+             * @description Lo que se mandó la última vez; 0 si no había cambiado nada.
+             */
+            bytes?: number | null;
+            /** @description ¿Se puede encender la réplica? Solo si el nodo de la VM lleva un minuto sin responder. */
+            can_start: boolean;
+            comment: string;
+            enabled: boolean;
+            /** @description Por qué falló la última. */
+            error?: string | null;
+            /** Format: int32 */
+            every_min: number;
+            instance_id: string;
+            instance_name: string;
+            /**
+             * Format: int64
+             * @description De cuándo son los discos de la réplica; sin ella, aún no hay ninguna entera.
+             */
+            last_ok_at?: number | null;
+            /** @description Nodo que guarda la réplica. */
+            node_id: string;
+            node_name: string;
+            /** @description ¿Se está replicando ahora? */
+            running: boolean;
+            /** @description Nodo donde está la VM. */
+            source: string;
+            source_name: string;
+            /** Format: int64 */
+            took_ms?: number | null;
+        };
+        ReplicaRequest: {
+            comment?: string;
+            enabled?: boolean;
+            /**
+             * Format: int32
+             * @description Cada cuántos minutos.
+             */
+            every_min?: number;
         };
         RoleView: {
             /** @description Predefinido: no se cambia ni se borra. */
@@ -10163,6 +10281,302 @@ export interface operations {
             };
             /** @description Falta Sys.Modify */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_replicas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replica"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReplica"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replica"];
+                };
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La VM o el nodo no existen */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya se replica, está en ese nodo o sus discos no son locales */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplicaRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replica"];
+                };
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se replica */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ya no se replica; el nodo borra la copia en cuanto responda */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se replica */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La necesita su alta disponibilidad */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    run_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `vm_replica` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se replica */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya se está replicando */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `vm_replica_start` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se replica */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo de la VM responde o lleva menos de un minuto sin responder, o no hay una réplica entera */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

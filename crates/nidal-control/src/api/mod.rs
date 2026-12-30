@@ -21,6 +21,7 @@ pub mod notes;
 pub mod notify;
 pub mod options;
 pub mod quota;
+pub mod replicas;
 pub mod snapshots;
 pub mod ssh;
 pub mod tasks;
@@ -58,6 +59,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(users::routes())
         .merge(groups::routes())
         .merge(ha_rules::routes())
+        .merge(replicas::routes())
 }
 
 #[cfg(test)]

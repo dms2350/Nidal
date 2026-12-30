@@ -21,6 +21,7 @@
 	} from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
+	import { canMove } from '#lib/ha.ts';
 	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
@@ -336,7 +337,7 @@
 		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
 		{#if can('VM.Config', vm!.id)}
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vm!.name }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
-			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !isSharedStore(vm!.store)} title={off && isSharedStore(vm!.store) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
+			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
 		{/if}
 	{/snippet}
 	<VmActions {vm} more={can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
@@ -437,9 +438,9 @@
 				</label>
 				<p id="prot-help" class="-mt-2 text-xs text-slate-600">{t('vmd.protectionHelp')}</p>
 				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" bind:checked={settings.ha} disabled={!isSharedStore(vm.store) || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
+					<input type="checkbox" bind:checked={settings.ha} disabled={!canMove(vm) || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
-				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(isSharedStore(vm.store) ? 'vmd.haHelp' : 'vmd.haLocal')}</p>
+				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(canMove(vm) ? 'vmd.haHelp' : 'vmd.haLocal')}</p>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>

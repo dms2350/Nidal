@@ -2,6 +2,8 @@ name: ci
 
 on:
   push:
+    # La etiqueta de una versión apunta a un commit que ya pasó en main.
+    branches: ["**"]
   pull_request:
 
 concurrency:

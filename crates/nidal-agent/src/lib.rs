@@ -21,6 +21,7 @@ pub mod qemu;
 pub mod qga;
 pub mod qmp;
 pub mod remote;
+mod replica;
 pub mod s3;
 pub mod services;
 pub mod settings;
@@ -43,10 +44,11 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostDisk, HostInfo, HostSettings, HostSsh, HostUpdates, ImageFormat, ImageInfo,
     InstanceSpec, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus,
-    NetworkSpec, NicOptions, NodeApi, ObservedState, PowerAction, Progress, RuntimeInfo, S3Store,
-    SECURE_VARS, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StopPlan,
-    TPM_STATE, UpdateAction, UsbDevice, VmCounters, VmFirewall, WatchdogState, disk_options_at,
-    is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
+    NetworkSpec, NicOptions, NodeApi, ObservedState, PowerAction, Progress, REPLICA_PREFIX,
+    RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings, ShutdownTimeout, SnapshotOp,
+    SshChange, StopPlan, TPM_STATE, UpdateAction, UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
+    validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -117,6 +119,7 @@ impl Agent {
     pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
         qga::thaw_leftovers(&self.run_dir);
         self.settle_hibernations().await?;
+        replica::cleanup(&self.data_dir).await?;
         Ok(storage::cleanup_partials(&self.data_dir).await?)
     }
 
@@ -765,7 +768,69 @@ impl NodeApi for Agent {
 
     async fn release_instance(&self, id: Uuid) -> anyhow::Result<()> {
         self.destroy(id).await?;
+        if !storage::instance_dir(&self.data_dir, id).is_symlink() {
+            return Ok(replica::set_aside(&self.data_dir, id).await?);
+        }
         Ok(storage::unlink_instance_dir(&self.data_dir, id).await?)
+    }
+
+    async fn replica_export(
+        &self,
+        id: Uuid,
+        base: Option<Uuid>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let slots = storage::vm_disks(&self.data_dir, id);
+        let mut qmp = if systemd::is_active(id).await? {
+            Some(self.qmp(id).await?)
+        } else {
+            None
+        };
+        let qga = self.qga_sock(id);
+        let live = qmp.as_mut().map(|q| (q, qga.as_path()));
+        replica::export(&self.data_dir, id, &slots, base, live, progress)
+            .await
+            .map_err(image_err)
+    }
+
+    async fn replica_sent(&self, id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()> {
+        replica::remove_export(&self.data_dir, id).await?;
+        if systemd::is_active(id).await? {
+            replica::forget(&mut self.qmp(id).await?, keep).await?;
+        }
+        Ok(())
+    }
+
+    async fn replica_mark(&self, id: Uuid) -> anyhow::Result<Option<Uuid>> {
+        Ok(replica::mark(&self.data_dir, id).await?)
+    }
+
+    async fn replica_apply(
+        &self,
+        id: Uuid,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        Ok(replica::apply(&self.data_dir, id).await?)
+    }
+
+    async fn replica_adopt(
+        &self,
+        spec: &InstanceSpec,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        if systemd::is_active(spec.id).await? {
+            bail!("la VM está en marcha en este nodo");
+        }
+        replica::adopt(&self.data_dir, spec.id).await?;
+        if spec.uses_cloud_init() {
+            let seed = storage::instance_dir(&self.data_dir, spec.id).join("seed.iso");
+            cloudinit::build_seed(spec, &seed).await?;
+        }
+        Ok(())
+    }
+
+    async fn replica_delete(&self, id: Uuid) -> anyhow::Result<()> {
+        Ok(replica::remove(&self.data_dir, id).await?)
     }
 
     async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
@@ -1307,6 +1372,10 @@ impl NodeApi for Agent {
         id: Uuid,
         file: &str,
     ) -> anyhow::Result<(u64, Box<dyn AsyncRead + Send + Unpin>)> {
+        if let Some(file) = file.strip_prefix(REPLICA_PREFIX) {
+            let (size, f) = replica::open(&self.data_dir, id, file).await?;
+            return Ok((size, Box::new(f)));
+        }
         if !is_vm_file(file) {
             bail!("fichero de VM no válido: {file:?}");
         }
@@ -1324,6 +1393,11 @@ impl NodeApi for Agent {
         data: Box<dyn AsyncRead + Send + Unpin>,
         max_bytes: u64,
     ) -> anyhow::Result<u64> {
+        if let Some(file) = file.strip_prefix(REPLICA_PREFIX) {
+            let dir = replica::incoming(&self.data_dir, id, file).await?;
+            let done = storage::write_file(&dir, file, data, max_bytes).await;
+            return done.map_err(image_err);
+        }
         if !is_vm_file(file) {
             bail!("fichero de VM no válido: {file:?}");
         }

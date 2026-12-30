@@ -23,6 +23,34 @@ pub struct BackupChain {
     pub base: Option<String>,
 }
 
+/// Qué lleva una réplica (docs/fase58-plan.md): lo escribe el nodo de origen y viaja con sus ficheros.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReplicaManifest {
+    pub mark: Uuid,
+    /// La réplica sobre la que se vuelcan los discos que solo traen lo cambiado.
+    pub base: Option<Uuid>,
+    pub disks: Vec<ReplicaDisk>,
+    /// Los de `VM_STATE_FILES` que tiene la VM.
+    pub state: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReplicaDisk {
+    pub slot: u8,
+    /// Entero, o solo lo que cambió desde `base`.
+    pub full: bool,
+}
+
+impl ReplicaManifest {
+    pub const FILE: &str = "manifest.json";
+
+    /// Los ficheros de la réplica, sin el propio manifiesto.
+    pub fn files(&self) -> Vec<String> {
+        let disks = self.disks.iter().map(|d| format!("disk{}.qcow2", d.slot));
+        disks.chain(self.state.iter().cloned()).collect()
+    }
+}
+
 /// Bucket S3 donde guardar copias, sin la clave secreta: lo que enseña la API.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct S3Target {
@@ -131,11 +159,35 @@ pub trait NodeApi: Send + Sync {
     async fn discard_hibernation(&self, id: Uuid) -> anyhow::Result<()>;
     /// Borra los archivos de la instancia.
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()>;
-    /// Para la VM y quita solo el enlace a sus discos del almacén compartido, sin borrarlos: el
-    /// nodo de origen la suelta al migrarla (docs/fase8-plan.md, D3).
+    /// Para la VM y la suelta sin borrar sus discos, que ahora son de otro nodo: de un almacén compartido
+    /// quita solo el enlace (docs/fase8-plan.md, D3); unos locales los aparta en `replaced/`.
     async fn release_instance(&self, id: Uuid) -> anyhow::Result<()>;
     /// Enlaza los discos que la VM ya tiene en su almacén compartido, sin crear ninguno.
     async fn adopt_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()>;
+    /// Prepara la réplica de una VM para un nodo que ya tiene la `base` y devuelve lo que ocupa; 0 si no ha
+    /// cambiado nada. Se lee con `read_vm_file` y se escribe en el destino con `write_vm_file`, con
+    /// `REPLICA_PREFIX` delante de cada nombre.
+    async fn replica_export(
+        &self,
+        id: Uuid,
+        base: Option<Uuid>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64>;
+    /// Origen: borra lo preparado y apunta lo que cambia solo desde la réplica `keep`.
+    async fn replica_sent(&self, id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()>;
+    /// Destino: qué réplica entera de la VM tiene.
+    async fn replica_mark(&self, id: Uuid) -> anyhow::Result<Option<Uuid>>;
+    /// Destino: da por buena la réplica recibida.
+    async fn replica_apply(&self, id: Uuid, progress: mpsc::Sender<Progress>)
+    -> anyhow::Result<()>;
+    /// Destino: convierte la réplica en la VM, apagada.
+    async fn replica_adopt(
+        &self,
+        spec: &InstanceSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
+    /// Destino: borra la réplica; si no la tiene no es un error.
+    async fn replica_delete(&self, id: Uuid) -> anyhow::Result<()>;
     /// Destino de una migración en vivo: arranca la VM (ya adoptada) parada, esperando el estado,
     /// y devuelve el puerto TCP donde escucha.
     async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16>;
@@ -386,6 +438,9 @@ pub const SECURE_VARS: &str = "OVMF_VARS.ms.fd";
 /// Lo que una VM guarda fuera de sus discos: las variables UEFI y el TPM. Cada una tiene solo los
 /// ficheros que usa o ha usado.
 pub const VM_STATE_FILES: [&str; 3] = ["OVMF_VARS.fd", SECURE_VARS, TPM_STATE];
+
+/// Delante del nombre de un fichero de VM: el de su réplica.
+pub const REPLICA_PREFIX: &str = "replica/";
 
 /// Ficheros de una VM que se copian al migrarla: sus discos, las variables UEFI y el TPM.
 pub fn is_vm_file(name: &str) -> bool {

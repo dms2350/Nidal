@@ -7,9 +7,9 @@ mod validate;
 
 pub use model::*;
 pub use node::{
-    BackupChain, ConsoleStream, ImageError, NoKvm, NodeApi, S3Store, S3Target, SECURE_VARS,
-    ShutdownTimeout, StaleRam, TPM_STATE, VM_STATE_FILES, backup_disk_file, backup_state_file,
-    is_vm_file,
+    BackupChain, ConsoleStream, ImageError, NoKvm, NodeApi, REPLICA_PREFIX, ReplicaDisk,
+    ReplicaManifest, S3Store, S3Target, SECURE_VARS, ShutdownTimeout, StaleRam, TPM_STATE,
+    VM_STATE_FILES, backup_disk_file, backup_state_file, is_vm_file,
 };
 pub use remote::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMAGE_PATH, IMPORT_PATH,

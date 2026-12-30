@@ -234,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
     reconcile::spawn_periodic(state.clone());
     reconcile::spawn_stores(state.clone());
     nidal_control::api::backups::spawn_scheduler(state.clone());
+    nidal_control::api::replicas::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
     nidal_control::api::metric_servers::spawn_sender(state.clone());
 

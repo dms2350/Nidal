@@ -117,7 +117,7 @@ pub struct CreateInstanceRequest {
     pub start_order: Option<u32>,
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Alta disponibilidad; exige los discos en un almacén compartido (`store`). Por defecto no.
+    /// Alta disponibilidad; al crearla exige los discos en un almacén compartido (`store`). Por defecto no.
     #[serde(default)]
     pub ha: bool,
     /// Discos de datos, vacíos: como mucho 3.
@@ -254,6 +254,8 @@ pub struct Instance {
     pub store: String,
     /// Alta disponibilidad: si su nodo cae, se enciende en otro.
     pub ha: bool,
+    /// ¿Se copian sus discos a otro nodo cada poco? (`/api/replicas`)
+    pub replicated: bool,
     /// Modelo de CPU (`host` = la del nodo).
     pub cpu: String,
     /// TPM 2.0 virtual.

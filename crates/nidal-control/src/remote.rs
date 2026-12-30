@@ -560,6 +560,47 @@ impl NodeApi for RemoteNode {
     async fn unmount_backup_store(&self, name: &str) -> anyhow::Result<()> {
         self.call(Call::UnmountBackupStore(name.to_owned())).await
     }
+    async fn replica_export(
+        &self,
+        id: Uuid,
+        base: Option<Uuid>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let bytes = self
+            .task(Task::ReplicaExport { id, base }, progress)
+            .await?;
+        bytes.context("el nodo no dijo lo que ocupa la réplica")
+    }
+
+    async fn replica_sent(&self, id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()> {
+        self.call(Call::ReplicaSent { id, keep }).await
+    }
+
+    async fn replica_mark(&self, id: Uuid) -> anyhow::Result<Option<Uuid>> {
+        self.call(Call::ReplicaMark(id)).await
+    }
+
+    async fn replica_apply(
+        &self,
+        id: Uuid,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.task(Task::ReplicaApply(id), progress).await.map(drop)
+    }
+
+    async fn replica_adopt(
+        &self,
+        spec: &InstanceSpec,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let task = Task::ReplicaAdopt(Box::new(spec.clone()));
+        self.task(task, progress).await.map(drop)
+    }
+
+    async fn replica_delete(&self, id: Uuid) -> anyhow::Result<()> {
+        self.call(Call::ReplicaDelete(id)).await
+    }
+
     async fn clone_disk(
         &self,
         id: Uuid,

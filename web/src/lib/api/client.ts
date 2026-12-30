@@ -23,6 +23,7 @@ export type CertificateView = S['CertificateView'];
 export type MetricServer = S['MetricServer'];
 export type NotifyTarget = S['NotifyTarget'];
 export type HaRule = S['HaRule'];
+export type Replica = S['Replica'];
 export type StorePoint = S['StorePoint'];
 export type NodeThinPool = S['NodeThinPool'];
 export type Firewall = S['Firewall'];

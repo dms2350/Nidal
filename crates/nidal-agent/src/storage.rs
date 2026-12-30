@@ -456,8 +456,18 @@ pub async fn write_vm_file(
     if !tokio::fs::try_exists(&dir).await? {
         return Err(std::io::Error::other("la VM no existe en este nodo").into());
     }
+    write_file(&dir, file, data, max_bytes).await
+}
+
+/// Sustituye `dir/<file>` por `data`, vía un temporal.
+pub(crate) async fn write_file(
+    dir: &Path,
+    file: &str,
+    data: Box<dyn AsyncRead + Send + Unpin>,
+    max_bytes: u64,
+) -> Result<u64, StorageError> {
     // El control pasa en `max_bytes` lo que ocupa el fichero.
-    ensure_space(&dir, max_bytes).await?;
+    ensure_space(dir, max_bytes).await?;
     let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
     let r = async {
         let mut out = tokio::fs::File::create(&tmp).await?;
@@ -468,7 +478,7 @@ pub async fn write_vm_file(
         out.sync_all().await?;
         tokio::fs::rename(&tmp, dir.join(file)).await?;
         // El control borrará el del otro nodo.
-        sync(&dir).await?;
+        sync(dir).await?;
         Ok(n)
     }
     .await;
