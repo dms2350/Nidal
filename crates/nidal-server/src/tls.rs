@@ -151,9 +151,11 @@ pub fn ensure_tls(data_dir: &Path, extra_sans: &[String]) -> anyhow::Result<TlsF
 /// (X25519 + ML-KEM-768) va primero y fijado aquí, no por los defaults de rustls,
 /// contra "capturar ahora, descifrar después". Los clásicos quedan para clientes antiguos.
 /// Con `client_ca` (modo `--agent-only`) exige un certificado de cliente firmado por esa CA.
+/// `web` elige el certificado de cada conexión de la web; un nodo secundario tiene uno solo.
 pub fn server_config(
     files: &TlsFiles,
     client_ca: Option<&Path>,
+    web: Option<std::sync::Arc<nidal_control::api::certificate::Certificates>>,
 ) -> anyhow::Result<rustls::ServerConfig> {
     use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -186,7 +188,10 @@ pub fn server_config(
             builder.with_client_cert_verifier(verifier)
         }
     };
-    let mut cfg = builder.with_single_cert(certs, key)?;
+    let mut cfg = match web {
+        Some(web) => builder.with_cert_resolver(web),
+        None => builder.with_single_cert(certs, key)?,
+    };
     // Lo mismo que ponía `RustlsConfig::from_pem_file`; el agente (con mTLS) solo HTTP/1.1,
     // porque su consola usa `Upgrade` y HTTP/2 no lo admite.
     cfg.alpn_protocols = match client_ca {
@@ -251,7 +256,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let files = ensure_tls(tmp.path(), &[]).unwrap();
-        let server_cfg = server_config(&files, None).unwrap();
+        let server_cfg = server_config(&files, None, None).unwrap();
         assert_eq!(
             server_cfg.crypto_provider().kx_groups[0].name(),
             rustls::NamedGroup::X25519MLKEM768

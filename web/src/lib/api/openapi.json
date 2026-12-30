@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.57.0"
+    "version": "0.57.1"
   },
   "paths": {
     "/api/about": {
@@ -926,6 +926,69 @@
           },
           "404": {
             "description": "No existe la copia"
+          }
+        }
+      }
+    },
+    "/api/certificate": {
+      "get": {
+        "operationId": "get_certificate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Puesto: vale desde la siguiente conexión"
+          },
+          "400": {
+            "description": "El certificado o la clave no valen, no van juntos, no lleva nombres o ha caducado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_certificate",
+        "responses": {
+          "204": {
+            "description": "Quitado, con su clave: vuelve a salir siempre el de Nidal"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
           }
         }
       }
@@ -6692,6 +6755,76 @@
               "null"
             ],
             "description": "Nombre de la ISO, o `null` para expulsar el disco."
+          }
+        }
+      },
+      "CertificateInfo": {
+        "type": "object",
+        "required": [
+          "names",
+          "issuer",
+          "not_before",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nombres y direcciones para los que vale."
+          },
+          "not_before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos Unix."
+          }
+        }
+      },
+      "CertificateRequest": {
+        "type": "object",
+        "required": [
+          "cert",
+          "key"
+        ],
+        "properties": {
+          "cert": {
+            "type": "string",
+            "description": "El certificado y los intermedios, en PEM, empezando por el del servidor."
+          },
+          "key": {
+            "type": "string",
+            "description": "Su clave privada, en PEM y sin contraseña. No vuelve a salir de Nidal."
+          }
+        }
+      },
+      "CertificateView": {
+        "type": "object",
+        "required": [
+          "own"
+        ],
+        "properties": {
+          "custom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertificateInfo",
+                "description": "El que se ha puesto, si lo hay: sale al entrar por uno de sus nombres."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "own": {
+            "$ref": "#/components/schemas/CertificateInfo",
+            "description": "El que hace Nidal."
           }
         }
       },

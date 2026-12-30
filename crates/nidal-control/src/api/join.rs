@@ -154,7 +154,8 @@ async fn join_other(
         .and_then(|c| c.pem())
         .map_err(|e| internal(e.to_string()))?;
     let client = reqwest::Client::builder()
-        .tls_certs_only([ca])
+        // Si allí hay un certificado propio y se llega por su nombre, lo avala una autoridad pública y no su CA.
+        .tls_certs_merge([ca])
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .build()

@@ -3,6 +3,7 @@
 pub mod about;
 pub mod backup_stores;
 pub mod backups;
+pub mod certificate;
 pub mod console;
 pub mod disks;
 pub mod firewall;
@@ -51,6 +52,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(console::routes())
         .merge(options::routes())
         .merge(join::routes())
+        .merge(certificate::routes())
         .merge(metric_servers::routes())
         .merge(totp::routes())
         .merge(users::routes())

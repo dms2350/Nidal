@@ -19,6 +19,7 @@ export type BackupJob = S['BackupJob'];
 export type BackupJobRequest = S['BackupJobRequest'];
 export type BackupStore = S['BackupStore'];
 export type StoreStatus = S['StoreStatus'];
+export type CertificateView = S['CertificateView'];
 export type MetricServer = S['MetricServer'];
 export type NotifyTarget = S['NotifyTarget'];
 export type HaRule = S['HaRule'];

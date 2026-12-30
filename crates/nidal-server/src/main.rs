@@ -206,6 +206,13 @@ async fn main() -> anyhow::Result<()> {
         allow_private_downloads: cfg.allow_private_downloads,
     };
     let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
+    state.certificates = Some(Arc::new(
+        nidal_control::api::certificate::Certificates::load(
+            &cfg.data_dir,
+            &files.cert,
+            &files.key,
+        )?,
+    ));
     // Una instalación sin `tls/ca-key.pem` sigue funcionando, solo que sin unir nodos.
     state.ca = match nidal_control::ca::ControlCa::load(&cfg.data_dir) {
         Ok(ca) => Some(Arc::new(ca)),
@@ -230,7 +237,11 @@ async fn main() -> anyhow::Result<()> {
     metrics::spawn_collector(state.clone());
     nidal_control::api::metric_servers::spawn_sender(state.clone());
 
-    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(&files, None)?));
+    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(
+        &files,
+        None,
+        state.certificates.clone(),
+    )?));
     let app = nidal_control::router(state).fallback(web::serve);
     tokio::select! {
         done = serve(cfg.listen, tls, app) => done,
@@ -261,7 +272,7 @@ async fn run_agent_only(
     let node = Arc::new(Agent::new(cfg.data_dir.clone(), cfg.run_dir.clone()));
     node.watch_arp();
     node.cleanup_partials().await?;
-    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(files, client_ca)?));
+    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(files, client_ca, None)?));
     serve(
         cfg.listen,
         tls,
@@ -357,7 +368,7 @@ mod tests {
         std::fs::write(data.join("tls/key.pem"), node_key.serialize_pem()).unwrap();
         let files = tls::ensure_tls(&data, &[]).unwrap();
         let tls = RustlsConfig::from_config(Arc::new(
-            tls::server_config(&files, Some(&client_ca)).unwrap(),
+            tls::server_config(&files, Some(&client_ca), None).unwrap(),
         ));
         let node = Arc::new(Agent::new(data.clone(), dir.path().join("run")));
         let handle = Handle::<SocketAddr>::new();

@@ -342,6 +342,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_certificate"];
+        put: operations["put_certificate"];
+        post?: never;
+        delete: operations["delete_certificate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -2205,6 +2221,29 @@ export interface components {
         CdromRequest: {
             /** @description Nombre de la ISO, o `null` para expulsar el disco. */
             iso?: string | null;
+        };
+        CertificateInfo: {
+            /** Format: int64 */
+            expires_at: number;
+            issuer: string;
+            /** @description Nombres y direcciones para los que vale. */
+            names: string[];
+            /**
+             * Format: int64
+             * @description Segundos Unix.
+             */
+            not_before: number;
+        };
+        CertificateRequest: {
+            /** @description El certificado y los intermedios, en PEM, empezando por el del servidor. */
+            cert: string;
+            /** @description Su clave privada, en PEM y sin contraseña. No vuelve a salir de Nidal. */
+            key: string;
+        };
+        CertificateView: {
+            custom?: components["schemas"]["CertificateInfo"] | null;
+            /** @description El que hace Nidal. */
+            own: components["schemas"]["CertificateInfo"];
         };
         /** @description Lo que falte no cambia. */
         ChangeDiskRequest: {
@@ -4928,6 +4967,114 @@ export interface operations {
             };
             /** @description No existe la copia */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateRequest"];
+            };
+        };
+        responses: {
+            /** @description Puesto: vale desde la siguiente conexión */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El certificado o la clave no valen, no van juntos, no lleva nombres o ha caducado */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitado, con su clave: vuelve a salir siempre el de Nidal */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

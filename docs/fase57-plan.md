@@ -6,7 +6,8 @@
 ## Partes
 
 - **v0.57.0. Servidores de métricas:** InfluxDB y Graphite.
-- **v0.57.1. Certificados:** poner uno propio, y pedirlo a una autoridad con ACME.
+- **v0.57.1. Certificado propio.**
+- **ACME,** para pedirlo y renovarlo solo: pendiente de decidir cómo (ver abajo).
 
 ## Decisiones de la v0.57.0
 
@@ -23,6 +24,17 @@ Campos del mapeo dejados fuera de la v0.57.0:
 - No comprobar el certificado del servidor: con un InfluxDB sin certificado bueno, HTTP dentro de la red.
 - Uso de los almacenes: solo el disco de datos de cada nodo.
 
+## Decisiones de la v0.57.1
+
+- **D6. Dos certificados a la vez.** El propio sale solo al entrar por uno de sus nombres; por la IP u otro nombre, el de Nidal. Así no se rompe lo que se fía de su CA: la CLI y los equipos que se unen.
+- **D7. Vale desde la siguiente conexión,** sin reiniciar. Certificado y clave van en un solo fichero, `tls/custom.pem`, que solo lee root.
+- **D8. Se comprueba antes de guardarlo:** que la clave sea la suya, que lleve algún nombre y que no haya caducado. Si el fichero se estropea, el servidor arranca con el de Nidal.
+- **D9. Solo lo cambia un administrador:** con él se puede escuchar a quien entra.
+
+Pendiente de decidir, ACME. La autoridad tiene que comprobar que el nombre es de quien lo pide, y hay dos maneras: por HTTP, con el puerto 80 abierto a Internet, que casi nadie quiere en un equipo de casa; o por DNS, con una clave del proveedor del dominio y un conector para cada proveedor. Hay que elegir proveedores, y aceptar las condiciones de la autoridad es cosa de cada usuario. Mientras, cualquier programa de ACME puede dejar el certificado con `PUT /api/certificate` y un token.
+
 ## Pruebas
 
 v0.57.0: nombres raros que no rompen el formato, datos no válidos, la clave que se conserva y no se manda a otra dirección, y el fallo que se ve y se borra. En un navegador, con un InfluxDB y un Graphite de mentira y una VM en marcha: lo que llega, cada cuánto, y una clave mala. Sin probar: un InfluxDB o un Graphite de verdad.
+
+v0.57.1: clave que no es la suya, certificado caducado o sin nombres, rechazados; el fichero estropeado no impide arrancar; un comodín cubre un solo nivel. En un navegador, con `openssl` y `curl`: qué certificado sale por el nombre nuevo, por otro y por la IP, antes, con él puesto y al quitarlo. Sin probar: uno de una autoridad de verdad.
