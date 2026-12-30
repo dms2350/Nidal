@@ -2785,6 +2785,8 @@ export interface components {
             cpus: number;
             hostname: string;
             kernel: string;
+            /** @description Tiene `/dev/kvm`; sin él no puede encender VMs. `null`, un agente anterior a la v0.57.2. */
+            kvm?: boolean | null;
             qemu_version: string;
             /**
              * Format: int32
@@ -3206,6 +3208,8 @@ export interface components {
             /** @description Le queda poca memoria libre: la décima parte, o 1 GiB en los que tienen más de 10. */
             low_memory: boolean;
             name: string;
+            /** @description Le falta `/dev/kvm`: no puede encender VMs. */
+            no_kvm: boolean;
             /** @description Responde al latido del control (el nodo local, siempre). */
             online: boolean;
             /** @description URL del agente remoto; `null` en el nodo local. */

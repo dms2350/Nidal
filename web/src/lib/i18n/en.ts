@@ -255,6 +255,8 @@ export default {
 	'dash.nodeMem': 'Memory of {name}',
 	'dash.used': 'Used',
 	'dash.lowDisk': 'Node {name} is low on free disk space. If it fills up, its VMs stop: delete backups or images you do not use, or move disks to another store.',
+	'dash.noKvm': 'Node {name} cannot start VMs: /dev/kvm is missing. Enter the BIOS or UEFI of that machine and enable virtualization (SVM on AMD, VT-x on Intel). If it already is, the kvm module has not been loaded.',
+	'nodes.noKvm': 'no virtualization',
 	'dash.lowMemory': 'Node {name} is low on free memory. Shut down a VM or lower its RAM.',
 	'dash.live': 'Live data (one sample every 5 s, last hour).',
 	'dash.notLive': 'No live data connection; retrying…',

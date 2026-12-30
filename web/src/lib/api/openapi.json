@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.57.1"
+    "version": "0.57.2"
   },
   "paths": {
     "/api/about": {
@@ -8301,6 +8301,13 @@
           "kernel": {
             "type": "string"
           },
+          "kvm": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tiene `/dev/kvm`; sin él no puede encender VMs. `null`, un agente anterior a la v0.57.2."
+          },
           "qemu_version": {
             "type": "string"
           },
@@ -9440,7 +9447,8 @@
           "instances",
           "online",
           "low_disk",
-          "low_memory"
+          "low_memory",
+          "no_kvm"
         ],
         "properties": {
           "down_since": {
@@ -9469,6 +9477,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "no_kvm": {
+            "type": "boolean",
+            "description": "Le falta `/dev/kvm`: no puede encender VMs."
           },
           "online": {
             "type": "boolean",

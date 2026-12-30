@@ -357,10 +357,7 @@ async fn reconcile_one(
         // Una hibernada sigue donde estaba.
         (_, ObservedState::Stopped | ObservedState::Hibernated, Some(true)) => {
             info!(%id, "inicio automático al arrancar el host");
-            let r = start(s, id).await;
-            history::record(s, id, None, "autostart", &r).await;
-            r?;
-            new_desired = Some(DesiredState::Running);
+            return start_once(s, id).await;
         }
         // Sin inicio automático se queda apagada aunque estuviera encendida antes del reinicio.
         (DesiredState::Running, ObservedState::Stopped, Some(false)) => {
@@ -369,9 +366,7 @@ async fn reconcile_one(
         // Nidal se reinició y la VM cayó mientras: vuelve a como estaba.
         (DesiredState::Running, ObservedState::Stopped, None) if boot => {
             info!(%id, "autoarranque tras reiniciar Nidal");
-            let r = start(s, id).await;
-            history::record(s, id, None, "autostart", &r).await;
-            r?;
+            return start_once(s, id).await;
         }
         // El invitado se apagó desde dentro (D5).
         (DesiredState::Running, ObservedState::Stopped, None) => {
@@ -592,6 +587,37 @@ mod tests {
             app.node.calls().iter().filter(|c| *c == "start").count() == 1,
             "solo el arranque del alta: la reconciliación no debe arrancar"
         );
+    }
+
+    /// Un inicio automático que falla deja la VM apagada, con su motivo; no la apagó el invitado.
+    #[tokio::test]
+    async fn a_failed_autostart_is_not_a_guest_shutdown() {
+        for host_booted in [true, false] {
+            let app = TestApp::new().await;
+            let id = create(&app, "web").await;
+            let url = format!("/api/instances/{id}");
+            app.call("PATCH", &url, Some(json!({"autostart": true})))
+                .await;
+            app.node.set_state(id, ObservedState::Stopped);
+            app.node.no_kvm.store(true, SeqCst);
+            app.node.host_booted.store(host_booted, SeqCst);
+            // Al arrancar el host, y al reiniciarse solo Nidal.
+            reconcile(&app.state, true).await.unwrap();
+            assert_eq!(states(&app, id).await, ("stopped".into(), "stopped".into()));
+            reconcile(&app.state, false).await.unwrap();
+            let (_, ev) = app.call("GET", &format!("{url}/events"), None).await;
+            assert!(!ev.to_string().contains("guest_shutdown"), "{ev}");
+            let failed = ev
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["action"] == "autostart");
+            assert!(failed.unwrap().to_string().contains("SVM"), "{ev}");
+            // Y a mano dice lo mismo, no «error interno».
+            let (st, v) = app.call("POST", &format!("{url}/start"), None).await;
+            assert_eq!(st, axum::http::StatusCode::CONFLICT);
+            assert!(v["error"].as_str().unwrap().contains("VT-x"), "{v}");
+        }
     }
 
     #[tokio::test]

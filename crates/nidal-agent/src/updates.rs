@@ -7,10 +7,11 @@ use std::time::UNIX_EPOCH;
 use anyhow::bail;
 use nidal_common::{HostUpdates, PackageUpdate, UpdateAction, UpdateState};
 
-use crate::services::run;
+use crate::services::{loaded, run};
 use crate::upgrade;
 
 const UNIT: &str = "nidal-apt";
+const SERVICE: &str = "nidal-apt.service";
 /// Puede traer paquetes nuevos (cada kernel lo es), pero nunca quita ninguno.
 const UPGRADE: [&str; 2] = ["upgrade", "--with-new-pkgs"];
 
@@ -39,6 +40,20 @@ fn checked_at() -> Option<i64> {
     at("/var/lib/apt/lists").max(at("/var/lib/apt/lists/partial"))
 }
 
+/// Ni parada ni fallida: también arrancando, parándose o recargando.
+fn is_running(state: &str) -> bool {
+    !matches!(state, "inactive" | "failed")
+}
+
+/// Una transitoria que acabó bien desaparece: sin unidad no hay nada en marcha.
+fn state(units: &[(String, String)]) -> UpdateState {
+    match units.first().map(|(_, state)| state.as_str()) {
+        Some("failed") => UpdateState::Failed,
+        Some(s) if is_running(s) => UpdateState::Running,
+        _ => UpdateState::Idle,
+    }
+}
+
 pub async fn list() -> anyhow::Result<HostUpdates> {
     let dry_run = ["-s", "-o", "Debug::NoLocking=true"];
     let out = run("apt-get", &[&dry_run[..], &UPGRADE].concat()).await?;
@@ -50,25 +65,19 @@ pub async fn list() -> anyhow::Result<HostUpdates> {
         p.summary = known.get(&*p.name).copied().unwrap_or_default().to_owned();
     }
     packages.sort_by(|a, b| (!a.security, &a.name).cmp(&(!b.security, &b.name)));
-    let unit = run("systemctl", &["show", UNIT, "-p", "ActiveState", "--value"]).await?;
+    let unit = loaded(&[SERVICE]).await?;
     Ok(HostUpdates {
         packages,
         checked_at: checked_at(),
         reboot_required: Path::new("/run/reboot-required").exists(),
-        state: match unit.trim() {
-            "inactive" => UpdateState::Idle,
-            "failed" => UpdateState::Failed,
-            _ => UpdateState::Running,
-        },
+        state: state(&unit),
     })
 }
 
 /// ¿Hay un apt de Nidal en marcha, el de Debian o el del propio Nidal?
 pub async fn busy() -> anyhow::Result<bool> {
-    let props = ["show", UNIT, upgrade::UNIT, "-p", "ActiveState", "--value"];
-    let states = run("systemctl", &props).await?;
-    let mut states = states.split_whitespace();
-    Ok(states.any(|s| !matches!(s, "inactive" | "failed")))
+    let units = loaded(&[SERVICE, upgrade::SERVICE]).await?;
+    Ok(units.iter().any(|(_, state)| is_running(state)))
 }
 
 /// Vuelve en cuanto apt arranca; cómo va, en `list` y en el registro.
@@ -103,6 +112,17 @@ pub async fn start(action: UpdateAction) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_unit_that_is_gone_is_not_running() {
+        let with = |s: &str| state(&[(SERVICE.to_owned(), s.to_owned())]);
+        assert_eq!(state(&[]), UpdateState::Idle);
+        assert_eq!(with("inactive"), UpdateState::Idle);
+        assert_eq!(with("failed"), UpdateState::Failed);
+        for s in ["active", "activating", "deactivating"] {
+            assert_eq!(with(s), UpdateState::Running, "{s}");
+        }
+    }
 
     #[test]
     fn reads_what_apt_would_install() {

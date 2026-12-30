@@ -254,6 +254,8 @@ export default {
 	'dash.nodeMem': 'Memoria de {name}',
 	'dash.used': 'Usada',
 	'dash.lowDisk': 'Al nodo {name} le queda poco disco libre. Si se llena, sus VMs se paran: borra copias o imágenes que no uses, o mueve discos a otro almacén.',
+	'dash.noKvm': 'El nodo {name} no puede encender VMs: falta /dev/kvm. Entra en la BIOS o UEFI de ese equipo y activa la virtualización (SVM en AMD, VT-x en Intel). Si ya lo está, el módulo kvm no se ha cargado.',
+	'nodes.noKvm': 'sin virtualización',
 	'dash.lowMemory': 'Al nodo {name} le queda poca memoria libre. Apaga alguna VM o baja su RAM.',
 	'dash.live': 'Datos en vivo (una muestra cada 5 s, última hora).',
 	'dash.notLive': 'Sin conexión de datos en vivo; reintentando…',

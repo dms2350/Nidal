@@ -91,7 +91,13 @@ impl Topic {
                 kind if kind.starts_with("backup") => Topic::Backups,
                 _ => Topic::Tasks,
             },
-            event if event.starts_with("node_") || event.starts_with("watchdog_") => Topic::Nodes,
+            event
+                if ["node_", "watchdog_", "kvm_"]
+                    .iter()
+                    .any(|p| event.starts_with(p)) =>
+            {
+                Topic::Nodes
+            }
             _ => Topic::Space,
         }
     }
@@ -629,6 +635,7 @@ mod tests {
             ),
             (json!({"event": "node_up"}), Topic::Nodes),
             (json!({"event": "watchdog_failed"}), Topic::Nodes),
+            (json!({"event": "kvm_missing"}), Topic::Nodes),
             (json!({"event": "pool_low"}), Topic::Space),
             (json!({"event": "memory_ok"}), Topic::Space),
         ] {

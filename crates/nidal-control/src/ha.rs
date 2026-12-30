@@ -47,7 +47,7 @@ pub struct Down(
     /// Último intento de recuperar cada VM (segundos Unix).
     Mutex<HashMap<Uuid, i64>>,
     /// Problemas de cada nodo, ya avisados: (nodo, `node_down`,
-    /// `watchdog_failed`, `disk_low`, `pool_low` o `memory_low`).
+    /// `watchdog_failed`, `kvm_missing`, `disk_low`, `pool_low` o `memory_low`).
     Mutex<HashSet<(String, &'static str)>>,
     /// Nodos que volvieron tras un silencio en el que pudo saltar su autocerco: id → cuándo.
     Mutex<HashMap<String, i64>>,
@@ -127,6 +127,8 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
             if let Ok(Ok(info)) = tokio::time::timeout(BEAT_TIMEOUT, node.host_info()).await {
                 let failed = info.watchdog == Some(WatchdogState::Failed);
                 problems.push(("watchdog_failed", failed));
+                // Un agente que no lo dice, sigue como estaba.
+                problems.extend(info.kvm.map(|has| ("kvm_missing", !has)));
                 let was = s.down.has(id, "pool_low");
                 let mut pools = info.thin_pools.into_iter();
                 let low = pools.find(|p| is_low(p.size, p.free, LOW_DISK_MAX, was));
@@ -191,6 +193,14 @@ async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
                     gib(memory)
                 ),
             ),
+            ("kvm_missing", true) => (
+                "kvm_missing",
+                format!(
+                    "el nodo {name} no puede encender VMs: falta /dev/kvm. Activa la virtualización en su BIOS o UEFI \
+                     (SVM en AMD, VT-x en Intel)"
+                ),
+            ),
+            ("kvm_missing", false) => ("kvm_ok", format!("el nodo {name} ya puede encender VMs")),
             (_, true) => (
                 "watchdog_failed",
                 format!("el watchdog del nodo {name} no se puede usar"),
@@ -723,6 +733,18 @@ mod tests {
         beat(&app.state).await;
         n2.down.store(false, Ordering::SeqCst);
         beat(&app.state).await;
+        n2.no_kvm.store(true, Ordering::SeqCst);
+        beat(&app.state).await;
+        beat(&app.state).await;
+        assert_eq!(next().await, "kvm_missing");
+        let (_, v) = app.call("GET", "/api/nodes", None).await;
+        assert_eq!(
+            (&v[0]["no_kvm"], &v[1]["no_kvm"]),
+            (&false.into(), &true.into())
+        );
+        n2.no_kvm.store(false, Ordering::SeqCst);
+        beat(&app.state).await;
+        assert_eq!(next().await, "kvm_ok");
         *n2.watchdog.lock().unwrap() = Some(WatchdogState::Failed);
         beat(&app.state).await;
         beat(&app.state).await;

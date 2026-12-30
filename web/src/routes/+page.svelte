@@ -66,6 +66,7 @@
 </div>
 <ErrorBanner message={error} />
 {#each nodes as n (n.id)}
+	{#if n.no_kvm}<p class="mt-2 rounded bg-red-100 px-3 py-2 text-sm text-red-900">{t('dash.noKvm', { name: n.name })}</p>{/if}
 	{#if n.low_disk}<p class="mt-2 rounded bg-amber-100 px-3 py-2 text-sm text-amber-900">{t('dash.lowDisk', { name: n.name })}</p>{/if}
 	{#if n.low_memory}<p class="mt-2 rounded bg-amber-100 px-3 py-2 text-sm text-amber-900">{t('dash.lowMemory', { name: n.name })}</p>{/if}
 {/each}

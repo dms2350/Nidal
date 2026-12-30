@@ -744,6 +744,9 @@ pub struct HostInfo {
     /// Arrancó con UEFI; `false`, con BIOS; `null`, un agente anterior a la v0.49.
     #[serde(default)]
     pub uefi: Option<bool>,
+    /// Tiene `/dev/kvm`; sin él no puede encender VMs. `null`, un agente anterior a la v0.57.2.
+    #[serde(default)]
+    pub kvm: Option<bool>,
 }
 
 /// Pool de volúmenes finos de LVM de un nodo.

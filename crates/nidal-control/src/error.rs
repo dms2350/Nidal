@@ -51,6 +51,10 @@ impl From<sqlx::Error> for ApiError {
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
+        // El usuario lo puede arreglar: que lo lea.
+        if let Some(e) = e.downcast_ref::<nidal_common::NoKvm>() {
+            return ApiError::Conflict(e.to_string());
+        }
         ApiError::Internal(format!("{e:#}"))
     }
 }

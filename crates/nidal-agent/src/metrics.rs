@@ -266,6 +266,15 @@ async fn qemu_version() -> String {
     VERSION_LINE.get_or_init(|| line).clone()
 }
 
+/// Sin él QEMU no arranca: Nidal no emula la CPU.
+pub const KVM: &str = "/dev/kvm";
+
+/// ¿Está el dispositivo? Una carpeta o un fichero en su sitio no vale.
+pub fn has_kvm(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::metadata(path).is_ok_and(|m| m.file_type().is_char_device())
+}
+
 pub async fn host_info() -> anyhow::Result<HostInfo> {
     let trimmed =
         |p: &'static str| async move { read(Path::new(p)).await.map(|s| s.trim().to_owned()) };
@@ -281,6 +290,7 @@ pub async fn host_info() -> anyhow::Result<HostInfo> {
         cpu_model,
         sockets,
         uefi: Some(Path::new("/sys/firmware/efi").exists()),
+        kvm: Some(has_kvm(Path::new(KVM))),
     })
 }
 
@@ -289,6 +299,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn kvm_is_a_device() {
+        assert!(has_kvm(Path::new("/dev/null")));
+        assert!(!has_kvm(Path::new("/dev/no-existe")));
+        assert!(!has_kvm(Path::new("/etc/hostname")));
+    }
 
     #[test]
     fn cpu_stat_and_loadavg() {

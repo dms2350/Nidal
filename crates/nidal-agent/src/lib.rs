@@ -360,6 +360,9 @@ impl Agent {
         incoming: bool,
         limits: Option<(u32, u32)>,
     ) -> anyhow::Result<()> {
+        if !metrics::has_kvm(Path::new(metrics::KVM)) {
+            return Err(nidal_common::NoKvm.into());
+        }
         let id = spec.id;
         let (idir, rdir) = (
             storage::instance_dir(&self.data_dir, id),

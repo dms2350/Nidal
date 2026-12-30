@@ -62,6 +62,14 @@ pub struct ShutdownTimeout;
 )]
 pub struct StaleRam;
 
+/// El nodo no tiene `/dev/kvm`: ninguna VM puede arrancar en él; el control lo traduce a 409.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "este equipo no puede encender VMs: falta /dev/kvm. La virtualización está desactivada en la BIOS o UEFI \
+     (se llama SVM en AMD y VT-x en Intel), o el módulo kvm no se ha cargado"
+)]
+pub struct NoKvm;
+
 /// Errores de imagen que el control traduce a códigos HTTP (se recuperan con `downcast_ref`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ImageError {

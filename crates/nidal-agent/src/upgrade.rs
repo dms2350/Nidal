@@ -14,6 +14,7 @@ use tokio::process::Command;
 
 const DOWNLOAD_BASE: &str = "https://github.com/dms2350/Nidal/releases/download";
 pub const UNIT: &str = "nidal-upgrade";
+pub const SERVICE: &str = "nidal-upgrade.service";
 /// Conserva los ficheros de configuración cambiados y espera a otro apt (el diario de Debian) en vez de fallar.
 pub const APT_OPTIONS: [&str; 6] = [
     "-o",

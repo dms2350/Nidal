@@ -21,7 +21,7 @@ export function sumUsage(nodes: NodeEntry[]) {
 /** Un nodo caído es un error; poco espacio en alguno o VMs con error, un aviso. */
 export function health(nodes: NodeEntry[], vmsInError: number): 'ok' | 'warning' | 'error' {
 	if (nodes.some((n) => !n.online)) return 'error';
-	return vmsInError || nodes.some((n) => n.low_disk || n.low_memory) ? 'warning' : 'ok';
+	return vmsInError || nodes.some((n) => n.low_disk || n.low_memory || n.no_kvm) ? 'warning' : 'ok';
 }
 
 /** Lo que se pega en el equipo que se une: dirección, token y CA de este Nidal. */

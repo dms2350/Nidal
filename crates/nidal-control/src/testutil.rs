@@ -67,6 +67,8 @@ pub struct FakeNode {
     /// `observed_ips`: MAC → IP vista en la red.
     pub seen_ips: Mutex<HashMap<String, String>>,
     pub fail_start: AtomicBool,
+    /// El host no tiene `/dev/kvm`.
+    pub no_kvm: AtomicBool,
     /// `release_instance` falla.
     pub fail_release: AtomicBool,
     /// `migration_status` da `failed`.
@@ -280,6 +282,9 @@ impl NodeApi for FakeNode {
         if spec.secure_boot {
             self.record("start con secure boot");
         }
+        if self.no_kvm.load(Ordering::SeqCst) {
+            return Err(anyhow::Error::from(nidal_common::NoKvm).context("no se pudo arrancar"));
+        }
         if self.fail_start.load(Ordering::SeqCst) {
             anyhow::bail!("fallo programado");
         }
@@ -435,6 +440,7 @@ impl NodeApi for FakeNode {
             cpu_model: "fake".into(),
             sockets: 1,
             uefi: Some(true),
+            kvm: Some(!self.no_kvm.load(Ordering::SeqCst)),
         })
     }
 

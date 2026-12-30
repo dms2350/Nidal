@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, ImageError, InstanceSpec,
-    LiveResize, LogQuery, NetworkSpec, PowerAction, Progress, S3Store, SetHostSettings,
+    LiveResize, LogQuery, NetworkSpec, NoKvm, PowerAction, Progress, S3Store, SetHostSettings,
     ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan, UpdateAction, VmFirewall,
 };
 
@@ -329,8 +329,14 @@ pub enum TaskLine {
 pub enum RemoteError {
     ShutdownTimeout,
     StaleRam,
-    Image { error: ImageError },
-    Other { message: String },
+    /// Nuevo en la v0.57.2.
+    NoKvm,
+    Image {
+        error: ImageError,
+    },
+    Other {
+        message: String,
+    },
 }
 
 impl From<&anyhow::Error> for RemoteError {
@@ -339,6 +345,8 @@ impl From<&anyhow::Error> for RemoteError {
             RemoteError::ShutdownTimeout
         } else if e.downcast_ref::<StaleRam>().is_some() {
             RemoteError::StaleRam
+        } else if e.downcast_ref::<NoKvm>().is_some() {
+            RemoteError::NoKvm
         } else if let Some(error) = e.downcast_ref::<ImageError>() {
             RemoteError::Image {
                 error: error.clone(),
@@ -356,6 +364,7 @@ impl From<RemoteError> for anyhow::Error {
         match e {
             RemoteError::ShutdownTimeout => ShutdownTimeout.into(),
             RemoteError::StaleRam => StaleRam.into(),
+            RemoteError::NoKvm => NoKvm.into(),
             RemoteError::Image { error } => error.into(),
             RemoteError::Other { message } => anyhow::anyhow!(message),
         }
@@ -388,6 +397,9 @@ mod tests {
         };
         assert!(back(ShutdownTimeout.into()).is::<ShutdownTimeout>());
         assert!(back(StaleRam.into()).is::<StaleRam>());
+        // Aunque el agente le ponga contexto.
+        let e = anyhow::Error::from(NoKvm).context("no se pudo arrancar");
+        assert!(back(e).is::<NoKvm>());
         let e = back(ImageError::BadDisk("roto".into()).into());
         assert_eq!(
             e.downcast_ref::<ImageError>(),

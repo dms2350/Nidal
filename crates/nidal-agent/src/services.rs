@@ -10,10 +10,10 @@ use tokio::process::Command;
 use crate::updates;
 
 const SERVER: &str = "nidal-server.service";
-/// Lo que se puede reiniciar sin tocar ninguna VM. Las unidades de las VMs no salen: tienen su ficha.
-const UNITS: [&str; 6] = [
-    SERVER,
-    "nidal-guests.service",
+/// Las que instala el paquete.
+const INSTALLED: [&str; 2] = [SERVER, "nidal-guests.service"];
+/// Las que crea Nidal cuando hacen falta. Las de las VMs no salen: tienen su ficha.
+const TRANSIENT: [&str; 4] = [
     "nidal-upgrade.service",
     "nidal-apt.service",
     "nidal-dhcp.service",
@@ -60,9 +60,32 @@ fn parse_show(out: &str) -> Vec<Service> {
     out.split("\n\n").filter_map(unit).collect()
 }
 
+/// `UNIDAD CARGA ACTIVA ...` de `list-units`: nombre y estado de cada una.
+fn parse_units(out: &str) -> Vec<(String, String)> {
+    let unit = |line: &str| {
+        let mut words = line.split_whitespace();
+        Some((words.next()?.to_owned(), words.nth(1)?.to_owned()))
+    };
+    out.lines().filter_map(unit).collect()
+}
+
+/// Nombre y estado (`active`, `failed`...) de las unidades que existen ahora entre `names`, que admite comodines.
+/// Preguntar con `show` por una transitoria que ya acabó hace que systemd busque su fichero, y si se recargó mientras
+/// existía, cada vez apunta un error en el registro.
+pub async fn loaded(names: &[&str]) -> anyhow::Result<Vec<(String, String)>> {
+    let args = ["list-units", "--all", "--plain", "--no-legend", "--full"];
+    Ok(parse_units(
+        &run("systemctl", &[&args, names].concat()).await?,
+    ))
+}
+
+/// Las que se pueden reiniciar lo hacen sin tocar ninguna VM.
 pub async fn list() -> anyhow::Result<Vec<Service>> {
     let props = "Id,Description,LoadState,ActiveState,StateChangeTimestamp";
-    let args = [&["show", "--timestamp=unix", "-p", props], &UNITS[..]].concat();
+    let now = loaded(&TRANSIENT).await?;
+    let mut args = vec!["show", "--timestamp=unix", "-p", props];
+    args.extend(INSTALLED);
+    args.extend(now.iter().map(|(name, _)| name.as_str()));
     Ok(parse_show(&run("systemctl", &args).await?))
 }
 
@@ -181,6 +204,16 @@ pub async fn log(q: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reads_which_units_exist() {
+        let out = "nidal-apt.service loaded failed failed Actualizaciones de Debian\n\
+                   nidal-dhcp-nidalbr0.service loaded active running DHCP\n";
+        let units = parse_units(out);
+        assert_eq!(units[0], ("nidal-apt.service".into(), "failed".into()));
+        assert_eq!(units[1].1, "active");
+        assert!(parse_units("").is_empty());
+    }
 
     #[test]
     fn reads_the_units_and_which_can_be_restarted() {
