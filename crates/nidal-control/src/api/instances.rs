@@ -184,12 +184,6 @@ async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String
     Ok(pick_node(&free).unwrap_or("local").to_owned())
 }
 
-pub(crate) fn random_mac() -> Result<String, ApiError> {
-    let mut b = [0u8; 3];
-    getrandom::fill(&mut b).map_err(|e| ApiError::Internal(e.to_string()))?;
-    Ok(format!("52:54:00:{:02x}:{:02x}:{:02x}", b[0], b[1], b[2]))
-}
-
 pub(crate) async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
     let p = project();
     let found = match Uuid::parse_str(key) {
@@ -1555,14 +1549,7 @@ async fn create_instance(
         } else {
             (None, None, None)
         };
-        let mut mac = random_mac()?;
-        while sqlx::query_scalar!("SELECT 1 AS \"x!: i64\" FROM nics WHERE mac = ?", mac)
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_some()
-        {
-            mac = random_mac()?;
-        }
+        let mac = super::options::new_mac(&mut tx).await?;
 
         sqlx::query!(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys, cdrom0_image_id, cdrom1_image_id, desired_state, observed_state, created_at, autostart, disk_bus, nic_model)

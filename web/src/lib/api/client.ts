@@ -60,6 +60,8 @@ export type GroupView = S['GroupView'];
 export type EventEntry = S['EventEntry'];
 export type NodeEntry = S['NodeEntry'];
 export type JoinToken = S['JoinToken'];
+export type Options = S['Options'];
+export type LoginNotice = S['LoginNotice'];
 export type Notes = S['Notes'];
 
 export interface FieldError {

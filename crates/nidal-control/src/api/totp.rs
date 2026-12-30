@@ -423,8 +423,8 @@ mod tests {
             field(&enable("x".into(), "contraseña").await.1).as_deref(),
             Some("code")
         );
-        // Con el del intervalo anterior, para que quede el actual por usar.
-        let (st, v) = enable(code(-1), "contraseña").await;
+        // Aquí el actual y luego el siguiente: así da igual que el reloj cambie de intervalo entre medias.
+        let (st, v) = enable(code(0), "contraseña").await;
         assert_eq!(st, StatusCode::OK, "{v}");
         let recovery: Vec<String> = serde_json::from_value(v["recovery_codes"].clone()).unwrap();
         assert_eq!(recovery.len(), RECOVERY_CODES);

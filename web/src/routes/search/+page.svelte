@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Tag from '#lib/components/Tag.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -58,7 +59,7 @@
 						<td>{r.vm.vcpus}</td>
 						<td>{r.vm.memory_mb} MiB</td>
 						<td>{disk(r.vm)} GB</td>
-						<td>{r.vm.tags.join(', ')}</td>
+						<td>{#each r.vm.tags as tag (tag)}<span class="mr-1"><Tag {tag} /></span>{/each}</td>
 					{:else if r.kind !== 'node'}
 						<td colspan="5"></td>
 					{:else}

@@ -17,9 +17,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::api::disks::node_error;
 use crate::api::history;
-use crate::api::instances::{
-    fetch_instance, from_db, load_spec, pick_ip, random_mac, resolve_as, to_db,
-};
+use crate::api::instances::{fetch_instance, from_db, load_spec, pick_ip, resolve_as, to_db};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -288,15 +286,7 @@ pub(crate) async fn insert_nic(
     fixed_pci: bool,
 ) -> Result<(), ApiError> {
     let (net_id, ip) = net_and_ip(tx, network).await?;
-    let mut mac = random_mac()?;
-    while sqlx::query_scalar::<_, i64>("SELECT 1 FROM nics WHERE mac = ?")
-        .bind(&mac)
-        .fetch_optional(&mut *tx)
-        .await?
-        .is_some()
-    {
-        mac = random_mac()?;
-    }
+    let mac = super::options::new_mac(&mut *tx).await?;
     sqlx::query("INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model, fixed_pci) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(Uuid::new_v4().to_string())
         .bind(DEFAULT_PROJECT_ID.to_string())
@@ -329,14 +319,7 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
                 "como mucho {MAX_EXTRA_NICS} tarjetas además de la principal"
             ))
         })?;
-    let mut mac = random_mac()?;
-    while sqlx::query_scalar!("SELECT 1 AS \"x!: i64\" FROM nics WHERE mac = ?", mac)
-        .fetch_optional(&mut *tx)
-        .await?
-        .is_some()
-    {
-        mac = random_mac()?;
-    }
+    let mac = super::options::new_mac(&mut tx).await?;
     let (nic_id, model) = (Uuid::new_v4().to_string(), to_db(&req.model));
     sqlx::query!(
         "INSERT INTO nics (id, project_id, instance_id, network_id, mac, ip, slot, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

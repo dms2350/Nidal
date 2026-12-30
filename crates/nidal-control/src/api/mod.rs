@@ -16,6 +16,7 @@ pub mod nics;
 pub mod node;
 pub mod notes;
 pub mod notify;
+pub mod options;
 pub mod quota;
 pub mod snapshots;
 pub mod ssh;
@@ -46,6 +47,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(ssh::routes())
         .merge(quota::routes())
         .merge(console::routes())
+        .merge(options::routes())
         .merge(totp::routes())
         .merge(users::routes())
         .merge(groups::routes())
@@ -637,8 +639,13 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert!(spec["paths"]["/api/instances"].is_object());
 
-        // `/api/nodes/join` lo autoriza el token de un solo uso del cuerpo.
-        let public = ["/api/health", "/api/auth/login", "/api/nodes/join"];
+        // `/api/nodes/join` lo autoriza el token de un solo uso del cuerpo, y el aviso se enseña antes de entrar.
+        let public = [
+            "/api/health",
+            "/api/auth/login",
+            "/api/login-notice",
+            "/api/nodes/join",
+        ];
         let mut checked = 0;
         for (path, item) in spec["paths"].as_object().unwrap() {
             for method in item.as_object().unwrap().keys() {

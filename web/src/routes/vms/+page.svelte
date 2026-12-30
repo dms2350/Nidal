@@ -6,6 +6,7 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatIp, formatPct } from '#lib/format.ts';
+	import Tag from '#lib/components/Tag.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge, { dot, label } from '#lib/components/StateBadge.svelte';
 	import BulkBar from '#lib/components/BulkBar.svelte';
@@ -113,7 +114,7 @@
 				{#each vms as vm (vm.id)}
 					<tr>
 						{#if bulkable}<td><input type="checkbox" aria-label={t('bulk.pick', { name: vm.name })} bind:checked={marked[vm.id]} /></td>{/if}
-						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as tag (tag)}<span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{tag}</span>{/each}</td>
+						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>

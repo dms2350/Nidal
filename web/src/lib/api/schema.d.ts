@@ -1149,6 +1149,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/login-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sin credenciales: se enseña antes de entrar. */
+        get: operations["login_notice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metrics/stream": {
         parameters: {
             query?: never;
@@ -1613,6 +1630,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["test_target"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_options"];
+        put: operations["put_options"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2910,6 +2943,9 @@ export interface components {
             /** @description Servicio de Nidal o programa que la escribió. */
             source: string;
         };
+        LoginNotice: {
+            text: string;
+        };
         LoginRequest: {
             /** @description Con doble factor: el código de la aplicación o una clave de recuperación. */
             code?: string | null;
@@ -3111,6 +3147,25 @@ export interface components {
         };
         /** @enum {string} */
         ObservedState: "running" | "stopped" | "paused" | "hibernated" | "error";
+        Options: {
+            /**
+             * @description Texto que se ve en la página de entrada, antes de entrar; vacío, ninguno.
+             * @default
+             */
+            login_notice: string;
+            /**
+             * @description Primeros tres pares de la MAC de las tarjetas nuevas.
+             * @default 52:54:00
+             */
+            mac_prefix: string;
+            /**
+             * @description Color (`#rrggbb`) de las etiquetas que lo tienen.
+             * @default {}
+             */
+            tag_colors: {
+                [key: string]: string;
+            };
+        };
         PackageUpdate: {
             /** @description `null` si es un paquete nuevo, como cada kernel. */
             current?: string | null;
@@ -7709,6 +7764,25 @@ export interface operations {
             };
         };
     };
+    login_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginNotice"];
+                };
+            };
+        };
+    };
     metrics_stream: {
         parameters: {
             query?: never;
@@ -9336,6 +9410,76 @@ export interface operations {
             };
             /** @description No se pudo enviar, y por qué */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Options"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Options"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Options"];
+                };
+            };
+            /** @description Algún valor no es válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

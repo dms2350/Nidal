@@ -8,6 +8,15 @@
 	import ThemeToggle from '#lib/components/ThemeToggle.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
+	import { onMount } from 'svelte';
+	import type { LoginNotice } from '#lib/api/client.ts';
+
+	let notice = $state('');
+	// Si falla, se puede entrar igual.
+	onMount(() => {
+		api<LoginNotice>('GET', '/api/login-notice').then((n) => (notice = n.text), () => {});
+	});
+
 	let username = $state('admin');
 	let password = $state('');
 	/** El servidor pide el segundo factor cuando la contraseña vale. */
@@ -49,6 +58,7 @@
 
 <form onsubmit={submit} class="card mx-auto mt-12 flex max-w-sm flex-col gap-4">
 	<div class="flex items-center justify-between"><h1 class="flex items-center gap-2"><img src={logo} alt="" width="36" height="36" />Nidal</h1><div class="flex items-center gap-2"><LangSelect /><ThemeToggle /></div></div>
+	{#if notice}<p class="text-sm whitespace-pre-wrap">{notice}</p>{/if}
 	<ErrorBanner message={error} />
 	<div>
 		<label for="user" class="mb-1 block text-sm font-medium">{t('login.user')}</label>

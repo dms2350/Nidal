@@ -86,6 +86,7 @@ export const DC_MENU: Item[] = [
 	},
 	{ href: '/ha', label: 'nav.ha', icon: 'heart', need: 'Sys.Audit' },
 	{ href: '/notifications', label: 'nav.notifications', icon: 'bell', need: 'Sys.Audit' },
+	{ href: '/options', label: 'nav.options', icon: 'sliders', need: 'Sys.Audit' },
 	{ href: '/about', label: 'nav.about', icon: 'info' }
 ];
 

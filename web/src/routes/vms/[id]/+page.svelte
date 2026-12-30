@@ -25,6 +25,7 @@
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import CloudInit from '#lib/components/CloudInit.svelte';
+	import Tag from '#lib/components/Tag.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -323,7 +324,7 @@
 				<button type="button" class="btn btn-sm" onclick={() => (tagsDraft = null)}>{t('common.cancel')}</button>
 			</form>
 		{:else}
-			{#each vm.tags as tag (tag)}<span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{tag}</span>{/each}
+			{#each vm.tags as tag (tag)}<Tag {tag} />{/each}
 			{#if can('VM.Config', vm.id)}
 				<button type="button" class="btn btn-sm inline-flex items-center" aria-label={t('vmd.editTags')} title={t('vmd.editTags')} onclick={() => (tagsDraft = vm!.tags.join(', '))}><Icon name="tag" size={14} />{#if !vm.tags.length}<span class="ml-1">{t('vmd.addTags')}</span>{/if}</button>
 			{/if}

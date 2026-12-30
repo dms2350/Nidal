@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.55.0"
+    "version": "0.55.1"
   },
   "paths": {
     "/api/about": {
@@ -3603,6 +3603,23 @@
         }
       }
     },
+    "/api/login-notice": {
+      "get": {
+        "summary": "Sin credenciales: se enseña antes de entrar.",
+        "operationId": "login_notice",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginNotice"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/metrics/stream": {
       "get": {
         "operationId": "metrics_stream",
@@ -4969,6 +4986,58 @@
           },
           "409": {
             "description": "No se pudo enviar, y por qué"
+          }
+        }
+      }
+    },
+    "/api/options": {
+      "get": {
+        "operationId": "get_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Options"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_options",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Options"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Options"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Algún valor no es válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
           }
         }
       }
@@ -8579,6 +8648,17 @@
           }
         }
       },
+      "LoginNotice": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -9140,6 +9220,32 @@
           "hibernated",
           "error"
         ]
+      },
+      "Options": {
+        "type": "object",
+        "properties": {
+          "login_notice": {
+            "type": "string",
+            "description": "Texto que se ve en la página de entrada, antes de entrar; vacío, ninguno.",
+            "default": ""
+          },
+          "mac_prefix": {
+            "type": "string",
+            "description": "Primeros tres pares de la MAC de las tarjetas nuevas.",
+            "default": "52:54:00"
+          },
+          "tag_colors": {
+            "type": "object",
+            "description": "Color (`#rrggbb`) de las etiquetas que lo tienen.",
+            "default": {},
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
       },
       "PackageUpdate": {
         "type": "object",

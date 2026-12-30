@@ -1,4 +1,5 @@
 import { api, type Me, type Priv } from '#lib/api/client.ts';
+import { loadOptions } from '#lib/options.svelte.ts';
 
 /** Usuario de la sesión actual (`null` si no hay). */
 export const session = $state<{ me: Me | null; ready: boolean }>({ me: null, ready: false });
@@ -6,6 +7,7 @@ export const session = $state<{ me: Me | null; ready: boolean }>({ me: null, rea
 export async function loadSession() {
 	try {
 		session.me = await api<Me>('GET', '/api/auth/me');
+		loadOptions();
 	} catch {
 		session.me = null;
 	}
