@@ -5,6 +5,8 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>Nidal · Lightweight self-hosted virtualization in Rust</title>
 	<meta name="description" content="Run KVM virtual machines on a Linux server with a web UI, a REST API and a CLI. One Rust binary, installable from its own ISO. Free software (AGPL-3.0).">
+	<link rel="canonical" href="https://dms2350.github.io/Nidal/">
+	<link rel="alternate" hreflang="x-default" href="https://dms2350.github.io/Nidal/">
 	<link rel="alternate" hreflang="en" href="https://dms2350.github.io/Nidal/">
 	<link rel="alternate" hreflang="es" href="https://dms2350.github.io/Nidal/es/">
 	<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
@@ -12,8 +14,13 @@
 	<meta property="og:description" content="KVM virtual machines with a web UI, REST API and CLI. One binary, its own installer ISO.">
 	<meta property="og:image" content="https://dms2350.github.io/Nidal/assets/social-preview.png">
 	<meta property="og:url" content="https://dms2350.github.io/Nidal/">
+	<meta property="og:type" content="website">
+	<meta property="og:site_name" content="Nidal">
+	<meta property="og:locale" content="en_US">
+	<meta property="og:locale:alternate" content="es_ES">
 	<meta name="twitter:card" content="summary_large_image">
 	<link rel="stylesheet" href="style.css">
+	<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Nidal","url":"https://dms2350.github.io/Nidal/","inLanguage":"en","description":"Lightweight, self-hosted KVM virtualization with a web UI, a REST API and a CLI. One Rust binary with its own installer ISO.","applicationCategory":"UtilitiesApplication","operatingSystem":"Linux","license":"https://www.gnu.org/licenses/agpl-3.0.html","downloadUrl":"https://github.com/dms2350/Nidal/releases/latest","sameAs":"https://github.com/dms2350/Nidal","image":"https://dms2350.github.io/Nidal/assets/social-preview.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 </head>
 <body>
 <div class="wrap">
@@ -39,10 +46,12 @@
 			</div>
 		</div>
 
-		<img class="shot" src="assets/screenshots/dashboard.jpg" alt="Nidal dashboard: node CPU, memory, disk and VM counts with live charts" width="1280" height="800">
+		<img class="shot" src="assets/screenshots/dashboard.jpg" alt="Nidal dashboard: health, CPU, memory and disk of the datacenter, VM counts, a table of nodes and recent tasks" width="1280" height="800">
 		<div class="shots-2">
-			<img class="shot" src="assets/screenshots/vm-detail.jpg" alt="Virtual machine detail with its network, image, resources and live charts" width="1280" height="800" loading="lazy">
+			<img class="shot" src="assets/screenshots/vm-detail.jpg" alt="Virtual machine page with its power buttons, CPU and memory use, network, image and resources" width="1280" height="800" loading="lazy">
 			<img class="shot" src="assets/screenshots/console.jpg" alt="Graphical console in the browser showing a Debian VM" width="1280" height="800" loading="lazy">
+			<img class="shot" src="assets/screenshots/hardware.jpg" alt="Hardware tab of a VM: one table with its CPU, memory, graphics card and TPM, and buttons to add disks, network cards and USB devices" width="1280" height="800" loading="lazy">
+			<img class="shot" src="assets/screenshots/backups.jpg" alt="Backups page with the backups of each VM, the scheduled ones and the VMs no schedule covers" width="1280" height="800" loading="lazy">
 		</div>
 		<p class="note">The web UI is in English and Spanish, with light and dark mode.</p>
 
@@ -52,14 +61,16 @@
 				<div class="card"><h3>VMs that survive restarts</h3><p>Create, start, stop, pause and delete QEMU/KVM machines. Each VM is its own systemd unit, so restarting Nidal never stops them.</p></div>
 				<div class="card"><h3>Cloud images or any ISO</h3><p>Cloud images with cloud-init (user, SSH keys, IP), or install from an ISO, Windows included with virtio-win. It also imports VMware disks (OVA and VMDK).</p></div>
 				<div class="card"><h3>Consoles and metrics in the browser</h3><p>Serial and graphical consoles that never expose the VNC port, and live CPU, memory, disk and network charts for the host and every VM.</p></div>
-				<div class="card"><h3>Hot-plug hardware</h3><p>While the VM runs, add vCPUs, RAM, disks and network cards, grow its disks or move a card to another network.</p></div>
+				<div class="card"><h3>Hot-plug hardware</h3><p>While the VM runs, add vCPUs, RAM, disks, network cards and USB devices, grow its disks, limit its speed or move a card to another network.</p></div>
 				<div class="card"><h3>Templates and clones</h3><p>Turn a VM into a template and make full or linked clones. A linked clone is ready almost at once and only takes up what it writes. You can also clone a running VM.</p></div>
-				<div class="card"><h3>Snapshots and backups</h3><p>Live backups of the whole VM, by hand or on a schedule, full or incremental, to the local disk, NFS or S3. Nidal checks that they are not damaged and restores them in place or as a new VM.</p></div>
+				<div class="card"><h3>Hibernate and shut down in order</h3><p>Hibernate a VM to free its memory and pick up where it was. When the server starts or shuts down, its VMs do so in the order you choose.</p></div>
+				<div class="card"><h3>Snapshots and backups</h3><p>Live backups of the whole VM, by hand or on a schedule, full or incremental, to the local disk, NFS or S3. Keep one per day, week and month, protect the ones you care about, check that they are not damaged and restore them in place or as a new VM.</p></div>
 				<div class="card"><h3>TPM and Secure Boot</h3><p>A virtual TPM 2.0 and Secure Boot per VM. The keys follow the VM in snapshots, backups, clones and migrations.</p></div>
 				<div class="card"><h3>Networks your way</h3><p>Internal networks with NAT and DHCP, isolated from each other; a bridge to your LAN, with an optional fixed IP; and VLAN networks.</p></div>
-				<div class="card"><h3>Firewall</h3><p>Inbound and outbound rules per VM, plus shared rules for the whole datacenter.</p></div>
-				<div class="card"><h3>Users, groups and quotas</h3><p>Built-in or custom roles, for the whole node or a single VM. People only see what is theirs, and quotas cap CPU, RAM and disk.</p></div>
-				<div class="card"><h3>Several nodes</h3><p>Manage several servers from one panel and move VMs between them. With disks on NFS there is live migration and high availability: a preview, not yet tested on several real servers.</p></div>
+				<div class="card"><h3>Firewall</h3><p>Inbound and outbound rules per VM, reusable rule groups and address lists, plus shared rules for the whole datacenter.</p></div>
+				<div class="card"><h3>Look after the server from the web</h3><p>Disk health, services and logs, Debian updates, time and DNS, restart and shutdown. For SSH, Nidal can create an access key encrypted with your passphrase, and never keeps it.</p></div>
+				<div class="card"><h3>Users, roles and two-factor</h3><p>Built-in or custom roles, for the whole node or a single VM, users that expire and two-factor sign-in. People only see what is theirs, and quotas cap CPU, RAM and disk.</p></div>
+				<div class="card"><h3>Several nodes</h3><p>Manage several servers from one panel and move VMs between them. With disks on NFS there is live migration and high availability, with rules to keep VMs together or apart: a preview, not yet tested on several real servers.</p></div>
 				<div class="card"><h3>API, alerts and upgrades</h3><p>REST API with OpenAPI, revocable tokens and a CLI, over HTTPS only. It alerts you by mail, Gotify or webhook if a task fails or a node goes down, and upgrades with one button that checks the package first.</p></div>
 			</div>
 		</section>
@@ -69,7 +80,7 @@
 			<div class="grid">
 				<div class="card">
 					<h3>From the ISO (recommended)</h3>
-					<p>Boot the <a href="https://github.com/dms2350/Nidal/releases/latest">Nidal ISO</a> on a machine or VM with hardware virtualization. The installer asks for the disk, network and admin password, and works offline. UEFI with Secure Boot and BIOS are supported.</p>
+					<p>Boot the <a href="https://github.com/dms2350/Nidal/releases/latest">Nidal ISO</a> on a machine or VM with hardware virtualization. The installer asks for the disk, network and admin password, and works offline. UEFI with Secure Boot and BIOS are supported. Turn on virtualization in the BIOS first (SVM on AMD, VT-x on Intel).</p>
 				</div>
 				<div class="card">
 					<h3>On Debian 13 or Ubuntu 24.04</h3>

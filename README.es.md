@@ -13,11 +13,11 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
 <p align="center">
-  <img src="docs/assets/screenshots/es/dashboard.jpg" alt="Panel de Nidal: barra superior, árbol con nodos, VMs, redes y almacenes, menú del centro de datos, CPU, memoria y disco del nodo y número de VMs con gráficas en vivo, y últimas tareas" width="800">
+  <img src="docs/assets/screenshots/es/dashboard.jpg" alt="Panel de Nidal: barra superior, árbol con nodos, VMs, redes y almacenes, menú del centro de datos, salud, CPU, memoria y disco, número de VMs, tabla de nodos y últimas tareas" width="800">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/es/vm-list.jpg" alt="Lista de máquinas virtuales con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
-  <img src="docs/assets/screenshots/es/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas de CPU y memoria en vivo" width="395">
+  <img src="docs/assets/screenshots/es/vm-detail.jpg" alt="Ficha de una máquina virtual con sus botones de energía, uso de CPU y memoria, red, imagen y recursos" width="395">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/es/console.jpg" alt="Consola gráfica en el navegador con una VM Debian, el árbol de recursos y las últimas tareas" width="800">
@@ -43,7 +43,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 La ISO instala un Debian 13 mínimo con Nidal listo para usar, sin necesitar red durante la instalación.
 
 - **Requisitos:** x86_64 con VT-x/AMD-V, 2 GiB de RAM para instalar (4 GiB o más para ejecutar VMs), un disco de al menos 16 GiB. UEFI (con o sin Secure Boot) o BIOS.
-- **Probada** en QEMU (UEFI con Secure Boot y BIOS) y en Hyper-V Gen2 con Secure Boot. Aún no se ha probado en hardware real ni en VirtualBox. En una VM, activa la virtualización anidada para que Nidal pueda ejecutar VMs dentro.
+- **Probada** en QEMU (UEFI con Secure Boot y BIOS) y en Hyper-V Gen2 con Secure Boot. También en un PC real (Ryzen 5, arranque BIOS). Aún no se ha probado en VirtualBox ni con UEFI en un PC real. En una VM, activa la virtualización anidada para que Nidal pueda ejecutar VMs dentro.
 - **Secure Boot** usa el shim firmado de Debian. Si el firmware solo confía en la clave propia de Microsoft, activa la opción "UEFI CA de terceros" o desactiva Secure Boot.
 
 1. Descarga `nidal-<versión>-amd64.iso` y `SHA256SUMS` de las [releases](https://github.com/dms2350/Nidal/releases) y verifícalos:

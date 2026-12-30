@@ -13,11 +13,11 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
 <p align="center">
-  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: top bar, resource tree with nodes, VMs, networks and stores, the datacenter menu, node CPU, memory, disk and VM counts with live charts, and recent tasks" width="800">
+  <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: top bar, resource tree with nodes, VMs, networks and stores, the datacenter menu, health, CPU, memory and disk, VM counts, a table of nodes and recent tasks" width="800">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/vm-list.jpg" alt="Virtual machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
-  <img src="docs/assets/screenshots/vm-detail.jpg" alt="Virtual machine detail with its network, image, resources and live CPU and memory charts" width="395">
+  <img src="docs/assets/screenshots/vm-detail.jpg" alt="Virtual machine page with its power buttons, CPU and memory use, network, image and resources" width="395">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/console.jpg" alt="Graphical console in the browser showing a Debian VM, with the resource tree and recent tasks" width="800">
@@ -45,7 +45,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 The ISO installs a minimal Debian 13 with Nidal ready to use, without network access during the install.
 
 - **Requirements:** x86_64 with VT-x/AMD-V, 2 GiB of RAM to install (4 GiB or more to run VMs), a disk of at least 16 GiB. UEFI (with or without Secure Boot) or BIOS.
-- **Tested** on QEMU (UEFI with Secure Boot and BIOS) and Hyper-V Gen2 with Secure Boot. Real hardware and VirtualBox are not tested yet. In a VM, enable nested virtualization so Nidal can run VMs inside it.
+- **Tested** on QEMU (UEFI with Secure Boot and BIOS) and Hyper-V Gen2 with Secure Boot. It also runs on a real PC (Ryzen 5, BIOS boot). VirtualBox, and UEFI on a real PC, are not tested yet. In a VM, enable nested virtualization so Nidal can run VMs inside it.
 - **Secure Boot** uses Debian's signed shim. If the firmware only trusts Microsoft's own key, enable the "third-party UEFI CA" option or turn Secure Boot off.
 
 1. Download `nidal-<version>-amd64.iso` and `SHA256SUMS` from the [releases](https://github.com/dms2350/Nidal/releases) and verify them:

@@ -5,6 +5,8 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>Nidal · Virtualización ligera y autoalojada en Rust</title>
 	<meta name="description" content="Máquinas virtuales KVM en un servidor Linux con interfaz web, API REST y CLI. Un solo binario en Rust, instalable desde su propia ISO. Software libre (AGPL-3.0).">
+	<link rel="canonical" href="https://dms2350.github.io/Nidal/es/">
+	<link rel="alternate" hreflang="x-default" href="https://dms2350.github.io/Nidal/">
 	<link rel="alternate" hreflang="en" href="https://dms2350.github.io/Nidal/">
 	<link rel="alternate" hreflang="es" href="https://dms2350.github.io/Nidal/es/">
 	<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
@@ -12,8 +14,13 @@
 	<meta property="og:description" content="Máquinas virtuales KVM con interfaz web, API REST y CLI. Un solo binario y su propia ISO de instalación.">
 	<meta property="og:image" content="https://dms2350.github.io/Nidal/assets/social-preview.png">
 	<meta property="og:url" content="https://dms2350.github.io/Nidal/es/">
+	<meta property="og:type" content="website">
+	<meta property="og:site_name" content="Nidal">
+	<meta property="og:locale" content="es_ES">
+	<meta property="og:locale:alternate" content="en_US">
 	<meta name="twitter:card" content="summary_large_image">
 	<link rel="stylesheet" href="../style.css">
+	<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Nidal","url":"https://dms2350.github.io/Nidal/es/","inLanguage":"es","description":"Virtualización KVM ligera y autoalojada, con interfaz web, API REST y CLI. Un solo binario en Rust con su propia ISO de instalación.","applicationCategory":"UtilitiesApplication","operatingSystem":"Linux","license":"https://www.gnu.org/licenses/agpl-3.0.html","downloadUrl":"https://github.com/dms2350/Nidal/releases/latest","sameAs":"https://github.com/dms2350/Nidal","image":"https://dms2350.github.io/Nidal/assets/social-preview.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 </head>
 <body>
 <div class="wrap">
@@ -39,10 +46,12 @@
 			</div>
 		</div>
 
-		<img class="shot" src="../assets/screenshots/es/dashboard.jpg" alt="Panel de Nidal: CPU, memoria y disco del nodo y número de VMs, con gráficas en vivo" width="1280" height="800">
+		<img class="shot" src="../assets/screenshots/es/dashboard.jpg" alt="Panel de Nidal: salud, CPU, memoria y disco del centro de datos, número de VMs, tabla de nodos y últimas tareas" width="1280" height="800">
 		<div class="shots-2">
-			<img class="shot" src="../assets/screenshots/es/vm-detail.jpg" alt="Detalle de una máquina virtual con su red, imagen, recursos y gráficas en vivo" width="1280" height="800" loading="lazy">
+			<img class="shot" src="../assets/screenshots/es/vm-detail.jpg" alt="Ficha de una máquina virtual con sus botones de energía, uso de CPU y memoria, red, imagen y recursos" width="1280" height="800" loading="lazy">
 			<img class="shot" src="../assets/screenshots/es/console.jpg" alt="Consola gráfica en el navegador con una VM Debian" width="1280" height="800" loading="lazy">
+			<img class="shot" src="../assets/screenshots/es/hardware.jpg" alt="Pestaña Hardware de una VM: una tabla con su CPU, memoria, tarjeta gráfica y TPM, y botones para añadir discos, tarjetas de red y USB" width="1280" height="800" loading="lazy">
+			<img class="shot" src="../assets/screenshots/es/backups.jpg" alt="Página de copias de seguridad con las copias de cada VM, las programadas y las VMs que ninguna tarea copia" width="1280" height="800" loading="lazy">
 		</div>
 		<p class="note">La interfaz está en español y en inglés, con modo claro y oscuro.</p>
 
@@ -52,14 +61,16 @@
 				<div class="card"><h3>VMs que sobreviven a reinicios</h3><p>Crea, arranca, para, pausa y borra máquinas QEMU/KVM. Cada VM es su propia unidad de systemd: reiniciar Nidal nunca las apaga.</p></div>
 				<div class="card"><h3>Imágenes cloud o cualquier ISO</h3><p>Imágenes cloud con cloud-init (usuario, claves SSH, IP) o instalación desde una ISO, Windows incluido con virtio-win. También importa discos de VMware (OVA y VMDK).</p></div>
 				<div class="card"><h3>Consolas y métricas en el navegador</h3><p>Consola serie y gráfica sin exponer nunca el puerto VNC, y gráficas en vivo de CPU, memoria, disco y red del host y de cada VM.</p></div>
-				<div class="card"><h3>Hardware en caliente</h3><p>Con la VM encendida, añade vCPU, RAM, discos y tarjetas de red, agranda sus discos o pasa una tarjeta a otra red.</p></div>
+				<div class="card"><h3>Hardware en caliente</h3><p>Con la VM encendida, añade vCPU, RAM, discos, tarjetas de red y USB, agranda sus discos, limita su velocidad o pasa una tarjeta a otra red.</p></div>
 				<div class="card"><h3>Plantillas y clones</h3><p>Convierte una VM en plantilla y saca clones completos o enlazados. Un clon enlazado nace casi al instante y solo ocupa lo que escribe. También se clona una VM encendida.</p></div>
-				<div class="card"><h3>Instantáneas y copias</h3><p>Copias en caliente de la VM entera, a mano o programadas, completas o incrementales, en el disco local, en NFS o en S3. Nidal comprueba que no están dañadas y las restaura encima o como VM nueva.</p></div>
+				<div class="card"><h3>Hibernar y apagar en orden</h3><p>Hiberna una VM para liberar su memoria; al encenderla, sigue donde estaba. Al encender o apagar el servidor, sus VMs lo hacen en el orden que elijas.</p></div>
+				<div class="card"><h3>Instantáneas y copias</h3><p>Copias en caliente de la VM entera, a mano o programadas, completas o incrementales, en el disco local, en NFS o en S3. Guarda una por día, semana y mes, protege las que te importan, comprueba que no están dañadas y restáuralas encima o como VM nueva.</p></div>
 				<div class="card"><h3>TPM y Secure Boot</h3><p>TPM 2.0 virtual y Secure Boot por VM. Las claves van con la VM en instantáneas, copias, clones y migraciones.</p></div>
 				<div class="card"><h3>Redes a tu medida</h3><p>Redes internas con NAT y DHCP, aisladas entre sí; puente a tu red local, con IP fija opcional; y redes VLAN.</p></div>
-				<div class="card"><h3>Cortafuegos</h3><p>Reglas de entrada y salida por VM, y reglas comunes para todo el centro de datos.</p></div>
-				<div class="card"><h3>Usuarios, grupos y cuotas</h3><p>Roles predefinidos o propios, para todo el nodo o para una sola VM. Cada persona ve solo lo suyo, y las cuotas ponen tope a CPU, RAM y disco.</p></div>
-				<div class="card"><h3>Varios nodos</h3><p>Gestiona varios servidores desde un panel y mueve VMs entre ellos. Con los discos en NFS hay migración en vivo y alta disponibilidad: son una vista previa, aún sin probar con varios servidores reales.</p></div>
+				<div class="card"><h3>Cortafuegos</h3><p>Reglas de entrada y salida por VM, grupos de reglas y listas de direcciones reutilizables, y reglas comunes para todo el centro de datos.</p></div>
+				<div class="card"><h3>Cuida el servidor desde la web</h3><p>Salud de los discos, servicios y registro, actualizaciones de Debian, hora y DNS, reiniciar y apagar. Para entrar por SSH, Nidal crea una llave cifrada con tu frase de paso y nunca se la queda.</p></div>
+				<div class="card"><h3>Usuarios, roles y doble factor</h3><p>Roles predefinidos o propios, para todo el nodo o para una sola VM, usuarios que caducan y entrada con doble factor. Cada persona ve solo lo suyo, y las cuotas ponen tope a CPU, RAM y disco.</p></div>
+				<div class="card"><h3>Varios nodos</h3><p>Gestiona varios servidores desde un panel y mueve VMs entre ellos. Con los discos en NFS hay migración en vivo y alta disponibilidad, con reglas para tener VMs juntas o separadas: son una vista previa, aún sin probar con varios servidores reales.</p></div>
 				<div class="card"><h3>API, avisos y actualizaciones</h3><p>API REST con OpenAPI, tokens revocables y CLI, solo por HTTPS. Avisa por correo, Gotify o webhook si falla una tarea o cae un nodo, y se actualiza con un botón que antes comprueba el paquete.</p></div>
 			</div>
 		</section>
@@ -69,7 +80,7 @@
 			<div class="grid">
 				<div class="card">
 					<h3>Desde la ISO (recomendado)</h3>
-					<p>Arranca la <a href="https://github.com/dms2350/Nidal/releases/latest">ISO de Nidal</a> en una máquina o VM con virtualización por hardware. El instalador pregunta el disco, la red y la contraseña de admin, y funciona sin Internet. Admite UEFI con Secure Boot y BIOS.</p>
+					<p>Arranca la <a href="https://github.com/dms2350/Nidal/releases/latest">ISO de Nidal</a> en una máquina o VM con virtualización por hardware. El instalador pregunta el disco, la red y la contraseña de admin, y funciona sin Internet. Admite UEFI con Secure Boot y BIOS. Antes, activa la virtualización en la BIOS (SVM en AMD, VT-x en Intel).</p>
 				</div>
 				<div class="card">
 					<h3>En Debian 13 o Ubuntu 24.04</h3>
