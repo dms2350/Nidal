@@ -1710,7 +1710,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        put: operations["update_user"];
         post?: never;
         delete: operations["delete_user"];
         options?: never;
@@ -2139,7 +2139,7 @@ export interface components {
         CreateToken: {
             name: string;
         };
-        CreateUser: {
+        CreateUser: components["schemas"]["UserProfile"] & {
             password: string;
             username: string;
         };
@@ -3352,7 +3352,20 @@ export interface components {
             /** @description `bus-puerto`: dónde está enchufado. */
             port: string;
         };
-        UserView: {
+        /** @description Lo que un administrador puede cambiar de un usuario. */
+        UserProfile: {
+            comment?: string;
+            email?: string;
+            /** @description Desactivado no puede entrar, y sus tokens no valen. */
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description Desde cuándo no puede entrar (segundos Unix); sin ella, no caduca.
+             */
+            expires_at?: number | null;
+            full_name?: string;
+        };
+        UserView: components["schemas"]["UserProfile"] & {
             /** Format: int64 */
             created_at: number;
             grants: components["schemas"]["GrantView"][];
@@ -9340,6 +9353,66 @@ export interface operations {
             };
         };
     };
+    update_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserProfile"];
+            };
+        };
+        responses: {
+            /** @description Cambiado; al desactivarlo se cierran sus sesiones */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Eres tú, o no quedaría ningún administrador que pueda entrar siempre */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     delete_user: {
         parameters: {
             query?: never;
@@ -9380,7 +9453,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No puedes borrarte a ti mismo */
+            /** @description Eres tú, o no quedaría ningún administrador que pueda entrar siempre */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9492,7 +9565,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No puedes quitarte tu propio rol de administrador */
+            /** @description Es tu propio rol de administrador, o no quedaría ningún administrador que pueda entrar siempre */
             409: {
                 headers: {
                     [name: string]: unknown;

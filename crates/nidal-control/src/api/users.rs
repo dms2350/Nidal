@@ -13,15 +13,15 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::instances::{resolve, to_db};
-use crate::AppState;
 use crate::auth::{AuthUser, SESSION_COOKIE, hash_password, now, sha256_hex};
 use crate::error::ApiError;
 use crate::perm::{Priv, Role, parse_privs};
+use crate::{AppState, db};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_users, create_user))
-        .routes(routes!(delete_user))
+        .routes(routes!(update_user, delete_user))
         .routes(routes!(set_password))
         .routes(routes!(add_grant))
         .routes(routes!(delete_grant))
@@ -39,11 +39,79 @@ pub struct GrantView {
     pub vm_name: Option<String>,
 }
 
+/// Lo que un administrador puede cambiar de un usuario.
+#[derive(Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct UserProfile {
+    #[serde(default)]
+    pub full_name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub comment: String,
+    /// Desactivado no puede entrar, y sus tokens no valen.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Desde cuándo no puede entrar (segundos Unix); sin ella, no caduca.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn check_profile(p: UserProfile) -> Result<UserProfile, ApiError> {
+    let p = UserProfile {
+        full_name: p.full_name.trim().to_owned(),
+        email: p.email.trim().to_owned(),
+        comment: p.comment.trim().to_owned(),
+        ..p
+    };
+    if p.full_name.chars().count() > 100 {
+        return Err(validation("full_name", "100 caracteres como mucho"));
+    }
+    if !p.email.is_empty() && p.email.parse::<lettre::Address>().is_err() {
+        return Err(validation("email", "una dirección como ana@ejemplo.com"));
+    }
+    if p.comment.chars().count() > 200 {
+        return Err(validation("comment", "200 caracteres como mucho"));
+    }
+    Ok(p)
+}
+
+/// 409 si con lo que se acaba de hacer no quedaría un administrador que pueda entrar siempre: nadie podría arreglarlo.
+async fn keep_an_admin(tx: &mut sqlx::SqliteConnection) -> Result<(), ApiError> {
+    let left: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users u JOIN acl a ON a.user_id = u.id
+         WHERE a.role = ? AND a.vm_id IS NULL AND u.enabled = 1 AND u.expires_at IS NULL)",
+    )
+    .bind(to_db(&Role::Administrator))
+    .fetch_one(tx)
+    .await?;
+    if left {
+        return Ok(());
+    }
+    Err(ApiError::Conflict(
+        "tiene que quedar al menos un administrador activo y que no caduque".into(),
+    ))
+}
+
+#[derive(sqlx::FromRow)]
+struct UserRow {
+    id: String,
+    username: String,
+    created_at: i64,
+    #[sqlx(flatten)]
+    profile: UserProfile,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct UserView {
     pub id: String,
     pub username: String,
     pub created_at: i64,
+    #[serde(flatten)]
+    pub profile: UserProfile,
     pub grants: Vec<GrantView>,
 }
 
@@ -289,9 +357,11 @@ async fn list_users(
     u: AuthUser,
 ) -> Result<Json<Vec<UserView>>, ApiError> {
     u.require(Priv::UserModify, None)?;
-    let users = sqlx::query!("SELECT id, username, created_at FROM users ORDER BY username")
-        .fetch_all(&s.pool)
-        .await?;
+    let users: Vec<UserRow> = sqlx::query_as(
+        "SELECT id, username, created_at, full_name, email, comment, enabled, expires_at FROM users ORDER BY username",
+    )
+    .fetch_all(&s.pool)
+    .await?;
     let grants = sqlx::query!(
         r#"SELECT a.id AS "id!", a.user_id, a.role, a.vm_id, i.name AS "vm_name?"
            FROM acl a LEFT JOIN instances i ON i.id = a.vm_id ORDER BY a.vm_id IS NOT NULL, i.name, a.id"#
@@ -313,6 +383,7 @@ async fn list_users(
             id: r.id,
             username: r.username,
             created_at: r.created_at,
+            profile: r.profile,
             grants: mine,
         });
     }
@@ -323,6 +394,8 @@ async fn list_users(
 struct CreateUser {
     username: String,
     password: String,
+    #[serde(flatten)]
+    profile: UserProfile,
 }
 
 #[utoipa::path(post, path = "/api/users", request_body = CreateUser, responses(
@@ -341,6 +414,7 @@ async fn create_user(
     let name = req.username.trim().to_owned();
     check_name("username", &name)?;
     check_password(&req.password)?;
+    let profile = check_profile(req.profile)?;
     let taken = sqlx::query_scalar!(
         r#"SELECT 1 AS "x!: i64" FROM users WHERE username = ?"#,
         name
@@ -351,13 +425,19 @@ async fn create_user(
         return Err(ApiError::Conflict(format!("ya existe el usuario {name}")));
     }
     let (id, created, h) = (Uuid::new_v4().to_string(), now(), hash(req.password).await?);
-    sqlx::query!(
-        "INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)",
-        id,
-        name,
-        h,
-        created
+    sqlx::query(
+        "INSERT INTO users (id, username, password_hash, created_at, full_name, email, comment, enabled, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(&id)
+    .bind(&name)
+    .bind(h)
+    .bind(created)
+    .bind(&profile.full_name)
+    .bind(&profile.email)
+    .bind(&profile.comment)
+    .bind(profile.enabled)
+    .bind(profile.expires_at)
     .execute(&s.pool)
     .await?;
     Ok((
@@ -366,9 +446,56 @@ async fn create_user(
             id,
             username: name,
             created_at: created,
+            profile,
             grants: vec![],
         }),
     ))
+}
+
+#[utoipa::path(put, path = "/api/users/{id}", params(("id" = String, Path, description = "ID del usuario")),
+    request_body = UserProfile, responses(
+    (status = 204, description = "Cambiado; al desactivarlo se cierran sus sesiones"),
+    (status = 400, description = "Datos no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta User.Modify"),
+    (status = 404, description = "No existe"),
+    (status = 409, description = "Eres tú, o no quedaría ningún administrador que pueda entrar siempre"),
+))]
+async fn update_user(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<UserProfile>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::UserModify, None)?;
+    let p = check_profile(req)?;
+    if id == u.user_id && (!p.enabled || p.expires_at.is_some()) {
+        return Err(ApiError::Conflict(
+            "no puedes desactivarte ni ponerte caducidad a ti mismo".into(),
+        ));
+    }
+    user_exists(&s, &id).await?;
+    let mut tx = db::begin_write(&s.pool).await?;
+    sqlx::query(
+        "UPDATE users SET full_name = ?, email = ?, comment = ?, enabled = ?, expires_at = ? WHERE id = ?",
+    )
+    .bind(&p.full_name)
+    .bind(&p.email)
+    .bind(&p.comment)
+    .bind(p.enabled)
+    .bind(p.expires_at)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    keep_an_admin(&mut tx).await?;
+    if !p.enabled {
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(delete, path = "/api/users/{id}", params(("id" = String, Path, description = "ID del usuario")), responses(
@@ -376,7 +503,7 @@ async fn create_user(
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta User.Modify"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "No puedes borrarte a ti mismo"),
+    (status = 409, description = "Eres tú, o no quedaría ningún administrador que pueda entrar siempre"),
 ))]
 async fn delete_user(
     State(s): State<AppState>,
@@ -388,7 +515,7 @@ async fn delete_user(
         return Err(ApiError::Conflict("no puedes borrarte a ti mismo".into()));
     }
     user_exists(&s, &id).await?;
-    let mut tx = s.pool.begin().await?;
+    let mut tx = db::begin_write(&s.pool).await?;
     // Las tareas guardan quién las lanzó sin borrado en cascada: quedan sin usuario.
     sqlx::query!("UPDATE tasks SET user_id = NULL WHERE user_id = ?", id)
         .execute(&mut *tx)
@@ -396,6 +523,7 @@ async fn delete_user(
     sqlx::query!("DELETE FROM users WHERE id = ?", id)
         .execute(&mut *tx)
         .await?;
+    keep_an_admin(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -520,7 +648,7 @@ async fn add_grant(
     (status = 401, description = "Sin credenciales"),
     (status = 403, description = "Falta User.Modify"),
     (status = 404, description = "No existe"),
-    (status = 409, description = "No puedes quitarte tu propio rol de administrador"),
+    (status = 409, description = "Es tu propio rol de administrador, o no quedaría ningún administrador que pueda entrar siempre"),
 ))]
 async fn delete_grant(
     State(s): State<AppState>,
@@ -543,9 +671,12 @@ async fn delete_grant(
             "no puedes quitarte tu propio rol de administrador".into(),
         ));
     }
+    let mut tx = db::begin_write(&s.pool).await?;
     sqlx::query!("DELETE FROM acl WHERE id = ?", grant)
-        .execute(&s.pool)
+        .execute(&mut *tx)
         .await?;
+    keep_an_admin(&mut tx).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -558,6 +689,76 @@ mod tests {
 
     fn vm(name: &str) -> Value {
         json!({"name": name, "image": "debian-13", "vcpus": 1, "memory_mb": 512, "ssh_keys": [TEST_KEY]})
+    }
+
+    /// Desactivado o caducado no entra, ni con sus tokens; y siempre queda un administrador que pueda entrar.
+    #[tokio::test]
+    async fn disabled_and_expired_users_are_out() {
+        let app = TestApp::new().await;
+        let (uid, t) = app.user_with_token("ana").await;
+        let url = format!("/api/users/{uid}");
+        let me = async || app.call_as(&t, "GET", "/api/auth/me", None).await.0;
+        let set = async |body| app.call("PUT", &url, Some(body)).await.0;
+        let login = async || {
+            let body = json!({"username": "ana", "password": "contraseña"});
+            app.call("POST", "/api/auth/login", Some(body)).await.0
+        };
+        assert_eq!(
+            (me().await, login().await),
+            (StatusCode::OK, StatusCode::NO_CONTENT)
+        );
+        assert_eq!(
+            set(json!({"email": "no es"})).await,
+            StatusCode::BAD_REQUEST
+        );
+        let past = crate::auth::now() - 1;
+        for body in [json!({"enabled": false}), json!({"expires_at": past})] {
+            assert_eq!(set(body).await, StatusCode::NO_CONTENT);
+            assert_eq!(me().await, StatusCode::UNAUTHORIZED);
+            assert_eq!(login().await, StatusCode::UNAUTHORIZED);
+        }
+        let later =
+            json!({"expires_at": past + 3600, "email": "ana@ejemplo.com", "full_name": "Ana"});
+        assert_eq!(set(later).await, StatusCode::NO_CONTENT);
+        assert_eq!(
+            (me().await, login().await),
+            (StatusCode::OK, StatusCode::NO_CONTENT)
+        );
+        let (_, v) = app.call("GET", "/api/users", None).await;
+        let find = |name: &str| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|u| u["username"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            (&find("ana")["email"], &find("ana")["enabled"]),
+            (&json!("ana@ejemplo.com"), &json!(true))
+        );
+
+        // Un administrador que caduca no puede quitar de en medio al único que no.
+        grant(&app, &uid, "Administrator", None).await;
+        let boss = find("admin");
+        let (id, role) = (boss["id"].as_str().unwrap(), &boss["grants"][0]["id"]);
+        let boss_url = format!("/api/users/{id}");
+        for (method, uri, body) in [
+            ("PUT", boss_url.clone(), Some(json!({"enabled": false}))),
+            ("DELETE", boss_url.clone(), None),
+            ("DELETE", format!("{boss_url}/grants/{role}"), None),
+        ] {
+            let (st, v) = app.call_as(&t, method, &uri, body).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{method} {uri}: {v}");
+        }
+        // Ni nadie a sí mismo; si Ana deja de caducar, sí puede.
+        let (st, _) = app
+            .call("PUT", &boss_url, Some(json!({"enabled": false})))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(set(json!({})).await, StatusCode::NO_CONTENT);
+        let (st, v) = app.call_as(&t, "DELETE", &boss_url, None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT, "{v}");
     }
 
     async fn grant(app: &TestApp, user: &str, role: &str, vm: Option<&str>) -> Value {

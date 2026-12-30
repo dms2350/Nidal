@@ -202,24 +202,27 @@ impl AuthUser {
                 .and_then(|v| v.strip_prefix("Bearer "))
                 .ok_or(ApiError::Unauthorized)?;
             let hash = sha256_hex(token);
-            let row = sqlx::query!(
-                "SELECT id, user_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
-                hash
+            let t = now();
+            let (token_id, user_id): (String, String) = sqlx::query_as(
+                "SELECT t.id, t.user_id FROM api_tokens t JOIN users u ON u.id = t.user_id
+                 WHERE t.token_hash = ?1 AND t.revoked_at IS NULL
+                   AND u.enabled = 1 AND (u.expires_at IS NULL OR u.expires_at > ?2)",
             )
+            .bind(hash)
+            .bind(t)
             .fetch_optional(pool)
             .await?
             .ok_or(ApiError::Unauthorized)?;
-            let t = now();
             sqlx::query!(
                 "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
                 t,
-                row.id
+                token_id
             )
             .execute(pool)
             .await?;
             return Ok(AuthUser {
-                grants: load_grants(pool, &row.user_id).await?,
-                user_id: row.user_id,
+                grants: load_grants(pool, &user_id).await?,
+                user_id,
                 expires_at: None,
                 since: Instant::now(),
             });
@@ -228,18 +231,20 @@ impl AuthUser {
         let cookie = jar.get(SESSION_COOKIE).ok_or(ApiError::Unauthorized)?;
         let hash = sha256_hex(cookie.value());
         let t = now();
-        let row = sqlx::query!(
-            "SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?",
-            hash,
-            t
+        let (user_id, expires_at): (String, i64) = sqlx::query_as(
+            "SELECT s.user_id, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND s.expires_at > ?2
+               AND u.enabled = 1 AND (u.expires_at IS NULL OR u.expires_at > ?2)",
         )
+        .bind(hash)
+        .bind(t)
         .fetch_optional(pool)
         .await?
         .ok_or(ApiError::Unauthorized)?;
         Ok(AuthUser {
-            grants: load_grants(pool, &row.user_id).await?,
-            user_id: row.user_id,
-            expires_at: Some(row.expires_at),
+            grants: load_grants(pool, &user_id).await?,
+            user_id,
+            expires_at: Some(expires_at),
             since: Instant::now(),
         })
     }
@@ -284,15 +289,18 @@ async fn login(
     State(s): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let row = sqlx::query!(
-        "SELECT id, password_hash FROM users WHERE username = ?",
-        req.username
+    // Uno desactivado o caducado contesta igual, y tarda lo mismo, que uno que no existe.
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT id, password_hash FROM users
+         WHERE username = ?1 AND enabled = 1 AND (expires_at IS NULL OR expires_at > ?2)",
     )
+    .bind(&req.username)
+    .bind(now())
     .fetch_optional(&s.pool)
     .await?;
     let hash = row
         .as_ref()
-        .map_or_else(|| dummy_hash().to_owned(), |r| r.password_hash.clone());
+        .map_or_else(|| dummy_hash().to_owned(), |r| r.1.clone());
     let password = req.password;
     let permit = LOGINS
         .acquire()
@@ -305,7 +313,7 @@ async fn login(
     })
     .await
     .map_err(|e| ApiError::Internal(e.to_string()))?;
-    let user = row.filter(|_| valid).ok_or(ApiError::Unauthorized)?;
+    let (user_id, _) = row.filter(|_| valid).ok_or(ApiError::Unauthorized)?;
 
     let token = random_hex(32)?;
     let (hash, expires) = (sha256_hex(&token), now() + SESSION_SECS);
@@ -316,7 +324,7 @@ async fn login(
     sqlx::query!(
         "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
         hash,
-        user.id,
+        user_id,
         expires
     )
     .execute(&s.pool)

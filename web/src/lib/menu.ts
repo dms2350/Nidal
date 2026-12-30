@@ -56,6 +56,9 @@ export const DC_MENU: Item[] = [
 		icon: 'lock',
 		children: [
 			{ href: '/users', label: 'nav.users', icon: 'users', need: 'User.Modify' },
+			{ href: '/groups', label: 'users.groups', icon: 'users', need: 'User.Modify' },
+			{ href: '/roles', label: 'users.roles', icon: 'tag', need: 'User.Modify' },
+			{ href: '/permissions', label: 'nav.grants', icon: 'lock', need: 'User.Modify' },
 			{ href: '/quota', label: 'nav.quota', icon: 'gauge', need: 'Sys.Audit' }
 		]
 	},

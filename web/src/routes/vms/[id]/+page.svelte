@@ -35,7 +35,7 @@
 	import VmActions from '#lib/components/VmActions.svelte';
 	import VmHardware from '#lib/components/VmHardware.svelte';
 	import VmHistory from '#lib/components/VmHistory.svelte';
-	import VmPermissions from '#lib/components/VmPermissions.svelte';
+	import Permissions from '#lib/components/Permissions.svelte';
 	import VncConsole from '#lib/components/VncConsole.svelte';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -713,7 +713,7 @@
 	<VmHistory id={vm.id} />
 	{/if}
 	{#if tab === 'permisos'}
-	<VmPermissions {vm} />
+	<Permissions {vm} />
 	{/if}
 		</div>
 	</div>

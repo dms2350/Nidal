@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setLang } from './i18n/index.svelte.ts';
-import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatMs, formatRate, formatUptime, parseTags, taskTarget } from './format';
+import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatMs, formatRate, formatUptime, lastDay, lastDayEnd, parseTags, taskTarget } from './format';
 
 setLang('es');
 
@@ -14,6 +14,13 @@ describe('format', () => {
 		expect(formatBytes(3 * 1024 ** 5)).toBe('3072 TiB');
 		expect(formatBytes(-1)).toBe('–');
 		expect(formatBytes(NaN)).toBe('–');
+	});
+	it('caducidad: el día elegido entra entero', () => {
+		const end = lastDayEnd('2027-03-31')!;
+		expect(new Date(end * 1000)).toEqual(new Date(2027, 3, 1));
+		expect(lastDay(end)).toBe('2027-03-31');
+		expect(lastDay(end + 60)).toBe('2027-04-01');
+		expect([lastDay(null), lastDayEnd('')]).toEqual(['', null]);
 	});
 	it('tasas y porcentajes', () => {
 		expect(formatRate(2048)).toBe('2,0 KiB/s');

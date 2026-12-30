@@ -79,8 +79,8 @@ export const HELP = {
 		en: { title: 'Updates', body: ['The Debian updates of this host. A host installed from the ISO already installs the security ones and most of the others by itself, every day; here you see those still pending and install them whenever you want.', 'They do not remove any package or shut down the VMs. A new kernel is not used until the host reboots, and while they are being installed you cannot reboot or power off the host from Nidal.'] }
 	},
 	users: {
-		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.'] },
-		en: { title: 'Users, groups and roles', body: ['A role is a set of privileges. It is given to a user or a group, for everything or for a single VM, and members of a group add its roles to their own.', 'Using a VM needs at least VM.Audit. Only Administrator can manage users.'] }
+		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.', 'Un usuario se puede desactivar, o ponerle un último día: deja de entrar y sus tokens dejan de valer, pero no pierde sus roles. Siempre tiene que quedar un administrador activo que no caduque.'] },
+		en: { title: 'Users, groups and roles', body: ['A role is a set of privileges. It is given to a user or a group, for everything or for a single VM, and members of a group add its roles to their own.', 'Using a VM needs at least VM.Audit. Only Administrator can manage users.', 'A user can be disabled or given a last day: they can no longer log in and their tokens stop working, but they keep their roles. There must always be an active administrator that does not expire.'] }
 	},
 	quota: {
 		es: { title: 'Cuotas', body: ['Un tope a la CPU, la RAM y el disco que se pueden asignar entre todas las VMs, encendidas o no. Al llegar a él no se pueden crear ni agrandar más; reducir y borrar, siempre.'] },
@@ -127,6 +127,9 @@ const PAGES: Record<string, HelpId> = {
 	system: 'system',
 	updates: 'updates',
 	users: 'users',
+	groups: 'users',
+	roles: 'users',
+	permissions: 'users',
 	account: 'users',
 	quota: 'quota',
 	firewall: 'firewall',

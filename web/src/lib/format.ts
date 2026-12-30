@@ -36,6 +36,19 @@ export function formatTime(ts: number | null | undefined): string {
 	return ts ? new Date(ts * 1000).toLocaleString(i18n.lang) : '–';
 }
 
+/** Último día en que se puede entrar, para un campo de fecha; vacío si no caduca. */
+export function lastDay(expiresAt: number | null | undefined): string {
+	if (!expiresAt) return '';
+	const d = new Date((expiresAt - 1) * 1000);
+	return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+}
+
+/** Al revés: la medianoche con la que acaba ese día. */
+export function lastDayEnd(day: string): number | null {
+	const [y, m, d] = day.split('-').map(Number);
+	return day ? new Date(y, m - 1, d + 1).getTime() / 1000 : null;
+}
+
 /** Destino de una tarea; "–" si es el código de algo ya borrado. */
 export function taskTarget(task: { target_name?: string | null; target_id?: string | null }): string {
 	if (task.target_name) return task.target_name;

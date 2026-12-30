@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.53.1"
+    "version": "0.54.0"
   },
   "paths": {
     "/api/about": {
@@ -5229,6 +5229,50 @@
       }
     },
     "/api/users/{id}": {
+      "put": {
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del usuario",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiado; al desactivarlo se cierran sus sesiones"
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Eres tú, o no quedaría ningún administrador que pueda entrar siempre"
+          }
+        }
+      },
       "delete": {
         "operationId": "delete_user",
         "parameters": [
@@ -5256,7 +5300,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "No puedes borrarte a ti mismo"
+            "description": "Eres tú, o no quedaría ningún administrador que pueda entrar siempre"
           }
         }
       }
@@ -5351,7 +5395,7 @@
             "description": "No existe"
           },
           "409": {
-            "description": "No puedes quitarte tu propio rol de administrador"
+            "description": "Es tu propio rol de administrador, o no quedaría ningún administrador que pueda entrar siempre"
           }
         }
       }
@@ -6389,19 +6433,26 @@
         }
       },
       "CreateUser": {
-        "type": "object",
-        "required": [
-          "username",
-          "password"
-        ],
-        "properties": {
-          "password": {
-            "type": "string"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
           },
-          "username": {
-            "type": "string"
+          {
+            "type": "object",
+            "required": [
+              "username",
+              "password"
+            ],
+            "properties": {
+              "password": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            }
           }
-        }
+        ]
       },
       "DataDiskView": {
         "type": "object",
@@ -9693,32 +9744,66 @@
           }
         }
       },
-      "UserView": {
+      "UserProfile": {
         "type": "object",
-        "required": [
-          "id",
-          "username",
-          "created_at",
-          "grants"
-        ],
+        "description": "Lo que un administrador puede cambiar de un usuario.",
         "properties": {
-          "created_at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "grants": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GrantView"
-            }
-          },
-          "id": {
+          "comment": {
             "type": "string"
           },
-          "username": {
+          "email": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Desactivado no puede entrar, y sus tokens no valen."
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Desde cuándo no puede entrar (segundos Unix); sin ella, no caduca."
+          },
+          "full_name": {
             "type": "string"
           }
         }
+      },
+      "UserView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "username",
+              "created_at",
+              "grants"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "grants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GrantView"
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            }
+          }
+        ]
       },
       "VolumeView": {
         "type": "object",

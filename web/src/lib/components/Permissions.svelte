@@ -2,34 +2,40 @@
 	import { onMount } from 'svelte';
 	import { api, errorText, type GroupView, type Instance, type RoleView, type UserView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
-	import { t } from '#lib/i18n/index.svelte.ts';
+	import { t, type Key } from '#lib/i18n/index.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
 
-	let { vm }: { vm: Instance } = $props();
+	/** Con `vm`, los que valen para esa VM; sin ella, todos. */
+	let { vm }: { vm?: Instance } = $props();
 
 	let users = $state.raw<UserView[]>([]);
 	let groups = $state.raw<GroupView[]>([]);
 	let roles = $state.raw<RoleView[]>([]);
+	let vms = $state.raw<Instance[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	/** Ruta en la API del usuario o grupo elegido. */
 	let who = $state('');
 	let role = $state('VMUser');
+	/** VM en la que se añade; vacía, todo el nodo. */
+	let where = $state('');
 
 	let holders = $derived([
 		...users.map((u) => ({ base: `/api/users/${u.id}`, name: u.username, grants: u.grants })),
 		...groups.map((g) => ({ base: `/api/groups/${g.id}`, name: t('perm.group', { name: g.name }), grants: g.grants }))
 	]);
-	let rows = $derived(holders.flatMap((h) => h.grants.filter((g) => !g.vm_id || g.vm_id === vm.id).map((g) => ({ ...h, g }))));
+	let rows = $derived(holders.flatMap((h) => h.grants.filter((g) => !vm || !g.vm_id || g.vm_id === vm.id).map((g) => ({ ...h, g }))));
 	// El rol Administrator solo se asigna a usuarios.
 	let choices = $derived(roles.filter((r) => r.role !== 'Administrator' || !who.startsWith('/api/groups/')));
 
 	async function load() {
 		try {
-			[users, groups, roles] = await Promise.all([
+			[users, groups, roles, vms] = await Promise.all([
 				api<UserView[]>('GET', '/api/users'),
 				api<GroupView[]>('GET', '/api/groups'),
-				api<RoleView[]>('GET', '/api/roles')
+				api<RoleView[]>('GET', '/api/roles'),
+				vm ? [] : api<Instance[]>('GET', '/api/instances')
 			]);
 			loaded = true;
 		} catch (e) {
@@ -50,34 +56,45 @@
 		busy = false;
 	}
 
+	/** Qué permite un rol: su descripción si es predefinido o sus privilegios si es propio. */
+	function allows(role: string): string {
+		const r = roles.find((x) => x.role === role);
+		return !r || r.builtin ? t(`role.${role}` as Key) : r.privileges.join(', ');
+	}
+	/** El propio rol de administrador no se quita. */
+	const own = (base: string, g: { role: string; vm_id?: string | null }) => base === `/api/users/${session.me?.id}` && g.role === 'Administrator' && !g.vm_id;
+
 	function add(e: SubmitEvent) {
 		e.preventDefault();
-		act(() => api('POST', `${who}/grants`, { role, vm: vm.id }));
+		act(() => api('POST', `${who}/grants`, { role, vm: vm?.id ?? (where || null) }));
 	}
 </script>
 
-<section class="card mt-4" aria-labelledby="perm-h">
-	<h2 id="perm-h">{t('nav.permissions')}</h2>
-	<p class="text-sm text-slate-600">{t('perm.intro')} <a class="link" href="/users">{t('nav.users')}</a></p>
+<section class="card mt-4" aria-label={vm ? t('nav.permissions') : t('nav.grants')}>
+	{#if vm}
+		<h2>{t('nav.permissions')}</h2>
+		<p class="text-sm text-slate-600">{t('perm.intro')} <a class="link" href="/permissions">{t('nav.grants')}</a></p>
+	{/if}
 	<ErrorBanner message={error} />
 	{#if loaded}
 		<div class="table-wrap mt-2">
 			<table>
-				<thead><tr><th>{t('perm.who')}</th><th>{t('users.role')}</th><th>{t('users.where')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+				<thead><tr><th>{t('perm.who')}</th><th>{t('users.role')}</th><th>{t('users.where')}</th><th>{t('users.allows')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 				<tbody>
 					{#each rows as r (`${r.base}/${r.g.id}`)}
 						<tr>
 							<td>{r.name}</td>
 							<td>{r.g.role}</td>
-							<td>{t(r.g.vm_id ? 'perm.thisVm' : 'users.wholeNode')}</td>
+							<td>{!r.g.vm_id ? t('users.wholeNode') : vm ? t('perm.thisVm') : `VM ${r.g.vm_name ?? r.g.vm_id}`}</td>
+							<td class="text-sm whitespace-normal">{allows(r.g.role)}</td>
 							<td class="text-right">
-								{#if r.g.vm_id}
+								{#if vm ? r.g.vm_id : !own(r.base, r.g)}
 									<button type="button" class="btn btn-sm" disabled={busy} onclick={() => act(() => api('DELETE', `${r.base}/grants/${r.g.id}`))} aria-label={t('users.removeRole', { role: r.g.role, name: r.name })}>{t('users.remove')}</button>
 								{/if}
 							</td>
 						</tr>
 					{:else}
-						<tr><td colspan="4">{t('perm.none')}</td></tr>
+						<tr><td colspan="5">{t('perm.none')}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -96,6 +113,15 @@
 					{#each choices as r (r.role)}<option value={r.role}>{r.role}</option>{/each}
 				</select>
 			</div>
+			{#if !vm}
+				<div>
+					<label for="perm-where" class="block text-sm">{t('users.where')}</label>
+					<select id="perm-where" class="input" bind:value={where}>
+						<option value="">{t('users.wholeNode')}</option>
+						{#each vms as v (v.id)}<option value={v.id}>VM {v.name}</option>{/each}
+					</select>
+				</div>
+			{/if}
 			<button class="btn btn-primary" disabled={busy || !who || !role}>{t('users.addRole')}</button>
 		</form>
 	{/if}
