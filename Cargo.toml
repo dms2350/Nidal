@@ -54,3 +54,7 @@ insta = "1.49"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = "0.30"
+
+# La réplica calcula la huella de discos enteros: sin optimizar, en las pruebas tarda minutos.
+[profile.dev.package.sha2]
+opt-level = 3

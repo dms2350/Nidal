@@ -22,6 +22,7 @@ const BLOCK: u64 = 256 << 10;
 /// La de un bloque de ceros, que no se calcula: casi todos los de un disco medio vacío.
 const ZERO: Sum = [0; 32];
 type Sum = [u8; 32];
+static ZEROS: [u8; BLOCK as usize] = [0; BLOCK as usize];
 
 fn bad(what: &str) -> StorageError {
     std::io::Error::other(format!("qemu-nbd: {what}")).into()
@@ -152,14 +153,15 @@ impl Blocks {
             return Ok(None);
         }
         self.at += BLOCK;
+        let len = BLOCK.min(self.disk.size - at) as usize;
         self.buf.clear();
-        self.buf.resize(BLOCK.min(self.disk.size - at) as usize, 0);
+        self.buf.extend_from_slice(&ZEROS[..len]);
         while self.extents.next_if(|e| e.start + e.length <= at).is_some() {}
         if self.extents.peek().is_none_or(|e| e.start >= self.at) {
             return Ok(Some((at, ZERO)));
         }
         self.disk.read(at, &mut self.buf).await?;
-        if self.buf.iter().all(|b| *b == 0) {
+        if self.buf == ZEROS[..self.buf.len()] {
             return Ok(Some((at, ZERO)));
         }
         Ok(Some((at, Sha256::digest(&self.buf).into())))
