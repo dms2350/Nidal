@@ -17,7 +17,9 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::instances::parse_cidr;
+use super::instances::{assignable, host_range};
+use super::nics::ip_range;
+use super::users::validation;
 use crate::AppState;
 use crate::auth::{AuthUser, now, random_hex, sha256_hex};
 use crate::error::ApiError;
@@ -33,7 +35,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(create_join_token))
         .routes(routes!(join_node))
         .routes(routes!(list_networks, create_network))
-        .routes(routes!(delete_network))
+        .routes(routes!(update_network, delete_network))
         .routes(routes!(list_volumes))
         .routes(routes!(list_thin_pools))
         .routes(routes!(list_usb))
@@ -632,6 +634,34 @@ pub struct Lease {
     /// `null` en una red puente: la IP la da el DHCP de la red física.
     ip: Option<String>,
     instance: String,
+    /// ID de la VM.
+    vm: String,
+    /// 0 es la tarjeta principal; las demás, desde 1.
+    slot: i64,
+    mac: String,
+    model: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct LeaseRow {
+    ip: Option<String>,
+    instance: String,
+    vm: String,
+    slot: i64,
+    mac: String,
+    model: String,
+}
+
+/// Lo que se puede cambiar de una red.
+#[derive(Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct NetworkDetails {
+    #[serde(default)]
+    comment: String,
+    /// En una red interna, primera y última IP que reparte Nidal; sin ellas, toda la subred.
+    #[serde(default)]
+    range_start: Option<String>,
+    #[serde(default)]
+    range_end: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -648,8 +678,10 @@ pub struct NetworkView {
     gateway: String,
     /// DNS que reciben las VMs.
     dns: Vec<String>,
+    #[serde(flatten)]
+    details: NetworkDetails,
     used: u32,
-    /// IPs asignables que quedan (sin el gateway ni el broadcast).
+    /// IPs de las que reparte Nidal que quedan.
     free: u32,
     leases: Vec<Lease>,
 }
@@ -672,19 +704,32 @@ async fn list_networks(
     .await?;
     let mut out = vec![];
     for n in nets {
-        let leases = sqlx::query!(
-            r#"SELECT nics.ip AS "ip?", i.name AS "instance!", i.id AS "vm!" FROM nics JOIN instances i ON i.id = nics.instance_id
-               WHERE nics.network_id = ? ORDER BY nics.ip, i.name"#,
-            n.id
+        let mut leases: Vec<LeaseRow> = sqlx::query_as(
+            "SELECT nics.ip, i.name AS instance, i.id AS vm, nics.slot, nics.mac, nics.model
+             FROM nics JOIN instances i ON i.id = nics.instance_id
+             WHERE nics.network_id = ? ORDER BY i.name, nics.slot",
         )
+        .bind(&n.id)
         .fetch_all(&s.pool)
         .await?;
+        // Como texto, .10 iría antes que .2.
+        let order = |l: &LeaseRow| l.ip.as_ref().and_then(|ip| ip.parse::<Ipv4Addr>().ok());
+        leases.sort_by_key(order);
         let vlan = sqlx::query_scalar("SELECT vlan FROM networks WHERE id = ?")
             .bind(&n.id)
             .fetch_one(&s.pool)
             .await?;
-        let hosts = parse_cidr(&n.cidr).map_or(0, |(_, p)| (1u32 << (32 - u32::from(p))) - 2);
+        let details: NetworkDetails =
+            sqlx::query_as("SELECT comment, range_start, range_end FROM networks WHERE id = ?")
+                .bind(&n.id)
+                .fetch_one(&s.pool)
+                .await?;
         let used = leases.len() as u32;
+        let taken: std::collections::HashSet<_> = leases.iter().filter_map(order).collect();
+        let range = ip_range(details.range_start.clone(), details.range_end.clone());
+        let free = assignable(&n.cidr, &n.gateway, range)
+            .filter(|ip| !taken.contains(ip))
+            .count() as u32;
         let available = n.kind == "nat" || s.node.bridge_exists(&n.bridge).await.unwrap_or(false);
         out.push(NetworkView {
             name: n.name,
@@ -695,9 +740,9 @@ async fn list_networks(
             cidr: n.cidr,
             gateway: n.gateway,
             dns: s.vm_dns.clone(),
+            details,
             used,
-            // el gateway ocupa una de las IPs de host
-            free: hosts.saturating_sub(1).saturating_sub(used),
+            free,
             // Sin Sys.Audit, solo las IPs de las VMs que puede ver (los contadores son de toda la red).
             leases: leases
                 .into_iter()
@@ -705,6 +750,10 @@ async fn list_networks(
                 .map(|l| Lease {
                     ip: l.ip,
                     instance: l.instance,
+                    vm: l.vm,
+                    slot: l.slot,
+                    mac: l.mac,
+                    model: l.model,
                 })
                 .collect(),
         });
@@ -837,6 +886,61 @@ async fn create_network(
     Ok(StatusCode::CREATED)
 }
 
+#[utoipa::path(put, path = "/api/networks/{name}", params(("name" = String, Path, description = "Nombre de la red")),
+    request_body = NetworkDetails, responses(
+    (status = 204, description = "Cambiada; las IPs ya asignadas no cambian, aunque queden fuera del rango"),
+    (status = 400, description = "Comentario o rango no válidos"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Modify"),
+    (status = 404, description = "No existe"),
+))]
+async fn update_network(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+    Json(req): Json<NetworkDetails>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Priv::SysModify, None)?;
+    let cidr: String =
+        sqlx::query_scalar("SELECT cidr FROM networks WHERE project_id = ? AND name = ?")
+            .bind(DEFAULT_PROJECT_ID.to_string())
+            .bind(&name)
+            .fetch_optional(&s.pool)
+            .await?
+            .ok_or_else(|| ApiError::NotFound(format!("la red {name} no existe")))?;
+    let comment = req.comment.trim();
+    if comment.chars().count() > 200 {
+        return Err(validation("comment", "200 caracteres como mucho"));
+    }
+    let clean = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let (start, end) = (clean(req.range_start), clean(req.range_end));
+    if start.is_some() || end.is_some() {
+        let fits = ip_range(start.clone(), end.clone())
+            .zip(host_range(&cidr))
+            .is_some_and(|((a, b), (first, last))| {
+                let (a, b) = (u32::from(a), u32::from(b));
+                first <= a && a <= b && b <= last
+            });
+        if !fits {
+            return Err(validation(
+                "range_start",
+                "las dos IPs, de menor a mayor y dentro de la subred; solo en redes internas",
+            ));
+        }
+    }
+    sqlx::query(
+        "UPDATE networks SET comment = ?, range_start = ?, range_end = ? WHERE project_id = ? AND name = ?",
+    )
+    .bind(comment)
+    .bind(start)
+    .bind(end)
+    .bind(DEFAULT_PROJECT_ID.to_string())
+    .bind(&name)
+    .execute(&s.pool)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[utoipa::path(delete, path = "/api/networks/{name}", params(("name" = String, Path, description = "Red interna o VLAN")), responses(
     (status = 204, description = "Borrada"),
     (status = 401, description = "Sin credenciales"),
@@ -916,6 +1020,68 @@ mod tests {
     use serde_json::json;
 
     use crate::testutil::{TEST_KEY, TestApp};
+
+    /// El rango decide qué IP toca a la siguiente tarjeta y cuántas quedan, y las asignadas no cambian.
+    #[tokio::test]
+    async fn a_network_range_limits_the_ips_handed_out() {
+        let app = TestApp::new().await;
+        let vm = |name: &str| json!({"name": name, "image": "debian-13", "vcpus": 1, "memory_mb": 512, "ssh_keys": [TEST_KEY]});
+        let net = async || {
+            app.call("GET", "/api/networks", None)
+                .await
+                .1
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["name"] == "default")
+                .unwrap()
+                .clone()
+        };
+        let put = async |body| app.call("PUT", "/api/networks/default", Some(body)).await.0;
+        app.call("POST", "/api/instances", Some(vm("a"))).await;
+        assert_eq!(net().await["free"], 252);
+        for bad in [
+            json!({"range_start": "10.77.0.50"}),
+            json!({"range_start": "10.77.0.60", "range_end": "10.77.0.50"}),
+            json!({"range_start": "10.77.0.50", "range_end": "10.77.1.5"}),
+            json!({"range_start": "10.77.0.0", "range_end": "10.77.0.9"}),
+        ] {
+            assert_eq!(put(bad.clone()).await, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let range =
+            json!({"comment": "Casa", "range_start": "10.77.0.100", "range_end": " 10.77.0.101 "});
+        assert_eq!(put(range).await, StatusCode::NO_CONTENT);
+        app.call("POST", "/api/instances", Some(vm("b"))).await;
+        let nic = json!({"network": "default"});
+        let (st, v) = app.call("POST", "/api/instances/a/nics", Some(nic)).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let n = net().await;
+        let seen: Vec<_> = n["leases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["ip"].as_str().unwrap(),
+                    l["instance"].as_str().unwrap(),
+                    l["slot"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("10.77.0.2", "a", 0),
+                ("10.77.0.100", "b", 0),
+                ("10.77.0.101", "a", 1)
+            ]
+        );
+        assert_eq!((&n["free"], &n["comment"]), (&json!(0), &json!("Casa")));
+        let (st, _) = app.call("POST", "/api/instances", Some(vm("c"))).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(put(json!({})).await, StatusCode::NO_CONTENT);
+        assert_eq!(net().await["free"], 250);
+    }
 
     #[tokio::test]
     async fn join_token_works_once_and_expires() {

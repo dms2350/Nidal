@@ -1206,7 +1206,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        put: operations["update_network"];
         post?: never;
         delete: operations["delete_network"];
         options?: never;
@@ -2926,6 +2926,15 @@ export interface components {
             instance: string;
             /** @description `null` en una red puente: la IP la da el DHCP de la red física. */
             ip?: string | null;
+            mac: string;
+            model: string;
+            /**
+             * Format: int64
+             * @description 0 es la tarjeta principal; las demás, desde 1.
+             */
+            slot: number;
+            /** @description ID de la VM. */
+            vm: string;
         };
         /** @description Una línea del registro de un nodo. */
         LogEntry: {
@@ -2976,7 +2985,14 @@ export interface components {
              */
             store: string;
         };
-        NetworkView: {
+        /** @description Lo que se puede cambiar de una red. */
+        NetworkDetails: {
+            comment?: string;
+            range_end?: string | null;
+            /** @description En una red interna, primera y última IP que reparte Nidal; sin ellas, toda la subred. */
+            range_start?: string | null;
+        };
+        NetworkView: components["schemas"]["NetworkDetails"] & {
             /** @description En una red puente: si el bridge existe ahora en el host. */
             available: boolean;
             bridge: string;
@@ -2985,7 +3001,7 @@ export interface components {
             dns: string[];
             /**
              * Format: int32
-             * @description IPs asignables que quedan (sin el gateway ni el broadcast).
+             * @description IPs de las que reparte Nidal que quedan.
              */
             free: number;
             gateway: string;
@@ -7879,6 +7895,59 @@ export interface operations {
             };
             /** @description Ya hay una red con ese nombre o esa VLAN, la subred se cruza con otra o con una del host, o el nodo no tiene la red `lan` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre de la red */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkDetails"];
+            };
+        };
+        responses: {
+            /** @description Cambiada; las IPs ya asignadas no cambian, aunque queden fuera del rango */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Comentario o rango no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

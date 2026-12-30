@@ -18,8 +18,8 @@
 	let tagged = $derived(byTag(all));
 	const item = 'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
 	const branch = 'ml-3 border-l border-slate-200 pl-1';
-	// En la ficha de un almacén, el elegido es él, no el nodo desde el que se entró.
-	let onStore = $derived(page.url.pathname.startsWith('/stores/'));
+	// En la ficha de un almacén o de una red, lo elegido es eso, no el nodo desde el que se entró.
+	let onStore = $derived(/^\/(stores|network)\//.test(page.url.pathname));
 	const here = (href: string) => (onStore && href === page.url.pathname + page.url.search ? 'page' : undefined);
 	const sel = (kind: string, id?: string) =>
 		!onStore && (kind === 'dc' ? ctx.kind === 'dc' : ctx.kind === kind && 'id' in ctx && ctx.id === id) ? 'page' : undefined;
@@ -61,8 +61,9 @@
 
 {#snippet netItems(node?: string)}
 	{#each networks as net (net.name)}
+		{@const href = `/network/${net.name}${q(node)}`}
 		<li class="flex">
-			<a href="/network{q(node)}" class="{item} text-slate-600" title={t('tree.network', { name: net.name })}>
+			<a {href} class="{item} text-slate-600" aria-current={here(href)} title={t('tree.network', { name: net.name })}>
 				<Icon name="net" size={14} /><span class="truncate">{net.name}</span>
 			</a>
 		</li>

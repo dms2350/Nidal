@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.55.1"
+    "version": "0.56.0"
   },
   "paths": {
     "/api/about": {
@@ -3693,6 +3693,47 @@
       }
     },
     "/api/networks/{name}": {
+      "put": {
+        "operationId": "update_network",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la red",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiada; las IPs ya asignadas no cambian, aunque queden fuera del rango"
+          },
+          "400": {
+            "description": "Comentario o rango no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
       "delete": {
         "operationId": "delete_network",
         "parameters": [
@@ -8603,7 +8644,11 @@
       "Lease": {
         "type": "object",
         "required": [
-          "instance"
+          "instance",
+          "vm",
+          "slot",
+          "mac",
+          "model"
         ],
         "properties": {
           "instance": {
@@ -8615,6 +8660,21 @@
               "null"
             ],
             "description": "`null` en una red puente: la IP la da el DHCP de la red física."
+          },
+          "mac": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 es la tarjeta principal; las demás, desde 1."
+          },
+          "vm": {
+            "type": "string",
+            "description": "ID de la VM."
           }
         }
       },
@@ -8757,75 +8817,104 @@
           }
         }
       },
-      "NetworkView": {
+      "NetworkDetails": {
         "type": "object",
-        "required": [
-          "name",
-          "bridge",
-          "kind",
-          "available",
-          "cidr",
-          "gateway",
-          "dns",
-          "used",
-          "free",
-          "leases"
-        ],
+        "description": "Lo que se puede cambiar de una red.",
         "properties": {
-          "available": {
-            "type": "boolean",
-            "description": "En una red puente: si el bridge existe ahora en el host."
-          },
-          "bridge": {
+          "comment": {
             "type": "string"
           },
-          "cidr": {
-            "type": "string"
-          },
-          "dns": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "DNS que reciben las VMs."
-          },
-          "free": {
-            "type": "integer",
-            "format": "int32",
-            "description": "IPs asignables que quedan (sin el gateway ni el broadcast).",
-            "minimum": 0
-          },
-          "gateway": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "description": "`nat` (interna, con IPAM, NAT y DHCP de Nidal) o `bridge` (puente a la red física)."
-          },
-          "leases": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Lease"
-            }
-          },
-          "name": {
-            "type": "string"
-          },
-          "used": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "vlan": {
+          "range_end": {
             "type": [
-              "integer",
+              "string",
+              "null"
+            ]
+          },
+          "range_start": {
+            "type": [
+              "string",
               "null"
             ],
-            "format": "int32",
-            "description": "Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.",
-            "minimum": 0
+            "description": "En una red interna, primera y última IP que reparte Nidal; sin ellas, toda la subred."
           }
         }
+      },
+      "NetworkView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NetworkDetails"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "bridge",
+              "kind",
+              "available",
+              "cidr",
+              "gateway",
+              "dns",
+              "used",
+              "free",
+              "leases"
+            ],
+            "properties": {
+              "available": {
+                "type": "boolean",
+                "description": "En una red puente: si el bridge existe ahora en el host."
+              },
+              "bridge": {
+                "type": "string"
+              },
+              "cidr": {
+                "type": "string"
+              },
+              "dns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "DNS que reciben las VMs."
+              },
+              "free": {
+                "type": "integer",
+                "format": "int32",
+                "description": "IPs de las que reparte Nidal que quedan.",
+                "minimum": 0
+              },
+              "gateway": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "description": "`nat` (interna, con IPAM, NAT y DHCP de Nidal) o `bridge` (puente a la red física)."
+              },
+              "leases": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              },
+              "name": {
+                "type": "string"
+              },
+              "used": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "vlan": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Etiqueta 802.1Q si es una VLAN sobre el puente de `lan`; su `bridge` es `<puente>.<vlan>`.",
+                "minimum": 0
+              }
+            }
+          }
+        ]
       },
       "NewSshKey": {
         "type": "object",

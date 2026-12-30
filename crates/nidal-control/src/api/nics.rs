@@ -1,6 +1,7 @@
 //! Tarjetas de red adicionales (slots 1 a 7). La principal (slot 0) se crea con la VM.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::net::Ipv4Addr;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -17,7 +18,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::api::disks::node_error;
 use crate::api::history;
-use crate::api::instances::{fetch_instance, from_db, load_spec, pick_ip, resolve_as, to_db};
+use crate::api::instances::{assignable, fetch_instance, from_db, load_spec, resolve_as, to_db};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -208,6 +209,35 @@ async fn delete_row(s: &AppState, id: Uuid, slot: u8) -> Result<bool, ApiError> 
     Ok(done.rows_affected() > 0)
 }
 
+/// Primera IP libre de las que Nidal reparte en la red interna `(net_id, name)`.
+pub(crate) async fn free_ip(
+    tx: &mut sqlx::SqliteConnection,
+    net_id: &str,
+    name: &str,
+) -> Result<String, ApiError> {
+    let (cidr, gateway, start, end): (String, String, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT cidr, gateway, range_start, range_end FROM networks WHERE id = ?")
+            .bind(net_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let used: HashSet<String> =
+        sqlx::query_scalar("SELECT ip FROM nics WHERE network_id = ? AND ip IS NOT NULL")
+            .bind(net_id)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
+    assignable(&cidr, &gateway, ip_range(start, end))
+        .map(|ip| ip.to_string())
+        .find(|ip| !used.contains(ip))
+        .ok_or_else(|| ApiError::Conflict(format!("no quedan IPs libres en la red {name}")))
+}
+
+/// Rango guardado de una red; sin él, toda la subred.
+pub(crate) fn ip_range(start: Option<String>, end: Option<String>) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    Some((start?.parse().ok()?, end?.parse().ok()?))
+}
+
 /// Id de la red y, si es NAT, una IP libre suya.
 async fn net_and_ip(
     tx: &mut sqlx::SqliteConnection,
@@ -215,7 +245,7 @@ async fn net_and_ip(
 ) -> Result<(String, Option<String>), ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let net = sqlx::query!(
-        r#"SELECT id AS "id!", cidr AS "cidr!", gateway AS "gateway!", kind AS "kind!" FROM networks WHERE project_id = ? AND name = ?"#,
+        r#"SELECT id AS "id!", kind AS "kind!" FROM networks WHERE project_id = ? AND name = ?"#,
         project,
         name
     )
@@ -225,16 +255,8 @@ async fn net_and_ip(
     if net.kind != "nat" {
         return Ok((net.id, None));
     }
-    let taken: Vec<String> =
-        sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .flatten()
-            .collect();
-    let ip = pick_ip(&net.cidr, &net.gateway, &taken)
-        .ok_or_else(|| ApiError::Conflict(format!("no quedan IPs libres en la red {name}")))?;
-    Ok((net.id, Some(ip.to_string())))
+    let ip = free_ip(tx, &net.id, name).await?;
+    Ok((net.id, Some(ip)))
 }
 
 fn ip_error(message: impl Into<String>) -> ApiError {

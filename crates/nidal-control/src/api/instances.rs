@@ -75,14 +75,27 @@ pub(crate) fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
     Some((ip.parse().ok()?, prefix))
 }
 
-/// Primera IP libre desde `.2`, sin el gateway ni el broadcast.
-pub(crate) fn pick_ip(cidr: &str, gateway: &str, used: &[String]) -> Option<Ipv4Addr> {
+/// IPs que Nidal reparte en una red interna: las de `range`, o todas las de equipo, sin la de la puerta.
+pub(crate) fn assignable(
+    cidr: &str,
+    gateway: &str,
+    range: Option<(Ipv4Addr, Ipv4Addr)>,
+) -> impl Iterator<Item = Ipv4Addr> {
+    let (first, last) = host_range(cidr).unwrap_or((1, 0));
+    let (from, to) = range.map_or((first, last), |(a, b)| {
+        (u32::from(a).max(first), u32::from(b).min(last))
+    });
+    let gateway = gateway.parse().ok();
+    (from..=to)
+        .map(Ipv4Addr::from)
+        .filter(move |ip| Some(*ip) != gateway)
+}
+
+/// Primera y última IP de equipo de una subred.
+pub(crate) fn host_range(cidr: &str) -> Option<(u32, u32)> {
     let (base, prefix) = parse_cidr(cidr)?;
     let mask = u32::MAX << (32 - u32::from(prefix));
-    let (network, broadcast) = (u32::from(base) & mask, u32::from(base) | !mask);
-    (network + 1..broadcast)
-        .map(Ipv4Addr::from)
-        .find(|ip| ip.to_string() != gateway && !used.contains(&ip.to_string()))
+    Some(((u32::from(base) & mask) + 1, (u32::from(base) | !mask) - 1))
 }
 
 /// El nodo con más memoria libre; a igualdad, el local y luego el primero por nombre.
@@ -1519,7 +1532,7 @@ async fn create_instance(
         }
         let net_name = req.network.as_deref().unwrap_or("default");
         let net = sqlx::query!(
-            r#"SELECT id AS "id!", cidr AS "cidr!", gateway AS "gateway!", kind AS "kind!" FROM networks WHERE project_id = ? AND name = ?"#,
+            r#"SELECT id AS "id!", kind AS "kind!" FROM networks WHERE project_id = ? AND name = ?"#,
             project,
             net_name
         )
@@ -1531,17 +1544,8 @@ async fn create_instance(
             if req.ip.is_some() {
                 return Err(super::nics::nat_ip_error(net_name));
             }
-            let used: Vec<String> =
-                sqlx::query_scalar!("SELECT ip FROM nics WHERE network_id = ?", net.id)
-                    .fetch_all(&mut *tx)
-                    .await?
-                    .into_iter()
-                    .flatten()
-                    .collect();
-            let ip = pick_ip(&net.cidr, &net.gateway, &used).ok_or_else(|| {
-                ApiError::Conflict(format!("no quedan IPs libres en la red {net_name}"))
-            })?;
-            (Some(ip.to_string()), None, None)
+            let ip = super::nics::free_ip(&mut tx, &net.id, net_name).await?;
+            (Some(ip), None, None)
         } else if let (Some(cidr), Some(gw)) = (&req.ip, &req.gateway) {
             let (addr, prefix) =
                 super::nics::fixed_ip(&mut tx, (&net.id, net_name), cidr, &sid).await?;
@@ -2803,18 +2807,13 @@ mod tests {
     }
 
     #[test]
-    fn ipam_skips_gateway_and_used() {
-        let used = vec!["10.77.0.2".to_owned(), "10.77.0.3".to_owned()];
-        assert_eq!(
-            pick_ip("10.77.0.0/24", "10.77.0.1", &[]),
-            Some(Ipv4Addr::new(10, 77, 0, 2))
-        );
-        assert_eq!(
-            pick_ip("10.77.0.0/24", "10.77.0.1", &used),
-            Some(Ipv4Addr::new(10, 77, 0, 4))
-        );
+    fn assignable_ips_skip_the_gateway_and_follow_the_range() {
+        let ip = |n| Ipv4Addr::new(10, 0, 0, n);
         // /29: hosts .1 (gateway) a .6; broadcast .7
-        let all: Vec<String> = (2..=6).map(|i| format!("10.0.0.{i}")).collect();
-        assert_eq!(pick_ip("10.0.0.0/29", "10.0.0.1", &all), None);
+        let ips = |range| assignable("10.0.0.0/29", "10.0.0.1", range).collect::<Vec<_>>();
+        assert_eq!(ips(None), [ip(2), ip(3), ip(4), ip(5), ip(6)]);
+        assert_eq!(ips(Some((ip(4), ip(5)))), [ip(4), ip(5)]);
+        assert_eq!(ips(Some((ip(1), ip(2)))), [ip(2)]);
+        assert_eq!(assignable("x", "", None).count(), 0);
     }
 }

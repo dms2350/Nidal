@@ -1,0 +1,27 @@
+# Nidal: plan de la v0.56 (redes, buscador y nodos)
+
+> Fecha: 2026-12-29. Punto de partida: v0.55.1.
+> Objetivo: ver y ajustar cada red desde su ficha, un buscador con columnas y orden, y unir un nodo sin tanta consola.
+
+## Partes
+
+- **v0.56.0. Redes:** ficha de cada red, con sus tarjetas, y qué IPs reparte Nidal.
+- **v0.56.1. Buscador:** elegir columnas, ordenar por ellas y ver el uso.
+- **v0.56.2. Unir un nodo desde la web.**
+
+## Decisiones de la v0.56.0
+
+- **D1. El rango dice qué IPs reparte Nidal,** no cuáles acepta el DHCP: el DHCP solo responde a las tarjetas que Nidal conoce. Lo que queda fuera del rango sirve para poner IPs a mano dentro de una VM.
+- **D2. Cambiar el rango no toca las IPs ya asignadas,** aunque queden fuera.
+- **D3. La ficha sale de `GET /api/networks`,** que ahora trae cada tarjeta con su VM, su MAC y su modelo.
+
+Campos del mapeo dejados fuera de la v0.56.0:
+
+- Aislar entre sí las VMs de una red: hay que cambiar el agente (puertos aislados del puente), y va aparte.
+- Permisos por red: los roles son para todo o para una VM.
+- Cambiar la subred, la puerta o el DNS de una red con VMs: les cambiaría la IP.
+- DNS externo, IPAM externo, QinQ, VXLAN, EVPN, BGP y fabrics: fuera por ligereza.
+
+## Pruebas
+
+v0.56.0: el rango limita la IP siguiente y las que quedan, no toca las asignadas y no admite IPs de fuera de la subred ni al revés. En un navegador: la lista, la ficha, el rango, el comentario, borrar una red y llegar desde el árbol.
