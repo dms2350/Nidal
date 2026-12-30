@@ -17,13 +17,19 @@ const PORTS: [&str; 3] = ["2", "3", "4"];
 const HUB: &str = "09";
 
 /// Lo que el nodo tiene montado o usa como intercambio: `mayor:menor` y nombre del dispositivo.
-struct Mounted {
+pub(crate) struct Mounted {
     numbers: Vec<String>,
     names: Vec<String>,
 }
 
 impl Mounted {
-    fn parse(mountinfo: &str, swaps: &str) -> Self {
+    pub(crate) fn now() -> std::io::Result<Self> {
+        let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
+        let swaps = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
+        Ok(Self::parse(&mounts, &swaps))
+    }
+
+    pub(crate) fn parse(mountinfo: &str, swaps: &str) -> Self {
         let source = |l: &str| {
             let (_, tail) = l.split_once(" - ")?;
             tail.split_whitespace().nth(1).map(str::to_owned)
@@ -49,14 +55,14 @@ fn read(p: &Path) -> Option<String> {
     Some(s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-fn entries(dir: &Path) -> Vec<std::fs::DirEntry> {
+pub(crate) fn entries(dir: &Path) -> Vec<std::fs::DirEntry> {
     std::fs::read_dir(dir)
         .map(|d| d.flatten().collect())
         .unwrap_or_default()
 }
 
 /// ¿Usa el nodo un disco (montado, intercambio, LVM o RAID) o una tarjeta de red de este dispositivo?
-fn in_use(sys: &Path, device: &Path, mounted: &Mounted) -> bool {
+pub(crate) fn in_use(sys: &Path, device: &Path, mounted: &Mounted) -> bool {
     let of_device = |e: &std::fs::DirEntry| {
         std::fs::canonicalize(e.path()).is_ok_and(|real| real.starts_with(device))
     };
@@ -103,9 +109,7 @@ fn list_in(sys: &Path, mounted: &Mounted) -> Vec<UsbDevice> {
 }
 
 pub fn list() -> anyhow::Result<Vec<UsbDevice>> {
-    let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
-    let swaps = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
-    Ok(list_in(Path::new("/sys"), &Mounted::parse(&mounts, &swaps)))
+    Ok(list_in(Path::new("/sys"), &Mounted::now()?))
 }
 
 /// `id` del dispositivo en QEMU, que no admite dos puntos.

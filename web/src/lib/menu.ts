@@ -102,6 +102,8 @@ export function nodeMenu(id: string): Item[] {
 		{ href: `/images${q}`, label: 'nav.images', icon: 'image', need: 'Datastore.Audit' },
 		{ href: `/storage${q}`, label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' },
 		{ href: `/disks${q}`, label: 'nav.hostDisks', icon: 'gauge', need: 'Sys.Audit' },
+		{ href: `/folders${q}`, label: 'nav.folders', icon: 'notes', need: 'Sys.Audit' },
+		{ href: `/pci${q}`, label: 'nav.pci', icon: 'chip', need: 'Sys.Audit' },
 		{ href: `/network${q}`, label: 'nav.networks', icon: 'net' },
 		{ href: `/system${q}`, label: 'nav.system', icon: 'sliders', need: 'Sys.Audit' },
 		{ href: `/updates${q}`, label: 'nav.updates', icon: 'history', need: 'Sys.Audit' },

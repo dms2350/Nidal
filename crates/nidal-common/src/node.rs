@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, HostSettings,
     HostSsh, HostUpdates, ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec,
-    ObservedState, PowerAction, Progress, RuntimeInfo, Service, SetHostSettings, SnapshotOp,
-    SshChange, StopPlan, UpdateAction, UsbDevice, VmCounters, VmFirewall,
+    ObservedState, PciDevice, PowerAction, Progress, RuntimeInfo, Service, SetHostSettings,
+    SnapshotOp, SshChange, StopPlan, UpdateAction, UsbDevice, VmCounters, VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -99,6 +99,12 @@ pub struct StaleRam;
      (se llama SVM en AMD y VT-x en Intel), o el módulo kvm no se ha cargado"
 )]
 pub struct NoKvm;
+
+/// La VM no puede arrancar por una carpeta compartida (se borró, falta `virtiofsd`); el control lo
+/// traduce a 409.
+#[derive(Debug, thiserror::Error)]
+#[error("carpeta compartida {0}")]
+pub struct FolderError(pub String);
 
 /// Errores de imagen que el control traduce a códigos HTTP (se recuperan con `downcast_ref`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
@@ -260,6 +266,9 @@ pub trait NodeApi: Send + Sync {
     /// Cómo apagar esta VM en marcha si se apaga el nodo. Parada, no hace nada.
     async fn set_stop_plan(&self, id: Uuid, plan: StopPlan) -> anyhow::Result<()>;
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>>;
+    async fn pci_devices(&self) -> anyhow::Result<Vec<PciDevice>>;
+    /// ¿Puede compartir esa carpeta con una VM? El error dice por qué no.
+    async fn check_folder(&self, path: &str) -> anyhow::Result<()>;
     /// Discos físicos, con su salud. Tarda lo que tarden en contestar, como mucho unos segundos.
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>>;
     /// Hace del disco `disk` un pool de volúmenes finos, `<name>/vms`. Se niega si no está vacío.

@@ -4262,6 +4262,134 @@
         }
       }
     },
+    "/api/nodes/{id}/folders": {
+      "get": {
+        "summary": "Carpetas de un nodo que se pueden dar a sus VMs.",
+        "operationId": "list_folders",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SharedFolder"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe el nodo"
+          }
+        }
+      },
+      "post": {
+        "summary": "Ofrece una carpeta del nodo a sus VMs. No la crea ni cambia lo que tiene.",
+        "operationId": "create_folder",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSharedFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Añadida"
+          },
+          "400": {
+            "description": "Nombre, ruta o comentario no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe el nodo"
+          },
+          "409": {
+            "description": "Ya hay una con ese nombre, o el nodo no puede compartirla: no existe o es del sistema"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/folders/{name}": {
+      "delete": {
+        "summary": "Deja de ofrecerla. Lo que tiene dentro no se toca.",
+        "operationId": "delete_folder",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la carpeta compartida",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitada"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "La usa alguna VM"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/log": {
       "get": {
         "summary": "Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo.",
@@ -4401,6 +4529,46 @@
           },
           "400": {
             "description": "Periodo no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/pci": {
+      "get": {
+        "summary": "Dispositivos PCI de un nodo, con su grupo IOMMU. Solo para verlos: aún no se pueden dar a una VM.",
+        "operationId": "list_pci",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PciDevice"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "Sin credenciales"
@@ -8087,6 +8255,21 @@
           "uefi"
         ]
       },
+      "FolderUse": {
+        "type": "object",
+        "description": "Carpeta compartida de un nodo, en una VM.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          }
+        }
+      },
       "FwAction": {
         "type": "string",
         "description": "Qué hace una regla del cortafuegos con el tráfico que coincide.",
@@ -8802,6 +8985,7 @@
           "rtc_local",
           "boot_order",
           "usb",
+          "folders",
           "template"
         ],
         "properties": {
@@ -8893,6 +9077,13 @@
           },
           "firmware": {
             "$ref": "#/components/schemas/Firmware"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderUse"
+            },
+            "description": "Carpetas compartidas de su nodo que usa. Dentro: `mount -t virtiofs <name> <carpeta>`."
           },
           "gateway": {
             "type": [
@@ -9631,6 +9822,26 @@
           }
         ]
       },
+      "NewSharedFolder": {
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Minúsculas, cifras, `-` y `_`, hasta 32. Dentro de la VM, `mount -t virtiofs <name> <carpeta>`."
+          },
+          "path": {
+            "type": "string",
+            "description": "Ruta absoluta de una carpeta que ya existe en el nodo."
+          }
+        }
+      },
       "NewSshKey": {
         "type": "object",
         "required": [
@@ -10086,6 +10297,55 @@
           }
         }
       },
+      "PciDevice": {
+        "type": "object",
+        "description": "Dispositivo PCI de un nodo. Los textos, vacíos si no se saben.",
+        "required": [
+          "address",
+          "id",
+          "vendor",
+          "name",
+          "class",
+          "driver",
+          "in_use"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "`dominio:bus:dispositivo.función`."
+          },
+          "class": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "string",
+            "description": "Controlador que lo usa en el nodo."
+          },
+          "id": {
+            "type": "string",
+            "description": "`fabricante:modelo`, en hexadecimal."
+          },
+          "in_use": {
+            "type": "boolean",
+            "description": "De él cuelga un disco o una red que el nodo está usando."
+          },
+          "iommu_group": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Los de un mismo grupo solo se pueden dar juntos a una VM; `null` si el nodo no tiene IOMMU.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          }
+        }
+      },
       "Point": {
         "type": "object",
         "description": "Tasas de una VM entre dos muestras.",
@@ -10528,6 +10788,33 @@
         "properties": {
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "SharedFolder": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "comment",
+          "vms"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "vms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "VMs que la usan."
           }
         }
       },
@@ -11244,6 +11531,16 @@
                 "type": "null"
               }
             ]
+          },
+          "folders": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/FolderUse"
+            },
+            "description": "Carpetas compartidas de su nodo que usa la VM, hasta 4. Reemplaza la lista entera; solo con la VM\napagada. Añadir una, o dejar escribir en ella, exige también Sys.Modify."
           },
           "ha": {
             "type": [

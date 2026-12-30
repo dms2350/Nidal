@@ -1428,6 +1428,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Carpetas de un nodo que se pueden dar a sus VMs. */
+        get: operations["list_folders"];
+        put?: never;
+        /** Ofrece una carpeta del nodo a sus VMs. No la crea ni cambia lo que tiene. */
+        post: operations["create_folder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/folders/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deja de ofrecerla. Lo que tiene dentro no se toca. */
+        delete: operations["delete_folder"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/log": {
         parameters: {
             query?: never;
@@ -1454,6 +1489,23 @@ export interface paths {
         };
         /** Uso de un nodo cualquiera, para sus gráficas. */
         get: operations["metrics_of_node"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/pci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dispositivos PCI de un nodo, con su grupo IOMMU. Solo para verlos: aún no se pueden dar a una VM. */
+        get: operations["list_pci"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2703,6 +2755,11 @@ export interface components {
         };
         /** @enum {string} */
         Firmware: "bios" | "uefi";
+        /** @description Carpeta compartida de un nodo, en una VM. */
+        FolderUse: {
+            name: string;
+            read_only?: boolean;
+        };
         /**
          * @description Qué hace una regla del cortafuegos con el tráfico que coincide.
          * @enum {string}
@@ -2966,6 +3023,8 @@ export interface components {
             /** @description Tarjetas de red además de la principal. */
             extra_nics: components["schemas"]["ExtraNicView"][];
             firmware: components["schemas"]["Firmware"];
+            /** @description Carpetas compartidas de su nodo que usa. Dentro: `mount -t virtiofs <name> <carpeta>`. */
+            folders: components["schemas"]["FolderUse"][];
             gateway?: string | null;
             /** @description Alta disponibilidad: si su nodo cae, se enciende en otro. */
             ha: boolean;
@@ -3236,6 +3295,13 @@ export interface components {
             /** @description Nodo que guardará la réplica. */
             node_id: string;
         };
+        NewSharedFolder: {
+            comment?: string;
+            /** @description Minúsculas, cifras, `-` y `_`, hasta 32. Dentro de la VM, `mount -t virtiofs <name> <carpeta>`. */
+            name: string;
+            /** @description Ruta absoluta de una carpeta que ya existe en el nodo. */
+            path: string;
+        };
         NewSshKey: {
             fingerprint: string;
             /** @description En formato OpenSSH, cifrada con la frase. Solo se entrega esta vez. */
@@ -3411,6 +3477,25 @@ export interface components {
             security: boolean;
             summary: string;
         };
+        /** @description Dispositivo PCI de un nodo. Los textos, vacíos si no se saben. */
+        PciDevice: {
+            /** @description `dominio:bus:dispositivo.función`. */
+            address: string;
+            class: string;
+            /** @description Controlador que lo usa en el nodo. */
+            driver: string;
+            /** @description `fabricante:modelo`, en hexadecimal. */
+            id: string;
+            /** @description De él cuelga un disco o una red que el nodo está usando. */
+            in_use: boolean;
+            /**
+             * Format: int32
+             * @description Los de un mismo grupo solo se pueden dar juntos a una VM; `null` si el nodo no tiene IOMMU.
+             */
+            iommu_group?: number | null;
+            name: string;
+            vendor: string;
+        };
         /** @description Tasas de una VM entre dos muestras. */
         Point: {
             /**
@@ -3568,6 +3653,13 @@ export interface components {
         };
         SetPassword: {
             password: string;
+        };
+        SharedFolder: {
+            comment: string;
+            name: string;
+            path: string;
+            /** @description VMs que la usan. */
+            vms: string[];
         };
         /** @description Una línea de los datos S.M.A.R.T.; un NVMe solo tiene nombre y dato. */
         SmartValue: {
@@ -3840,6 +3932,11 @@ export interface components {
              */
             disk_gb?: number | null;
             display?: components["schemas"]["Display"] | null;
+            /**
+             * @description Carpetas compartidas de su nodo que usa la VM, hasta 4. Reemplaza la lista entera; solo con la VM
+             *     apagada. Añadir una, o dejar escribir en ella, exige también Sys.Modify.
+             */
+            folders?: components["schemas"]["FolderUse"][] | null;
             /** @description Alta disponibilidad: solo con discos compartidos y la VM apagada. */
             ha?: boolean | null;
             /** Format: int32 */
@@ -8946,6 +9043,160 @@ export interface operations {
             };
         };
     };
+    list_folders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedFolder"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el nodo */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSharedFolder"];
+            };
+        };
+        responses: {
+            /** @description Añadida */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre, ruta o comentario no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el nodo */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya hay una con ese nombre, o el nodo no puede compartirla: no existe o es del sistema */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Nombre de la carpeta compartida */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitada */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La usa alguna VM */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     read_log: {
         parameters: {
             query?: {
@@ -9041,6 +9292,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_pci: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PciDevice"][];
+                };
             };
             /** @description Sin credenciales */
             401: {

@@ -19,7 +19,7 @@ describe('menú', () => {
 		// Cada uno gestiona sus propios tokens.
 		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.permissions')?.children?.map((i) => i.href)).toEqual(['/tokens']);
 		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.storage')?.children?.map((i) => i.href)).toEqual(['/backups']);
-		expect(visible(nodeMenu('n1'), () => true)).toHaveLength(10);
+		expect(visible(nodeMenu('n1'), () => true)).toHaveLength(12);
 	});
 
 	it('marca el enlace activo', () => {

@@ -27,7 +27,8 @@ VM_USER=nidal
 
 # shellcheck source=tests/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-trap cleanup EXIT
+SHARE="$(mktemp -d /srv/nidal-e2e.XXXXXX)"
+trap 'code=$?; set +e; rm -rf --one-file-system "$SHARE"; (exit "$code"); cleanup' EXIT
 
 ssh_vm() {
   ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
@@ -190,6 +191,51 @@ sleep 15
 ! ssh_vm true 2>/dev/null || fail "la VM arrancó con el cable puesto"
 nic '"link_down": false'
 wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió al conectar el cable"
+
+log "8d. carpetas compartidas (virtiofs)"
+if [ -x /usr/libexec/virtiofsd ]; then
+  mkdir "$SHARE/rw" "$SHARE/ro"
+  echo del-nodo | tee "$SHARE/rw/a" >"$SHARE/ro/a"
+  folder() { # folder <nombre> <ruta>
+    curl -fsS --cacert "$WORK/tls/ca.pem" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+      -X POST -d "{\"name\": \"$1\", \"path\": \"$2\"}" "$SERVER_URL/api/nodes/local/folders"
+  }
+  ! folder sistema /etc 2>/dev/null || fail "se puede compartir /etc"
+  ! folder datos "$WORK" 2>/dev/null || fail "se puede compartir la carpeta de datos de Nidal"
+  folder escribir "$SHARE/rw"
+  folder leer "$SHARE/ro"
+  nidal vm stop e2e
+  api PATCH "" -d '{"folders": [{"name": "escribir"}, {"name": "leer", "read_only": true}]}'
+  nidal vm start e2e
+  wait_ssh "$(now)" 60 >/dev/null || fail "SSH no volvió con las carpetas"
+  mount_both() {
+    ssh_vm 'sudo mkdir -p /mnt/rw /mnt/ro && sudo mount -t virtiofs escribir /mnt/rw && sudo mount -t virtiofs leer /mnt/ro'
+  }
+  mount_both || fail "la VM no monta las carpetas"
+  [ "$(ssh_vm cat /mnt/rw/a /mnt/ro/a | sort -u)" = del-nodo ] || fail "la VM no lee lo que hay en el nodo"
+  ssh_vm 'echo de-la-vm | sudo tee /mnt/rw/b >/dev/null && sudo sync' || fail "la VM no escribe"
+  [ "$(cat "$SHARE/rw/b")" = de-la-vm ] || fail "lo escrito en la VM no llega al nodo"
+  ! ssh_vm 'sudo touch /mnt/ro/b' 2>/dev/null || fail "la VM escribe en la de solo lectura"
+  # Un enlace a fuera de la carpeta se queda en la VM.
+  ln -s "$WORK" "$SHARE/rw/fuera"
+  ! ssh_vm "sudo ls /mnt/rw/fuera/" 2>/dev/null || fail "la VM sale de la carpeta por un enlace"
+  # QEMU sigue siendo el mismo: las carpetas también.
+  b4="$(boot_id)"
+  ssh_vm sudo sync
+  api POST /reset
+  rebooted "$b4" || fail "la VM no volvió tras reset"
+  mount_both || fail "la VM no monta las carpetas tras reset"
+  [ "$(ssh_vm cat /mnt/rw/b)" = de-la-vm ] || fail "la VM no lee la carpeta tras reset"
+  nidal vm stop e2e
+  # Si la carpeta ya no está, no se enciende y dice por qué.
+  mv "$SHARE/ro" "$SHARE/otra"
+  out="$(nidal vm start e2e 2>&1 || true)"
+  [[ "$out" == *"$SHARE/ro"* ]] || fail "encender sin la carpeta no dice cuál falta: $out"
+  mv "$SHARE/otra" "$SHARE/ro"
+  [ -z "$(systemctl list-units --no-legend "nidal-fs-$ID-*")" ] || fail "virtiofsd sigue en marcha con la VM apagada"
+else
+  log "sin virtiofsd: se omite"
+fi
 
 log "9. delete"
 nidal vm delete e2e

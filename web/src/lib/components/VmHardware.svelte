@@ -1,12 +1,12 @@
 <script lang="ts" module>
 	/** Lo que se edita o se añade en la ventana. */
-	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'add-usb' | 'move' } | { kind: 'cd' | 'disk' | 'give' | 'nic'; slot: number };
+	type Target = { kind: 'vcpus' | 'memory' | 'cpu' | 'secure_boot' | 'tpm' | 'cpu_limit' | 'display' | 'balloon' | 'add-disk' | 'add-nic' | 'add-usb' | 'add-folder' | 'move' } | { kind: 'cd' | 'disk' | 'give' | 'nic'; slot: number };
 </script>
 
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel, type UsbDevice } from '#lib/api/client.ts';
+	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel, type SharedFolder, type UsbDevice } from '#lib/api/client.ts';
 	import { CPU_MODELS, NIC_MODELS, formatIp } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -50,6 +50,7 @@
 
 	/** Los del nodo; vacío si no se pueden ver. */
 	let usb = $state<UsbDevice[]>([]);
+	let folders = $state<SharedFolder[]>([]);
 
 	const base = $derived(`/api/instances/${vm.id}`);
 	let st = $derived(vm.observed_state);
@@ -141,6 +142,13 @@
 			on = false;
 			loadUsb().catch((e) => (error = errorText(e)));
 		}
+		if (x.kind === 'add-folder') {
+			on = false;
+			api<SharedFolder[]>('GET', `/api/nodes/${vm.node}/folders`).then(
+				(all) => (folders = all),
+				(e) => (error = errorText(e))
+			);
+		}
 		if (x.kind === 'add-disk') number = 10;
 		if (x.kind === 'add-nic') {
 			choice = 'default';
@@ -197,6 +205,8 @@
 				const d = usb.find((d) => d.port === choice)!;
 				return api('PATCH', base, { usb: [...vm.usb, on ? d.port : d.id] });
 			}
+			case 'add-folder':
+				return api('PATCH', base, { folders: [...vm.folders, { name: choice, read_only: on }] });
 			case 'move':
 				return api<{ task_id: string }>('POST', `${base}/move-store`, { store: choice }).then((r) => goto(`/tasks/${r.task_id}`));
 		}
@@ -264,6 +274,8 @@
 				return t('vmd.addNic');
 			case 'add-usb':
 				return t('hw.addUsb');
+			case 'add-folder':
+				return t('hw.addFolder');
 			case 'move':
 				return t('vmd.moveDisks');
 		}
@@ -295,6 +307,7 @@
 		<button type="button" class="btn btn-sm" title={noNics} disabled={busy || !!noNics || vm.extra_nics.length >= 7} onclick={() => open({ kind: 'add-nic' })}>{t('vmd.addNic')}</button>
 		{#if can('Sys.Modify') && can('Sys.Audit')}
 			<button type="button" class="btn btn-sm" title={vm.ha ? t('hw.usbNoHa') : noResources} disabled={busy || vm.ha || !!noResources || vm.usb.length >= 3} onclick={() => open({ kind: 'add-usb' })}>{t('hw.addUsb')}</button>
+			<button type="button" class="btn btn-sm" title={vm.ha ? t('hw.folderNoHa') : noFixed} disabled={busy || vm.ha || !!noFixed || vm.folders.length >= 4} onclick={() => open({ kind: 'add-folder' })}>{t('hw.addFolder')}</button>
 		{/if}
 		{#if moveTargets.length && can('Datastore.Allocate')}
 			<button type="button" class="btn btn-sm" title={off ? undefined : t('vmd.stopToMove')} disabled={busy || !off} onclick={() => open({ kind: 'move' })}>{t('vmd.moveDisks')}</button>
@@ -328,6 +341,15 @@
 						<td class="w-full py-2 pr-4">{usbLabel(ref)}</td>
 						<td class="py-2 text-right whitespace-nowrap">
 							<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: USB {ref}" title={noResources} disabled={busy || !!noResources} onclick={() => confirm(t('hw.confirmRemoveUsb', { device: usbLabel(ref), vm: vm.name })) && act(() => api('PATCH', base, { usb: vm.usb.filter((d) => d !== ref) }))}>{t('users.remove')}</button>
+						</td>
+					</tr>
+				{/each}
+				{#each vm.folders as f (f.name)}
+					<tr class="border-t border-slate-100">
+						<th scope="row" class="py-2 pr-4 text-left font-medium">{t('hw.folder')}</th>
+						<td class="w-full py-2 pr-4">{f.name}{f.read_only ? ` · ${t('hw.readOnly')}` : ''}</td>
+						<td class="py-2 text-right whitespace-nowrap">
+							<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {t('hw.folder')} {f.name}" title={noFixed} disabled={busy || !!noFixed} onclick={() => confirm(t('hw.confirmRemoveFolder', { name: f.name, vm: vm.name })) && act(() => api('PATCH', base, { folders: vm.folders.filter((o) => o.name !== f.name) }))}>{t('users.remove')}</button>
 						</td>
 					</tr>
 				{/each}
@@ -436,6 +458,18 @@
 				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={on} />{t('hw.usbByPort')}</label>
 				<p class="text-xs text-slate-600">{t('hw.usbByPortHelp')}</p>
 				<p class="text-xs text-slate-600">{t('hw.usbHelp')}</p>
+			{:else if kind === 'add-folder'}
+				<label>{t('hw.folder')}
+					<select class="input mt-1" bind:value={choice} required>
+						<option value="" disabled>{t(folders.length ? 'hw.chooseFolder' : 'hw.noFolder')}</option>
+						{#each folders as f (f.name)}
+							{@const mine = vm.folders.some((o) => o.name === f.name)}
+							<option value={f.name} disabled={mine}>{f.name} · {f.path}{mine ? ` (${t('hw.usbMine')})` : ''}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={on} />{t('hw.readOnly')}</label>
+				<p class="text-xs text-slate-600">{t('hw.folderHelp', { name: choice || t('col.name').toUpperCase() })}</p>
 			{:else if kind === 'move'}
 				<label>{t('vmd.moveDisks')} ({t('vmd.nowIn', { store })})
 					<select class="input mt-1" bind:value={choice} required>

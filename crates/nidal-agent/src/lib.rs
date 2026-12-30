@@ -11,6 +11,7 @@ pub mod dhcp;
 pub mod disks;
 pub mod download;
 pub mod firewall;
+pub mod folders;
 pub mod guests;
 pub mod hibernate;
 pub mod hotplug;
@@ -18,6 +19,7 @@ pub mod import;
 pub mod lvm;
 pub mod metrics;
 pub mod net;
+pub mod pci;
 pub mod qemu;
 pub mod qga;
 pub mod qmp;
@@ -45,11 +47,11 @@ use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostDisk, HostInfo, HostSettings, HostSsh, HostUpdates, ImageFormat, ImageInfo,
     InstanceSpec, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus,
-    NetworkSpec, NicOptions, NodeApi, ObservedState, PowerAction, Progress, REPLICA_PREFIX,
-    RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings, ShutdownTimeout, SnapshotOp,
-    SshChange, StopPlan, TPM_STATE, UpdateAction, UsbDevice, VmCounters, VmFirewall, WatchdogState,
-    disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
-    validate_s3,
+    NetworkSpec, NicOptions, NodeApi, ObservedState, PciDevice, PowerAction, Progress,
+    REPLICA_PREFIX, RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings, ShutdownTimeout,
+    SnapshotOp, SshChange, StopPlan, TPM_STATE, UpdateAction, UsbDevice, VmCounters, VmFirewall,
+    VmFolder, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool,
+    is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -453,6 +455,12 @@ impl Agent {
             qga_sock: rdir.join("qga.sock"),
             vnc_sock: rdir.join("vnc.sock"),
             tpm_sock: spec.tpm.then(|| rdir.join(systemd::TPM_SOCK)),
+            folders: spec
+                .folders
+                .iter()
+                .enumerate()
+                .map(|(n, f)| (f.name.clone(), rdir.join(systemd::folder_sock(n))))
+                .collect(),
             incoming,
         })?;
         if spec.tpm {
@@ -472,6 +480,15 @@ impl Agent {
             {
                 let log = systemd::last_log(&systemd::tpm_unit(id)).await;
                 bail!("el TPM virtual no arrancó: {log}");
+            }
+        }
+        if !spec.folders.is_empty() {
+            systemd::stop_folders(id).await?;
+        }
+        for (n, f) in spec.folders.iter().enumerate() {
+            if let Err(e) = self.start_folder(id, n, f, &rdir).await {
+                let _ = systemd::stop_folders(id).await;
+                return Err(nidal_common::FolderError(format!("{}: {e:#}", f.name)).into());
             }
         }
         let description = format!("Nidal VM {}", spec.name);
@@ -513,6 +530,25 @@ impl Agent {
         // El destino de una migración sigue parado: lo reanuda el control cuando acaba.
         if !incoming {
             self.qmp_cmd(id, "cont").await?;
+        }
+        Ok(())
+    }
+
+    async fn start_folder(
+        &self,
+        id: Uuid,
+        n: usize,
+        folder: &VmFolder,
+        run_dir: &Path,
+    ) -> anyhow::Result<()> {
+        systemd::has_virtiofsd()?;
+        // Otra vez: pudo cambiar desde que se añadió.
+        folders::check(&folder.path, &self.data_dir)?;
+        systemd::start_folder(id, n, folder, run_dir).await?;
+        let sock = run_dir.join(systemd::folder_sock(n));
+        if wait_for_socket(&sock).await.is_err() {
+            let log = systemd::last_log(&systemd::folder_unit(id, n)).await;
+            bail!("virtiofsd no arrancó: {log}");
         }
         Ok(())
     }
@@ -1111,6 +1147,15 @@ impl NodeApi for Agent {
         usb::list()
     }
 
+    async fn pci_devices(&self) -> anyhow::Result<Vec<PciDevice>> {
+        pci::list().await
+    }
+
+    async fn check_folder(&self, path: &str) -> anyhow::Result<()> {
+        systemd::has_virtiofsd()?;
+        folders::check(path, &self.data_dir)
+    }
+
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {
         disks::list().await
     }
@@ -1704,6 +1749,7 @@ mod tests {
             balloon: false,
             cpu_limit: None,
             usb: vec![],
+            folders: vec![],
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,
@@ -1953,6 +1999,7 @@ mod tests {
             balloon: true,
             cpu_limit: Some(150),
             usb: vec![],
+            folders: vec![],
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,
@@ -2298,6 +2345,7 @@ mod tests {
             balloon: false,
             cpu_limit: None,
             usb: vec![],
+            folders: vec![],
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,

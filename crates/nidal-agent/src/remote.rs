@@ -437,6 +437,8 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::MoveNic { spec, slot } => v(node.move_nic(&spec, slot).await?)?,
         Call::WriteCloudInit { spec } => v(node.write_cloud_init(&spec).await?)?,
         Call::UsbDevices => v(node.usb_devices().await?)?,
+        Call::PciDevices => v(node.pci_devices().await?)?,
+        Call::CheckFolder(path) => v(node.check_folder(&path).await?)?,
         Call::HostDisks => v(node.host_disks().await?)?,
         Call::CreateThinPool { disk, name } => v(node.create_thin_pool(&disk, &name).await?)?,
         Call::FormatDisk { disk, uuid } => v(node.format_disk(&disk, uuid).await?)?,

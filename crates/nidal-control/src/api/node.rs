@@ -39,6 +39,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_volumes))
         .routes(routes!(list_thin_pools))
         .routes(routes!(list_usb))
+        .routes(routes!(list_pci))
         .routes(routes!(list_disks))
         .routes(routes!(create_thin_pool))
         .routes(routes!(list_services))
@@ -219,6 +220,22 @@ async fn list_usb(
 ) -> Result<Json<Vec<nidal_common::UsbDevice>>, ApiError> {
     u.require(Priv::SysAudit, None)?;
     Ok(Json(find_node(&s, &id)?.usb_devices().await?))
+}
+
+/// Dispositivos PCI de un nodo, con su grupo IOMMU. Solo para verlos: aún no se pueden dar a una VM.
+#[utoipa::path(get, path = "/api/nodes/{id}/pci", params(("id" = String, Path, description = "Id del nodo")), responses(
+    (status = 200, body = Vec<nidal_common::PciDevice>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+    (status = 404, description = "No existe"),
+))]
+async fn list_pci(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<nidal_common::PciDevice>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    Ok(Json(find_node(&s, &id)?.pci_devices().await?))
 }
 
 /// Discos físicos de un nodo: en qué se usan y su salud.

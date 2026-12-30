@@ -7,8 +7,8 @@ use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::{
-    CloudInit, CreateInstanceRequest, DiskBus, DiskOptions, Firmware, HostDns, MAX_DATA_DISKS,
-    MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
+    CloudInit, CreateInstanceRequest, DiskBus, DiskOptions, Firmware, FolderUse, HostDns,
+    MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -155,6 +155,41 @@ fn usb_error(usb: &[String]) -> Option<FieldError> {
         return bad("un dispositivo USB está repetido".into());
     }
     None
+}
+
+pub const MAX_FOLDERS: usize = 4;
+
+/// Nombre de una carpeta compartida, que es también su etiqueta de virtiofs (36 bytes como mucho).
+pub fn is_folder_name(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && s.bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+}
+
+/// Ruta absoluta y sin rodeos, sin nada que systemd interprete.
+pub fn is_folder_path(s: &str) -> bool {
+    s.len() <= 1024
+        && s.strip_prefix('/')
+            .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
+        && !s
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '\\' | '$' | '%'))
+}
+
+fn folders_error(folders: &[FolderUse]) -> Option<FieldError> {
+    let name = |i: usize| &folders[i].name;
+    let message = if folders.len() > MAX_FOLDERS {
+        format!("como mucho {MAX_FOLDERS} carpetas")
+    } else if (1..folders.len()).any(|i| (0..i).any(|j| name(i) == name(j))) {
+        "una carpeta está repetida".into()
+    } else {
+        return None;
+    };
+    Some(FieldError {
+        field: "folders",
+        message,
+    })
 }
 
 /// Límite de velocidad de una tarjeta de red, en Mbit/s; 0 lo quita.
@@ -556,6 +591,7 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
     errs.extend(cpu_error(req.cpu.as_deref()));
     errs.extend(req.cpu_limit.and_then(|p| validate_cpu_limit(p).err()));
     errs.extend(req.usb.as_deref().and_then(usb_error));
+    errs.extend(req.folders.as_deref().and_then(folders_error));
     errs.extend(req.boot_order.as_deref().and_then(boot_error));
     if req.name.as_deref().is_some_and(|n| !is_hostname(n)) {
         errs.push(FieldError {

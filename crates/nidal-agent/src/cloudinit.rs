@@ -183,6 +183,7 @@ mod tests {
             balloon: false,
             cpu_limit: None,
             usb: vec![],
+            folders: vec![],
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,

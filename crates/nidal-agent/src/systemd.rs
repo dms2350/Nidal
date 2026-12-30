@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nidal_common::unit_name;
+use nidal_common::{VmFolder, unit_name};
 use tokio::process::Command;
 use uuid::Uuid;
 
@@ -12,6 +12,7 @@ pub const QEMU_BIN: &str = "/usr/bin/qemu-system-x86_64";
 const SWTPM_BIN: &str = "/usr/bin/swtpm";
 /// Socket de control de swtpm, en el directorio de ejecución de la VM.
 pub const TPM_SOCK: &str = "tpm.sock";
+const VIRTIOFSD_BIN: &str = "/usr/libexec/virtiofsd";
 
 async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
     let out = Command::new(program)
@@ -108,6 +109,52 @@ pub async fn start_tpm(id: Uuid, vm_dir: &Path, state: &str, run_dir: &Path) -> 
     launch(&tpm_unit(id), &description, &properties, SWTPM_BIN, &args).await
 }
 
+pub fn has_virtiofsd() -> anyhow::Result<()> {
+    if !Path::new(VIRTIOFSD_BIN).exists() {
+        bail!("al nodo le falta el paquete virtiofsd: instálalo con «apt install virtiofsd»");
+    }
+    Ok(())
+}
+
+pub fn folder_unit(id: Uuid, n: usize) -> String {
+    format!("nidal-fs-{id}-{n}")
+}
+
+/// Socket de `virtiofsd` de la carpeta `n`, en el directorio de ejecución de la VM.
+pub fn folder_sock(n: usize) -> String {
+    format!("fs{n}.sock")
+}
+
+/// Lanza el `virtiofsd` de una carpeta de la VM, ya comprobada. Termina solo cuando QEMU se desconecta.
+pub async fn start_folder(
+    id: Uuid,
+    n: usize,
+    folder: &VmFolder,
+    run_dir: &Path,
+) -> anyhow::Result<()> {
+    let run_dir = run_dir.canonicalize()?;
+    let (run_dir, path) = (run_dir.display(), &folder.path);
+    // Ve y escribe solo la carpeta: él mismo se encierra en ella, y systemd deja lo demás sin escritura.
+    // De solo lectura, también la carpeta.
+    let writable = match folder.read_only {
+        true => format!("ReadWritePaths=\"{run_dir}\""),
+        false => format!("ReadWritePaths=\"{run_dir}\" \"{path}\""),
+    };
+    let properties = [
+        "NoNewPrivileges=yes".into(),
+        "PrivateNetwork=yes".into(),
+        "ProtectSystem=strict".into(),
+        writable,
+    ];
+    let args = [
+        format!("--socket-path={run_dir}/{}", folder_sock(n)),
+        format!("--shared-dir={path}"),
+    ];
+    let description = format!("Nidal carpeta {} de {id}", folder.name);
+    let unit = folder_unit(id, n);
+    launch(&unit, &description, &properties, VIRTIOFSD_BIN, &args).await
+}
+
 fn alive(state: &str) -> bool {
     matches!(state, "active" | "deactivating")
 }
@@ -158,14 +205,23 @@ pub async fn last_log(unit: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Para la VM y su TPM; si no existen (ya terminaron) no es un error.
+/// Para la VM, su TPM y sus carpetas; si no existen (ya terminaron) no es un error.
 pub async fn stop_unit(id: Uuid) -> anyhow::Result<()> {
-    stop(&[unit_name(id), tpm_unit(id)]).await
+    stop(&[unit_name(id), tpm_unit(id), all_folders(id)]).await
 }
 
 /// Para el TPM que pudo quedar de un arranque anterior.
 pub async fn stop_tpm(id: Uuid) -> anyhow::Result<()> {
     stop(&[tpm_unit(id)]).await
+}
+
+fn all_folders(id: Uuid) -> String {
+    format!("nidal-fs-{id}-*")
+}
+
+/// Para los `virtiofsd` que pudieron quedar de un arranque anterior.
+pub async fn stop_folders(id: Uuid) -> anyhow::Result<()> {
+    stop(&[all_folders(id)]).await
 }
 
 async fn stop(units: &[String]) -> anyhow::Result<()> {

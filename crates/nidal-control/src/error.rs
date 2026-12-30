@@ -55,6 +55,9 @@ impl From<anyhow::Error> for ApiError {
         if let Some(e) = e.downcast_ref::<nidal_common::NoKvm>() {
             return ApiError::Conflict(e.to_string());
         }
+        if let Some(e) = e.downcast_ref::<nidal_common::FolderError>() {
+            return ApiError::Conflict(e.to_string());
+        }
         ApiError::Internal(format!("{e:#}"))
     }
 }

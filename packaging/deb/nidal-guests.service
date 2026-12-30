@@ -2,7 +2,7 @@
 Description=Nidal (apagado ordenado de las VMs con el host)
 Documentation=https://github.com/dms2350/Nidal
 # Al apagar, systemd va al revés que estos «Before»: primero para nidal-server, después esto y, al
-# final, las unidades de las VMs (nidal-vm-.service.d y nidal-tpm-.service.d).
+# final, las unidades de las VMs (nidal-vm-, nidal-tpm- y nidal-fs-.service.d).
 Before=nidal-server.service
 
 [Service]

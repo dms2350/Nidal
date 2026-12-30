@@ -12,10 +12,10 @@ use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
     HostSettings, HostSsh, HostUpdates, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery,
-    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction,
-    Progress, RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp, SshChange,
-    StopPlan, TASK_PATH, Task, TaskLine, UpdateAction, UploadQuery, UsbDevice, VM_FILE_PATH,
-    VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PciDevice,
+    PowerAction, Progress, RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp,
+    SshChange, StopPlan, TASK_PATH, Task, TaskLine, UpdateAction, UploadQuery, UsbDevice,
+    VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -326,6 +326,12 @@ impl NodeApi for RemoteNode {
     }
     async fn usb_devices(&self) -> anyhow::Result<Vec<UsbDevice>> {
         self.call(Call::UsbDevices).await
+    }
+    async fn pci_devices(&self) -> anyhow::Result<Vec<PciDevice>> {
+        self.call(Call::PciDevices).await
+    }
+    async fn check_folder(&self, path: &str) -> anyhow::Result<()> {
+        self.call(Call::CheckFolder(path.to_owned())).await
     }
     async fn host_disks(&self) -> anyhow::Result<Vec<HostDisk>> {
         self.call(Call::HostDisks).await

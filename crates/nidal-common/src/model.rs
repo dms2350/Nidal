@@ -178,6 +178,9 @@ pub struct UpdateInstanceRequest {
     /// Los USB del nodo que usa la VM, hasta 3: `fabricante:producto` (046d:c31c) o `bus-puerto` (1-2.3).
     /// Reemplaza la lista entera y cambia en marcha. Añadir uno exige también Sys.Modify.
     pub usb: Option<Vec<String>>,
+    /// Carpetas compartidas de su nodo que usa la VM, hasta 4. Reemplaza la lista entera; solo con la VM
+    /// apagada. Añadir una, o dejar escribir en ella, exige también Sys.Modify.
+    pub folders: Option<Vec<FolderUse>>,
     /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
     pub template: Option<bool>,
 }
@@ -273,6 +276,8 @@ pub struct Instance {
     pub boot_order: Vec<String>,
     /// USB del nodo que usa: `fabricante:producto` o `bus-puerto`.
     pub usb: Vec<String>,
+    /// Carpetas compartidas de su nodo que usa. Dentro: `mount -t virtiofs <name> <carpeta>`.
+    pub folders: Vec<FolderUse>,
     /// Plantilla: no se enciende; sirve de origen para clonar.
     pub template: bool,
     /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
@@ -567,6 +572,8 @@ pub struct InstanceSpec {
     pub cpu_limit: Option<u32>,
     #[serde(default)]
     pub usb: Vec<String>,
+    #[serde(default)]
+    pub folders: Vec<VmFolder>,
     #[serde(default)]
     pub rtc_local: bool,
     #[serde(default)]
@@ -965,6 +972,40 @@ pub struct LogEntry {
     /// Servicio de Nidal o programa que la escribió.
     pub source: String,
     pub message: String,
+}
+
+/// Carpeta compartida de un nodo, en una VM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FolderUse {
+    pub name: String,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+/// Lo mismo, tal como la necesita el agente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmFolder {
+    pub name: String,
+    pub path: String,
+    pub read_only: bool,
+}
+
+/// Dispositivo PCI de un nodo. Los textos, vacíos si no se saben.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PciDevice {
+    /// `dominio:bus:dispositivo.función`.
+    pub address: String,
+    /// `fabricante:modelo`, en hexadecimal.
+    pub id: String,
+    pub vendor: String,
+    pub name: String,
+    pub class: String,
+    /// Controlador que lo usa en el nodo.
+    pub driver: String,
+    /// Los de un mismo grupo solo se pueden dar juntos a una VM; `null` si el nodo no tiene IOMMU.
+    pub iommu_group: Option<u32>,
+    /// De él cuelga un disco o una red que el nodo está usando.
+    pub in_use: bool,
 }
 
 /// Dispositivo USB enchufado en un nodo.

@@ -598,6 +598,8 @@ async fn turn_around(
 ) -> sqlx::Result<()> {
     for sql in [
         "UPDATE instances SET node_id = ?2, linked_to = NULL WHERE id = ?1",
+        // Las carpetas compartidas son del nodo que deja.
+        "DELETE FROM instance_folders WHERE instance_id = ?1",
         "DELETE FROM replicas WHERE instance_id = ?1 AND node_id = ?3",
         "UPDATE replicas SET node_id = ?3, last_try_at = NULL, last_ok_at = NULL, took_ms = NULL, bytes = NULL, error = NULL
          WHERE instance_id = ?1 AND node_id = ?2",
@@ -660,6 +662,13 @@ async fn take_over(
             let log = format!("el nodo no tiene la ISO {iso}: la VM arranca sin ese CD");
             let _ = progress.send(Progress::Log(log)).await;
         }
+    }
+    for f in &spec.folders {
+        let log = format!(
+            "la carpeta compartida {} es del otro nodo: la VM arranca sin ella",
+            f.name
+        );
+        let _ = progress.send(Progress::Log(log)).await;
     }
     tx.commit().await?;
     let spec = load_spec(s, vm).await.map_err(plain)?;
@@ -902,6 +911,12 @@ mod tests {
             .execute(&app.state.pool)
             .await
             .unwrap();
+        for sql in [
+            "INSERT INTO shared_folders (node_id, name, path) VALUES ('n2', 'fotos', '/srv/fotos')",
+            "INSERT INTO instance_folders SELECT i.id, f.id, 0 FROM instances i, shared_folders f",
+        ] {
+            sqlx::query(sql).execute(&app.state.pool).await.unwrap();
+        }
         let (st, v) = app.call("POST", &start, None).await;
         assert_eq!(st, StatusCode::ACCEPTED, "{v}");
         let task = format!("/api/tasks/{}", v["task_id"].as_str().unwrap());
@@ -919,6 +934,7 @@ mod tests {
             (&json!("n3"), &json!("running")),
             "{v}"
         );
+        assert_eq!(v["folders"], json!([]), "la carpeta es del otro nodo");
         assert_eq!(n3.observe_state(vm), ObservedState::Running);
         // El nodo que vuelve suelta la suya y pasa a guardar la réplica.
         let v = row().await;

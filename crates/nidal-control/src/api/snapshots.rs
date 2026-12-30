@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::api::history;
 use crate::api::instances::{
-    ensure_no_usb, ensure_running, load_spec, lock_for_task, refresh, resolve_as,
+    ensure_free_of_node, ensure_running, load_spec, lock_for_task, refresh, resolve_as,
 };
 use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
@@ -194,7 +194,7 @@ async fn create_with_ram(
     let guard = lock_for_task(s, id).await?;
     super::instances::ensure_no_clones(s, id).await?;
     ensure_running(s, id).await?;
-    ensure_no_usb(s, id, "guardar su memoria").await?;
+    ensure_free_of_node(s, id, "guardar su memoria").await?;
     ensure_new(s, id, &req.name).await?;
     let (state, user, node) = (s.clone(), u.user_id.clone(), s.node_of(id).await?);
     let spec = load_spec(s, id).await?;

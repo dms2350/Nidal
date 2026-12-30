@@ -338,6 +338,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let options = crate::api::nics::nic_options(s, only.as_deref()).await?;
     let mut disk_options = crate::api::disks::disk_options(s, only.as_deref()).await?;
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
+    let mut folders = crate::api::folders::in_use(s, only.as_deref()).await?;
     let mut later: std::collections::HashMap<String, Later> = sqlx::query(
         "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot,
                 COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) AS node_name, state,
@@ -406,6 +407,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 balloon: l.balloon,
                 cpu_limit: l.cpu_limit,
                 usb: parse_list(&l.usb)?,
+                folders: folders.remove(&r.id).unwrap_or_default(),
                 rtc_local: l.rtc_local,
                 boot_order: parse_list(&l.boot_order)?,
                 start_delay: l.start_delay,
@@ -520,6 +522,7 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         balloon,
         cpu_limit,
         usb: parse_list(&usb)?,
+        folders: crate::api::folders::of_vm(s, &sid).await?,
         rtc_local,
         boot_order: parse_list(&boot)?,
         store: (store != "local").then_some(store),
@@ -746,6 +749,11 @@ async fn update_instance(
         history::record(&s, id, Some(&u), "resources", &r).await;
         r?;
     }
+    if let Some(folders) = &req.folders {
+        let r = super::folders::set(&s, &u, id, folders).await;
+        history::record(&s, id, Some(&u), "resources", &r).await;
+        r?;
+    }
     if let Some(template) = req.template {
         set_template(&s, id, template).await?;
     }
@@ -851,7 +859,7 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
         ));
     }
     if ha {
-        ensure_no_usb(s, id, "activar la alta disponibilidad").await?;
+        ensure_free_of_node(s, id, "activar la alta disponibilidad").await?;
     }
     sqlx::query("UPDATE instances SET ha = ? WHERE id = ?")
         .bind(ha)
@@ -1054,14 +1062,21 @@ fn parse_list(json: &str) -> Result<Vec<String>, ApiError> {
     serde_json::from_str(json).map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-/// Los USB atan la VM a su nodo: ahí están enchufados.
-pub(crate) async fn ensure_no_usb(s: &AppState, id: Uuid, what: &str) -> Result<(), ApiError> {
-    if load_spec(s, id).await?.usb.is_empty() {
+/// Los USB y las carpetas compartidas atan la VM a su nodo: son de él.
+pub(crate) async fn ensure_free_of_node(
+    s: &AppState,
+    id: Uuid,
+    what: &str,
+) -> Result<(), ApiError> {
+    let spec = load_spec(s, id).await?;
+    let used = if !spec.usb.is_empty() {
+        "dispositivos USB de su nodo: quítaselos"
+    } else if !spec.folders.is_empty() {
+        "carpetas compartidas de su nodo: quítaselas"
+    } else {
         return Ok(());
-    }
-    Err(ApiError::Conflict(format!(
-        "la VM usa dispositivos USB de su nodo: quítaselos para {what}"
-    )))
+    };
+    Err(ApiError::Conflict(format!("la VM usa {used} para {what}")))
 }
 
 /// Los USB del nodo, también en marcha. Dar uno nuevo es quitárselo al nodo: exige poder cambiarlo.
@@ -1375,8 +1390,11 @@ async fn update_resources(
             let (b_vcpus, b_mem) = booted(s, id, &current).await?;
             let change = LiveResize {
                 vcpus: (vcpus > b_vcpus).then_some(vcpus),
-                memory_mb: (memory_mb > b_mem && (memory_mb - b_mem) % MEM_STEP_MB == 0)
-                    .then_some(memory_mb),
+                // Con carpetas compartidas la RAM es fija.
+                memory_mb: (memory_mb > b_mem
+                    && (memory_mb - b_mem) % MEM_STEP_MB == 0
+                    && current.folders.is_empty())
+                .then_some(memory_mb),
                 disk_gb: (disk_gb > current.disk_gb).then_some(disk_gb),
             };
             // shortcut: si falla a medias (p. ej. CPU sí, RAM no) la DB no cambia y el próximo
@@ -1891,7 +1909,7 @@ async fn hibernate_instance(
     let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let guard = lock_for_task(&s, id).await?;
     ensure_running(&s, id).await?;
-    ensure_no_usb(&s, id, "hibernarla").await?;
+    ensure_free_of_node(&s, id, "hibernarla").await?;
     let (state, user, node) = (s.clone(), u.user_id.clone(), s.node_of(id).await?);
     let spec = load_spec(&s, id).await?;
     let task = tasks::spawn(
@@ -2463,7 +2481,7 @@ async fn migrate_instance(
             s.node_name(&req.node).await
         )));
     }
-    ensure_no_usb(&s, id, "llevarla a otro nodo").await?;
+    ensure_free_of_node(&s, id, "llevarla a otro nodo").await?;
     if super::snapshots::count(&s, id).await? > 0 {
         return Err(ApiError::Conflict(
             "borra las instantáneas antes de migrar: el disco viaja aplanado".into(),

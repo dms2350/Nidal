@@ -7,6 +7,7 @@ pub mod certificate;
 pub mod console;
 pub mod disks;
 pub mod firewall;
+pub mod folders;
 pub mod groups;
 pub mod ha_rules;
 pub mod history;
@@ -42,6 +43,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(firewall::routes())
         .merge(nics::routes())
         .merge(disks::routes())
+        .merge(folders::routes())
         .merge(images::routes())
         .merge(tasks::routes())
         .merge(metrics::routes())

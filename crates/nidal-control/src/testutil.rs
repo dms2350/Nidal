@@ -11,10 +11,10 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
     HostDns, HostInfo, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat, ImageInfo,
-    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PowerAction,
-    Progress, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, RuntimeInfo, S3Store, Service,
-    SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan, UpdateAction,
-    UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PciDevice,
+    PowerAction, Progress, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, RuntimeInfo, S3Store,
+    Service, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan,
+    UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -282,6 +282,12 @@ impl NodeApi for FakeNode {
         }
         if !spec.usb.is_empty() {
             self.record(&format!("start con usb {}", spec.usb.join(" ")));
+        }
+        for f in &spec.folders {
+            self.record(&format!(
+                "start con carpeta {} {} {}",
+                f.name, f.path, f.read_only
+            ));
         }
         if spec.secure_boot {
             self.record("start con secure boot");
@@ -696,6 +702,25 @@ impl NodeApi for FakeNode {
             device("1-2", "046d:c31c", false),
             device("1-3", "0781:5581", true),
         ])
+    }
+
+    async fn pci_devices(&self) -> anyhow::Result<Vec<PciDevice>> {
+        Ok(vec![PciDevice {
+            address: "0000:01:00.0".into(),
+            id: "10de:1c82".into(),
+            vendor: "Prueba".into(),
+            name: "Gráfica".into(),
+            class: "VGA compatible controller".into(),
+            driver: "nouveau".into(),
+            iommu_group: Some(14),
+            in_use: false,
+        }])
+    }
+
+    async fn check_folder(&self, path: &str) -> anyhow::Result<()> {
+        self.record(&format!("check_folder {path}"));
+        anyhow::ensure!(!self.fail_plug.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
     }
 
     async fn set_usb(&self, _id: Uuid, devices: &[String]) -> anyhow::Result<()> {

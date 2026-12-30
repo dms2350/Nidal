@@ -62,6 +62,8 @@ pub struct QemuConfig {
     pub vnc_sock: PathBuf,
     /// Socket de control de `swtpm`, si la VM lleva TPM.
     pub tpm_sock: Option<PathBuf>,
+    /// Carpetas del nodo: etiqueta y socket de su `virtiofsd`.
+    pub folders: Vec<(String, PathBuf)>,
     /// Destino de una migración en vivo: QEMU espera el estado (`-incoming defer`) hasta `migrate-incoming`.
     pub incoming: bool,
 }
@@ -186,6 +188,7 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         path("vnc_sock", &cfg.vnc_sock)?,
     );
 
+    let shared = !cfg.folders.is_empty();
     let secure = matches!(cfg.firmware, FirmwareCfg::Uefi { secure: true, .. });
     let mut a: Vec<String> = [
         "-name".into(),
@@ -195,18 +198,27 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
         "-machine".into(),
         // SMM solo con Secure Boot, que lo exige: con él, el arranque BIOS de Debian 13 se reinicia
         // en bucle bajo KVM anidado (WSL2).
-        format!("q35,accel=kvm,smm={}", if secure { "on" } else { "off" }),
+        format!(
+            "q35,accel=kvm,smm={}{}",
+            if secure { "on" } else { "off" },
+            if shared { ",memory-backend=ram0" } else { "" }
+        ),
         "-cpu".into(),
         cfg.cpu.clone(),
         "-smp".into(),
         format!("{},maxcpus={}", cfg.vcpus, cfg.max_vcpus.max(cfg.vcpus)),
         "-m".into(),
-        format!(
-            "{}M,slots={},maxmem={}M",
-            cfg.memory_mb,
-            crate::hotplug::MEM_SLOTS,
-            cfg.max_memory_mb.max(cfg.memory_mb)
-        ),
+        match shared {
+            // shortcut: la RAM no crece en caliente, porque los módulos añadidos no se comparten con
+            // virtiofsd; si hace falta, añadirlos también como `memory-backend-memfd`.
+            true => format!("{}M", cfg.memory_mb),
+            false => format!(
+                "{}M,slots={},maxmem={}M",
+                cfg.memory_mb,
+                crate::hotplug::MEM_SLOTS,
+                cfg.max_memory_mb.max(cfg.memory_mb)
+            ),
+        },
         "-display".into(),
         "none".into(),
         "-S".into(),
@@ -421,6 +433,24 @@ pub fn qemu_args(cfg: &QemuConfig) -> Result<Vec<String>, QemuError> {
             "virtio-balloon-pci,id=balloon0,free-page-reporting=on".into(),
         ]);
     }
+    if shared {
+        a.extend([
+            "-object".into(),
+            format!(
+                "memory-backend-memfd,id=ram0,size={}M,share=on",
+                cfg.memory_mb
+            ),
+        ]);
+    }
+    for (n, (tag, sock)) in cfg.folders.iter().enumerate() {
+        let (tag, sock) = (text("folders", tag)?, path("folders", sock)?);
+        a.extend([
+            "-chardev".into(),
+            format!("socket,id=fs{n},path={sock}"),
+            "-device".into(),
+            format!("vhost-user-fs-pci,chardev=fs{n},tag={tag},queue-size=1024"),
+        ]);
+    }
     Ok(a)
 }
 
@@ -456,6 +486,7 @@ mod tests {
             qga_sock: "/run/nidal/X/qga.sock".into(),
             vnc_sock: "/run/nidal/X/vnc.sock".into(),
             tpm_sock: None,
+            folders: vec![],
             incoming: false,
         }
     }
@@ -466,6 +497,30 @@ mod tests {
         c.seed = None;
         c.cdroms[0] = Some("/var/lib/nidal/images/alpine-virt.iso".into());
         insta::assert_snapshot!(qemu_args(&c).unwrap().join("\n"));
+    }
+
+    #[test]
+    fn folders_go_last_with_shared_memory() {
+        let mut c = cfg(FirmwareCfg::Bios);
+        let plain = qemu_args(&c).unwrap();
+        c.folders = vec![("fotos".into(), "/run/nidal/X/fs0.sock".into())];
+        let args = qemu_args(&c).unwrap();
+        assert!(args.contains(&"q35,accel=kvm,smm=off,memory-backend=ram0".to_owned()));
+        assert!(args.contains(&"2048M".to_owned()));
+        // Detrás de todo lo demás, que así no cambia de sitio en el bus.
+        assert_eq!(
+            args[plain.len()..],
+            [
+                "-object",
+                "memory-backend-memfd,id=ram0,size=2048M,share=on",
+                "-chardev",
+                "socket,id=fs0,path=/run/nidal/X/fs0.sock",
+                "-device",
+                "vhost-user-fs-pci,chardev=fs0,tag=fotos,queue-size=1024",
+            ]
+        );
+        c.folders[0].0 = "a,b".into();
+        assert!(qemu_args(&c).is_err());
     }
 
     #[test]

@@ -64,7 +64,7 @@ jobs:
     needs: [check, web]
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common lvm2 thin-provisioning-tools rclone
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common lvm2 thin-provisioning-tools rclone virtiofsd
       - name: Servidor S3 de pruebas
         run: |
           mkdir -p /tmp/s3/copias
@@ -106,7 +106,7 @@ jobs:
         if: always()
         run: |
           mkdir -p e2e-logs
-          sudo journalctl -u 'nidal-vm-*' --no-pager > e2e-logs/vm-units.log || true
+          sudo journalctl -u 'nidal-vm-*' -u 'nidal-fs-*' --no-pager > e2e-logs/vm-units.log || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -138,6 +138,8 @@ jobs:
             dpkg -L nidal | grep -q nidal-server.service
             test -f /usr/lib/systemd/system/nidal-guests.service
             test -f /usr/lib/systemd/system/nidal-vm-.service.d/nidal.conf
+            test -f /usr/lib/systemd/system/nidal-fs-.service.d/nidal.conf
+            test -x /usr/libexec/virtiofsd
             dpkg -L nidal | grep -q /etc/default/nidal'
       - uses: actions/upload-artifact@v7
         with:
