@@ -254,6 +254,9 @@ mod tests {
             "projects",
             "users",
             "sessions",
+            // Cuelgan de `users`, como las sesiones.
+            "user_totp",
+            "recovery_codes",
             "nodes",
             "node_tokens",
             "node_metrics",

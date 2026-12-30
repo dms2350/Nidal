@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.54.1"
+    "version": "0.54.2"
   },
   "paths": {
     "/api/about": {
@@ -70,6 +70,9 @@
           "204": {
             "description": "Sesión iniciada (Set-Cookie)"
           },
+          "400": {
+            "description": "La contraseña vale, pero en `code` falta el código del doble factor o no vale"
+          },
           "401": {
             "description": "Credenciales incorrectas"
           }
@@ -104,6 +107,125 @@
           },
           "401": {
             "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/auth/totp": {
+      "put": {
+        "operationId": "enable_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnableTotp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Activado; se cierran tus demás sesiones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Clave, código o contraseña no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "409": {
+            "description": "Ya lo tienes activado"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disable_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurrentPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Quitado, con sus claves de recuperación"
+          },
+          "400": {
+            "description": "Contraseña no válida"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No lo tienes activado"
+          }
+        }
+      }
+    },
+    "/api/auth/totp/new": {
+      "post": {
+        "operationId": "new_totp",
+        "responses": {
+          "200": {
+            "description": "Clave nueva; no se guarda hasta confirmarla con `PUT /api/auth/totp`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewTotp"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          }
+        }
+      }
+    },
+    "/api/auth/totp/recovery": {
+      "post": {
+        "operationId": "renew_recovery",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurrentPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Claves nuevas; las anteriores dejan de valer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Contraseña no válida"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "404": {
+            "description": "No tienes doble factor"
           }
         }
       }
@@ -5540,6 +5662,39 @@
         }
       }
     },
+    "/api/users/{id}/totp": {
+      "delete": {
+        "operationId": "remove_user_totp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del usuario",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado: vuelve a entrar solo con su contraseña"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify"
+          },
+          "404": {
+            "description": "No existe o no tiene doble factor"
+          },
+          "409": {
+            "description": "Eres tú: se quita con tu contraseña, en `DELETE /api/auth/totp`"
+          }
+        }
+      }
+    },
     "/api/volumes": {
       "get": {
         "operationId": "list_volumes",
@@ -6565,6 +6720,18 @@
           }
         ]
       },
+      "CurrentPassword": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "La contraseña actual."
+          }
+        }
+      },
       "DataDiskView": {
         "type": "object",
         "required": [
@@ -6755,6 +6922,28 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "EnableTotp": {
+        "type": "object",
+        "required": [
+          "secret",
+          "code",
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "El código que da la aplicación con esa clave."
+          },
+          "password": {
+            "type": "string",
+            "description": "La contraseña actual."
+          },
+          "secret": {
+            "type": "string",
+            "description": "La de `POST /api/auth/totp/new`."
           }
         }
       },
@@ -8101,6 +8290,13 @@
           "password"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Con doble factor: el código de la aplicación o una clave de recuperación."
+          },
           "password": {
             "type": "string"
           },
@@ -8127,6 +8323,17 @@
               "$ref": "#/components/schemas/Priv"
             },
             "description": "Privilegios para todo el nodo (valen también para cada VM)."
+          },
+          "two_factor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TwoFactor",
+                "description": "Sin él, no lo tiene activado."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "username": {
             "type": "string"
@@ -8270,6 +8477,34 @@
           "passphrase": {
             "type": "string",
             "description": "Cifra la llave privada. No se guarda: sin ella la llave no sirve."
+          }
+        }
+      },
+      "NewTotp": {
+        "type": "object",
+        "required": [
+          "secret",
+          "uri",
+          "qr_size",
+          "qr_path"
+        ],
+        "properties": {
+          "qr_path": {
+            "type": "string",
+            "description": "Trazado SVG de sus cuadros oscuros."
+          },
+          "qr_size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lado del código QR, en cuadros."
+          },
+          "secret": {
+            "type": "string",
+            "description": "En base32, para escribirla a mano. Todavía no está guardada."
+          },
+          "uri": {
+            "type": "string",
+            "description": "La misma, como enlace `otpauth://`."
           }
         }
       },
@@ -8770,6 +9005,21 @@
           },
           "used": {
             "$ref": "#/components/schemas/Usage"
+          }
+        }
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "required": [
+          "recovery_codes"
+        ],
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Cada una vale una vez. Solo se muestran en esta respuesta."
           }
         }
       },
@@ -9538,6 +9788,25 @@
           "space"
         ]
       },
+      "TwoFactor": {
+        "type": "object",
+        "description": "Doble factor del usuario.",
+        "required": [
+          "created_at",
+          "recovery_left"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recovery_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Claves de recuperación sin usar."
+          }
+        }
+      },
       "UpdateAction": {
         "type": "string",
         "enum": [
@@ -9960,6 +10229,7 @@
               "id",
               "username",
               "created_at",
+              "two_factor",
               "grants"
             ],
             "properties": {
@@ -9975,6 +10245,10 @@
               },
               "id": {
                 "type": "string"
+              },
+              "two_factor": {
+                "type": "boolean",
+                "description": "Entra con un segundo factor además de la contraseña."
               },
               "username": {
                 "type": "string"

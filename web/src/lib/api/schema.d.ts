@@ -85,6 +85,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["enable_totp"];
+        post?: never;
+        delete: operations["disable_totp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/totp/new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["new_totp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/totp/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["renew_recovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backup-jobs": {
         parameters: {
             query?: never;
@@ -1782,6 +1830,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{id}/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_user_totp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/volumes": {
         parameters: {
             query?: never;
@@ -2161,6 +2225,10 @@ export interface components {
             password: string;
             username: string;
         };
+        CurrentPassword: {
+            /** @description La contraseña actual. */
+            password: string;
+        };
         DataDiskView: {
             options?: components["schemas"]["DiskOptions"];
             /** Format: int32 */
@@ -2259,6 +2327,14 @@ export interface components {
             /** @description SHA-256 esperado (64 caracteres hexadecimales). */
             sha256?: string | null;
             url: string;
+        };
+        EnableTotp: {
+            /** @description El código que da la aplicación con esa clave. */
+            code: string;
+            /** @description La contraseña actual. */
+            password: string;
+            /** @description La de `POST /api/auth/totp/new`. */
+            secret: string;
         };
         /** @enum {string} */
         Encryption: "none" | "starttls" | "tls";
@@ -2742,6 +2818,8 @@ export interface components {
             source: string;
         };
         LoginRequest: {
+            /** @description Con doble factor: el código de la aplicación o una clave de recuperación. */
+            code?: string | null;
             password: string;
             username: string;
         };
@@ -2749,6 +2827,7 @@ export interface components {
             id: string;
             /** @description Privilegios para todo el nodo (valen también para cada VM). */
             privileges: components["schemas"]["Priv"][];
+            two_factor?: components["schemas"]["TwoFactor"] | null;
             username: string;
             /** @description Privilegios de más en VMs concretas, por id de VM. */
             vm_privileges: {
@@ -2802,6 +2881,19 @@ export interface components {
         NewSshKeyRequest: {
             /** @description Cifra la llave privada. No se guarda: sin ella la llave no sirve. */
             passphrase: string;
+        };
+        NewTotp: {
+            /** @description Trazado SVG de sus cuadros oscuros. */
+            qr_path: string;
+            /**
+             * Format: int32
+             * @description Lado del código QR, en cuadros.
+             */
+            qr_size: number;
+            /** @description En base32, para escribirla a mano. Todavía no está guardada. */
+            secret: string;
+            /** @description La misma, como enlace `otpauth://`. */
+            uri: string;
         };
         /**
          * @description Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel
@@ -2985,6 +3077,10 @@ export interface components {
         QuotaView: {
             quota: components["schemas"]["Quota"];
             used: components["schemas"]["Usage"];
+        };
+        RecoveryCodes: {
+            /** @description Cada una vale una vez. Solo se muestran en esta respuesta. */
+            recovery_codes: string[];
         };
         RoleView: {
             /** @description Predefinido: no se cambia ni se borra. */
@@ -3266,6 +3362,16 @@ export interface components {
          * @enum {string}
          */
         Topic: "backups" | "tasks" | "nodes" | "space";
+        /** @description Doble factor del usuario. */
+        TwoFactor: {
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description Claves de recuperación sin usar.
+             */
+            recovery_left: number;
+        };
         /** @enum {string} */
         UpdateAction: "refresh" | "install";
         /** @description Solo cambia lo que venga. El nombre, el bucket y su carpeta no se cambian. */
@@ -3414,6 +3520,8 @@ export interface components {
             created_at: number;
             grants: components["schemas"]["GrantView"][];
             id: string;
+            /** @description Entra con un segundo factor además de la contraseña. */
+            two_factor: boolean;
             username: string;
         };
         VolumeView: {
@@ -3519,6 +3627,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description La contraseña vale, pero en `code` falta el código del doble factor o no vale */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Credenciales incorrectas */
             401: {
                 headers: {
@@ -3572,6 +3687,166 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    enable_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnableTotp"];
+            };
+        };
+        responses: {
+            /** @description Activado; se cierran tus demás sesiones */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Clave, código o contraseña no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya lo tienes activado */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    disable_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentPassword"];
+            };
+        };
+        responses: {
+            /** @description Quitado, con sus claves de recuperación */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Contraseña no válida */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No lo tienes activado */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    new_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clave nueva; no se guarda hasta confirmarla con `PUT /api/auth/totp` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewTotp"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    renew_recovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentPassword"];
+            };
+        };
+        responses: {
+            /** @description Claves nuevas; las anteriores dejan de valer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Contraseña no válida */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No tienes doble factor */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9784,6 +10059,55 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_user_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitado: vuelve a entrar solo con su contraseña */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe o no tiene doble factor */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Eres tú: se quita con tu contraseña, en `DELETE /api/auth/totp` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

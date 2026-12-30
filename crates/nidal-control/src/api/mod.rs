@@ -20,6 +20,7 @@ pub mod quota;
 pub mod snapshots;
 pub mod ssh;
 pub mod tasks;
+pub mod totp;
 pub mod users;
 
 use utoipa_axum::router::OpenApiRouter;
@@ -45,6 +46,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(ssh::routes())
         .merge(quota::routes())
         .merge(console::routes())
+        .merge(totp::routes())
         .merge(users::routes())
         .merge(groups::routes())
         .merge(ha_rules::routes())

@@ -296,14 +296,22 @@ fn hostname() -> String {
 async fn login(server: String, ca_cert: PathBuf, user: String) -> anyhow::Result<()> {
     let server = server.trim_end_matches('/').to_owned();
     let http = client(&ca_cert)?;
-    let res = check(
+    let mut body = json!({"username": user, "password": read_password()?});
+    let send = async |body: &Value| {
         http.post(format!("{server}/api/auth/login"))
-            .json(&json!({"username": user, "password": read_password()?}))
+            .json(body)
             .send()
             .await
-            .context("no se pudo conectar con el servidor")?,
-    )
-    .await?;
+            .context("no se pudo conectar con el servidor")
+    };
+    let mut res = send(&body).await?;
+    // La contraseña vale y falta el segundo factor.
+    if res.status() == reqwest::StatusCode::BAD_REQUEST {
+        body["code"] =
+            rpassword::prompt_password("Código de la aplicación o clave de recuperación: ")?.into();
+        res = send(&body).await?;
+    }
+    let res = check(res).await?;
     let cookie = res
         .headers()
         .get(reqwest::header::SET_COOKIE)

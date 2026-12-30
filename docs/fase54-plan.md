@@ -35,8 +35,25 @@ Campos del mapeo dejados fuera de la v0.54.1:
 - Separación de privilegios (un token con menos permisos que su usuario): para eso se crea un usuario con los roles justos y un token suyo.
 - Ver los permisos de un token: son los de su usuario.
 
+## Decisiones de la v0.54.2
+
+- **D9. El código se pide después de comprobar la contraseña,** en la misma petición de entrada: si falta o no vale, 400 en el campo `code`. Con una contraseña mala no se dice si hay doble factor.
+- **D10. Topes:** un código vale una vez, con un margen de 30 segundos a cada lado por los relojes. Tras 5 fallos seguidos, un intento cada 5 minutos. Las claves de recuperación (80 bits) no se bloquean: así nadie que sepa la contraseña deja fuera al dueño.
+- **D11. La clave se guarda en claro** en la base de datos, que solo lee root: hace falta para calcular los códigos. De las claves de recuperación solo se guarda el hash.
+- **D12. Activarlo, quitarlo y pedir claves nuevas exigen la contraseña;** a otro usuario se lo quita un administrador. En el equipo, `nidal-server --remove-2fa <usuario>`.
+- **D13. Los tokens de API no lo piden:** son para programas.
+- **D14. Dependencias nuevas:** `qrcodegen` (el QR, sin dependencias propias); `hmac`, `sha1` y `data-encoding` ya estaban en el árbol.
+
+Campos del mapeo dejados fuera de la v0.54.2:
+
+- Varios códigos por usuario, con descripción: uno, y las claves de recuperación.
+- Llaves físicas (WebAuthn) y Yubico OTP: con el nombre o la IP que cambia de un equipo a otro, una llave registrada deja de valer.
+- Obligar a todos a tenerlo.
+
 ## Pruebas
 
 v0.54.0: un usuario desactivado o caducado no entra ni con su token; un administrador que caduca no puede desactivar, borrar ni quitar el rol al único que no; el último día entra entero. En un navegador, con el servidor de verdad: crear, editar y desactivar usuarios, grupos, roles y roles asignados.
 
 v0.54.1: un token caducado o revocado no entra; uno que caduca no puede crear ni cambiar tokens ni la contraseña; nadie ve ni toca los de otro sin `User.Modify`. En un navegador: crear, cambiar y revocar tokens, usarlos con `curl`, ver los permisos de un usuario, y la página de un usuario sin permisos.
+
+v0.54.2: los vectores del RFC 6238; sin código, con uno repetido o tras 5 fallos no se entra, y una clave de recuperación vale una vez. En un navegador y con la CLI: activarlo, entrar con código y con clave, renovar las claves, quitárselo a otro y quitarlo en el equipo. Sin probar: leer el QR con un teléfono de verdad.

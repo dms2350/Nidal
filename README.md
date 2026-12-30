@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.54.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.54.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -89,7 +89,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.54.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.54.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -292,6 +292,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.53.1**: affinity rules. In "High availability" you choose on which nodes a protected VM is started when it is recovered, and which VMs go together on one node or on different nodes: for example, two servers that stand in for each other. A rule can be a preference or mandatory; if it is mandatory and no node complies, the VM is not recovered, and the task says why. The page warns you if a rule does not comply now. Starting or migrating by hand does not look at the rules. Also in the API (`/api/ha-rules`).
 - **v0.54.0**: permissions in separate pages, and users that can be disabled or expire. "Permissions" now has a page for users, another for groups, another for roles and another with all the assigned roles: to whom, where and what they allow. Each user can have a name, email and comment, and a last day. When disabled or expired they cannot log in and their API tokens stop working, but they keep their roles. There must always be an active administrator that does not expire. Existing users stay the same. Also in the API (`PUT /api/users/{id}`).
 - **v0.54.1**: "API tokens" page, and the real permissions of each user. In "Permissions" you create the tokens a program needs to use Nidal on behalf of a user, with a comment and a last day, and you see when each one was last used. They can be changed or revoked. Each user sees their own; an administrator sees everyone's and can create them for somebody else. A token that expires cannot create or change tokens, nor change the password of its user. Existing tokens keep working and do not expire. In "Users", "Permissions" says what each one can really do, adding up their roles and those of their groups. Also in the API (`/api/tokens` and `GET /api/users/{id}/permissions`).
+- **v0.54.2**: two-factor authentication. In "My account", each user can require a code from a phone app (TOTP) besides the password: you scan a QR code and confirm it. It gives ten recovery codes, each of which works once if the phone is lost. A code does not work twice, and after five failures you have to wait five minutes. Enabling it closes the other sessions of that user. "Users" shows who has it, and an administrator can remove it from somebody else; if the only administrator is locked out, it is removed on the host, as root, with `nidal-server --remove-2fa admin`. It is off by default; API tokens do not ask for it and `nidal login` does. Also in the API (`/api/auth/totp`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

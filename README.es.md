@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.54.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.54.2).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -87,7 +87,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.54.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.54.2-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -280,6 +280,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.53.1**: reglas de afinidad. En «Alta disponibilidad» se elige en qué nodos se enciende una VM protegida al recuperarla, y qué VMs van juntas en un nodo o en nodos distintos: por ejemplo, dos servidores que se sustituyen. Una regla puede ser una preferencia u obligatoria; si es obligatoria y ningún nodo la cumple, la VM no se recupera, y la tarea dice por qué. La página avisa si una regla no se cumple ahora. Encender o migrar a mano no mira las reglas. También en la API (`/api/ha-rules`).
 - **v0.54.0**: permisos en páginas separadas y usuarios que se desactivan o caducan. En «Permisos» hay ahora una página para usuarios, otra para grupos, otra para roles y otra con todos los roles asignados: a quién, dónde y qué permiten. Cada usuario puede llevar nombre, correo y comentario, y un último día. Desactivado o caducado no puede entrar y sus tokens de API dejan de valer, pero conserva sus roles. Siempre tiene que quedar un administrador activo que no caduque. Los usuarios que ya había siguen igual. También en la API (`PUT /api/users/{id}`).
 - **v0.54.1**: página «Tokens de API» y permisos reales de cada usuario. En «Permisos» se crean los tokens con los que un programa usa Nidal en nombre de un usuario, con un comentario y un último día, y se ve cuándo se usó cada uno por última vez. Se pueden cambiar o revocar. Cada usuario ve los suyos; un administrador, los de todos, y puede crearlos para otro. Un token que caduca no puede crear ni cambiar tokens, ni la contraseña de su usuario. Los que ya había siguen valiendo sin caducidad. En «Usuarios», «Permisos» dice lo que puede hacer de verdad cada uno, sumando sus roles y los de sus grupos. También en la API (`/api/tokens` y `GET /api/users/{id}/permissions`).
+- **v0.54.2**: doble factor. En «Mi cuenta», cada usuario puede pedir que, además de la contraseña, haga falta un código de una aplicación del teléfono (TOTP): se lee un código QR y se confirma. Da diez claves de recuperación, que sirven una vez cada una si se pierde el teléfono. Un código no vale dos veces, y tras cinco fallos hay que esperar cinco minutos. Al activarlo se cierran las demás sesiones de ese usuario. En «Usuarios» se ve quién lo tiene, y un administrador puede quitárselo a otro; si es el único administrador el que se queda fuera, se quita en el equipo, como root, con `nidal-server --remove-2fa admin`. Viene desactivado, los tokens de API no lo piden y `nidal login` sí. También en la API (`/api/auth/totp`).
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).

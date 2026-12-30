@@ -25,6 +25,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::api::totp;
 use crate::error::ApiError;
 use crate::perm::{self, Grant, Priv, Role};
 
@@ -53,6 +54,42 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
             .verify_password(password.as_bytes(), &h)
             .is_ok()
     })
+}
+
+/// `verify_password` en otro hilo, y solo unas pocas a la vez.
+pub async fn password_matches(hash: String, password: String) -> Result<bool, ApiError> {
+    let permit = LOGINS
+        .acquire()
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        // Aquí dentro: si el cliente corta, la comprobación sigue y cuenta hasta que acaba.
+        let _permit = permit;
+        verify_password(&hash, &password)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// Cierra las sesiones de un usuario. Si es el que lo pide, sigue abierta la suya; con un token de API no hay ninguna
+/// que dejar.
+pub async fn close_sessions(
+    tx: &mut sqlx::SqliteConnection,
+    u: &AuthUser,
+    user_id: &str,
+    jar: &CookieJar,
+) -> Result<(), ApiError> {
+    let keep = jar
+        .get(SESSION_COOKIE)
+        .filter(|_| user_id == u.user_id && u.expires_at.is_some())
+        .map(|c| sha256_hex(c.value()))
+        .unwrap_or_default();
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+        .bind(user_id)
+        .bind(keep)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// Hash de un usuario inexistente, para que el login tarde igual exista o no el usuario.
@@ -316,11 +353,15 @@ pub fn routes() -> OpenApiRouter<AppState> {
 struct LoginRequest {
     username: String,
     password: String,
+    /// Con doble factor: el código de la aplicación o una clave de recuperación.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 /// Inicia sesión; la sesión viaja en la cookie `nidal_session`.
 #[utoipa::path(post, path = "/api/auth/login", request_body = LoginRequest, responses(
     (status = 204, description = "Sesión iniciada (Set-Cookie)"),
+    (status = 400, description = "La contraseña vale, pero en `code` falta el código del doble factor o no vale"),
     (status = 401, description = "Credenciales incorrectas"),
 ))]
 async fn login(
@@ -339,19 +380,9 @@ async fn login(
     let hash = row
         .as_ref()
         .map_or_else(|| dummy_hash().to_owned(), |r| r.1.clone());
-    let password = req.password;
-    let permit = LOGINS
-        .acquire()
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-    let valid = tokio::task::spawn_blocking(move || {
-        // Aquí dentro: si el cliente corta, la comprobación sigue y cuenta hasta que acaba.
-        let _permit = permit;
-        verify_password(&hash, &password)
-    })
-    .await
-    .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let valid = password_matches(hash, req.password).await?;
     let (user_id, _) = row.filter(|_| valid).ok_or(ApiError::Unauthorized)?;
+    totp::check_login(&s.pool, &user_id, req.code.as_deref()).await?;
 
     let token = random_hex(32)?;
     let (hash, expires) = (sha256_hex(&token), now() + SESSION_SECS);
@@ -401,6 +432,14 @@ async fn logout(
     ))
 }
 
+/// Doble factor del usuario.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+struct TwoFactor {
+    created_at: i64,
+    /// Claves de recuperación sin usar.
+    recovery_left: i64,
+}
+
 #[derive(Serialize, ToSchema)]
 struct Me {
     id: String,
@@ -409,6 +448,8 @@ struct Me {
     privileges: Vec<Priv>,
     /// Privilegios de más en VMs concretas, por id de VM.
     vm_privileges: BTreeMap<String, Vec<Priv>>,
+    /// Sin él, no lo tiene activado.
+    two_factor: Option<TwoFactor>,
 }
 
 #[utoipa::path(get, path = "/api/auth/me", responses(
@@ -419,12 +460,20 @@ async fn me(State(s): State<AppState>, u: AuthUser) -> Result<Json<Me>, ApiError
     let r = sqlx::query!("SELECT id, username FROM users WHERE id = ?", u.user_id)
         .fetch_one(&s.pool)
         .await?;
+    let two_factor = sqlx::query_as(
+        "SELECT created_at, (SELECT count(*) FROM recovery_codes r WHERE r.user_id = t.user_id) AS recovery_left
+         FROM user_totp t WHERE user_id = ?",
+    )
+    .bind(&u.user_id)
+    .fetch_optional(&s.pool)
+    .await?;
     let (privileges, vm_privileges) = effective(&u.grants);
     Ok(Json(Me {
         id: r.id,
         username: r.username,
         privileges,
         vm_privileges,
+        two_factor,
     }))
 }
 

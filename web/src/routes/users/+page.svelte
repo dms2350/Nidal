@@ -94,6 +94,10 @@
 		if (fieldErr.password) [error, fieldErr] = [fieldErr.password, {}];
 	}
 
+	function removeTotp(u: UserView) {
+		if (confirm(t('tfa.confirmRemove', { name: u.username }))) act(() => api('DELETE', `/api/users/${u.id}/totp`));
+	}
+
 	const groupsOf = (u: UserView) => groups.filter((g) => g.members.includes(u.id));
 	const rolesOf = (u: UserView) => [...new Set([...u.grants, ...groupsOf(u).flatMap((g) => g.grants)].map((g) => g.role))];
 	const expired = (u: UserView) => !!u.expires_at && u.expires_at * 1000 <= Date.now();
@@ -111,7 +115,7 @@
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('users.user')}</th><th>{t('users.fullName')}</th><th>{t('col.state')}</th><th>{t('users.expires')}</th><th>{t('users.groups')}</th><th>{t('users.roles')}</th><th>{t('nt.comment')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>{t('users.user')}</th><th>{t('users.fullName')}</th><th>{t('col.state')}</th><th>{t('users.expires')}</th><th>{t('tfa.title')}</th><th>{t('users.groups')}</th><th>{t('users.roles')}</th><th>{t('nt.comment')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each users as u (u.id)}
 				<tr class={[(!u.enabled || expired(u)) && 'opacity-60']}>
@@ -119,6 +123,7 @@
 					<td class="whitespace-normal">{u.full_name}{#if u.email}<div class="text-xs text-slate-600">{u.email}</div>{/if}</td>
 					<td>{t(!u.enabled ? 'nt.off' : expired(u) ? 'users.expired' : 'nt.on')}</td>
 					<td>{u.expires_at ? formatTime(u.expires_at - 1) : t('users.never')}</td>
+					<td>{t(u.two_factor ? 'common.yes' : 'common.no')}</td>
 					<td class="text-sm whitespace-normal">{groupsOf(u).map((g) => g.name).join(', ') || '–'}</td>
 					<td class="text-sm whitespace-normal">{rolesOf(u).join(', ') || t('users.noRoles')}</td>
 					<td class="text-sm whitespace-normal">{u.comment}</td>
@@ -127,12 +132,13 @@
 							<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: u.username })} onclick={() => edit(u)}>{t('common.edit')}</button>
 							<button type="button" class="btn btn-sm" aria-label={t('users.permsLabel', { name: u.username })} onclick={() => (showing = u)}>{t('users.perms')}</button>
 							<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('users.pwLabel', { name: u.username })} onclick={() => resetPassword(u)}>{t('login.password')}</button>
+							{#if u.two_factor && u.id !== session.me?.id}<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('tfa.removeLabel', { name: u.username })} onclick={() => removeTotp(u)}>{t('tfa.remove')}</button>{/if}
 							{#if u.id !== session.me?.id}<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('users.deleteLabel', { name: u.username })} onclick={() => remove(u)}>{t('common.delete')}</button>{/if}
 						</div>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="8" class="text-center text-slate-600">{error || loaded ? '–' : t('layout.loading')}</td></tr>
+				<tr><td colspan="9" class="text-center text-slate-600">{error || loaded ? '–' : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

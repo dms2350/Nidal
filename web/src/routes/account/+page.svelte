@@ -2,6 +2,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { api, errorText } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import TwoFactor from '#lib/components/TwoFactor.svelte';
 	import { session } from '#lib/session.svelte.ts';
 
 	let password = $state('');
@@ -61,4 +62,6 @@
 		<div><button class="btn btn-primary" disabled={busy || mismatch || !password}>{t('account.change')}</button></div>
 		{#if done}<p role="status" class="text-sm text-green-800">{t('account.changed')}</p>{/if}
 	</form>
+
+	<TwoFactor />
 {/if}

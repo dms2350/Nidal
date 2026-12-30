@@ -96,6 +96,9 @@ struct Config {
     /// y sin tocar el directorio de ejecución. Lo usa el instalador de la ISO.
     #[arg(long)]
     init_only: bool,
+    /// Quita el doble factor de un usuario y sale, para quien perdió el teléfono y las claves de recuperación.
+    #[arg(long, value_name = "USUARIO")]
+    remove_2fa: Option<String>,
     /// Apaga las VMs del nodo, si el host se está apagando, y sale. Lo usa nidal-guests.service.
     #[arg(long)]
     stop_guests: bool,
@@ -143,6 +146,13 @@ async fn main() -> anyhow::Result<()> {
     }
     if cfg.stop_guests {
         return Agent::new(cfg.data_dir, cfg.run_dir).stop_guests().await;
+    }
+    if let Some(user) = &cfg.remove_2fa {
+        let db_path = cfg.data_dir.join("nidal.db");
+        anyhow::ensure!(db_path.exists(), "no existe {}", db_path.display());
+        nidal_control::api::totp::remove_by_name(&db::connect(&db_path).await?, user).await?;
+        println!("{user} vuelve a entrar solo con su contraseña");
+        return Ok(());
     }
     // La URL del webhook suele llevar su clave dentro.
     let webhook = cfg.notify_webhook.take();

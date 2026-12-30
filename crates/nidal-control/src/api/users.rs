@@ -15,9 +15,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::instances::{resolve, to_db};
-use crate::auth::{
-    AuthUser, SESSION_COOKIE, effective, hash_password, load_grants, now, sha256_hex,
-};
+use crate::auth::{AuthUser, close_sessions, effective, hash_password, load_grants, now};
 use crate::error::ApiError;
 use crate::perm::{Priv, Role, parse_privs};
 use crate::{AppState, db};
@@ -106,6 +104,7 @@ struct UserRow {
     id: String,
     username: String,
     created_at: i64,
+    two_factor: bool,
     #[sqlx(flatten)]
     profile: UserProfile,
 }
@@ -115,6 +114,8 @@ pub struct UserView {
     pub id: String,
     pub username: String,
     pub created_at: i64,
+    /// Entra con un segundo factor además de la contraseña.
+    pub two_factor: bool,
     #[serde(flatten)]
     pub profile: UserProfile,
     pub grants: Vec<GrantView>,
@@ -363,7 +364,9 @@ async fn list_users(
 ) -> Result<Json<Vec<UserView>>, ApiError> {
     u.require(Priv::UserModify, None)?;
     let users: Vec<UserRow> = sqlx::query_as(
-        "SELECT id, username, created_at, full_name, email, comment, enabled, expires_at FROM users ORDER BY username",
+        "SELECT id, username, created_at, full_name, email, comment, enabled, expires_at,
+                EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = users.id) AS two_factor
+         FROM users ORDER BY username",
     )
     .fetch_all(&s.pool)
     .await?;
@@ -388,6 +391,7 @@ async fn list_users(
             id: r.id,
             username: r.username,
             created_at: r.created_at,
+            two_factor: r.two_factor,
             profile: r.profile,
             grants: mine,
         });
@@ -451,6 +455,7 @@ async fn create_user(
             id,
             username: name,
             created_at: created,
+            two_factor: false,
             profile,
             grants: vec![],
         }),
@@ -564,17 +569,7 @@ async fn set_password(
     sqlx::query!("UPDATE users SET password_hash = ? WHERE id = ?", h, id)
         .execute(&s.pool)
         .await?;
-    // Al cambiar la propia sigue abierta esta sesión; con un token de API no hay ninguna que dejar.
-    let keep = jar
-        .get(SESSION_COOKIE)
-        .filter(|_| id == u.user_id && u.expires_at.is_some())
-        .map(|c| sha256_hex(c.value()))
-        .unwrap_or_default();
-    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
-        .bind(&id)
-        .bind(keep)
-        .execute(&s.pool)
-        .await?;
+    close_sessions(&mut *s.pool.acquire().await?, &u, &id, &jar).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

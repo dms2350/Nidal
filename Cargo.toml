@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.54.1"
+version = "0.54.2"
 edition = "2024"
 license = "AGPL-3.0-only"
 
@@ -23,6 +23,10 @@ clap = { version = "4.6", features = ["derive", "env"] }
 getrandom = "0.4"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 rcgen = "0.14"
+hmac = "0.13"
+sha1 = "0.11"
+data-encoding = "2"
+qrcodegen = "1.8"
 reqwest = { version = "0.13", features = ["json", "stream", "query"] }
 rtnetlink = "0.24"
 serde = { version = "1", features = ["derive"] }
