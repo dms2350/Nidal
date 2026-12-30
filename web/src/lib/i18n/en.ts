@@ -1245,7 +1245,7 @@ export default {
 	'vmd.migrateTitle': 'Migrate to another node',
 	'vmd.targetNode': 'Target node',
 	'vmd.chooseNode': 'Choose a node',
-	'vmd.migrateHelp': 'Backups stay on the current node. A VM with snapshots cannot be migrated. Disks on an NFS store are not copied; those on an LVM-thin pool land on the local disk of the target node.',
+	'vmd.migrateHelp': 'Backups stay on the current node. A VM with snapshots cannot be migrated. Disks on an NFS store are not copied; those on an LVM-thin pool land on the local disk of the target node. To the node that keeps its replica, only what changed is copied.',
 	'vmd.liveMigrateHelp': 'Live migration: the VM keeps running while its RAM is sent to the target node. With the host CPU model both nodes need the same CPU; otherwise pick a generic model in Options with the VM stopped.',
 	'vmd.stopToMigrate': 'To migrate the VM, shut it down first. A running VM can only move live if its disks are on an NFS store.',
 	'vmd.readOnly': 'You can only view this section: you lack the {priv} permission.',

@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.57.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.58.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -36,7 +36,7 @@ Nidal aims to be a complete virtualization platform. It gets there step by step,
 | Networking | Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules | — |
 | Backups | Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, off-host NFS or S3 stores | Encryption |
 | Users | Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas | Several projects and external sign-in (LDAP) |
-| Scale | Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS, with watchdog fencing | Other shared storage (Ceph, iSCSI) |
+| Scale | Several nodes from one control, cold migration, live migration of VMs with disks on NFS, replicas on another node without a shared store, and high availability with watchdog fencing | Other shared storage (Ceph, iSCSI) |
 
 **Built with:** Rust (`tokio`, `axum`, `sqlx`, `rustls` with post-quantum key exchange), SQLite, QEMU/KVM driven over QMP as systemd units, Linux bridges with `nftables` and `dnsmasq`, `cloud-init`, and a SvelteKit + Tailwind web UI (xterm.js, noVNC) embedded in the binary.
 
@@ -89,7 +89,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.57.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.58.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -301,6 +301,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.57.0**: metric servers. Every 10 seconds Nidal can send the usage of each node and each running VM to InfluxDB (2 or 3) or Graphite, for example to see it in Grafana. In "Metric servers" you add them, test them and see whether the last delivery failed and why. With none, nothing changes: Nidal still keeps its own history. Also in the API (`/api/metric-servers`).
 - **v0.57.1**: your own certificate. In "Certificate" you set one from a known authority, with its key, so that the browser opens Nidal without warnings. It is shown when you enter through one of its names; through the IP the Nidal one is still shown, so the CLI and the nodes notice nothing. It applies from the next connection, without a restart, and the page says how long it lasts. Nidal does not request or renew it by itself: another program can do it with the API (`PUT /api/certificate`).
 - **v0.57.2**: clear warnings when a machine cannot start VMs. If `/dev/kvm` is missing, almost always because virtualization is disabled in the BIOS (SVM on AMD, VT-x on Intel), Nidal says so when starting a VM, in its history, in the summary, in "Nodes" and with a notification, instead of "internal error". A VM with start at boot that could not be started is no longer shown as shut down from inside. And the "System" page stops filling the log with `nidal-upgrade.service` errors.
+- **v0.58.0**: replication of a VM to another node, without a shared store. In "Replication" you choose the VM, the node that keeps the copy and every how many minutes. The first one is a full copy and then only what changed is sent, also after shutting the VM down. If its node breaks, "Start here" boots it on the other one with the disks of the last replica; whatever was written later is lost. A replicated VM can also be protected with high availability: it then starts by itself after 2 minutes, unless the replica is old. When the broken node comes back, it stops its VM, puts its disks aside without deleting them and keeps the replica from then on. Migrating a stopped VM to the node that keeps its replica sends only what is missing. It is for VMs with their disks in the local folder of their node, and every node must run this version.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -63,14 +63,14 @@
 				<div class="card"><h3>Consolas y métricas en el navegador</h3><p>Consola serie y gráfica sin exponer nunca el puerto VNC, y gráficas en vivo de CPU, memoria, disco y red del host y de cada VM.</p></div>
 				<div class="card"><h3>Hardware en caliente</h3><p>Con la VM encendida, añade vCPU, RAM, discos, tarjetas de red y USB, agranda sus discos, limita su velocidad o pasa una tarjeta a otra red.</p></div>
 				<div class="card"><h3>Plantillas y clones</h3><p>Convierte una VM en plantilla y saca clones completos o enlazados. Un clon enlazado nace casi al instante y solo ocupa lo que escribe. También se clona una VM encendida.</p></div>
-				<div class="card"><h3>Hibernar y apagar en orden <span class="new">Nuevo</span></h3><p>Hiberna una VM para liberar su memoria; al encenderla, sigue donde estaba. Al encender o apagar el servidor, sus VMs lo hacen en el orden que elijas.</p></div>
+				<div class="card"><h3>Hibernar y apagar en orden</h3><p>Hiberna una VM para liberar su memoria; al encenderla, sigue donde estaba. Al encender o apagar el servidor, sus VMs lo hacen en el orden que elijas.</p></div>
 				<div class="card"><h3>Instantáneas y copias</h3><p>Copias en caliente de la VM entera, a mano o programadas, completas o incrementales, en el disco local, en NFS o en S3. Guarda una por día, semana y mes, protege las que te importan, comprueba que no están dañadas y restáuralas encima o como VM nueva.</p></div>
 				<div class="card"><h3>TPM y Secure Boot</h3><p>TPM 2.0 virtual y Secure Boot por VM. Las claves van con la VM en instantáneas, copias, clones y migraciones.</p></div>
 				<div class="card"><h3>Redes a tu medida</h3><p>Redes internas con NAT y DHCP, aisladas entre sí; puente a tu red local, con IP fija opcional; y redes VLAN.</p></div>
 				<div class="card"><h3>Cortafuegos <span class="new">Nuevo</span></h3><p>Reglas de entrada y salida por VM, grupos de reglas y listas de direcciones reutilizables, y reglas comunes para todo el centro de datos.</p></div>
 				<div class="card"><h3>Cuida el servidor desde la web <span class="new">Nuevo</span></h3><p>Salud de los discos, servicios y registro, actualizaciones de Debian, hora y DNS, reiniciar y apagar. Para entrar por SSH, Nidal crea una llave cifrada con tu frase de paso y nunca se la queda.</p></div>
 				<div class="card"><h3>Usuarios, roles y doble factor <span class="new">Nuevo</span></h3><p>Roles predefinidos o propios, para todo el nodo o para una sola VM, usuarios que caducan y entrada con doble factor. Cada persona ve solo lo suyo, y las cuotas ponen tope a CPU, RAM y disco.</p></div>
-				<div class="card"><h3>Varios nodos</h3><p>Gestiona varios servidores desde un panel y mueve VMs entre ellos. Con los discos en NFS hay migración en vivo y alta disponibilidad, con reglas para tener VMs juntas o separadas: son una vista previa, aún sin probar con varios servidores reales.</p></div>
+				<div class="card"><h3>Varios nodos y réplicas <span class="new">Nuevo</span></h3><p>Gestiona varios servidores desde un panel y mueve VMs entre ellos. Una VM se puede copiar a otro servidor cada pocos minutos, para encenderla allí si el suyo se rompe, a mano o sola. Con los discos en NFS hay también migración en vivo, con reglas para tener VMs juntas o separadas: son una vista previa, aún sin probar con varios servidores reales.</p></div>
 				<div class="card"><h3>API, avisos y actualizaciones <span class="new">Nuevo</span></h3><p>API REST con OpenAPI, tokens revocables y CLI, solo por HTTPS. Avisa por correo, Gotify o webhook si falla una tarea o cae un nodo, y se actualiza con un botón que antes comprueba el paquete.</p></div>
 			</div>
 		</section>
@@ -114,7 +114,7 @@
 					<tr><th scope="row">Red</th><td>Redes internas con NAT y DHCP (aisladas entre sí), puente a la red local, redes VLAN, cortafuegos de entrada y salida por VM y reglas para todo el centro de datos</td><td>—</td></tr>
 					<tr><th scope="row">Copias de seguridad</th><td>Copias en caliente (todos los discos en el mismo instante, con el invitado congelado si tiene Guest Agent, junto con las variables UEFI y el TPM) y programadas con retención, completas o incrementales, comprobar que una copia no está dañada (también de forma programada), restaurar sobre la VM o como VM nueva, copia a imagen, almacenes NFS o S3 fuera del host</td><td>Cifrado</td></tr>
 					<tr><th scope="row">Usuarios</th><td>Usuarios y grupos con roles predefinidos o propios y privilegios finos (para todo el nodo o por VM), tokens de API y cuotas del centro de datos</td><td>Varios proyectos e inicio de sesión externo (LDAP)</td></tr>
-					<tr><th scope="row">Escala</th><td>Varios nodos desde un control, migración en frío y en vivo y alta disponibilidad de VMs con discos en NFS, con cerco por watchdog</td><td>Más almacenamiento compartido (Ceph, iSCSI)</td></tr>
+					<tr><th scope="row">Escala</th><td>Varios nodos desde un control, migración en frío, en vivo de VMs con discos en NFS, réplicas en otro nodo sin almacén compartido y alta disponibilidad con cerco por watchdog</td><td>Más almacenamiento compartido (Ceph, iSCSI)</td></tr>
 				</tbody>
 			</table>
 		</section>
@@ -125,7 +125,7 @@
 				<div class="card"><h3>Fase 1 · hecha</h3><p>Núcleo de un nodo: VMs con QEMU/KVM, API REST y CLI.</p></div>
 				<div class="card"><h3>Fase 2 · hecha</h3><p>Interfaz web, consolas en el navegador, métricas en vivo, instalación desde ISO, paquete <code>.deb</code> e ISO de instalación.</p></div>
 				<div class="card"><h3>Fase 3 · siguiente</h3><p>Varios proyectos.</p></div>
-				<div class="card"><h3>Fase 4 · en marcha</h3><p>Varios servidores desde un mismo panel. Ya están la unión de nodos, la migración en frío y en vivo, los discos en NFS y la alta disponibilidad con cerco por watchdog. Falta probarlo con varios servidores reales y añadir más almacenamiento compartido.</p></div>
+				<div class="card"><h3>Fase 4 · en marcha</h3><p>Varios servidores desde un mismo panel. Ya están la unión de nodos, la migración en frío y en vivo, los discos en NFS, las réplicas en otro nodo y la alta disponibilidad con cerco por watchdog. Falta probarlo con varios servidores reales y añadir más almacenamiento compartido.</p></div>
 			</div>
 		</section>
 

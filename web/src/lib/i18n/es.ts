@@ -1244,7 +1244,7 @@ export default {
 	'vmd.migrateTitle': 'Migrar a otro nodo',
 	'vmd.targetNode': 'Nodo de destino',
 	'vmd.chooseNode': 'Elige un nodo',
-	'vmd.migrateHelp': 'Las copias de seguridad se quedan en el nodo actual. Una VM con instantáneas no se puede migrar. Con los discos en un almacén NFS no se copian; los de un pool LVM-thin llegan al disco local del destino.',
+	'vmd.migrateHelp': 'Las copias de seguridad se quedan en el nodo actual. Una VM con instantáneas no se puede migrar. Con los discos en un almacén NFS no se copian; los de un pool LVM-thin llegan al disco local del destino. Al nodo que guarda su réplica solo viaja lo que cambió.',
 	'vmd.liveMigrateHelp': 'Migración en vivo: la VM sigue encendida mientras su RAM viaja al nodo de destino. Con el modelo de CPU host, los dos nodos deben tener la misma CPU; si no, elige un modelo genérico en Opciones con la VM apagada.',
 	'vmd.stopToMigrate': 'Para migrar la VM, apágala primero. Una VM encendida solo se mueve en vivo si sus discos están en un almacén NFS.',
 	'vmd.readOnly': 'Solo puedes mirar esta sección: te falta el permiso {priv}.',

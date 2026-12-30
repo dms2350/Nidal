@@ -64,14 +64,14 @@
 				<div class="card"><h3>Consoles and metrics in the browser</h3><p>Serial and graphical consoles that never expose the VNC port, and live CPU, memory, disk and network charts for the host and every VM.</p></div>
 				<div class="card"><h3>Hot-plug hardware</h3><p>While the VM runs, add vCPUs, RAM, disks, network cards and USB devices, grow its disks, limit its speed or move a card to another network.</p></div>
 				<div class="card"><h3>Templates and clones</h3><p>Turn a VM into a template and make full or linked clones. A linked clone is ready almost at once and only takes up what it writes. You can also clone a running VM.</p></div>
-				<div class="card"><h3>Hibernate and shut down in order <span class="new">New</span></h3><p>Hibernate a VM to free its memory and pick up where it was. When the server starts or shuts down, its VMs do so in the order you choose.</p></div>
+				<div class="card"><h3>Hibernate and shut down in order</h3><p>Hibernate a VM to free its memory and pick up where it was. When the server starts or shuts down, its VMs do so in the order you choose.</p></div>
 				<div class="card"><h3>Snapshots and backups</h3><p>Live backups of the whole VM, by hand or on a schedule, full or incremental, to the local disk, NFS or S3. Keep one per day, week and month, protect the ones you care about, check that they are not damaged and restore them in place or as a new VM.</p></div>
 				<div class="card"><h3>TPM and Secure Boot</h3><p>A virtual TPM 2.0 and Secure Boot per VM. The keys follow the VM in snapshots, backups, clones and migrations.</p></div>
 				<div class="card"><h3>Networks your way</h3><p>Internal networks with NAT and DHCP, isolated from each other; a bridge to your LAN, with an optional fixed IP; and VLAN networks.</p></div>
 				<div class="card"><h3>Firewall <span class="new">New</span></h3><p>Inbound and outbound rules per VM, reusable rule groups and address lists, plus shared rules for the whole datacenter.</p></div>
 				<div class="card"><h3>Look after the server from the web <span class="new">New</span></h3><p>Disk health, services and logs, Debian updates, time and DNS, restart and shutdown. For SSH, Nidal can create an access key encrypted with your passphrase, and never keeps it.</p></div>
 				<div class="card"><h3>Users, roles and two-factor <span class="new">New</span></h3><p>Built-in or custom roles, for the whole node or a single VM, users that expire and two-factor sign-in. People only see what is theirs, and quotas cap CPU, RAM and disk.</p></div>
-				<div class="card"><h3>Several nodes</h3><p>Manage several servers from one panel and move VMs between them. With disks on NFS there is live migration and high availability, with rules to keep VMs together or apart: a preview, not yet tested on several real servers.</p></div>
+				<div class="card"><h3>Several nodes and replicas <span class="new">New</span></h3><p>Manage several servers from one panel and move VMs between them. A VM can be copied to another server every few minutes, to start it there if its own breaks, by hand or by itself. With disks on NFS there is also live migration, with rules to keep VMs together or apart: a preview, not yet tested on several real servers.</p></div>
 				<div class="card"><h3>API, alerts and upgrades <span class="new">New</span></h3><p>REST API with OpenAPI, revocable tokens and a CLI, over HTTPS only. It alerts you by mail, Gotify or webhook if a task fails or a node goes down, and upgrades with one button that checks the package first.</p></div>
 			</div>
 		</section>
@@ -115,7 +115,7 @@
 					<tr><th scope="row">Networking</th><td>Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules</td><td>—</td></tr>
 					<tr><th scope="row">Backups</th><td>Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, NFS or S3 stores off the host</td><td>Encryption</td></tr>
 					<tr><th scope="row">Users</th><td>Users and groups with built-in or custom roles and fine-grained privileges (node-wide or per VM), API tokens and datacenter quotas</td><td>Several projects and external sign-in (LDAP)</td></tr>
-					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration and high availability of VMs with disks on NFS, with watchdog fencing</td><td>Other shared storage (Ceph, iSCSI)</td></tr>
+					<tr><th scope="row">Scale</th><td>Several nodes from one control, cold migration, live migration of VMs with disks on NFS, replicas on another node without a shared store, and high availability with watchdog fencing</td><td>Other shared storage (Ceph, iSCSI)</td></tr>
 				</tbody>
 			</table>
 		</section>
@@ -126,7 +126,7 @@
 				<div class="card"><h3>Phase 1 · done</h3><p>Single-node core: VMs on QEMU/KVM, REST API and CLI.</p></div>
 				<div class="card"><h3>Phase 2 · done</h3><p>Web UI, browser consoles, live metrics, install from ISO, <code>.deb</code> package and installer ISO.</p></div>
 				<div class="card"><h3>Phase 3 · next</h3><p>Several projects.</p></div>
-				<div class="card"><h3>Phase 4 · in progress</h3><p>Several servers from one panel. Joining nodes, cold and live migration, disks on NFS and high availability with watchdog fencing are in. Still to come: testing on several real servers and more shared storage.</p></div>
+				<div class="card"><h3>Phase 4 · in progress</h3><p>Several servers from one panel. Joining nodes, cold and live migration, disks on NFS, replicas on another node and high availability with watchdog fencing are in. Still to come: testing on several real servers and more shared storage.</p></div>
 			</div>
 		</section>
 
