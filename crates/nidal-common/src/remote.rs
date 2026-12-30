@@ -309,6 +309,14 @@ pub enum Task {
         id: Uuid,
         base: Option<Uuid>,
     },
+    ReplicaSums {
+        id: Uuid,
+        slots: Vec<u8>,
+    },
+    ReplicaReduce {
+        id: Uuid,
+        base: Uuid,
+    },
     ReplicaApply(Uuid),
     ReplicaAdopt(Box<InstanceSpec>),
     CloneDisk {

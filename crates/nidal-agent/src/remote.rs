@@ -256,6 +256,10 @@ async fn run_task(
         Task::ReplicaExport { id, base } => {
             return Ok(Some(node.replica_export(id, base, p).await?));
         }
+        Task::ReplicaSums { id, slots } => node.replica_sums(id, &slots, p).await?,
+        Task::ReplicaReduce { id, base } => {
+            return Ok(Some(node.replica_reduce(id, base, p).await?));
+        }
         Task::ReplicaApply(id) => node.replica_apply(id, p).await?,
         Task::ReplicaAdopt(spec) => node.replica_adopt(&spec, p).await?,
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,

@@ -2539,6 +2539,8 @@ async fn migrate_instance(
                             "la instancia debe estar parada"
                         );
                         dest.adopt_instance(&spec).await?;
+                    } else if super::replicas::kept_in(&state, id, &to).await? {
+                        return super::replicas::migrate(&state, &spec, &to, &progress).await;
                     } else {
                         copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
                     }

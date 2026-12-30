@@ -572,6 +572,30 @@ impl NodeApi for RemoteNode {
         bytes.context("el nodo no dijo lo que ocupa la réplica")
     }
 
+    async fn replica_sums(
+        &self,
+        id: Uuid,
+        slots: &[u8],
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        let slots = slots.to_vec();
+        self.task(Task::ReplicaSums { id, slots }, progress)
+            .await
+            .map(drop)
+    }
+
+    async fn replica_reduce(
+        &self,
+        id: Uuid,
+        base: Uuid,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        let bytes = self
+            .task(Task::ReplicaReduce { id, base }, progress)
+            .await?;
+        bytes.context("el nodo no dijo lo que ocupa la réplica")
+    }
+
     async fn replica_sent(&self, id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()> {
         self.call(Call::ReplicaSent { id, keep }).await
     }

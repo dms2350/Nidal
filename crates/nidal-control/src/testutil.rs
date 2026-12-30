@@ -104,6 +104,8 @@ pub struct FakeNode {
     pub slow_download: AtomicBool,
     /// Ficheros de cada VM (`read_vm_file` y `write_vm_file`); sin entrada se lee el nombre.
     pub vm_files: Mutex<HashMap<(Uuid, String), Vec<u8>>>,
+    /// `replica_export` da discos enteros aunque el destino ya tenga una réplica.
+    pub lost_map: AtomicBool,
     /// Marca de la réplica que tiene de cada VM.
     pub replicas: Mutex<HashMap<Uuid, Uuid>>,
     pub release: Notify,
@@ -797,7 +799,10 @@ impl NodeApi for FakeNode {
         for p in 0..20 {
             let _ = progress.send(Progress::Percent(p)).await;
         }
-        if self.observe_state(id) != ObservedState::Running && base.is_some() {
+        if self.observe_state(id) != ObservedState::Running
+            && base.is_some()
+            && !self.lost_map.load(Ordering::SeqCst)
+        {
             return Ok(0);
         }
         let manifest = ReplicaManifest {
@@ -805,13 +810,40 @@ impl NodeApi for FakeNode {
             base,
             disks: vec![ReplicaDisk {
                 slot: 0,
-                full: base.is_none(),
+                full: base.is_none() || self.lost_map.load(Ordering::SeqCst),
             }],
             state: vec![],
         };
         let file = format!("{REPLICA_PREFIX}{}", ReplicaManifest::FILE);
         guard(&self.vm_files).insert((id, file), serde_json::to_vec(&manifest)?);
         Ok(if base.is_some() { 10 } else { 1000 })
+    }
+
+    async fn replica_sums(
+        &self,
+        _id: Uuid,
+        slots: &[u8],
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        self.record(&format!("replica_sums {slots:?}"));
+        Ok(())
+    }
+
+    async fn replica_reduce(
+        &self,
+        id: Uuid,
+        base: Uuid,
+        _progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        self.record("replica_reduce");
+        let file = format!("{REPLICA_PREFIX}{}", ReplicaManifest::FILE);
+        let mut files = guard(&self.vm_files);
+        let json = files.get_mut(&(id, file)).unwrap();
+        let mut manifest: ReplicaManifest = serde_json::from_slice(json)?;
+        manifest.base = Some(base);
+        manifest.disks[0].full = false;
+        *json = serde_json::to_vec(&manifest)?;
+        Ok(20)
     }
 
     async fn replica_sent(&self, _id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()> {

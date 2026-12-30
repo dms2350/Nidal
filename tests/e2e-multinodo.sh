@@ -209,6 +209,24 @@ run_task "/api/replicas/$REP/run" '{}' 180
 CAMBIOS="$(replica bytes)"
 [ "$CAMBIOS" -gt 0 ] && [ "$CAMBIOS" -lt $((ENTERA / 3)) ] || fail "la segunda réplica no es solo de cambios: $CAMBIOS de $ENTERA"
 [ -f "$WORK/replicas/$REP/disk0.qcow2" ] || fail "el control no tiene la réplica"
+# Apagada, QEMU olvida qué cambió: se compara con la del destino y tampoco viaja entera.
+nidal vm stop e2e-replica
+run_task "/api/replicas/$REP/run" '{}' 180
+CAMBIOS="$(replica bytes)"
+[ "$CAMBIOS" -gt 0 ] && [ "$CAMBIOS" -lt $((ENTERA / 3)) ] || fail "con la VM apagada viajó casi entera: $CAMBIOS de $ENTERA"
+# Migrar al nodo que guarda la réplica, y volver con la que guarda el otro.
+for to in local "$NODE"; do
+  OTRO="$([ "$to" = local ] && echo "$NODE" || echo local)"
+  run_task "/api/instances/$REP/migrate" "$(jq -nc --arg n "$to" '{node: $n}')" 180
+  [ "$(api "$SERVER_URL/api/instances/$REP" | jq -r .node)" = "$to" ] || fail "la VM no pasó a $to"
+  [ "$(replica node_id)" = "$OTRO" ] || fail "la réplica no quedó al revés: $(replica node_id)"
+  nidal vm start e2e-replica
+  wait_ssh 120 || fail "SSH no volvió tras migrar con la réplica"
+  ssh_vm '[ "$(cat /var/una)" = una ] && [ "$(cat /var/dos)" = dos ]' || fail "faltan datos tras migrar con la réplica"
+  espera_replica "(.last_ok_at and (.running | not))" 180
+  [ "$to" = "$NODE" ] || nidal vm stop e2e-replica
+done
+[ ! -e "$WORK/instances/$REP" ] || fail "quedó la VM en el control tras volver a su nodo"
 ssh_vm 'echo tres | sudo tee /var/tres >/dev/null; sync'
 code="$(api -o /dev/null -w '%{http_code}' -X POST "$SERVER_URL/api/replicas/$REP/start")"
 [ "$code" = 409 ] || fail "encender la réplica con el nodo en línea dio HTTP $code"

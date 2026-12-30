@@ -358,7 +358,7 @@ async fn replicate(
     progress: &mpsc::Sender<Progress>,
 ) -> anyhow::Result<()> {
     let (at, start) = (now(), Instant::now());
-    let done = copy(s, vm, to, progress).await;
+    let done = copy(s, vm, to, true, progress).await;
     let (ok, bytes) = match &done {
         Ok(bytes) => (Some(at), i64::try_from(*bytes).ok()),
         Err(_) => (None, None),
@@ -380,11 +380,13 @@ async fn replicate(
     done.map(drop)
 }
 
-/// Lleva al nodo `to` lo que le falta de la VM. Devuelve lo que se mandó.
+/// Lleva al nodo `to` lo que le falta de la VM. Devuelve lo que se mandó. Sin `lock`, quien llama ya tiene el
+/// turno de la VM.
 async fn copy(
     s: &AppState,
     vm: Uuid,
     to: &str,
+    lock: bool,
     progress: &mpsc::Sender<Progress>,
 ) -> anyhow::Result<u64> {
     let plain = |e: ApiError| anyhow::anyhow!("{e:?}");
@@ -392,7 +394,11 @@ async fn copy(
     let dest = dest.ok_or_else(|| anyhow::anyhow!("el nodo {to} no existe"))?;
     let base = dest.replica_mark(vm).await?;
     // Solo hasta tener la copia: mientras viaja, la VM se puede apagar o cambiar.
-    let guard = s.locks.lock(vm).await;
+    let turn = async || match lock {
+        true => Some(s.locks.lock(vm).await),
+        false => None,
+    };
+    let guard = turn().await;
     let from: String = sqlx::query_scalar("SELECT node_id FROM instances WHERE id = ?")
         .bind(vm.to_string())
         .fetch_one(&s.pool)
@@ -402,7 +408,7 @@ async fn copy(
         "la VM ya está en el nodo que guarda su réplica: quítala y elige otro"
     );
     let src = s.node_of(vm).await.map_err(plain)?;
-    let bytes = src.replica_export(vm, base, progress.clone()).await?;
+    let mut bytes = src.replica_export(vm, base, progress.clone()).await?;
     drop(guard);
     if bytes == 0 {
         let _ = progress
@@ -412,10 +418,35 @@ async fn copy(
     }
     let sent = async {
         let name = format!("{REPLICA_PREFIX}{}", ReplicaManifest::FILE);
-        let (_, data) = src.read_vm_file(vm, &name).await?;
-        let mut json = vec![];
-        data.take(MANIFEST_MAX).read_to_end(&mut json).await?;
-        let manifest: ReplicaManifest = serde_json::from_slice(&json)?;
+        let read = async || {
+            let (_, data) = src.read_vm_file(vm, &name).await?;
+            let mut json = vec![];
+            data.take(MANIFEST_MAX).read_to_end(&mut json).await?;
+            let manifest: ReplicaManifest = serde_json::from_slice(&json)?;
+            anyhow::Ok((json, manifest))
+        };
+        let (mut json, mut manifest) = read().await?;
+        // Enteros aunque el destino tenga una réplica: la VM se apagó o se encendió desde entonces.
+        let full = manifest.disks.iter().filter(|d| d.full);
+        let full: Vec<u8> = full.map(|d| d.slot).collect();
+        if let Some(base) = base.filter(|_| !full.is_empty()) {
+            let log = Progress::Log("comparando con la réplica anterior".into());
+            let _ = progress.send(log).await;
+            // Un disco nuevo no está en el destino: sin comparar, viajan enteros.
+            match dest.replica_sums(vm, &full, progress.clone()).await {
+                Ok(()) => {
+                    for slot in full {
+                        let sums = ReplicaManifest::SUMS;
+                        let file = format!("{REPLICA_PREFIX}disk{slot}.qcow2{sums}");
+                        let (size, data) = dest.read_vm_file(vm, &file).await?;
+                        src.write_vm_file(vm, &file, data, size).await?;
+                    }
+                    bytes = src.replica_reduce(vm, base, progress.clone()).await?;
+                    (json, manifest) = read().await?;
+                }
+                Err(e) => warn!(%vm, "réplica: no se puede comparar y viaja entera: {e:#}"),
+            }
+        }
         for file in manifest.files() {
             let log = Progress::Log(format!("mandando {file}"));
             let _ = progress.send(log).await;
@@ -432,7 +463,11 @@ async fn copy(
     }
     .await;
     // QMP admite un solo cliente: no a la vez que otra operación de la VM.
-    let _guard = s.locks.lock(vm).await;
+    let _guard = turn().await;
+    // Las huellas que preparó.
+    if let Err(e) = dest.replica_sent(vm, None).await {
+        warn!(%vm, "réplica: el nodo de destino no limpió lo suyo: {e:#}");
+    }
     let keep = sent.as_ref().ok().copied().or(base);
     if let Err(e) = src.replica_sent(vm, keep).await {
         warn!(%vm, "réplica: el nodo de origen no limpió lo suyo: {e:#}");
@@ -522,6 +557,61 @@ pub(crate) async fn recover(
     take_over(s, vm, &replica, progress).await
 }
 
+/// ¿Guarda el nodo `node` la réplica de la VM?
+pub(crate) async fn kept_in(s: &AppState, vm: Uuid, node: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM replicas WHERE instance_id = ? AND node_id = ? AND removed = 0)",
+    )
+    .bind(vm.to_string())
+    .bind(node)
+    .fetch_one(&s.pool)
+    .await
+}
+
+/// Migra una VM apagada al nodo que guarda su réplica: viaja solo lo que cambió. Quien llama tiene el turno de
+/// la VM, y borra luego la del origen.
+pub(crate) async fn migrate(
+    s: &AppState,
+    spec: &nidal_common::InstanceSpec,
+    to: &str,
+    progress: &mpsc::Sender<Progress>,
+) -> anyhow::Result<()> {
+    let _guard = s.locks.lock(key(spec.id)).await;
+    let from = crate::api::instances::node_id_of(s, spec.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    copy(s, spec.id, to, false, progress).await?;
+    let dest = s.nodes.read().unwrap().get(to).cloned();
+    let dest = dest.ok_or_else(|| anyhow::anyhow!("el nodo {to} no existe"))?;
+    dest.replica_adopt(spec, progress.clone()).await?;
+    let mut tx = db::begin_write(&s.pool).await?;
+    turn_around(&mut tx, &spec.id.to_string(), &from, to).await?;
+    Ok(tx.commit().await?)
+}
+
+/// La VM pasa de `from` a `to`, que guardaba su réplica: desde ahora la guarda `from`.
+async fn turn_around(
+    tx: &mut sqlx::SqliteConnection,
+    vm: &str,
+    from: &str,
+    to: &str,
+) -> sqlx::Result<()> {
+    for sql in [
+        "UPDATE instances SET node_id = ?2, linked_to = NULL WHERE id = ?1",
+        "DELETE FROM replicas WHERE instance_id = ?1 AND node_id = ?3",
+        "UPDATE replicas SET node_id = ?3, last_try_at = NULL, last_ok_at = NULL, took_ms = NULL, bytes = NULL, error = NULL
+         WHERE instance_id = ?1 AND node_id = ?2",
+    ] {
+        sqlx::query(sql)
+            .bind(vm)
+            .bind(to)
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
 async fn take_over(
     s: &AppState,
     vm: Uuid,
@@ -546,18 +636,13 @@ async fn take_over(
     dest.replica_adopt(&spec, progress.clone()).await?;
     // Las instantáneas y la memoria guardada no viajan con la réplica.
     let mut tx = db::begin_write(&s.pool).await?;
+    turn_around(&mut tx, &sid, from, to).await?;
     for sql in [
-        "UPDATE instances SET node_id = ?2, linked_to = NULL WHERE id = ?1",
-        "INSERT OR IGNORE INTO ha_cleanup (instance_id, node_id) VALUES (?1, ?3)",
-        // Desde ahora se copia al revés: cuando el nodo vuelva, guardará él la réplica.
-        "DELETE FROM replicas WHERE instance_id = ?1 AND node_id = ?3",
-        "UPDATE replicas SET node_id = ?3, last_try_at = NULL, last_ok_at = NULL, took_ms = NULL, bytes = NULL, error = NULL
-         WHERE instance_id = ?1 AND node_id = ?2",
+        "INSERT OR IGNORE INTO ha_cleanup (instance_id, node_id) VALUES (?1, ?2)",
         "DELETE FROM instance_snapshots WHERE instance_id = ?1",
     ] {
         sqlx::query(sql)
             .bind(&sid)
-            .bind(to)
             .bind(from)
             .execute(&mut *tx)
             .await?;
@@ -779,6 +864,12 @@ mod tests {
             n3.calls().iter().filter(|c| *c == "replica_apply").count(),
             2
         );
+        // Sin mapa de cambios se compara con lo que tiene el destino, y viaja solo lo distinto.
+        n2.lost_map.store(true, Ordering::SeqCst);
+        due(&app).await;
+        assert_eq!(row().await["bytes"], 20);
+        assert!(n3.calls().contains(&"replica_sums [0]".to_owned()));
+        n2.lost_map.store(false, Ordering::SeqCst);
         // Aún no le toca.
         assert!(run_due(&app.state, now()).await.unwrap().is_empty());
 
@@ -943,6 +1034,51 @@ mod tests {
         crate::ha::beat(&app.state).await;
         tidy(&app.state).await.unwrap();
         assert_eq!(rows().await, 0);
+        // Migrar a quien guarda la réplica: viaja lo que falta, y la guarda el de antes.
+        app.call("POST", "/api/replicas", Some(new.clone())).await;
+        due(&app).await;
+        app.call(
+            "POST",
+            "/api/instances/web/stop",
+            Some(json!({"force": true})),
+        )
+        .await;
+        n2.add_image("debian-13", nidal_common::ImageFormat::Qcow2, 1);
+        let to = json!({"node": "n2"});
+        let (st, v) = app
+            .call("POST", "/api/instances/web/migrate", Some(to))
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        let task = format!("/api/tasks/{}", v["task_id"].as_str().unwrap());
+        for _ in 0..100 {
+            if app.call("GET", &task, None).await.1["status"] != "running" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let (_, v) = app.call("GET", &task, None).await;
+        assert_eq!(v["status"], "succeeded", "{v}");
+        let calls = n2.calls();
+        assert!(
+            calls.contains(&"replica_adopt".to_owned())
+                && !calls.contains(&"create_instance".to_owned())
+        );
+        assert!(app.node.calls().contains(&"delete_instance".to_owned()));
+        let (_, v) = app.call("GET", "/api/replicas", None).await;
+        assert_eq!(
+            (&v[0]["source"], &v[0]["node_id"]),
+            (&json!("n2"), &json!("local")),
+            "{v}"
+        );
+        assert_eq!(
+            app.call("DELETE", &one, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        tidy(&app.state).await.unwrap();
+        sqlx::query("UPDATE instances SET node_id = 'local'")
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
         // Y las de una VM borrada.
         app.call("POST", "/api/replicas", Some(new)).await;
         assert_eq!(rows().await, 1);

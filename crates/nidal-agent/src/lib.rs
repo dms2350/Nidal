@@ -6,6 +6,7 @@
 pub mod arp;
 pub mod backup;
 pub mod cloudinit;
+mod delta;
 pub mod dhcp;
 pub mod disks;
 pub mod download;
@@ -791,6 +792,24 @@ impl NodeApi for Agent {
         replica::export(&self.data_dir, id, &slots, base, live, progress)
             .await
             .map_err(image_err)
+    }
+
+    async fn replica_sums(
+        &self,
+        id: Uuid,
+        slots: &[u8],
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()> {
+        Ok(replica::sums(&self.data_dir, id, slots, progress).await?)
+    }
+
+    async fn replica_reduce(
+        &self,
+        id: Uuid,
+        base: Uuid,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64> {
+        Ok(replica::reduce(&self.data_dir, id, base, progress).await?)
     }
 
     async fn replica_sent(&self, id: Uuid, keep: Option<Uuid>) -> anyhow::Result<()> {

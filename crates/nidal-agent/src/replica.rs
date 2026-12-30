@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::backup::{self, What, copy_to_temps, drop_bitmaps, phase};
+use crate::delta;
 use crate::qmp::Qmp;
 use crate::storage::{
     StorageError, convert, copy_state, ignore_missing, instance_dir, qemu_img, sync,
@@ -204,8 +205,68 @@ pub(crate) async fn remove_export(data_dir: &Path, id: Uuid) -> Result<(), Stora
     remove_dir(&out_dir(data_dir, id)).await
 }
 
+/// Las huellas de los bloques de `diskN.qcow2`.
+fn sums_name(slot: u8) -> String {
+    disk_name(slot) + ReplicaManifest::SUMS
+}
+
+/// Destino: deja en `replicas/out-<id>/`, para el origen, las huellas de sus discos `slots`.
+pub(crate) async fn sums(
+    data_dir: &Path,
+    id: Uuid,
+    slots: &[u8],
+    progress: mpsc::Sender<Progress>,
+) -> Result<(), StorageError> {
+    let (dir, out) = (replica_dir(data_dir, id), out_dir(data_dir, id));
+    settle(&dir).await?;
+    remove_dir(&out).await?;
+    private_dir(&out).await?;
+    for &slot in slots {
+        let disk = dir.join(disk_name(slot));
+        delta::sums(&disk, &out.join(sums_name(slot)), progress.clone()).await?;
+    }
+    Ok(())
+}
+
+/// Origen: con las huellas recibidas de la réplica `base`, deja en los discos exportados enteros solo los
+/// bloques distintos. Devuelve lo que ocupa ahora lo exportado.
+pub(crate) async fn reduce(
+    data_dir: &Path,
+    id: Uuid,
+    base: Uuid,
+    progress: mpsc::Sender<Progress>,
+) -> Result<u64, StorageError> {
+    let (out, here) = (out_dir(data_dir, id), replica_dir(data_dir, id));
+    let mut manifest = read_manifest(&out)
+        .await?
+        .ok_or_else(|| error("no hay ninguna réplica preparada"))?;
+    for disk in manifest.disks.iter_mut().filter(|d| d.full) {
+        let sums = here.join(IN).join(sums_name(disk.slot));
+        if !sums.exists() {
+            continue;
+        }
+        let whole = out.join(disk_name(disk.slot));
+        let less = out.join(format!("less{}.qcow2", disk.slot));
+        delta::reduce(&whole, &sums, &less, progress.clone()).await?;
+        tokio::fs::rename(&less, &whole).await?;
+        disk.full = false;
+        manifest.base = Some(base);
+    }
+    remove_dir(&here.join(IN)).await?;
+    // Solo si no guardaba nada más.
+    let _ = tokio::fs::remove_dir(&here).await;
+    tokio::fs::write(out.join(MANIFEST), serde_json::to_vec(&manifest)?).await?;
+    let mut size = 0;
+    for file in manifest.files() {
+        size += tokio::fs::metadata(out.join(file)).await?.len();
+    }
+    Ok(size)
+}
+
 fn check_file(file: &str) -> Result<(), StorageError> {
-    if file == MANIFEST || is_vm_file(file) {
+    let sums = file.strip_suffix(ReplicaManifest::SUMS);
+    let sums = sums.is_some_and(|f| f.ends_with(".qcow2") && is_vm_file(f));
+    if file == MANIFEST || sums || is_vm_file(file) {
         Ok(())
     } else {
         Err(error(format!("fichero de réplica no válido: {file:?}")))
@@ -590,7 +651,7 @@ mod tests {
         .unwrap();
         assert!(apply(&dst, id).await.is_err());
         assert_eq!(mark(&dst, id).await.unwrap(), Some(m3.mark));
-        // Una marca que QEMU no conoce, y un disco más grande y otro menos.
+        // Un disco más grande; después, una marca que QEMU no conoce y un disco menos.
         io!("disk0", "flush");
         qmp.execute(
             "block_resize",
@@ -638,6 +699,46 @@ mod tests {
         assert!(!out_dir(&src, id).exists());
         assert!(run("qemu-io", &["-c", "write -P 1 0 1M", &d1]));
         assert!(off(Some(m6.mark)).await.unwrap() > 0);
+
+        // Entera por estar apagada, pero con las huellas del destino viaja solo lo distinto: datos, ceros
+        // donde había datos, y lo nuevo de un disco que ha crecido.
+        assert!(run(
+            "qemu-io",
+            &[
+                "-c",
+                "write -P 3 5M 300k",
+                "-c",
+                "write -z 8M 1M",
+                "-c",
+                "discard 10M 1M",
+                &d1
+            ]
+        ));
+        assert!(run("qemu-img", &["resize", "-q", &d1, "80M"]));
+        assert!(run("qemu-io", &["-c", "write -P 7 79M 1M", &d1]));
+        let whole = off(Some(m6.mark)).await.unwrap();
+        sums(&dst, id, &[0, 1], progress()).await.unwrap();
+        for slot in [0, 1] {
+            let (size, f) = open(&dst, id, &sums_name(slot)).await.unwrap();
+            let dir = incoming(&src, id, &sums_name(slot)).await.unwrap();
+            crate::storage::write_file(&dir, &sums_name(slot), Box::new(f), size)
+                .await
+                .unwrap();
+        }
+        let less = reduce(&src, id, m6.mark, progress()).await.unwrap();
+        assert!(less < whole / 3, "{less} de {whole}");
+        assert!(
+            !replica_dir(&src, id).exists(),
+            "las huellas ya no hacen falta"
+        );
+        let m7 = carry(&src, &dst, id).await;
+        assert!(
+            m7.base == Some(m6.mark) && m7.disks.iter().all(|d| !d.full),
+            "{m7:?}"
+        );
+        apply(&dst, id).await.unwrap();
+        assert!(same(&there));
+        assert_eq!(off(Some(m7.mark)).await.unwrap(), 0);
 
         // Encender la réplica: es la VM del destino, y la carpeta que hubiera se aparta.
         std::fs::create_dir_all(instance_dir(&dst, id)).unwrap();

@@ -43,6 +43,8 @@ pub struct ReplicaDisk {
 
 impl ReplicaManifest {
     pub const FILE: &str = "manifest.json";
+    /// Detrás del nombre de un disco: el fichero con la huella de cada uno de sus bloques.
+    pub const SUMS: &str = ".sums";
 
     /// Los ficheros de la réplica, sin el propio manifiesto.
     pub fn files(&self) -> Vec<String> {
@@ -171,6 +173,22 @@ pub trait NodeApi: Send + Sync {
         &self,
         id: Uuid,
         base: Option<Uuid>,
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<u64>;
+    /// Destino: prepara las huellas de los discos `slots` de la réplica que tiene, para compararlos sin
+    /// llevarlos enteros. Se leen como sus ficheros, con `ReplicaManifest::SUMS` detrás.
+    async fn replica_sums(
+        &self,
+        id: Uuid,
+        slots: &[u8],
+        progress: mpsc::Sender<Progress>,
+    ) -> anyhow::Result<()>;
+    /// Origen: con las huellas recibidas de la réplica `base`, quita de lo preparado lo que el destino ya
+    /// tiene. Devuelve lo que ocupa ahora.
+    async fn replica_reduce(
+        &self,
+        id: Uuid,
+        base: Uuid,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
     /// Origen: borra lo preparado y apunta lo que cambia solo desde la réplica `keep`.
