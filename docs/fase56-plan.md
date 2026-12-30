@@ -22,6 +22,17 @@ Campos del mapeo dejados fuera de la v0.56.0:
 - Cambiar la subred, la puerta o el DNS de una red con VMs: les cambiaría la IP.
 - DNS externo, IPAM externo, QinQ, VXLAN, EVPN, BGP y fabrics: fuera por ligereza.
 
+## Decisiones de la v0.56.1
+
+- **D4. Columnas y orden se guardan en el navegador,** como la vista del árbol.
+- **D5. El uso de cada VM llega en vivo;** el de nodos y almacenes es el de cuando se abre la página. Una VM apagada no enseña el último que tuvo.
+- **D6. Lo que no tiene un dato va al final,** se ordene como se ordene.
+- **D7. Los almacenes salen de `/api/stores`:** así están también el de cada nodo y sus pools, con su espacio.
+
+Campos del mapeo dejados fuera de la v0.56.1: totales de disco y red (se ven en las gráficas de cada VM), uso de la VM sobre el equipo, plantilla y bloqueo.
+
 ## Pruebas
 
 v0.56.0: el rango limita la IP siguiente y las que quedan, no toca las asignadas y no admite IPs de fuera de la subred ni al revés. En un navegador: la lista, la ficha, el rango, el comentario, borrar una red y llegar desde el árbol.
+
+v0.56.1: el orden por número, texto e IP, lo que falta al final, y una VM apagada sin uso. En un navegador, con una VM en marcha: ordenar, elegir columnas, recargar y volver a las de fábrica.

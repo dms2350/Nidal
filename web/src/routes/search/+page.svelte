@@ -1,73 +1,120 @@
 <script lang="ts">
-	import Tag from '#lib/components/Tag.svelte';
-	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { afterNavigate } from '$app/navigation';
-	import { api, errorText, type BackupStore, type Instance, type NetworkView, type NodeEntry } from '#lib/api/client.ts';
+	import { api, errorText, type Instance, type NetworkView, type NodeEntry, type StoreStatus } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
+	import Tag from '#lib/components/Tag.svelte';
+	import UsageBar from '#lib/components/UsageBar.svelte';
+	import { formatBytes, formatPct, formatUptime } from '#lib/format.ts';
+	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { searchRows } from '#lib/search.ts';
+	import { cell, COLUMNS, DEFAULT_COLUMNS, searchRows, sortRows, type Column, type SearchRow } from '#lib/search.ts';
+	import { columnPrefs, saveColumns } from '#lib/stores/columns.svelte.ts';
+	import { metrics } from '#lib/stores/metrics.svelte.ts';
 
-	let nodes = $state<NodeEntry[]>([]);
-	let vms = $state<Instance[]>([]);
-	let networks = $state<NetworkView[]>([]);
-	let stores = $state<BackupStore[]>([]);
+	let nodes = $state.raw<NodeEntry[]>([]);
+	let vms = $state.raw<Instance[]>([]);
+	let networks = $state.raw<NetworkView[]>([]);
+	let stores = $state.raw<StoreStatus[]>([]);
 	let q = $state('');
 	// La barra superior busca con `?q=`, también estando ya aquí.
 	afterNavigate(() => (q = page.url.searchParams.get('q') ?? ''));
 	let error = $state<string | null>(null);
-	let rows = $derived(searchRows(nodes, vms, q, networks, stores));
 
-	onMount(async () => {
-		try {
-			[nodes, vms, networks, stores] = await Promise.all([
-				can('Sys.Audit') ? api<NodeEntry[]>('GET', '/api/nodes') : Promise.resolve([]),
-				api<Instance[]>('GET', '/api/instances'),
-				api<NetworkView[]>('GET', '/api/networks'),
-				can('Datastore.Audit') ? api<BackupStore[]>('GET', '/api/backup-stores') : Promise.resolve([])
-			]);
-		} catch (e) {
-			error = errorText(e);
-		}
+	const now = (id: string) => metrics.vms[id]?.at(-1);
+	let found = $derived(searchRows(nodes, vms, q, networks, stores));
+	let rows = $derived(columnPrefs.sort ? sortRows(found, columnPrefs.sort, columnPrefs.desc, now) : found);
+	let shown = $derived<Column[]>(['name', ...COLUMNS.filter((c) => columnPrefs.columns.includes(c))]);
+
+	onMount(() => {
+		metrics.start();
+		(async () => {
+			try {
+				[nodes, vms, networks, stores] = await Promise.all([
+					can('Sys.Audit') ? api<NodeEntry[]>('GET', '/api/nodes') : Promise.resolve([]),
+					api<Instance[]>('GET', '/api/instances'),
+					api<NetworkView[]>('GET', '/api/networks'),
+					can('Datastore.Audit') ? api<StoreStatus[]>('GET', '/api/stores') : Promise.resolve([])
+				]);
+			} catch (e) {
+				error = errorText(e);
+			}
+		})();
+		return () => metrics.stop();
 	});
-	const disk = (v: Instance) => v.disk_gb + v.data_disks.reduce((s, d) => s + d.size_gb, 0);
+
+	/** De menor a mayor, de mayor a menor y otra vez sin orden. */
+	function sortBy(c: Column) {
+		if (columnPrefs.sort !== c) saveColumns({ sort: c, desc: false });
+		else if (!columnPrefs.desc) saveColumns({ desc: true });
+		else saveColumns({ sort: null, desc: false });
+	}
+
+	function show(c: Column, on: boolean) {
+		saveColumns({ columns: COLUMNS.filter((x) => (x === c ? on : columnPrefs.columns.includes(x))) });
+	}
+
+	function text(r: SearchRow, c: Column): string {
+		const v = cell(r, c, now(r.id));
+		if (v === undefined) return '';
+		if (c === 'kind') return t(`search.kind.${r.kind}`);
+		if (c === 'ip') return r.vm?.ip ?? '';
+		if (c === 'uptime') return formatUptime(Number(v));
+		if (c === 'ram' || c === 'size') return formatBytes(Number(v));
+		if (c === 'ha' || c === 'autostart') return t(v ? 'common.yes' : 'common.no');
+		return String(v);
+	}
 </script>
 
 <svelte:head><title>{t('nav.search')} · Nidal</title></svelte:head>
 
 <h1 class="mb-4">{t('nav.search')}</h1>
 <ErrorBanner message={error} />
-<label class="mb-3 block max-w-md">
-	<span class="sr-only">{t('search.filter')}</span>
-	<input type="search" class="w-full" placeholder={t('search.placeholder')} bind:value={q} />
-</label>
+<div class="mb-3 flex flex-wrap items-start gap-3">
+	<label class="block w-full max-w-md">
+		<span class="sr-only">{t('search.filter')}</span>
+		<input type="search" class="input w-full" placeholder={t('search.placeholder')} bind:value={q} />
+	</label>
+	<details>
+		<summary class="btn cursor-pointer">{t('search.columns')}</summary>
+		<fieldset class="card mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
+			<legend class="sr-only">{t('search.columns')}</legend>
+			{#each COLUMNS as c (c)}
+				<label class="flex items-center gap-2"><input type="checkbox" bind:checked={() => columnPrefs.columns.includes(c), (on) => show(c, on)} /> {t(`search.col.${c}` as Key)}</label>
+			{/each}
+			<button type="button" class="btn btn-sm justify-self-start" onclick={() => saveColumns({ columns: DEFAULT_COLUMNS, sort: null, desc: false })}>{t('search.reset')}</button>
+		</fieldset>
+	</details>
+</div>
 <div class="card table-wrap">
 	<table>
 		<thead>
-			<tr><th>{t('task.kind')}</th><th>{t('col.name')}</th><th>{t('col.node')}</th><th>{t('col.state')}</th><th>vCPU</th><th>RAM</th><th>{t('col.disk')}</th><th>{t('col.tags')}</th></tr>
+			<tr>
+				{#each shown as c (c)}
+					{@const on = columnPrefs.sort === c}
+					<th aria-sort={on ? (columnPrefs.desc ? 'descending' : 'ascending') : undefined}><button type="button" class="cursor-pointer uppercase hover:underline" onclick={() => sortBy(c)}>{t(`search.col.${c}` as Key)}{#if on}<span aria-hidden="true">{columnPrefs.desc ? ' ▼' : ' ▲'}</span>{/if}</button></th>
+				{/each}
+			</tr>
 		</thead>
 		<tbody>
 			{#each rows as r (r.kind + r.id)}
 				<tr>
-					<td>{t(`search.kind.${r.kind}`)}</td>
-					<td><a class="link" href={r.href}>{r.name}</a></td>
-					<td>{r.node}</td>
-					{#if r.vm}
-						<td><StateBadge state={r.vm.observed_state} /></td>
-						<td>{r.vm.vcpus}</td>
-						<td>{r.vm.memory_mb} MiB</td>
-						<td>{disk(r.vm)} GB</td>
-						<td>{#each r.vm.tags as tag (tag)}<span class="mr-1"><Tag {tag} /></span>{/each}</td>
-					{:else if r.kind !== 'node'}
-						<td colspan="5"></td>
-					{:else}
-						<td colspan="5" class="text-slate-500">{t(r.vms === 1 ? 'search.vm' : 'search.vms', { n: r.vms ?? 0 })}</td>
-					{/if}
+					{#each shown as c (c)}
+						{@const v = cell(r, c, now(r.id))}
+						<td>
+							{#if c === 'name'}<a class="link" href={r.href}>{r.name}</a>
+							{:else if c === 'state'}{#if r.vm}<StateBadge state={r.vm.observed_state} />{:else if r.host}{t(r.host.online ? 'nodes.online' : 'nodes.offline')}{/if}
+							{:else if c === 'tags'}{#each r.vm?.tags ?? [] as tag (tag)}<span class="mr-1"><Tag {tag} /></span>{/each}
+							{:else if (c === 'cpu' || c === 'mem' || c === 'disk') && typeof v === 'number'}
+								<div class="flex min-w-28 items-center gap-2"><UsageBar pct={v} label={`${t(`search.col.${c}`)}: ${r.name}`} /><span class="w-12 shrink-0 text-right text-xs">{formatPct(v)}</span></div>
+							{:else}{text(r, c)}{/if}
+						</td>
+					{/each}
 				</tr>
 			{:else}
-				<tr><td colspan="8" class="text-slate-500">{t('search.none')}</td></tr>
+				<tr><td colspan={shown.length} class="text-slate-500">{t('search.none')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
