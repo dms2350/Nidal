@@ -13,6 +13,7 @@ use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use nidal_agent::Agent;
+use nidal_control::api::join;
 use nidal_control::{AppState, Limits, auth, db, metrics, reconcile};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -159,7 +160,16 @@ async fn main() -> anyhow::Result<()> {
     info!(?cfg, webhook = webhook.is_some(), "configuración efectiva");
     cfg.notify_webhook = webhook;
     if cfg.agent_only {
-        return run_agent_only(&cfg).await;
+        let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
+        return run_agent_only(&cfg, &files, cfg.client_ca.as_deref()).await;
+    }
+    if let Some(n) = join::joined(&cfg.data_dir) {
+        info!("nodo de otro Nidal: sin web ni base de datos propias");
+        let files = tls::TlsFiles {
+            cert: n.cert,
+            key: n.key,
+        };
+        return run_agent_only(&cfg, &files, Some(&n.control_ca)).await;
     }
 
     let pool = init_data(&cfg.data_dir, std::env::var("NIDAL_ADMIN_PASSWORD").ok()).await?;
@@ -184,6 +194,8 @@ async fn main() -> anyhow::Result<()> {
     let dns = cfg.vm_dns.iter().map(ToString::to_string).collect();
     let mut state = AppState::new(pool, node, dns);
     state.lan_bridge = cfg.lan_bridge.clone();
+    state.data_dir = Some(cfg.data_dir.clone());
+    let restart = state.restart.clone();
     state.notify_webhook = cfg.notify_webhook.clone();
     state.update_check = Arc::new(nidal_control::api::about::UpdateCheck::new(
         cfg.update_check,
@@ -218,16 +230,26 @@ async fn main() -> anyhow::Result<()> {
     metrics::spawn_collector(state.clone());
 
     let tls = RustlsConfig::from_config(Arc::new(tls::server_config(&files, None)?));
-    serve(
-        cfg.listen,
-        tls,
-        nidal_control::router(state).fallback(web::serve),
-    )
-    .await
+    let app = nidal_control::router(state).fallback(web::serve);
+    tokio::select! {
+        done = serve(cfg.listen, tls, app) => done,
+        () = restart.notified() => {
+            // Que salga antes la respuesta a quien lo pidió.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            // El mismo proceso desde cero: así no queda ninguna tarea del plano de control.
+            use std::os::unix::process::CommandExt;
+            let me = std::env::current_exe()?;
+            Err(std::process::Command::new(me).args(std::env::args_os().skip(1)).exec().into())
+        }
+    }
 }
 
 /// Nodo secundario: el agente detrás de mTLS. La red y las VMs las ordena el control.
-async fn run_agent_only(cfg: &Config) -> anyhow::Result<()> {
+async fn run_agent_only(
+    cfg: &Config,
+    files: &tls::TlsFiles,
+    client_ca: Option<&std::path::Path>,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(&cfg.data_dir)?;
     std::fs::create_dir_all(&cfg.run_dir).with_context(|| {
         format!(
@@ -238,11 +260,7 @@ async fn run_agent_only(cfg: &Config) -> anyhow::Result<()> {
     let node = Arc::new(Agent::new(cfg.data_dir.clone(), cfg.run_dir.clone()));
     node.watch_arp();
     node.cleanup_partials().await?;
-    let files = tls::ensure_tls(&cfg.data_dir, &cfg.tls_san)?;
-    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(
-        &files,
-        cfg.client_ca.as_deref(),
-    )?));
+    let tls = RustlsConfig::from_config(Arc::new(tls::server_config(files, client_ca)?));
     serve(
         cfg.listen,
         tls,

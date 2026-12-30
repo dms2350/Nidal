@@ -108,6 +108,10 @@ pub struct AppState {
     pub delayed: Arc<Mutex<HashSet<Uuid>>>,
     /// VMs a las que se está esperando para apagarse: avisar corta la espera y la corriente.
     pub stopping: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Notify>>>>,
+    /// Carpeta de datos del servidor; sin ella, este equipo no se puede unir a otro Nidal.
+    pub data_dir: Option<std::path::PathBuf>,
+    /// Pide al servidor que vuelva a empezar, ya como nodo de otro.
+    pub restart: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -134,6 +138,8 @@ impl AppState {
             store_errors: Arc::default(),
             delayed: Arc::default(),
             stopping: Arc::default(),
+            data_dir: None,
+            restart: Arc::default(),
         }
     }
 

@@ -11,6 +11,7 @@ pub mod ha_rules;
 pub mod history;
 pub mod images;
 pub mod instances;
+pub mod join;
 pub mod metrics;
 pub mod nics;
 pub mod node;
@@ -48,6 +49,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(quota::routes())
         .merge(console::routes())
         .merge(options::routes())
+        .merge(join::routes())
         .merge(totp::routes())
         .merge(users::routes())
         .merge(groups::routes())

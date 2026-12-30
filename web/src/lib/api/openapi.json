@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.56.1"
+    "version": "0.56.2"
   },
   "paths": {
     "/api/about": {
@@ -3599,6 +3599,38 @@
           },
           "413": {
             "description": "Supera el tamaño máximo"
+          }
+        }
+      }
+    },
+    "/api/join": {
+      "post": {
+        "operationId": "join_other",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinOther"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Unido: en un momento este equipo se reinicia como nodo del otro y esta API deja de responder"
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta User.Modify, o con un token que caduca"
+          },
+          "409": {
+            "description": "Este equipo tiene VMs o nodos, o el otro Nidal no lo admite o no responde"
           }
         }
       }
@@ -8576,6 +8608,28 @@
           "observed"
         ]
       },
+      "JoinOther": {
+        "type": "object",
+        "required": [
+          "info",
+          "name",
+          "url"
+        ],
+        "properties": {
+          "info": {
+            "type": "string",
+            "description": "Lo que da «Unir un nodo» en el otro Nidal."
+          },
+          "name": {
+            "type": "string",
+            "description": "Nombre que tendrá allí este equipo."
+          },
+          "url": {
+            "type": "string",
+            "description": "Dirección de este equipo para el otro: `https://IP:8443`."
+          }
+        }
+      },
       "JoinRequest": {
         "type": "object",
         "required": [
@@ -8630,6 +8684,13 @@
           "expires_at"
         ],
         "properties": {
+          "ca": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CA de este Nidal, en PEM: el equipo nuevo comprueba con ella que habla con él."
+          },
           "expires_at": {
             "type": "integer",
             "format": "int64",

@@ -1149,6 +1149,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["join_other"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/login-notice": {
         parameters: {
             query?: never;
@@ -2897,6 +2913,14 @@ export interface components {
          * @enum {string}
          */
         IpSource: "assigned" | "static" | "observed";
+        JoinOther: {
+            /** @description Lo que da «Unir un nodo» en el otro Nidal. */
+            info: string;
+            /** @description Nombre que tendrá allí este equipo. */
+            name: string;
+            /** @description Dirección de este equipo para el otro: `https://IP:8443`. */
+            url: string;
+        };
         JoinRequest: {
             /** @description CSR PEM con la clave del agente y sus SAN. */
             csr: string;
@@ -2914,6 +2938,8 @@ export interface components {
             id: string;
         };
         JoinToken: {
+            /** @description CA de este Nidal, en PEM: el equipo nuevo comprueba con ella que habla con él. */
+            ca?: string | null;
             /**
              * Format: int64
              * @description Segundos Unix.
@@ -7773,6 +7799,56 @@ export interface operations {
             };
             /** @description Supera el tamaño máximo */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    join_other: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinOther"];
+            };
+        };
+        responses: {
+            /** @description Unido: en un momento este equipo se reinicia como nodo del otro y esta API deja de responder */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta User.Modify, o con un token que caduca */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Este equipo tiene VMs o nodos, o el otro Nidal no lo admite o no responde */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.56.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.56.2).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -89,7 +89,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.56.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.56.2-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -297,6 +297,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.55.1**: "Options" page. You can set a notice shown on the login page, before typing the password; choose how the MAC of new network cards starts, so that two Nidal servers on the same network do not clash; and give each tag a colour, shown in the VM list, on the VM page and in the search. If you change nothing, everything stays as before. Also in the API (`/api/options`).
 - **v0.56.0**: a page for each network. From "Networks", the tree or the search you open a page with its details and the cards connected to it: which VM each one belongs to, its IP, its MAC and its model. In an internal network you can choose which IPs Nidal hands out and leave others free to set by hand; those already assigned do not change. Each network can have a comment. Also in the API (`PUT /api/networks/{name}`).
 - **v0.56.1**: search with columns. "Search" shows the CPU, memory and disk usage of each VM, node and store, you choose the columns (also IP, CPU, memory, disk, high availability or start at boot) and sort by any of them. The columns and the order are saved in the browser. You can now search by IP too, and the stores of each node are listed.
+- **v0.56.2**: join a machine from the web. "Join a node" gives a text to paste on the web page of the new machine, in "Nodes", "Join this machine to another Nidal": no copying certificates and no console. The machine must be empty and is then managed from the other Nidal; its own web page stops responding. To make it independent again you only delete a folder, and it gets its users and settings back. The `nidal node join` command still works. Also in the API (`POST /api/join`).
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

@@ -505,6 +505,8 @@ pub struct JoinToken {
     pub token: String,
     /// Segundos Unix.
     pub expires_at: i64,
+    /// CA de este Nidal, en PEM: el equipo nuevo comprueba con ella que habla con él.
+    pub ca: Option<String>,
 }
 
 #[utoipa::path(post, path = "/api/nodes/tokens", responses(
@@ -527,10 +529,17 @@ async fn create_join_token(
         .bind(expires_at)
         .execute(&s.pool)
         .await?;
-    Ok((StatusCode::CREATED, Json(JoinToken { token, expires_at })))
+    Ok((
+        StatusCode::CREATED,
+        Json(JoinToken {
+            token,
+            expires_at,
+            ca: s.ca.as_ref().map(|c| c.pem.clone()),
+        }),
+    ))
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct JoinRequest {
     pub token: String,
     /// Nombre del nodo (como un hostname).
@@ -541,7 +550,7 @@ pub struct JoinRequest {
     pub csr: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct JoinResponse {
     pub id: String,
     /// Certificado del agente firmado por la CA del control.

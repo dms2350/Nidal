@@ -23,3 +23,18 @@ export function health(nodes: NodeEntry[], vmsInError: number): 'ok' | 'warning'
 	if (nodes.some((n) => !n.online)) return 'error';
 	return vmsInError || nodes.some((n) => n.low_disk || n.low_memory) ? 'warning' : 'ok';
 }
+
+/** Lo que se pega en el equipo que se une: dirección, token y CA de este Nidal. */
+export function joinInfo(url: string, t: { token: string; ca?: string | null }): string {
+	return btoa(JSON.stringify({ url: url.trim().replace(/\/+$/, ''), token: t.token, ca: t.ca }));
+}
+
+/** Dirección que lleva dentro, si es de `https`; si no, vacía. */
+export function joinUrl(info: string): string {
+	try {
+		const { url } = JSON.parse(atob(info.replace(/\s+/g, '')));
+		return new URL(url).protocol === 'https:' ? url : '';
+	} catch {
+		return '';
+	}
+}

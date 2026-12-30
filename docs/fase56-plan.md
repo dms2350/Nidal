@@ -31,8 +31,20 @@ Campos del mapeo dejados fuera de la v0.56.0:
 
 Campos del mapeo dejados fuera de la v0.56.1: totales de disco y red (se ven en las gráficas de cada VM), uso de la VM sobre el equipo, plantilla y bloqueo.
 
+## Decisiones de la v0.56.2
+
+- **D8. Se pega un texto,** con la dirección del control, el token de un solo uso y su CA. Con la CA dentro, el equipo nuevo sabe con quién habla sin aceptar un certificado a ciegas.
+- **D9. Solo se une un Nidal vacío,** sin VMs ni nodos, y solo lo hace un administrador: el control manda en el equipo desde entonces.
+- **D10. Lo recibido va en `<datos>/node`,** aparte de los certificados propios. Al arrancar, si está esa carpeta, el servidor es un nodo. Borrándola y reiniciando vuelve a ser independiente, con sus usuarios.
+- **D11. El servidor se vuelve a ejecutar a sí mismo,** en el mismo proceso para systemd: así no queda en marcha nada del plano de control.
+- **D12. La orden de consola sigue valiendo** y no cambia.
+
+Campos del mapeo dejados fuera de la v0.56.2: nombre del clúster, votos y varios enlaces de red, que aquí no existen; y pedir la contraseña del otro equipo, que el token hace innecesaria.
+
 ## Pruebas
 
 v0.56.0: el rango limita la IP siguiente y las que quedan, no toca las asignadas y no admite IPs de fuera de la subred ni al revés. En un navegador: la lista, la ficha, el rango, el comentario, borrar una red y llegar desde el árbol.
 
 v0.56.1: el orden por número, texto e IP, lo que falta al final, y una VM apagada sin uso. En un navegador, con una VM en marcha: ordenar, elegir columnas, recargar y volver a las de fábrica.
+
+v0.56.2: textos malos, direcciones que no sirven, un Nidal con VMs y quien no es administrador, rechazados. Con dos servidores completos y un navegador: unir el segundo desde su web, verlo en línea, y crear y encender en él una VM desde el primero. Sin probar: entre dos equipos de verdad.
