@@ -82,6 +82,10 @@ export const HELP = {
 		es: { title: 'Usuarios, grupos y roles', body: ['Un rol es un conjunto de privilegios. Se asigna a un usuario o a un grupo, para todo o para una sola VM, y quien está en un grupo suma los roles de este.', 'Para usar una VM hace falta al menos VM.Audit. Gestionar usuarios solo lo da Administrator.', 'Un usuario se puede desactivar, o ponerle un último día: deja de entrar y sus tokens dejan de valer, pero no pierde sus roles. Siempre tiene que quedar un administrador activo que no caduque.'] },
 		en: { title: 'Users, groups and roles', body: ['A role is a set of privileges. It is given to a user or a group, for everything or for a single VM, and members of a group add its roles to their own.', 'Using a VM needs at least VM.Audit. Only Administrator can manage users.', 'A user can be disabled or given a last day: they can no longer log in and their tokens stop working, but they keep their roles. There must always be an active administrator that does not expire.'] }
 	},
+	tokens: {
+		es: { title: 'Tokens de API', body: ['Un token deja que un programa use Nidal en nombre de un usuario sin su contraseña: puede hacer lo mismo que él. Se envía en la cabecera «Authorization: Bearer».', 'Solo se ve al crearlo, porque Nidal no lo guarda. Si se pierde o se filtra, revócalo y crea otro: deja de valer al momento.', 'Con un último día deja de valer al acabar ese día. Uno que caduca no puede crear ni cambiar tokens, ni la contraseña de su usuario.'] },
+		en: { title: 'API tokens', body: ['A token lets a program use Nidal on behalf of a user without their password: it can do the same as them. It is sent in the "Authorization: Bearer" header.', 'It is only shown when created, because Nidal does not store it. If it is lost or leaked, revoke it and create another one: it stops working at once.', 'With a last day, it stops working once that day is over. One that expires cannot create or change tokens, nor change the password of its user.'] }
+	},
 	quota: {
 		es: { title: 'Cuotas', body: ['Un tope a la CPU, la RAM y el disco que se pueden asignar entre todas las VMs, encendidas o no. Al llegar a él no se pueden crear ni agrandar más; reducir y borrar, siempre.'] },
 		en: { title: 'Quotas', body: ['A limit on the CPU, RAM and disk that can be assigned across all VMs, running or not. Once reached, no more can be created or enlarged; shrinking and deleting always work.'] }
@@ -130,6 +134,7 @@ const PAGES: Record<string, HelpId> = {
 	groups: 'users',
 	roles: 'users',
 	permissions: 'users',
+	tokens: 'tokens',
 	account: 'users',
 	quota: 'quota',
 	firewall: 'firewall',

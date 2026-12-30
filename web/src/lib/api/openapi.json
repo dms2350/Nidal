@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.54.0"
+    "version": "0.54.1"
   },
   "paths": {
     "/api/about": {
@@ -5091,6 +5091,17 @@
     "/api/tokens": {
       "get": {
         "operationId": "list_tokens",
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "description": "Los de todos los usuarios, no solo los tuyos",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5106,6 +5117,9 @@
           },
           "401": {
             "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Los de todos, sin User.Modify"
           }
         }
       },
@@ -5132,15 +5146,62 @@
             }
           },
           "400": {
-            "description": "Nombre no válido"
+            "description": "Nombre o comentario no válido"
           },
           "401": {
             "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Para otro usuario, sin User.Modify, o con un token que caduca"
+          },
+          "404": {
+            "description": "No existe el usuario"
           }
         }
       }
     },
     "/api/tokens/{id}": {
+      "put": {
+        "operationId": "update_token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiado"
+          },
+          "400": {
+            "description": "Comentario no válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Con un token que caduca"
+          },
+          "404": {
+            "description": "No existe, está revocado, o es de otro usuario y falta User.Modify"
+          }
+        }
+      },
       "delete": {
         "operationId": "revoke_token",
         "parameters": [
@@ -5162,7 +5223,7 @@
             "description": "Sin credenciales"
           },
           "404": {
-            "description": "No existe"
+            "description": "No existe, o es de otro usuario y falta User.Modify"
           }
         }
       }
@@ -5430,6 +5491,42 @@
           },
           "400": {
             "description": "Contraseña no válida"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Otro usuario sin User.Modify, o la propia con un token que caduca"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/permissions": {
+      "get": {
+        "operationId": "user_permissions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID del usuario",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPermissions"
+                }
+              }
+            }
           },
           "401": {
             "description": "Sin credenciales"
@@ -6422,15 +6519,29 @@
         }
       },
       "CreateToken": {
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TokenDetails"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "user_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ID del usuario al que da acceso; sin él, el tuyo."
+              }
+            }
           }
-        }
+        ]
       },
       "CreateUser": {
         "allOf": [
@@ -9346,17 +9457,48 @@
           }
         }
       },
+      "TokenDetails": {
+        "type": "object",
+        "description": "Lo que se puede cambiar de un token.",
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Desde cuándo no vale (segundos Unix); sin ella, no caduca."
+          }
+        }
+      },
       "TokenInfo": {
         "type": "object",
         "required": [
           "id",
           "name",
+          "user_id",
+          "username",
+          "comment",
           "created_at"
         ],
         "properties": {
+          "comment": {
+            "type": "string"
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Desde cuándo no vale (segundos Unix); sin ella, no caduca."
           },
           "id": {
             "type": "string"
@@ -9377,6 +9519,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
           }
         }
       },
@@ -9741,6 +9889,36 @@
           "port": {
             "type": "string",
             "description": "`bus-puerto`: dónde está enchufado."
+          }
+        }
+      },
+      "UserPermissions": {
+        "type": "object",
+        "description": "Lo que puede hacer de verdad un usuario: lo suyo y lo de sus grupos.",
+        "required": [
+          "privileges",
+          "vm_privileges"
+        ],
+        "properties": {
+          "privileges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Priv"
+            },
+            "description": "Para todo el nodo (valen también para cada VM)."
+          },
+          "vm_privileges": {
+            "type": "object",
+            "description": "De más en VMs concretas, por id de VM.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Priv"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

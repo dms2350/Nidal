@@ -14,8 +14,10 @@ describe('menú', () => {
 
 	it('quita lo que no se puede ver y los grupos vacíos', () => {
 		const labels = visible(DC_MENU, () => false).map((i) => i.label);
-		expect(labels).not.toContain('nav.permissions');
+		expect(labels).not.toContain('nav.ha');
 		expect(labels).toContain('nav.storage');
+		// Cada uno gestiona sus propios tokens.
+		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.permissions')?.children?.map((i) => i.href)).toEqual(['/tokens']);
 		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.storage')?.children?.map((i) => i.href)).toEqual(['/backups']);
 		expect(visible(nodeMenu('n1'), () => true)).toHaveLength(10);
 	});

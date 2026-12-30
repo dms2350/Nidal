@@ -1,6 +1,8 @@
 //! Usuarios, roles propios y permisos (roles para todo el nodo o para una VM). Gestionarlos pide `User.Modify`,
 //! que solo da el rol Administrator asignado para todo el nodo.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -13,7 +15,9 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::instances::{resolve, to_db};
-use crate::auth::{AuthUser, SESSION_COOKIE, hash_password, now, sha256_hex};
+use crate::auth::{
+    AuthUser, SESSION_COOKIE, effective, hash_password, load_grants, now, sha256_hex,
+};
 use crate::error::ApiError;
 use crate::perm::{Priv, Role, parse_privs};
 use crate::{AppState, db};
@@ -23,6 +27,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_users, create_user))
         .routes(routes!(update_user, delete_user))
         .routes(routes!(set_password))
+        .routes(routes!(user_permissions))
         .routes(routes!(add_grant))
         .routes(routes!(delete_grant))
         .routes(routes!(list_roles, create_role))
@@ -170,7 +175,7 @@ async fn hash(p: String) -> Result<String, ApiError> {
         .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-pub(super) async fn user_exists(s: &AppState, id: &str) -> Result<(), ApiError> {
+pub(crate) async fn user_exists(s: &AppState, id: &str) -> Result<(), ApiError> {
     sqlx::query_scalar!(r#"SELECT 1 AS "x!: i64" FROM users WHERE id = ?"#, id)
         .fetch_optional(&s.pool)
         .await?
@@ -538,7 +543,7 @@ struct SetPassword {
     (status = 204, description = "Cambiada; se cierran las sesiones del usuario salvo la tuya"),
     (status = 400, description = "Contraseña no válida"),
     (status = 401, description = "Sin credenciales"),
-    (status = 403, description = "Otro usuario sin User.Modify"),
+    (status = 403, description = "Otro usuario sin User.Modify, o la propia con un token que caduca"),
     (status = 404, description = "No existe"),
 ))]
 async fn set_password(
@@ -550,6 +555,8 @@ async fn set_password(
 ) -> Result<StatusCode, ApiError> {
     if id != u.user_id {
         u.require(Priv::UserModify, None)?;
+    } else {
+        u.require_lasting()?;
     }
     check_password(&req.password)?;
     user_exists(&s, &id).await?;
@@ -569,6 +576,37 @@ async fn set_password(
         .execute(&s.pool)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lo que puede hacer de verdad un usuario: lo suyo y lo de sus grupos.
+#[derive(Serialize, ToSchema)]
+struct UserPermissions {
+    /// Para todo el nodo (valen también para cada VM).
+    privileges: Vec<Priv>,
+    /// De más en VMs concretas, por id de VM.
+    vm_privileges: BTreeMap<String, Vec<Priv>>,
+}
+
+#[utoipa::path(get, path = "/api/users/{id}/permissions", params(("id" = String, Path, description = "ID del usuario")), responses(
+    (status = 200, body = UserPermissions),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Otro usuario sin User.Modify"),
+    (status = 404, description = "No existe"),
+))]
+async fn user_permissions(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<UserPermissions>, ApiError> {
+    if id != u.user_id {
+        u.require(Priv::UserModify, None)?;
+    }
+    user_exists(&s, &id).await?;
+    let (privileges, vm_privileges) = effective(&load_grants(&s.pool, &id).await?);
+    Ok(Json(UserPermissions {
+        privileges,
+        vm_privileges,
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -759,6 +797,74 @@ mod tests {
         assert_eq!(set(json!({})).await, StatusCode::NO_CONTENT);
         let (st, v) = app.call_as(&t, "DELETE", &boss_url, None).await;
         assert_eq!(st, StatusCode::NO_CONTENT, "{v}");
+    }
+
+    /// Los tokens caducan, cada uno ve y cambia los suyos, y uno que caduca no sirve para seguir entrando después.
+    #[tokio::test]
+    async fn tokens_expire_and_belong_to_their_user() {
+        let app = TestApp::new().await;
+        let (uid, ana) = app.user_with_token("ana").await;
+        let t = crate::auth::now();
+        let new =
+            json!({"name": "ci", "user_id": uid, "comment": " copias ", "expires_at": t + 3600});
+        let (st, v) = app.call("POST", "/api/tokens", Some(new.clone())).await;
+        assert_eq!(st, StatusCode::CREATED, "{v}");
+        let url = format!("/api/tokens/{}", v["id"].as_str().unwrap());
+        let ci = v["token"].as_str().unwrap();
+        let me = async || app.call_as(ci, "GET", "/api/auth/me", None).await;
+        assert_eq!(me().await.1["username"], "ana");
+        // Con él no se consigue una credencial que dure más.
+        for (method, uri, body) in [
+            ("POST", "/api/tokens".to_owned(), json!({"name": "x"})),
+            ("PUT", url.clone(), json!({})),
+            (
+                "PUT",
+                format!("/api/users/{uid}/password"),
+                json!({"password": "otra-clave"}),
+            ),
+        ] {
+            let (st, _) = app.call_as(ci, method, &uri, Some(body)).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{method} {uri}");
+        }
+        let (_, mine) = app.call_as(&ana, "GET", "/api/tokens", None).await;
+        assert_eq!(mine.as_array().unwrap().len(), 2);
+        assert_eq!(mine[1]["comment"], "copias");
+        let (st, _) = app.call_as(&ana, "GET", "/api/tokens?all=true", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (_, all) = app.call("GET", "/api/tokens?all=true", None).await;
+        assert_eq!(all.as_array().unwrap().len(), 3);
+
+        let (st, _) = app
+            .call_as(&ana, "PUT", &url, Some(json!({"expires_at": t - 1})))
+            .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert_eq!(me().await.0, StatusCode::UNAUTHORIZED);
+
+        // Los de otro, ni verlos ni tocarlos; el administrador sí.
+        let (luis_id, luis) = app.user_with_token("luis").await;
+        for (method, body) in [("PUT", Some(json!({}))), ("DELETE", None)] {
+            let (st, _) = app.call_as(&luis, method, &url, body).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "{method}");
+        }
+        let (st, _) = app.call_as(&luis, "POST", "/api/tokens", Some(new)).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = app.call("DELETE", &url, None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _) = app.call("PUT", &url, Some(json!({}))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        // Permisos reales: los propios los ve cualquiera; los de otro, el administrador.
+        let perms = format!("/api/users/{luis_id}/permissions");
+        let (st, _) = app.call_as(&ana, "GET", &perms, None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        grant(&app, &luis_id, "Auditor", None).await;
+        let (_, a) = app.call("GET", &perms, None).await;
+        let (_, b) = app.call_as(&luis, "GET", &perms, None).await;
+        assert_eq!(a, b);
+        assert_eq!(
+            a["privileges"],
+            json!(["Sys.Audit", "VM.Audit", "Datastore.Audit"])
+        );
     }
 
     async fn grant(app: &TestApp, user: &str, role: &str, vm: Option<&str>) -> Value {

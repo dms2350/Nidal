@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
@@ -142,6 +142,8 @@ pub struct AuthUser {
     pub user_id: String,
     /// Caducidad de la sesión (segundos Unix); `None` con un token de API.
     pub expires_at: Option<i64>,
+    /// Entró con un token de API que caduca.
+    pub temporary: bool,
     pub grants: Vec<Grant>,
     /// Cuándo llegó la petición: el historial dice lo que tardó.
     pub since: Instant,
@@ -151,6 +153,17 @@ impl AuthUser {
     /// ¿Tiene el privilegio, para todo el nodo (`vm` = `None`) o para esa VM?
     pub fn can(&self, p: Priv, vm: Option<&str>) -> bool {
         perm::allows(&self.grants, p, vm)
+    }
+
+    /// 403 con un token que caduca: serviría para seguir entrando después.
+    pub fn require_lasting(&self) -> Result<(), ApiError> {
+        if self.temporary {
+            return Err(ApiError::Forbidden(
+                "con un token que caduca no se pueden crear ni cambiar tokens, ni la contraseña propia"
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Como `can`, con 403 si falta.
@@ -164,6 +177,28 @@ impl AuthUser {
             )))
         }
     }
+}
+
+/// Privilegios para todo el nodo, y los de más en VMs concretas, por id de VM.
+pub fn effective(grants: &[Grant]) -> (Vec<Priv>, BTreeMap<String, Vec<Priv>>) {
+    let privileges: Vec<Priv> = Priv::ALL
+        .into_iter()
+        .filter(|p| perm::allows(grants, *p, None))
+        .collect();
+    let mut vms: BTreeMap<String, Vec<Priv>> = BTreeMap::new();
+    for g in grants {
+        if let Some(vm) = &g.vm {
+            let set = vms.entry(vm.clone()).or_default();
+            for p in &g.privs {
+                if p.per_vm() && !privileges.contains(p) && !set.contains(p) {
+                    set.push(*p);
+                }
+            }
+            set.sort();
+        }
+    }
+    vms.retain(|_, v| !v.is_empty());
+    (privileges, vms)
 }
 
 /// Privilegios asignados al usuario, a él o a sus grupos. Un rol que ya no existe no da ninguno.
@@ -203,9 +238,10 @@ impl AuthUser {
                 .ok_or(ApiError::Unauthorized)?;
             let hash = sha256_hex(token);
             let t = now();
-            let (token_id, user_id): (String, String) = sqlx::query_as(
-                "SELECT t.id, t.user_id FROM api_tokens t JOIN users u ON u.id = t.user_id
+            let (token_id, user_id, token_end): (String, String, Option<i64>) = sqlx::query_as(
+                "SELECT t.id, t.user_id, t.expires_at FROM api_tokens t JOIN users u ON u.id = t.user_id
                  WHERE t.token_hash = ?1 AND t.revoked_at IS NULL
+                   AND (t.expires_at IS NULL OR t.expires_at > ?2)
                    AND u.enabled = 1 AND (u.expires_at IS NULL OR u.expires_at > ?2)",
             )
             .bind(hash)
@@ -224,6 +260,7 @@ impl AuthUser {
                 grants: load_grants(pool, &user_id).await?,
                 user_id,
                 expires_at: None,
+                temporary: token_end.is_some(),
                 since: Instant::now(),
             });
         }
@@ -245,6 +282,7 @@ impl AuthUser {
             grants: load_grants(pool, &user_id).await?,
             user_id,
             expires_at: Some(expires_at),
+            temporary: false,
             since: Instant::now(),
         })
     }
@@ -271,7 +309,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(logout))
         .routes(routes!(me))
         .routes(routes!(list_tokens, create_token))
-        .routes(routes!(revoke_token))
+        .routes(routes!(update_token, revoke_token))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -381,20 +419,7 @@ async fn me(State(s): State<AppState>, u: AuthUser) -> Result<Json<Me>, ApiError
     let r = sqlx::query!("SELECT id, username FROM users WHERE id = ?", u.user_id)
         .fetch_one(&s.pool)
         .await?;
-    let privileges: Vec<Priv> = Priv::ALL.into_iter().filter(|p| u.can(*p, None)).collect();
-    let mut vm_privileges: BTreeMap<String, Vec<Priv>> = BTreeMap::new();
-    for g in &u.grants {
-        if let Some(vm) = &g.vm {
-            let set = vm_privileges.entry(vm.clone()).or_default();
-            for p in &g.privs {
-                if p.per_vm() && !privileges.contains(p) && !set.contains(p) {
-                    set.push(*p);
-                }
-            }
-            set.sort();
-        }
-    }
-    vm_privileges.retain(|_, v| !v.is_empty());
+    let (privileges, vm_privileges) = effective(&u.grants);
     Ok(Json(Me {
         id: r.id,
         username: r.username,
@@ -403,36 +428,83 @@ async fn me(State(s): State<AppState>, u: AuthUser) -> Result<Json<Me>, ApiError
     }))
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 struct TokenInfo {
     id: String,
     name: String,
+    user_id: String,
+    username: String,
+    comment: String,
     created_at: i64,
+    /// Desde cuándo no vale (segundos Unix); sin ella, no caduca.
+    expires_at: Option<i64>,
     last_used_at: Option<i64>,
     revoked_at: Option<i64>,
 }
 
-#[utoipa::path(get, path = "/api/tokens", responses(
+#[derive(Deserialize)]
+struct TokenQuery {
+    #[serde(default)]
+    all: bool,
+}
+
+#[utoipa::path(get, path = "/api/tokens", params(
+    ("all" = Option<bool>, Query, description = "Los de todos los usuarios, no solo los tuyos"),
+), responses(
     (status = 200, body = Vec<TokenInfo>),
     (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Los de todos, sin User.Modify"),
 ))]
 async fn list_tokens(
     State(s): State<AppState>,
     u: AuthUser,
+    Query(q): Query<TokenQuery>,
 ) -> Result<Json<Vec<TokenInfo>>, ApiError> {
-    let rows = sqlx::query_as!(
-        TokenInfo,
-        "SELECT id, name, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at, id",
-        u.user_id
+    if q.all {
+        u.require(Priv::UserModify, None)?;
+    }
+    let rows = sqlx::query_as(
+        "SELECT t.id, t.name, t.user_id, u.username, t.comment, t.created_at, t.expires_at,
+                t.last_used_at, t.revoked_at
+         FROM api_tokens t JOIN users u ON u.id = t.user_id
+         WHERE ?1 OR t.user_id = ?2 ORDER BY t.created_at, t.id",
     )
+    .bind(q.all)
+    .bind(&u.user_id)
     .fetch_all(&s.pool)
     .await?;
     Ok(Json(rows))
 }
 
+/// Lo que se puede cambiar de un token.
+#[derive(Deserialize, ToSchema)]
+struct TokenDetails {
+    #[serde(default)]
+    comment: String,
+    /// Desde cuándo no vale (segundos Unix); sin ella, no caduca.
+    #[serde(default)]
+    expires_at: Option<i64>,
+}
+
+fn check_comment(c: &str) -> Result<String, ApiError> {
+    let c = c.trim();
+    if c.chars().count() > 200 {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "comment",
+            message: "200 caracteres como mucho".into(),
+        }]));
+    }
+    Ok(c.to_owned())
+}
+
 #[derive(Deserialize, ToSchema)]
 struct CreateToken {
     name: String,
+    /// ID del usuario al que da acceso; sin él, el tuyo.
+    #[serde(default)]
+    user_id: Option<String>,
+    #[serde(flatten)]
+    details: TokenDetails,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -445,36 +517,43 @@ struct TokenCreated {
 
 #[utoipa::path(post, path = "/api/tokens", request_body = CreateToken, responses(
     (status = 201, body = TokenCreated),
-    (status = 400, description = "Nombre no válido"),
+    (status = 400, description = "Nombre o comentario no válido"),
     (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Para otro usuario, sin User.Modify, o con un token que caduca"),
+    (status = 404, description = "No existe el usuario"),
 ))]
 async fn create_token(
     State(s): State<AppState>,
     u: AuthUser,
     Json(req): Json<CreateToken>,
 ) -> Result<(StatusCode, Json<TokenCreated>), ApiError> {
+    u.require_lasting()?;
+    let owner = req.user_id.unwrap_or_else(|| u.user_id.clone());
+    if owner != u.user_id {
+        u.require(Priv::UserModify, None)?;
+        crate::api::users::user_exists(&s, &owner).await?;
+    }
     if req.name.is_empty() || req.name.len() > 64 || req.name.chars().any(char::is_control) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
             message: "debe tener de 1 a 64 caracteres sin control".into(),
         }]));
     }
+    let comment = check_comment(&req.details.comment)?;
     let token = format!("nidal_{}", random_hex(32)?);
-    let (id, hash, t, project) = (
-        Uuid::new_v4().to_string(),
-        sha256_hex(&token),
-        now(),
-        DEFAULT_PROJECT_ID.to_string(),
-    );
-    sqlx::query!(
-        "INSERT INTO api_tokens (id, project_id, user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        id,
-        project,
-        u.user_id,
-        req.name,
-        hash,
-        t
+    let id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO api_tokens (id, project_id, user_id, name, token_hash, created_at, comment, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(&id)
+    .bind(DEFAULT_PROJECT_ID.to_string())
+    .bind(owner)
+    .bind(&req.name)
+    .bind(sha256_hex(&token))
+    .bind(now())
+    .bind(comment)
+    .bind(req.details.expires_at)
     .execute(&s.pool)
     .await?;
     Ok((
@@ -487,29 +566,61 @@ async fn create_token(
     ))
 }
 
+fn token_changed(rows: u64) -> Result<StatusCode, ApiError> {
+    if rows == 0 {
+        return Err(ApiError::NotFound("token no encontrado".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(put, path = "/api/tokens/{id}", params(("id" = String, Path, description = "ID del token")),
+    request_body = TokenDetails, responses(
+    (status = 204, description = "Cambiado"),
+    (status = 400, description = "Comentario no válido"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Con un token que caduca"),
+    (status = 404, description = "No existe, está revocado, o es de otro usuario y falta User.Modify"),
+))]
+async fn update_token(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<TokenDetails>,
+) -> Result<StatusCode, ApiError> {
+    u.require_lasting()?;
+    let done = sqlx::query(
+        "UPDATE api_tokens SET comment = ?, expires_at = ?
+         WHERE id = ? AND revoked_at IS NULL AND (? OR user_id = ?)",
+    )
+    .bind(check_comment(&req.comment)?)
+    .bind(req.expires_at)
+    .bind(id)
+    .bind(u.can(Priv::UserModify, None))
+    .bind(&u.user_id)
+    .execute(&s.pool)
+    .await?;
+    token_changed(done.rows_affected())
+}
+
 #[utoipa::path(delete, path = "/api/tokens/{id}", params(("id" = String, Path, description = "ID del token")), responses(
     (status = 204, description = "Revocado"),
     (status = 401, description = "Sin credenciales"),
-    (status = 404, description = "No existe"),
+    (status = 404, description = "No existe, o es de otro usuario y falta User.Modify"),
 ))]
 async fn revoke_token(
     State(s): State<AppState>,
     u: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let t = now();
-    let done = sqlx::query!(
-        "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ?",
-        t,
-        id,
-        u.user_id
-    )
-    .execute(&s.pool)
-    .await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::NotFound("token no encontrado".into()));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let done =
+        sqlx::query("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND (? OR user_id = ?)")
+            .bind(now())
+            .bind(id)
+            .bind(u.can(Priv::UserModify, None))
+            .bind(&u.user_id)
+            .execute(&s.pool)
+            .await?;
+    token_changed(done.rows_affected())
 }
 
 #[cfg(test)]

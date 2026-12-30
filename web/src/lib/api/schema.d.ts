@@ -1678,7 +1678,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        put: operations["update_token"];
         post?: never;
         delete: operations["revoke_token"];
         options?: never;
@@ -1759,6 +1759,22 @@ export interface paths {
         };
         get?: never;
         put: operations["set_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{id}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["user_permissions"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2136,8 +2152,10 @@ export interface components {
             /** @description El almacén se llamará `<name>/vms`. */
             name: string;
         };
-        CreateToken: {
+        CreateToken: components["schemas"]["TokenDetails"] & {
             name: string;
+            /** @description ID del usuario al que da acceso; sin él, el tuyo. */
+            user_id?: string | null;
         };
         CreateUser: components["schemas"]["UserProfile"] & {
             password: string;
@@ -3216,15 +3234,32 @@ export interface components {
             /** @description Solo se muestra en esta respuesta. */
             token: string;
         };
+        /** @description Lo que se puede cambiar de un token. */
+        TokenDetails: {
+            comment?: string;
+            /**
+             * Format: int64
+             * @description Desde cuándo no vale (segundos Unix); sin ella, no caduca.
+             */
+            expires_at?: number | null;
+        };
         TokenInfo: {
+            comment: string;
             /** Format: int64 */
             created_at: number;
+            /**
+             * Format: int64
+             * @description Desde cuándo no vale (segundos Unix); sin ella, no caduca.
+             */
+            expires_at?: number | null;
             id: string;
             /** Format: int64 */
             last_used_at?: number | null;
             name: string;
             /** Format: int64 */
             revoked_at?: number | null;
+            user_id: string;
+            username: string;
         };
         /**
          * @description De qué trata un aviso.
@@ -3351,6 +3386,15 @@ export interface components {
             name: string;
             /** @description `bus-puerto`: dónde está enchufado. */
             port: string;
+        };
+        /** @description Lo que puede hacer de verdad un usuario: lo suyo y lo de sus grupos. */
+        UserPermissions: {
+            /** @description Para todo el nodo (valen también para cada VM). */
+            privileges: components["schemas"]["Priv"][];
+            /** @description De más en VMs concretas, por id de VM. */
+            vm_privileges: {
+                [key: string]: components["schemas"]["Priv"][];
+            };
         };
         /** @description Lo que un administrador puede cambiar de un usuario. */
         UserProfile: {
@@ -9173,7 +9217,10 @@ export interface operations {
     };
     list_tokens: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Los de todos los usuarios, no solo los tuyos */
+                all?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9190,6 +9237,13 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Los de todos, sin User.Modify */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9218,7 +9272,7 @@ export interface operations {
                     "application/json": components["schemas"]["TokenCreated"];
                 };
             };
-            /** @description Nombre no válido */
+            /** @description Nombre o comentario no válido */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9227,6 +9281,73 @@ export interface operations {
             };
             /** @description Sin credenciales */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Para otro usuario, sin User.Modify, o con un token que caduca */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe el usuario */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del token */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenDetails"];
+            };
+        };
+        responses: {
+            /** @description Cambiado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Comentario no válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Con un token que caduca */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe, está revocado, o es de otro usuario y falta User.Modify */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9260,7 +9381,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No existe */
+            /** @description No existe, o es de otro usuario y falta User.Modify */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -9603,6 +9724,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Otro usuario sin User.Modify, o la propia con un token que caduca */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    user_permissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID del usuario */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPermissions"];
+                };
             };
             /** @description Sin credenciales */
             401: {

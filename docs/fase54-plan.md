@@ -23,6 +23,20 @@ Campos del mapeo dejados fuera de la v0.54.0:
 - Comentario de cada grupo.
 - Claves de llaves físicas: van con el doble factor, si se hacen.
 
+## Decisiones de la v0.54.1
+
+- **D5. Un token puede lo mismo que su usuario.** Cada uno ve, cambia y revoca los suyos; con `User.Modify`, los de todos, y se pueden crear para otro.
+- **D6. Un token que caduca no alarga su acceso:** no crea ni cambia tokens, ni cambia la contraseña de su usuario. El de un administrador sí puede gestionar a los demás usuarios.
+- **D7. Revocar no borra la fila,** pero la página solo enseña los que no están revocados.
+- **D8. Los permisos reales salen del mismo cálculo** que usa el servidor en cada petición, y cada uno puede ver los propios.
+
+Campos del mapeo dejados fuera de la v0.54.1:
+
+- Separación de privilegios (un token con menos permisos que su usuario): para eso se crea un usuario con los roles justos y un token suyo.
+- Ver los permisos de un token: son los de su usuario.
+
 ## Pruebas
 
 v0.54.0: un usuario desactivado o caducado no entra ni con su token; un administrador que caduca no puede desactivar, borrar ni quitar el rol al único que no; el último día entra entero. En un navegador, con el servidor de verdad: crear, editar y desactivar usuarios, grupos, roles y roles asignados.
+
+v0.54.1: un token caducado o revocado no entra; uno que caduca no puede crear ni cambiar tokens ni la contraseña; nadie ve ni toca los de otro sin `User.Modify`. En un navegador: crear, cambiar y revocar tokens, usarlos con `curl`, ver los permisos de un usuario, y la página de un usuario sin permisos.

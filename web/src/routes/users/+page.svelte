@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type GroupView, type UserView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import UserPermissions from '#lib/components/UserPermissions.svelte';
 	import { formatTime, lastDay, lastDayEnd } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -14,6 +15,7 @@
 
 	// Usuario que se está editando, en el mismo formulario.
 	let editing = $state<UserView | null>(null);
+	let showing = $state.raw<UserView | null>(null);
 	let form = $state<HTMLFormElement>();
 	let username = $state('');
 	let password = $state('');
@@ -80,6 +82,7 @@
 		act(async () => {
 			await api('DELETE', `/api/users/${u.id}`);
 			if (editing?.id === u.id) edit(null);
+			if (showing?.id === u.id) showing = null;
 		});
 	}
 
@@ -122,6 +125,7 @@
 					<td>
 						<div class="flex gap-1">
 							<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: u.username })} onclick={() => edit(u)}>{t('common.edit')}</button>
+							<button type="button" class="btn btn-sm" aria-label={t('users.permsLabel', { name: u.username })} onclick={() => (showing = u)}>{t('users.perms')}</button>
 							<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('users.pwLabel', { name: u.username })} onclick={() => resetPassword(u)}>{t('login.password')}</button>
 							{#if u.id !== session.me?.id}<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('users.deleteLabel', { name: u.username })} onclick={() => remove(u)}>{t('common.delete')}</button>{/if}
 						</div>
@@ -133,6 +137,8 @@
 		</tbody>
 	</table>
 </div>
+
+{#if showing}<UserPermissions user={showing} onclose={() => (showing = null)} />{/if}
 
 <form class="card mt-4 grid gap-3 sm:grid-cols-3" bind:this={form} onsubmit={save}>
 	<h2 class="sm:col-span-3">{editing ? t('nt.editLabel', { name: editing.username }) : t('users.new')}</h2>
