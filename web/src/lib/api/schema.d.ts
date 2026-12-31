@@ -3991,7 +3991,10 @@ export interface components {
         MigrateRequest: {
             /** @description Nodo de destino (`GET /api/nodes`). */
             node: string;
-            /** @description En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido. */
+            /**
+             * @description En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido. Un contenedor no
+             *     puede: encendido, se apaga, se mueve y se vuelve a encender, estén donde estén sus discos.
+             */
             online?: boolean;
         };
         MoveStoreRequest: {
