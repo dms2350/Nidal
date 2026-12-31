@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, FolderError, HostFirewall,
-    ImageError, InstanceSpec, Limit, LiveResize, LogQuery, NetIface, NetworkSpec, NoKvm,
-    PowerAction, Progress, Proxy, S3Store, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange,
-    StaleRam, StopPlan, TrialOp, UpdateAction, VmFirewall,
+    BackupChain, ConsoleKind, ContainerError, DhcpHost, DownloadSpec, ExtraNic, FolderError,
+    HostFirewall, ImageError, InstanceSpec, Limit, LiveResize, LogQuery, NetIface, NetworkSpec,
+    NoKvm, PowerAction, Progress, Proxy, S3Store, SetHostSettings, ShutdownTimeout, SnapshotOp,
+    SshChange, StaleRam, StopPlan, TrialOp, UpdateAction, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -288,6 +288,9 @@ pub enum Call {
     AccessLog,
     TrialStatus,
     Trial(TrialOp),
+    /// Nuevas en la v0.65: un nodo anterior las rechaza, en vez de tomar el contenedor por una VM.
+    CreateContainer(InstanceSpec),
+    StartContainer(InstanceSpec),
 }
 
 /// Métodos del `NodeApi` que informan de su avance.
@@ -402,6 +405,10 @@ pub enum RemoteError {
     Folder {
         message: String,
     },
+    /// Nuevo en la v0.65.
+    Container {
+        message: String,
+    },
     Image {
         error: ImageError,
     },
@@ -420,6 +427,10 @@ impl From<&anyhow::Error> for RemoteError {
             RemoteError::NoKvm
         } else if let Some(FolderError(message)) = e.downcast_ref() {
             RemoteError::Folder {
+                message: message.clone(),
+            }
+        } else if let Some(ContainerError(message)) = e.downcast_ref() {
+            RemoteError::Container {
                 message: message.clone(),
             }
         } else if let Some(error) = e.downcast_ref::<ImageError>() {
@@ -441,6 +452,7 @@ impl From<RemoteError> for anyhow::Error {
             RemoteError::StaleRam => StaleRam.into(),
             RemoteError::NoKvm => NoKvm.into(),
             RemoteError::Folder { message } => FolderError(message).into(),
+            RemoteError::Container { message } => ContainerError(message).into(),
             RemoteError::Image { error } => error.into(),
             RemoteError::Other { message } => anyhow::anyhow!(message),
         }
@@ -479,6 +491,8 @@ mod tests {
         let e = back(anyhow::Error::from(FolderError("fotos: no está".into())).context("x"));
         assert_eq!(e.to_string(), "carpeta compartida fotos: no está");
         assert!(e.is::<FolderError>());
+        let e = back(ContainerError("sin sitio".into()).into());
+        assert!(e.is::<ContainerError>() && e.to_string() == "sin sitio");
         let e = back(ImageError::BadDisk("roto".into()).into());
         assert_eq!(
             e.downcast_ref::<ImageError>(),

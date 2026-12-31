@@ -207,6 +207,9 @@ fn check(req: &HaRuleRequest) -> Result<(), ApiError> {
 /// Crea la regla `id`, o la cambia si `old`, y la devuelve.
 async fn save(s: &AppState, id: Uuid, old: bool, req: HaRuleRequest) -> Result<HaRule, ApiError> {
     check(&req)?;
+    for vm in &req.vms {
+        super::instances::ensure_vm(s, *vm).await?;
+    }
     let sid = id.to_string();
     let mut tx = db::begin_write(&s.pool).await?;
     let sql = if old {

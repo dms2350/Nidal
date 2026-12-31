@@ -187,6 +187,8 @@ mod tests {
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,
+            container: None,
+            root_hash: None,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:cc".into(),

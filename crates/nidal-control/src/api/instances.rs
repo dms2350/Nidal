@@ -8,11 +8,11 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
-    CloudInit, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display,
-    FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB,
-    NicSpec, ObservedState, ShutdownTimeout, StopPlan, UpdateInstanceRequest, VM_NUMBERS, gb,
-    is_image_name, is_iso_name, is_shared_store, is_thin_pool, validate, validate_cloud_init,
-    validate_update,
+    CloudInit, ContainerConfig, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState,
+    DiskOptions, Display, FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource,
+    LiveResize, MEM_STEP_MB, NicSpec, ObservedState, ShutdownTimeout, StopPlan,
+    UpdateInstanceRequest, VM_MIN_MB, VM_NUMBERS, gb, is_image_name, is_iso_name, is_shared_store,
+    is_thin_pool, validate, validate_cloud_init, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -348,9 +348,41 @@ pub(crate) async fn ensure_unprotected(s: &AppState, id: Uuid) -> Result<(), Api
     Ok(())
 }
 
+/// Lo que solo pueden hacer las VMs. Con un contenedor, 409: así lo que se añada para las VMs no le llega sin querer.
+/// Consultar sí se puede siempre.
+pub(crate) async fn resolve_as(
+    s: &AppState,
+    u: &AuthUser,
+    key: &str,
+    p: Priv,
+) -> Result<Uuid, ApiError> {
+    let id = resolve_any(s, u, key, p).await?;
+    if p != Priv::VmAudit {
+        ensure_vm(s, id).await?;
+    }
+    Ok(id)
+}
+
+pub(crate) async fn is_container(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
+    let found = sqlx::query_scalar("SELECT container IS NOT NULL FROM instances WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_optional(&s.pool)
+        .await?;
+    Ok(found.unwrap_or(false))
+}
+
+pub(crate) async fn ensure_vm(s: &AppState, id: Uuid) -> Result<(), ApiError> {
+    if is_container(s, id).await? {
+        return Err(ApiError::Conflict(
+            "un contenedor todavía no admite esto: de momento es solo para las VMs".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Como `resolve`, comprobando el privilegio sobre la VM. Sin `VM.Audit` responde 404, como si
 /// no existiera, para no desvelar qué VMs hay.
-pub(crate) async fn resolve_as(
+pub(crate) async fn resolve_any(
     s: &AppState,
     u: &AuthUser,
     key: &str,
@@ -413,6 +445,13 @@ struct Later {
     boot_order: String,
     start_delay: u32,
     shutdown_timeout: u32,
+    container: Option<String>,
+}
+
+fn parse_container(json: Option<&str>) -> Result<Option<ContainerConfig>, ApiError> {
+    json.map(serde_json::from_str)
+        .transpose()
+        .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
 async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Instance>, ApiError> {
@@ -450,7 +489,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut later: std::collections::HashMap<String, Later> = sqlx::query(
         "SELECT id, number, store, ha, cpu, template, linked_to, tpm, secure_boot,
                 COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) AS node_name, state,
-                display, balloon, cpu_limit, usb, rtc_local, boot_order, start_delay, shutdown_timeout,
+                display, balloon, cpu_limit, usb, rtc_local, boot_order, start_delay, shutdown_timeout, container,
                 EXISTS (SELECT 1 FROM replicas WHERE instance_id = instances.id AND removed = 0) AS replicated
            FROM instances WHERE (? IS NULL OR id = ?)",
     )
@@ -522,6 +561,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 start_delay: l.start_delay,
                 shutdown_timeout: l.shutdown_timeout,
                 template: l.template,
+                container: parse_container(l.container.as_deref())?,
                 linked_to: l
                     .linked_to
                     .map(|b| Uuid::parse_str(&b))
@@ -611,10 +651,11 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         String,
         bool,
         String,
+        Option<String>,
     );
-    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb, rtc_local, boot): Later =
+    let (store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb, rtc_local, boot, container): Later =
         sqlx::query_as(
-            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb, rtc_local, boot_order
+            "SELECT store, ha, cpu, tpm, secure_boot, guest_agent, display, balloon, cpu_limit, usb, rtc_local, boot_order, container
              FROM instances WHERE id = ?",
         )
         .bind(&sid)
@@ -622,6 +663,8 @@ pub async fn load_spec(s: &AppState, id: Uuid) -> Result<InstanceSpec, ApiError>
         .await?;
     Ok(InstanceSpec {
         id,
+        container: parse_container(container.as_deref())?,
+        root_hash: None,
         ha,
         cpu: (cpu != "host").then_some(cpu),
         tpm,
@@ -774,8 +817,39 @@ async fn update_instance(
     Json(req): Json<UpdateInstanceRequest>,
 ) -> Result<Json<Instance>, ApiError> {
     validate_update(&req).map_err(ApiError::Validation)?;
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
+    if is_container(&s, id).await? {
+        let vm_only = req.ha.is_some()
+            || req.cpu.is_some()
+            || req.tpm.is_some()
+            || req.secure_boot.is_some()
+            || req.display.is_some()
+            || req.balloon.is_some()
+            || req.rtc_local.is_some()
+            || req.boot_order.is_some()
+            || req.usb.is_some()
+            || req.folders.is_some()
+            || req.template.is_some();
+        if vm_only {
+            ensure_vm(&s, id).await?;
+        }
+    } else if req.container.is_some() {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "container",
+            message: "es una VM, no un contenedor".into(),
+        }]));
+    } else if req.memory_mb.is_some_and(|mb| mb < VM_MIN_MB) {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "memory_mb",
+            message: "debe estar entre 256 y 262144".into(),
+        }]));
+    }
+    if let Some(config) = &req.container {
+        let r = set_container(&s, id, config).await;
+        history::record(&s, id, Some(&u), "settings", &r).await;
+        r?;
+    }
     if req.changes_resources() {
         let r = update_resources(&s, id, &req).await;
         history::record(&s, id, Some(&u), "resources", &r).await;
@@ -1052,6 +1126,29 @@ async fn set_secure_boot(s: &AppState, id: Uuid, on: bool) -> Result<(), ApiErro
     sqlx::query("UPDATE instances SET secure_boot = ? WHERE id = ?")
         .bind(on)
         .bind(&sid)
+        .execute(&s.pool)
+        .await?;
+    Ok(())
+}
+
+/// El intercambio, también en marcha; lo demás lo lee al encenderse.
+async fn set_container(s: &AppState, id: Uuid, new: &ContainerConfig) -> Result<(), ApiError> {
+    let old = fetch_instance(s, id).await?.container.unwrap_or_default();
+    if *new == old {
+        return Ok(());
+    }
+    let node = s.node_of(id).await?;
+    if new.swap_mb != old.swap_mb && node.observe(id).await? == ObservedState::Running {
+        let change = LiveResize {
+            swap_mb: Some(new.swap_mb),
+            ..Default::default()
+        };
+        let done = node.resize_live(id, &change).await;
+        done.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    }
+    sqlx::query("UPDATE instances SET container = ? WHERE id = ?")
+        .bind(serde_json::to_string(new).map_err(|e| ApiError::Internal(e.to_string()))?)
+        .bind(id.to_string())
         .execute(&s.pool)
         .await?;
     Ok(())
@@ -1587,23 +1684,38 @@ async fn update_resources(
             // pendientes. Lo que no se aplica en caliente (reducir, RAM fuera de bloque) espera
             // al próximo arranque.
             let (b_vcpus, b_mem) = booted(s, id, &current).await?;
-            let change = LiveResize {
-                vcpus: (vcpus > b_vcpus).then_some(vcpus),
-                // Con carpetas compartidas la RAM es fija.
-                memory_mb: (memory_mb > b_mem
-                    && (memory_mb - b_mem) % MEM_STEP_MB == 0
-                    && current.folders.is_empty())
-                .then_some(memory_mb),
-                disk_gb: (disk_gb > current.disk_gb).then_some(disk_gb),
+            let container = current.container.is_some();
+            if container && disk_gb > current.disk_gb {
+                return Err(ApiError::Conflict(
+                    "apaga el contenedor para ampliar su disco".into(),
+                ));
+            }
+            let change = if container {
+                LiveResize {
+                    vcpus: (vcpus != b_vcpus).then_some(vcpus),
+                    memory_mb: (memory_mb != b_mem).then_some(memory_mb),
+                    ..Default::default()
+                }
+            } else {
+                LiveResize {
+                    vcpus: (vcpus > b_vcpus).then_some(vcpus),
+                    // Con carpetas compartidas la RAM es fija.
+                    memory_mb: (memory_mb > b_mem
+                        && (memory_mb - b_mem) % MEM_STEP_MB == 0
+                        && current.folders.is_empty())
+                    .then_some(memory_mb),
+                    disk_gb: (disk_gb > current.disk_gb).then_some(disk_gb),
+                    swap_mb: None,
+                }
             };
             // shortcut: si falla a medias (p. ej. CPU sí, RAM no) la DB no cambia y el próximo
             // arranque vuelve a lo guardado; reintentar completa lo que faltó.
             if change != LiveResize::default() {
                 let _memory = match change.memory_mb {
-                    Some(mb) => {
+                    Some(mb) if mb > b_mem => {
                         Some(reserve_memory(s, &node_id_of(s, id).await?, mb - b_mem).await?)
                     }
-                    None => None,
+                    _ => None,
                 };
                 s.node_of(id)
                     .await?
@@ -1665,6 +1777,21 @@ async fn create_instance(
 ) -> Result<(StatusCode, Json<Instance>), ApiError> {
     u.require(Priv::VmAllocate, None)?;
     validate(&req).map_err(ApiError::Validation)?;
+    create(&s, &u, req, None).await
+}
+
+pub(crate) struct NewContainer {
+    pub config: ContainerConfig,
+    pub root_hash: Option<String>,
+}
+
+/// Da de alta una VM o, con `container`, un contenedor; `req` ya está comprobada.
+pub(crate) async fn create(
+    s: &AppState,
+    u: &AuthUser,
+    req: CreateInstanceRequest,
+    container: Option<NewContainer>,
+) -> Result<(StatusCode, Json<Instance>), ApiError> {
     let project = project();
     let img = sqlx::query!(
         r#"SELECT id AS "id!", format AS "format!" FROM images WHERE project_id = ? AND name = ?"#,
@@ -1675,17 +1802,24 @@ async fn create_instance(
     .await?
     .ok_or_else(|| ApiError::NotFound(format!("imagen {} no encontrada", req.image)))?;
     let image_id = img.id;
-    let from_iso = from_db::<ImageFormat>(&img.format)? == ImageFormat::Iso;
+    let format = from_db::<ImageFormat>(&img.format)?;
+    let from_iso = format == ImageFormat::Iso;
+    if (format == ImageFormat::Container) != container.is_some() {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "image",
+            message: "las plantillas de contenedor son solo para contenedores, y al revés".into(),
+        }]));
+    }
     // Sin claves, una imagen de disco arranca sin cloud-init (p. ej. un disco importado de
     // VMware): la IP fija en la red local la aplicaría cloud-init, así que no se puede pedir.
-    if !from_iso && req.ssh_keys.is_empty() && req.ip.is_some() {
+    if !from_iso && container.is_none() && req.ssh_keys.is_empty() && req.ip.is_some() {
         return Err(ApiError::Validation(vec![FieldError {
             field: "ip",
             message: "sin claves SSH no hay cloud-init que aplique la IP fija: añade una clave o configura la IP dentro de la VM".into(),
         }]));
     }
     let extra_iso_id = match &req.extra_iso {
-        Some(n) => Some(iso_id(&s, n, "extra_iso").await?),
+        Some(n) => Some(iso_id(s, n, "extra_iso").await?),
         None => None,
     };
     // Desde una ISO la propia imagen es el CD de arranque; usuario y claves no se usan.
@@ -1716,7 +1850,7 @@ async fn create_instance(
     let disk_bus = to_db(&req.disk_bus.unwrap_or_default());
     let nic_model = to_db(&req.nic_model.unwrap_or_default());
     super::quota::check(
-        &s,
+        s,
         super::quota::Usage {
             vcpus: req.vcpus.into(),
             memory_mb: req.memory_mb.into(),
@@ -1730,9 +1864,9 @@ async fn create_instance(
     )
     .await?;
     let tags = serde_json::to_string(&req.tags).map_err(|e| ApiError::Internal(e.to_string()))?;
-    let node_id = choose_node(&s, &req).await?;
+    let node_id = choose_node(s, &req).await?;
     let store = req.store.clone().unwrap_or_else(|| "local".into());
-    check_disk_store(&s, &node_id, &store).await?;
+    check_disk_store(s, &node_id, &store).await?;
 
     // El candado global serializa las altas: IPAM lee y luego escribe.
     {
@@ -1797,6 +1931,14 @@ async fn create_instance(
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
+        if let Some(ct) = &container {
+            let json = serde_json::to_string(&ct.config);
+            sqlx::query("UPDATE instances SET container = ? WHERE id = ?")
+                .bind(json.map_err(|e| ApiError::Internal(e.to_string()))?)
+                .bind(&sid)
+                .execute(&mut *tx)
+                .await?;
+        }
         give_number(&mut tx, &sid, req.number).await?;
         let (vol_id, nic_id) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         let (vol_path, vol_size) = (
@@ -1824,19 +1966,20 @@ async fn create_instance(
 
     let _guard = s.locks.lock(id).await;
     let started = async {
-        let spec = load_spec(&s, id).await?;
+        let mut spec = load_spec(s, id).await?;
+        spec.root_hash = container.and_then(|ct| ct.root_hash);
         s.node_of(id).await?.create_instance(&spec).await?;
         for disk in &req.data_disks {
-            super::disks::add(&s, id, disk.size_gb, false).await?;
+            super::disks::add(s, id, disk.size_gb, false).await?;
         }
         // Antes de arrancar: una VM de ISO pide DHCP nada más encenderse.
-        sync_dhcp_logged(&s).await;
+        sync_dhcp_logged(s).await;
         if !req.start.unwrap_or(true) {
             return Ok(());
         }
         // Se vuelve a leer: la primera no llevaba los discos de datos.
-        boot(&s, &load_spec(&s, id).await?).await?;
-        refresh(&s, id, Some(DesiredState::Running)).await
+        boot(s, &load_spec(s, id).await?).await?;
+        refresh(s, id, Some(DesiredState::Running)).await
     }
     .await;
     if let Err(e) = started {
@@ -1845,11 +1988,11 @@ async fn create_instance(
         sqlx::query!("DELETE FROM instances WHERE id = ?", sid)
             .execute(&s.pool)
             .await?;
-        sync_dhcp_logged(&s).await;
+        sync_dhcp_logged(s).await;
         return Err(e);
     }
-    history::record(&s, id, Some(&u), "create", &Ok::<(), ApiError>(())).await;
-    Ok((StatusCode::CREATED, Json(fetch_instance(&s, id).await?)))
+    history::record(s, id, Some(u), "create", &Ok::<(), ApiError>(())).await;
+    Ok((StatusCode::CREATED, Json(fetch_instance(s, id).await?)))
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/start", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
@@ -1863,7 +2006,7 @@ async fn start_instance(
     u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<Json<Instance>, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         if !s.node_of(id).await?.observe(id).await?.is_off() {
@@ -1959,7 +2102,7 @@ async fn stop_instance(
     body: Option<Json<StopRequest>>,
 ) -> Result<Json<Instance>, ApiError> {
     let force = body.is_some_and(|Json(b)| b.force);
-    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmPowerMgmt).await?;
     if force && let Some(cut) = s.stopping.lock().unwrap().get(&id) {
         cut.notify_one();
     }
@@ -2035,7 +2178,7 @@ async fn reboot_instance(
     body: Option<Json<StopRequest>>,
 ) -> Result<Json<Instance>, ApiError> {
     let force = body.is_some_and(|Json(b)| b.force);
-    let id = resolve_as(&s, &u, &key, Priv::VmPowerMgmt).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmPowerMgmt).await?;
     let _guard = s.locks.lock(id).await;
     let r = async {
         ensure_running(&s, id).await?;
@@ -2241,6 +2384,7 @@ async fn save_image(
     }
     u.require(Priv::DatastoreAllocate, None)?;
     let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
+    ensure_vm(&s, id).await?;
     let project = project();
     let taken = sqlx::query_scalar!(
         r#"SELECT 1 AS "x!: i64" FROM images WHERE project_id = ? AND name = ?"#,
@@ -2414,6 +2558,7 @@ async fn clone_instance(
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     u.require(Priv::VmAllocate, None)?;
     let src = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
+    ensure_vm(&s, src).await?;
     if !nidal_common::is_hostname(&req.name) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
@@ -3005,7 +3150,7 @@ async fn delete_instance(
     u: AuthUser,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmAllocate).await?;
     let _guard = s.locks.lock(id).await;
     ensure_unprotected(&s, id).await?;
     ensure_no_clones(&s, id).await?;

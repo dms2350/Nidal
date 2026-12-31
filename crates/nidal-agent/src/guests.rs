@@ -89,6 +89,10 @@ impl Agent {
             return tracing::info!(%id, "VM apagada");
         };
         tracing::warn!(%id, "se corta la VM: {e:#}");
+        if self.is_container(id) {
+            // Aquí no se puede esperar a que systemd pare unidades: lo hace él justo después.
+            systemd::kill(id).await;
+        }
         let _ = self.qmp_cmd(id, "quit").await;
         // Nada de `systemctl stop`: esperaría a que acabe la unidad que ejecuta esto. Lo que siga vivo
         // lo para systemd justo después, salvo lo que otro nodo está a punto de encender.

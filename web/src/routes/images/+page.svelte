@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, errorText, type CloudImage, type ImageView, type NodeEntry } from '#lib/api/client.ts';
+	import { api, ApiError, errorText, type CloudImage, type ContainerTemplate, type ImageView, type NodeEntry } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { diskNameFromFile, isDiskFile, isDiskImageName, isIsoName, nameFromUrl } from '#lib/upload.ts';
 	import { upload } from '#lib/stores/upload.svelte.ts';
@@ -25,6 +25,34 @@
 	let diskName = $state('');
 
 	let cloud = $state.raw<CloudImage[]>([]);
+	let official = $state.raw<ContainerTemplate[]>([]);
+	let tpl = $state<File>();
+	let tplName = $state('');
+	const isTemplateName = (n: string) => /^[A-Za-z0-9][A-Za-z0-9._-]*\.ct$/.test(n);
+
+	async function getTemplate(o: ContainerTemplate) {
+		error = null;
+		try {
+			const res = await api<{ task_id: string }>('POST', `/api/container-templates/${encodeURIComponent(o.name)}`);
+			await goto(`/tasks/${res.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
+	function pickTemplate(e: Event) {
+		tpl = (e.currentTarget as HTMLInputElement).files?.[0];
+		tplName = tpl ? `${tpl.name.replace(/\.tar\.(xz|gz)$|\.tgz$|\.txz$/, '').replace(/[^A-Za-z0-9._-]/g, '-')}.ct` : '';
+	}
+
+	async function sendTemplate(e: SubmitEvent) {
+		e.preventDefault();
+		if (!tpl) return;
+		error = null;
+		const res = (await upload.start(tplName, tpl, `/api/container-templates/${encodeURIComponent(tplName)}`)) as { task_id?: string } | null;
+		if (res?.task_id) await goto(`/tasks/${res.task_id}`);
+	}
+
 	let mayAdd = $derived(can('Datastore.Allocate'));
 
 	async function getCloud(img: CloudImage) {
@@ -53,7 +81,11 @@
 
 	async function load() {
 		try {
-			[all, cloud] = await Promise.all([api<ImageView[]>('GET', '/api/images'), api<CloudImage[]>('GET', '/api/cloud-images')]);
+			[all, cloud, official] = await Promise.all([
+				api<ImageView[]>('GET', '/api/images'),
+				api<CloudImage[]>('GET', '/api/cloud-images'),
+				api<ContainerTemplate[]>('GET', '/api/container-templates')
+			]);
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -154,7 +186,7 @@
 			{#each images as img (img.id)}
 				<tr>
 					<td>{img.name}</td>
-					<td>{img.format === 'iso' ? 'ISO' : 'qcow2'}</td>
+					<td>{img.format === 'iso' ? 'ISO' : img.format === 'container' ? t('ct.template') : 'qcow2'}</td>
 					<td>{formatBytes(img.size_bytes)}</td>
 					<td>{img.in_use ? t('common.yes') : t('common.no')}</td>
 					{#if nodes.length > 1}<td>{img.nodes.map(nodeName).join(', ')}</td>{/if}
@@ -182,6 +214,22 @@
 		<ul class="mt-2 flex flex-wrap gap-2">
 			{#each cloud as c (c.name)}<li><button type="button" class="btn" disabled={c.present} title={c.url} onclick={() => getCloud(c)}>{c.title}{c.present ? ` · ${t('img.cloudHave')}` : ''}</button></li>{/each}
 		</ul>
+	</section>
+{/if}
+
+{#if mayAdd && official.length}
+	<section class="card mt-4" aria-labelledby="ct-h">
+		<h2 id="ct-h">{t('ct.uploadTitle')} <span class="text-sm font-normal text-slate-600">({t('ct.testing')})</span></h2>
+		<p class="text-sm text-slate-600">{t('ct.uploadText')}</p>
+		<ul class="mt-2 flex flex-wrap gap-2">
+			{#each official as o (o.name)}<li><button type="button" class="btn" disabled={o.present} onclick={() => getTemplate(o)}>{o.title}{o.present ? ` · ${t('img.cloudHave')}` : ''}</button></li>{/each}
+		</ul>
+		<form class="mt-3 flex flex-wrap items-end gap-2" onsubmit={sendTemplate}>
+			<label class="text-sm">{t('img.file')}<input type="file" accept=".xz,.gz,.tgz,.txz" class="input mt-1" onchange={pickTemplate} /></label>
+			<label class="text-sm">{t('col.name')}<input class="input mt-1" bind:value={tplName} title={t('ct.uploadName')} aria-invalid={!!tplName && !isTemplateName(tplName)} /></label>
+			<button class="btn btn-primary" disabled={!tpl || !isTemplateName(tplName) || upload.active}>{t('ct.uploadBtn')}</button>
+			{#if tplName && !isTemplateName(tplName)}<p class="w-full text-sm text-red-800">{t('ct.uploadName')}</p>{/if}
+		</form>
 	</section>
 {/if}
 

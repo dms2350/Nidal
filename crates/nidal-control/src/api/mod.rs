@@ -6,6 +6,7 @@ pub mod backup_stores;
 pub mod backups;
 pub mod certificate;
 pub mod console;
+pub mod containers;
 pub mod disks;
 pub mod firewall;
 pub mod folders;
@@ -60,6 +61,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(ssh::routes())
         .merge(quota::routes())
         .merge(console::routes())
+        .merge(containers::routes())
         .merge(options::routes())
         .merge(proxy::routes())
         .merge(join::routes())
@@ -923,7 +925,8 @@ mod tests {
             Some(nidal_common::LiveResize {
                 vcpus: Some(3),
                 memory_mb: Some(2304),
-                disk_gb: Some(20)
+                disk_gb: Some(20),
+                swap_mb: None
             })
         );
         assert!(!app.node.calls().contains(&"resize_disk".to_string()));

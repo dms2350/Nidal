@@ -7,8 +7,9 @@ use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::{
-    CloudInit, CreateInstanceRequest, DiskBus, DiskOptions, Firmware, FolderUse, HostDns,
-    MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store, UpdateInstanceRequest,
+    CloudInit, ContainerConfig, CreateContainerRequest, CreateInstanceRequest, DiskBus,
+    DiskOptions, Firmware, FolderUse, HostDns, MAX_DATA_DISKS, MAX_EXTRA_NICS, S3Store,
+    UpdateInstanceRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -461,6 +462,7 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     }
     errs.extend(cloud_errors(req.user.as_deref(), &req.ssh_keys));
     errs.extend(resource_errors(
+        VM_MIN_MB,
         Some(req.vcpus),
         Some(req.memory_mb),
         req.disk_gb,
@@ -552,8 +554,105 @@ fn static_ip_error(ip: &str, gateway: &str) -> Result<(), (&'static str, String)
     Ok(())
 }
 
+/// RAM mínima de una VM y de un contenedor.
+pub const VM_MIN_MB: u32 = 256;
+pub const CONTAINER_MIN_MB: u32 = 64;
+
+/// Nombre de una plantilla de contenedor.
+pub fn is_container_image(name: &str) -> bool {
+    is_image_name(name) && name.ends_with(crate::CONTAINER_SUFFIX)
+}
+
+fn container_config_error(c: &ContainerConfig) -> Option<FieldError> {
+    let bad = |field, message: &str| {
+        Some(FieldError {
+            field,
+            message: message.into(),
+        })
+    };
+    if c.swap_mb > 262_144 {
+        return bad("swap_mb", "debe estar entre 0 y 262144");
+    }
+    let v6 = |ip: &str| ip.parse::<Ipv6Addr>().ok();
+    let usable = |ip: Ipv6Addr| !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast();
+    match (c.ip6.as_deref(), c.gateway6.as_deref()) {
+        (None | Some("none"), None) => {}
+        (None | Some("none"), Some(_)) => {
+            return bad(
+                "gateway6",
+                "la puerta de enlace solo se indica con una IPv6 fija",
+            );
+        }
+        (Some(ip), gw) => {
+            let ok = ip.split_once('/').is_some_and(|(ip, len)| {
+                v6(ip).is_some_and(usable) && len.parse().is_ok_and(|l: u8| (1..=128).contains(&l))
+            });
+            if !ok {
+                return bad("ip6", "IPv6 no válida: usa el formato fd00::10/64");
+            }
+            if gw.is_some_and(|gw| !v6(gw).is_some_and(usable)) {
+                return bad("gateway6", "puerta de enlace no válida (p. ej. fd00::1)");
+            }
+        }
+    }
+    let dns = HostDns {
+        servers: c.dns.clone(),
+        search: c.search.clone(),
+        automatic: vec![],
+    };
+    validate_dns(&dns).err()
+}
+
+pub fn validate_container(req: &CreateContainerRequest) -> Result<(), Vec<FieldError>> {
+    let mut errs = Vec::new();
+    let mut err = |field, message: &str| {
+        errs.push(FieldError {
+            field,
+            message: message.into(),
+        })
+    };
+    if req.name.as_deref().is_some_and(|n| !is_hostname(n)) {
+        err("name", NAME_HELP);
+    }
+    if req.number.is_some_and(|n| !crate::VM_NUMBERS.contains(&n)) {
+        err("number", "de 100 a 999999999");
+    }
+    if !is_container_image(&req.template) {
+        err("template", "no es una plantilla de contenedor");
+    }
+    if req.network.as_deref().is_some_and(|n| !is_hostname(n)) {
+        err("network", "nombre de red no válido");
+    }
+    if let Err(e) = validate_static_ip(req.ip.as_deref(), req.gateway.as_deref()) {
+        err(e.field, &e.message);
+    }
+    match &req.password {
+        Some(p) if !(5..=128).contains(&p.chars().count()) || p.chars().any(char::is_control) => {
+            err("password", "de 5 a 128 caracteres, sin saltos de línea");
+        }
+        None if req.ssh_keys.is_empty() => {
+            err(
+                "password",
+                "hace falta una contraseña o una clave SSH para poder entrar",
+            );
+        }
+        _ => {}
+    }
+    errs.extend(cloud_errors(None, &req.ssh_keys));
+    errs.extend(resource_errors(
+        CONTAINER_MIN_MB,
+        Some(req.vcpus),
+        Some(req.memory_mb),
+        req.disk_gb,
+    ));
+    errs.extend(container_config_error(&req.config));
+    errs.extend(settings_errors(Some(&req.tags), req.start_order));
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
 /// Rangos de CPU, RAM y disco, comunes al alta y a la edición.
 fn resource_errors(
+    min_mb: u32,
     vcpus: Option<u32>,
     memory_mb: Option<u32>,
     disk_gb: Option<u32>,
@@ -563,8 +662,12 @@ fn resource_errors(
         (
             "memory_mb",
             memory_mb,
-            256..=262_144,
-            "debe estar entre 256 y 262144",
+            min_mb..=262_144,
+            if min_mb == VM_MIN_MB {
+                "debe estar entre 256 y 262144"
+            } else {
+                "debe estar entre 64 y 262144"
+            },
         ),
         ("disk_gb", disk_gb, 1..=2048, "debe estar entre 1 y 2048"),
     ];
@@ -632,7 +735,9 @@ fn settings_errors(tags: Option<&Vec<String>>, start_order: Option<u32>) -> Vec<
 }
 
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
-    let mut errs = resource_errors(req.vcpus, req.memory_mb, req.disk_gb);
+    // El mínimo de una VM lo mira el control, que sabe si lo es.
+    let mut errs = resource_errors(CONTAINER_MIN_MB, req.vcpus, req.memory_mb, req.disk_gb);
+    errs.extend(req.container.as_ref().and_then(container_config_error));
     errs.extend(cpu_error(req.cpu.as_deref()));
     errs.extend(req.cpu_limit.and_then(|p| validate_cpu_limit(p).err()));
     errs.extend(req.usb.as_deref().and_then(usb_error));

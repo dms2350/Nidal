@@ -48,6 +48,88 @@ pub enum ImageFormat {
     #[default]
     Qcow2,
     Iso,
+    /// Plantilla de contenedor: un qcow2 con el sistema ya extraído.
+    Container,
+}
+
+/// Cómo acaba el nombre de una plantilla de contenedor.
+pub const CONTAINER_SUFFIX: &str = ".ct";
+
+/// Lo que un contenedor tiene y una VM no.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default)]
+pub struct ContainerConfig {
+    /// Contenedores dentro del contenedor; también lo necesitan los systemd recientes. Por defecto sí.
+    pub nesting: bool,
+    /// Memoria de intercambio del nodo que puede usar, además de su RAM.
+    pub swap_mb: u32,
+    /// IPv6: fija con prefijo, `none` para no tener, o `null` para la que dé la red.
+    pub ip6: Option<String>,
+    /// Puerta de enlace de la IPv6 fija.
+    pub gateway6: Option<String>,
+    /// Servidores DNS, hasta tres; vacío, los de la red.
+    pub dns: Vec<String>,
+    /// Dominio de búsqueda.
+    pub search: Option<String>,
+}
+
+impl Default for ContainerConfig {
+    fn default() -> Self {
+        Self {
+            nesting: true,
+            swap_mb: 512,
+            ip6: None,
+            gateway6: None,
+            dns: vec![],
+            search: None,
+        }
+    }
+}
+
+/// Cuerpo de `POST /api/containers`.
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct CreateContainerRequest {
+    pub name: Option<String>,
+    /// Plantilla: una imagen con formato `container`.
+    pub template: String,
+    pub vcpus: u32,
+    /// Desde 64.
+    pub memory_mb: u32,
+    /// Por defecto 8.
+    pub disk_gb: Option<u32>,
+    /// Contraseña de root, de 5 a 128 caracteres. Hace falta esta o alguna clave SSH. No se guarda.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Claves SSH de root. Con ellas se instala el servidor SSH en el primer arranque (necesita Internet).
+    #[serde(default)]
+    pub ssh_keys: Vec<String>,
+    /// Por defecto `default`, la interna con NAT.
+    #[serde(default)]
+    pub network: Option<String>,
+    /// IP fija con prefijo, solo en una red puente; con `gateway`. Sin ella, por DHCP.
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub gateway: Option<String>,
+    #[serde(default)]
+    pub config: ContainerConfig,
+    #[serde(default)]
+    pub node: Option<String>,
+    /// Almacén de su disco, como el de una VM.
+    #[serde(default)]
+    pub store: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Encenderlo al arrancar el host; por defecto sí.
+    #[serde(default)]
+    pub autostart: Option<bool>,
+    #[serde(default)]
+    pub start_order: Option<u32>,
+    /// Encenderlo al terminar de crearlo; por defecto sí.
+    #[serde(default)]
+    pub start: Option<bool>,
+    #[serde(default)]
+    pub number: Option<u32>,
 }
 
 /// Cuerpo de `POST /api/instances`.
@@ -189,6 +271,8 @@ pub struct UpdateInstanceRequest {
     pub folders: Option<Vec<FolderUse>>,
     /// Plantilla: no se enciende y sirve para clonar; solo con la VM apagada.
     pub template: Option<bool>,
+    /// Solo en un contenedor: reemplaza lo suyo. El intercambio cambia en marcha; lo demás, al encenderlo otra vez.
+    pub container: Option<ContainerConfig>,
 }
 
 impl UpdateInstanceRequest {
@@ -290,6 +374,8 @@ pub struct Instance {
     pub template: bool,
     /// Clon enlazado: la plantilla en cuyos discos se apoyan los suyos.
     pub linked_to: Option<Uuid>,
+    /// Es un contenedor, con lo suyo; `null` en una VM.
+    pub container: Option<ContainerConfig>,
 }
 
 /// Tarjeta de red adicional de una VM (la principal va en los campos de `Instance`).
@@ -507,6 +593,9 @@ pub struct LiveResize {
     pub vcpus: Option<u32>,
     pub memory_mb: Option<u32>,
     pub disk_gb: Option<u32>,
+    /// Solo en un contenedor, que también admite reducir lo demás.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_mb: Option<u32>,
 }
 
 /// Cómo se apaga una VM cuando se apaga su nodo.
@@ -589,6 +678,12 @@ pub struct InstanceSpec {
     /// cloud-init instala `qemu-guest-agent` en el primer arranque.
     #[serde(default)]
     pub guest_agent: bool,
+    /// Es un contenedor y no una VM. A un nodo se le manda con `Call::CreateContainer` y `Call::StartContainer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerConfig>,
+    /// Solo al crear un contenedor: el resumen de la contraseña de root. No se guarda en ningún sitio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_hash: Option<String>,
 }
 
 /// Tarjeta adicional tal como la necesita el agente.

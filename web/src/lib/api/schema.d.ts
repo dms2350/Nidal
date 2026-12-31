@@ -457,6 +457,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/container-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plantillas que se pueden bajar con `POST /api/container-templates/{name}`. */
+        get: operations["list_templates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/container-templates/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Sube una plantilla propia: el sistema de ficheros de un contenedor en un `.tar.xz` o `.tar.gz`. */
+        put: operations["upload_template"];
+        /** Descarga la última construcción de una de ellas, comprueba su SHA-256 y la prepara. */
+        post: operations["download_template"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/containers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Crea un contenedor. Aísla menos que una VM: comparte el núcleo del nodo. */
+        post: operations["create_container"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -2928,6 +2980,47 @@ export interface components {
          * @enum {string}
          */
         ConsoleKind: "serial" | "vnc";
+        /** @description Lo que un contenedor tiene y una VM no. */
+        ContainerConfig: {
+            /**
+             * @description Servidores DNS, hasta tres; vacío, los de la red.
+             * @default []
+             */
+            dns: string[];
+            /**
+             * @description Puerta de enlace de la IPv6 fija.
+             * @default null
+             */
+            gateway6: string | null;
+            /**
+             * @description IPv6: fija con prefijo, `none` para no tener, o `null` para la que dé la red.
+             * @default null
+             */
+            ip6: string | null;
+            /**
+             * @description Contenedores dentro del contenedor; también lo necesitan los systemd recientes. Por defecto sí.
+             * @default true
+             */
+            nesting: boolean;
+            /**
+             * @description Dominio de búsqueda.
+             * @default null
+             */
+            search: string | null;
+            /**
+             * Format: int32
+             * @description Memoria de intercambio del nodo que puede usar, además de su RAM.
+             * @default 512
+             */
+            swap_mb: number;
+        };
+        ContainerTemplate: {
+            /** @description También el nombre que tendrá la imagen. */
+            name: string;
+            /** @description ¿Está ya descargada? */
+            present: boolean;
+            title: string;
+        };
         CopyRequest: {
             /** @description Nodo de destino (`GET /api/nodes`). */
             node: string;
@@ -2938,6 +3031,46 @@ export interface components {
             name: string;
             s3?: components["schemas"]["S3Store"] | null;
             server?: string;
+        };
+        /** @description Cuerpo de `POST /api/containers`. */
+        CreateContainerRequest: {
+            /** @description Encenderlo al arrancar el host; por defecto sí. */
+            autostart?: boolean | null;
+            config?: components["schemas"]["ContainerConfig"];
+            /**
+             * Format: int32
+             * @description Por defecto 8.
+             */
+            disk_gb?: number | null;
+            gateway?: string | null;
+            /** @description IP fija con prefijo, solo en una red puente; con `gateway`. Sin ella, por DHCP. */
+            ip?: string | null;
+            /**
+             * Format: int32
+             * @description Desde 64.
+             */
+            memory_mb: number;
+            name?: string | null;
+            /** @description Por defecto `default`, la interna con NAT. */
+            network?: string | null;
+            node?: string | null;
+            /** Format: int32 */
+            number?: number | null;
+            /** @description Contraseña de root, de 5 a 128 caracteres. Hace falta esta o alguna clave SSH. No se guarda. */
+            password?: string | null;
+            /** @description Claves SSH de root. Con ellas se instala el servidor SSH en el primer arranque (necesita Internet). */
+            ssh_keys?: string[];
+            /** @description Encenderlo al terminar de crearlo; por defecto sí. */
+            start?: boolean | null;
+            /** Format: int32 */
+            start_order?: number | null;
+            /** @description Almacén de su disco, como el de una VM. */
+            store?: string | null;
+            tags?: string[];
+            /** @description Plantilla: una imagen con formato `container`. */
+            template: string;
+            /** Format: int32 */
+            vcpus: number;
         };
         CreateDiskStore: {
             /** @description Disco vacío del nodo, como `/dev/sdb`. */
@@ -3534,7 +3667,7 @@ export interface components {
             text: string;
         };
         /** @enum {string} */
-        ImageFormat: "qcow2" | "iso";
+        ImageFormat: "qcow2" | "iso" | "container";
         ImageView: {
             format: string;
             id: string;
@@ -3563,6 +3696,7 @@ export interface components {
             booted_vcpus?: number | null;
             /** @description Dos ranuras de CD (nombres de ISO); `null` si está vacía. */
             cdroms: (string | null)[];
+            container?: components["schemas"]["ContainerConfig"] | null;
             /** @description Modelo de CPU (`host` = la del nodo). */
             cpu: string;
             /**
@@ -4745,6 +4879,7 @@ export interface components {
              *     Vacía, el de siempre (`disk0`, `cd0`). Solo con la VM apagada.
              */
             boot_order?: string[] | null;
+            container?: components["schemas"]["ContainerConfig"] | null;
             /** @description Modelo de CPU; solo con la VM apagada. */
             cpu?: string | null;
             /**
@@ -6450,6 +6585,210 @@ export interface operations {
                 content?: never;
             };
             /** @description Ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerTemplate"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    upload_template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Nombre de la plantilla; debe acabar en .ct */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Tarea `disk_import`: la extrae en un disco */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Nombre no válido, o no es un .tar.xz ni un .tar.gz */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Supera el tamaño máximo */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    download_template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description De `GET /api/container-templates` */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `image_download` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No está en la lista */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya existe */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_container: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContainerRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instance"];
+                };
+            };
+            /** @description Datos no válidos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta VM.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La plantilla o el almacén no existen */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nombre o número en uso, sin IPs libres o sin memoria en el nodo */
             409: {
                 headers: {
                     [name: string]: unknown;

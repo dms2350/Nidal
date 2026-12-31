@@ -107,6 +107,11 @@ pub struct NoKvm;
 #[error("carpeta compartida {0}")]
 pub struct FolderError(pub String);
 
+/// Un contenedor no se puede crear o encender, y por qué; el control lo traduce a 409.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ContainerError(pub String);
+
 /// Errores de imagen que el control traduce a códigos HTTP (se recuperan con `downcast_ref`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ImageError {

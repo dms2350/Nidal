@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use nidal_common::{
     ImageError, ImageFormat, ImageInfo, Limit, MAX_DATA_DISKS, Pace, Progress, SECURE_VARS,
-    SnapshotOp, TPM_STATE, VM_STATE_FILES, is_image_name, is_iso_name,
+    SnapshotOp, TPM_STATE, VM_STATE_FILES, is_container_image, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -179,7 +179,12 @@ pub async fn list_images(data_dir: &Path) -> Result<Vec<ImageInfo>, StorageError
                     continue;
                 }
             };
-            (name.to_owned(), size, ImageFormat::Qcow2)
+            let format = if is_container_image(name) {
+                ImageFormat::Container
+            } else {
+                ImageFormat::Qcow2
+            };
+            (name.to_owned(), size, format)
         } else {
             continue;
         };

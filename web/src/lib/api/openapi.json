@@ -1272,6 +1272,172 @@
         }
       }
     },
+    "/api/container-templates": {
+      "get": {
+        "summary": "Plantillas que se pueden bajar con `POST /api/container-templates/{name}`.",
+        "operationId": "list_templates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContainerTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Audit"
+          }
+        }
+      }
+    },
+    "/api/container-templates/{name}": {
+      "put": {
+        "summary": "Sube una plantilla propia: el sistema de ficheros de un contenedor en un `.tar.xz` o `.tar.gz`.",
+        "operationId": "upload_template",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Nombre de la plantilla; debe acabar en .ct",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Tarea `disk_import`: la extrae en un disco",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nombre no válido, o no es un .tar.xz ni un .tar.gz"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "409": {
+            "description": "Ya existe"
+          },
+          "413": {
+            "description": "Supera el tamaño máximo"
+          }
+        }
+      },
+      "post": {
+        "summary": "Descarga la última construcción de una de ellas, comprueba su SHA-256 y la prepara.",
+        "operationId": "download_template",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "De `GET /api/container-templates`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `image_download` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "404": {
+            "description": "No está en la lista"
+          },
+          "409": {
+            "description": "Ya existe"
+          }
+        }
+      }
+    },
+    "/api/containers": {
+      "post": {
+        "summary": "Crea un contenedor. Aísla menos que una VM: comparte el núcleo del nodo.",
+        "operationId": "create_container",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateContainerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos no válidos"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta VM.Allocate"
+          },
+          "404": {
+            "description": "La plantilla o el almacén no existen"
+          },
+          "409": {
+            "description": "Nombre o número en uso, sin IPs libres o sin memoria en el nodo"
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "operationId": "list_all_events",
@@ -8905,6 +9071,77 @@
           "vnc"
         ]
       },
+      "ContainerConfig": {
+        "type": "object",
+        "description": "Lo que un contenedor tiene y una VM no.",
+        "properties": {
+          "dns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Servidores DNS, hasta tres; vacío, los de la red.",
+            "default": []
+          },
+          "gateway6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Puerta de enlace de la IPv6 fija.",
+            "default": null
+          },
+          "ip6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IPv6: fija con prefijo, `none` para no tener, o `null` para la que dé la red.",
+            "default": null
+          },
+          "nesting": {
+            "type": "boolean",
+            "description": "Contenedores dentro del contenedor; también lo necesitan los systemd recientes. Por defecto sí.",
+            "default": true
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Dominio de búsqueda.",
+            "default": null
+          },
+          "swap_mb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Memoria de intercambio del nodo que puede usar, además de su RAM.",
+            "default": 512,
+            "minimum": 0
+          }
+        }
+      },
+      "ContainerTemplate": {
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "present"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "También el nombre que tendrá la imagen."
+          },
+          "present": {
+            "type": "boolean",
+            "description": "¿Está ya descargada?"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "CopyRequest": {
         "type": "object",
         "required": [
@@ -8942,6 +9179,133 @@
           },
           "server": {
             "type": "string"
+          }
+        }
+      },
+      "CreateContainerRequest": {
+        "type": "object",
+        "description": "Cuerpo de `POST /api/containers`.",
+        "required": [
+          "template",
+          "vcpus",
+          "memory_mb"
+        ],
+        "properties": {
+          "autostart": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Encenderlo al arrancar el host; por defecto sí."
+          },
+          "config": {
+            "$ref": "#/components/schemas/ContainerConfig"
+          },
+          "disk_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Por defecto 8.",
+            "minimum": 0
+          },
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IP fija con prefijo, solo en una red puente; con `gateway`. Sin ella, por DHCP."
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Desde 64.",
+            "minimum": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "network": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por defecto `default`, la interna con NAT."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Contraseña de root, de 5 a 128 caracteres. Hace falta esta o alguna clave SSH. No se guarda."
+          },
+          "ssh_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Claves SSH de root. Con ellas se instala el servidor SSH en el primer arranque (necesita Internet)."
+          },
+          "start": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Encenderlo al terminar de crearlo; por defecto sí."
+          },
+          "start_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Almacén de su disco, como el de una VM."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template": {
+            "type": "string",
+            "description": "Plantilla: una imagen con formato `container`."
+          },
+          "vcpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -10618,7 +10982,8 @@
         "type": "string",
         "enum": [
           "qcow2",
-          "iso"
+          "iso",
+          "container"
         ]
       },
       "ImageView": {
@@ -10746,6 +11111,17 @@
               ]
             },
             "description": "Dos ranuras de CD (nombres de ISO); `null` si está vacía."
+          },
+          "container": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContainerConfig",
+                "description": "Es un contenedor, con lo suyo; `null` en una VM."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cpu": {
             "type": "string",
@@ -13819,6 +14195,17 @@
               "type": "string"
             },
             "description": "Orden de arranque: `disk0` a `disk3`, `cd0`, `cd1` y `net0` a `net7`; los que falten van detrás.\nVacía, el de siempre (`disk0`, `cd0`). Solo con la VM apagada."
+          },
+          "container": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContainerConfig",
+                "description": "Solo en un contenedor: reemplaza lo suyo. El intercambio cambia en marcha; lo demás, al encenderlo otra vez."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cpu": {
             "type": [

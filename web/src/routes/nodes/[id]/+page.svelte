@@ -144,7 +144,7 @@
 				<thead><tr><th>{t('col.name')}</th><th>{t('col.format')}</th><th>{t('col.size')}</th></tr></thead>
 				<tbody>
 					{#each images as img (img.name)}
-						<tr><td>{img.name}</td><td>{img.format === 'iso' ? 'ISO' : 'qcow2'}</td><td>{formatBytes(img.size_bytes)}</td></tr>
+						<tr><td>{img.name}</td><td>{img.format === 'iso' ? 'ISO' : img.format === 'container' ? t('ct.template') : 'qcow2'}</td><td>{formatBytes(img.size_bytes)}</td></tr>
 					{/each}
 				</tbody>
 			</table>

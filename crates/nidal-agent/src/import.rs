@@ -117,6 +117,12 @@ pub async fn import(
     }
 }
 
+pub(crate) async fn is_qcow2(data_dir: &Path, token: Uuid) -> std::io::Result<bool> {
+    let mut head = [0; 4];
+    let mut file = tokio::fs::File::open(staged(data_dir, token)).await?;
+    Ok(file.read_exact(&mut head).await.is_ok() && &head == b"QFI\xfb")
+}
+
 /// Para `qemu-img`, lo que no conoce es un disco raw: lo que seguro que no lo es, y qué hacer.
 async fn not_a_disk(path: &Path) -> Result<Option<&'static str>, StorageError> {
     const PACKED: [&[u8]; 5] = [

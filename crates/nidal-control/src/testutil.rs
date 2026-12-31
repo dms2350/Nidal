@@ -258,6 +258,10 @@ impl NodeApi for FakeNode {
     }
 
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
+        if spec.container.is_some() {
+            let hash = spec.root_hash.as_deref().unwrap_or("-");
+            self.record(&format!("create_container {}", &hash[..hash.len().min(3)]));
+        }
         match &spec.store {
             Some(st) => self.record(&format!("create_instance en {st}")),
             None => self.record("create_instance"),

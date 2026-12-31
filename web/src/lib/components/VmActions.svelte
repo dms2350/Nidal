@@ -96,6 +96,8 @@
 {#snippet secondary()}
 	{#if power && st === 'running'}
 		<button type="button" class="btn btn-sm" disabled={busy} title={t('vm.rebootHelp')} onclick={() => run('reboot')}>{t('vm.reboot')}</button>
+	{/if}
+	{#if power && st === 'running' && !vm.container}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => run('pause')}>{t('vm.pause')}</button>
 		<button type="button" class="btn btn-sm" disabled={busy} title={t('vm.hibernateHelp')} onclick={() => run('hibernate')}>{t('vm.hibernate')}</button>
 	{/if}
@@ -105,7 +107,7 @@
 	{#if power && alive}
 		<button type="button" class="btn btn-sm" disabled={busy && !waiting} onclick={() => confirm(t('vm.confirmForce', { name: vmLabel(vm) })) && force('stop')}>{t('vm.forceStop')}</button>
 	{/if}
-	{#if power && st === 'running'}
+	{#if power && st === 'running' && !vm.container}
 		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmReset', { name: vmLabel(vm) })) && run('reset')}>{t('vm.reset')}</button>
 	{/if}
 {/snippet}

@@ -6,6 +6,8 @@
 pub mod arp;
 pub mod backup;
 pub mod cloudinit;
+mod containers;
+pub mod ct_setup;
 mod delta;
 pub mod dhcp;
 pub mod disks;
@@ -48,15 +50,16 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
-    BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
-    HostCounters, HostDisk, HostFirewall, HostInfo, HostNetwork, HostSettings, HostSsh,
+    BackupChain, ConsoleKind, ConsoleStream, ContainerError, DhcpHost, DownloadSpec, ExtraNic,
+    Firmware, HostCounters, HostDisk, HostFirewall, HostInfo, HostNetwork, HostSettings, HostSsh,
     HostUpdates, ImageFormat, ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery,
     MAX_DATA_DISKS, MAX_EXTRA_NICS, MIGRATION_PORTS, MigrationStatus, NetIface, NetPreview,
     NetworkSpec, NicOptions, NodeApi, ObservedState, PciDevice, PowerAction, Progress, Proxy,
     REPLICA_PREFIX, RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings, ShutdownTimeout,
     SnapshotOp, SshChange, StopPlan, TPM_STATE, Trial, TrialOp, TrialStatus, UpdateAction,
-    UsbDevice, VmCounters, VmFirewall, VmFolder, WatchdogState, disk_options_at, is_iso_name,
-    is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
+    UsbDevice, VmCounters, VmFirewall, VmFolder, WatchdogState, disk_options_at,
+    is_container_image, is_iso_name, is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name,
+    validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -91,6 +94,8 @@ pub struct Agent {
     /// VMs a las que se les están cambiando los discos. Si el control se reinicia, un nodo sigue con lo que
     /// estaba haciendo y el control ya no lo sabe.
     working: Mutex<HashSet<Uuid>>,
+    /// Turno para elegir el dispositivo y el rango de usuarios de un contenedor.
+    devices: tokio::sync::Mutex<()>,
 }
 
 /// Turno de una VM en `Agent::working`; al soltarlo queda libre.
@@ -111,6 +116,7 @@ impl Agent {
             watchdog: Mutex::new(None),
             s3: Mutex::default(),
             working: Mutex::default(),
+            devices: Default::default(),
         }
     }
 
@@ -147,6 +153,9 @@ impl Agent {
     /// que dejó a medias. Se llama antes de `reconcile`.
     pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
         qga::thaw_leftovers(&self.run_dir);
+        if let Err(e) = self.detach_leftovers().await {
+            tracing::warn!("discos de contenedores a medias: {e:#}");
+        }
         for id in systemd::list_active().await.unwrap_or_default() {
             if let Ok(mut qmp) = self.qmp(id).await
                 && let Err(e) = backup::release_leftovers(&mut qmp).await
@@ -668,6 +677,13 @@ impl NodeApi for Agent {
         let Some(started_at) = systemd::started_at(id).await else {
             return Ok(RuntimeInfo::default());
         };
+        if self.is_container(id) {
+            return Ok(RuntimeInfo {
+                started_at: Some(started_at),
+                guest_agent: false,
+                guest_ips: self.container_ips(id).await,
+            });
+        }
         let guest_ips = qga::guest_ips(&self.qga_sock(id)).await;
         Ok(RuntimeInfo {
             started_at: Some(started_at),
@@ -708,6 +724,10 @@ impl NodeApi for Agent {
 
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
         let iso = spec.image_format == ImageFormat::Iso;
+        // El disco de una VM no se monta nunca en el equipo.
+        if spec.container.is_some() != is_container_image(&spec.image) {
+            bail!("la imagen {} no sirve para esto", spec.image);
+        }
         // El nombre acaba en una ruta: el control ya lo valida, pero el agente corre como root.
         if spec.image.is_empty() || spec.image.starts_with('.') || spec.image.contains('/') {
             bail!("nombre de imagen no válido: {:?}", spec.image);
@@ -747,11 +767,18 @@ impl NodeApi for Agent {
             if spec.firmware == Firmware::Uefi {
                 storage::copy_ovmf_vars(&dir.join("OVMF_VARS.fd")).await?;
             }
+            if let Some(ct) = &spec.container {
+                self.first_setup(spec, ct).await?;
+            }
             anyhow::Ok(())
         }
         .await;
         if result.is_err() {
             let _ = storage::remove_instance_dir(&self.data_dir, spec.id).await;
+        }
+        if spec.container.is_some() {
+            return result
+                .map_err(|e| ContainerError(format!("no se pudo crear el disco: {e:#}")).into());
         }
         result
     }
@@ -759,6 +786,10 @@ impl NodeApi for Agent {
     async fn start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
         if systemd::is_active(spec.id).await? {
             bail!("la instancia {} ya está en ejecución", spec.id);
+        }
+        if let Some(ct) = &spec.container {
+            let r = self.start_container(spec, ct).await;
+            return r.map_err(|e| ContainerError(format!("no se pudo encender: {e:#}")).into());
         }
         // Con la RAM guardada, arrancarla de cero dejaría unos discos que ya no son los suyos.
         if self.has_saved_ram(spec.id).await? {
@@ -778,16 +809,27 @@ impl NodeApi for Agent {
         if !systemd::is_active(id).await? {
             return Ok(());
         }
-        self.qmp_cmd(id, "system_powerdown").await?;
+        let container = self.is_container(id);
+        if container {
+            self.halt_container(id).await?;
+        } else {
+            self.qmp_cmd(id, "system_powerdown").await?;
+        }
         if !systemd::wait_inactive(id, timeout).await? {
             return Err(ShutdownTimeout.into());
+        }
+        // Con el equipo apagándose, su unidad espera a la que ejecuta esto: la para systemd después.
+        if container && !systemd::host_stopping().await {
+            self.detach_disk(id).await?;
         }
         self.remove_run_dir(id).await;
         Ok(())
     }
 
     async fn destroy(&self, id: Uuid) -> anyhow::Result<()> {
-        if systemd::is_active(id).await? {
+        if self.is_container(id) {
+            self.kill_container(id).await?;
+        } else if systemd::is_active(id).await? {
             let _ = self.qmp_cmd(id, "quit").await;
             if !systemd::wait_inactive(id, Duration::from_secs(2)).await? {
                 systemd::stop_unit(id).await?;
@@ -1006,6 +1048,9 @@ impl NodeApi for Agent {
                 ObservedState::Stopped
             });
         }
+        if self.is_container(id) {
+            return Ok(ObservedState::Running);
+        }
         let status = match self.qmp_cmd(id, "query-status").await {
             Ok(v) => v.get("status").and_then(Value::as_str).map(str::to_owned),
             Err(_) => None,
@@ -1032,6 +1077,9 @@ impl NodeApi for Agent {
     }
 
     async fn sample(&self, id: Uuid) -> anyhow::Result<VmCounters> {
+        if self.is_container(id) {
+            return self.container_counters(id).await;
+        }
         let stats =
             tokio::time::timeout(metrics::QMP_TIMEOUT, self.qmp_cmd(id, "query-blockstats"))
                 .await
@@ -1044,6 +1092,12 @@ impl NodeApi for Agent {
         id: Uuid,
         kind: ConsoleKind,
     ) -> anyhow::Result<Box<dyn ConsoleStream>> {
+        if self.is_container(id) {
+            if kind != ConsoleKind::Serial || !systemd::is_active(id).await? {
+                bail!("el contenedor no está en marcha, o no tiene esa consola");
+            }
+            return self.container_console(id);
+        }
         let sock = self.vm_run_dir(id).join(match kind {
             ConsoleKind::Serial => "serial.sock",
             ConsoleKind::Vnc => "vnc.sock",
@@ -1100,12 +1154,16 @@ impl NodeApi for Agent {
         spec: &DownloadSpec,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
-        download::download(&self.data_dir, spec, progress)
+        let (bytes, token) = download::download(&self.data_dir, spec, progress.clone())
             .await
             .map_err(|e| match e {
                 download::DownloadError::Storage(s) => image_err(s),
                 e => e.into(),
-            })
+            })?;
+        if is_container_image(&spec.name) {
+            self.build_template(token, &spec.name, progress).await?;
+        }
+        Ok(bytes)
     }
 
     async fn delete_image(&self, name: &str) -> anyhow::Result<()> {
@@ -1367,6 +1425,9 @@ impl NodeApi for Agent {
         if !net::bridge_exists(bridge).await {
             bail!("este nodo no tiene el puente de red {bridge}");
         }
+        if spec.container.is_some() {
+            return self.live_container_nic(spec).await;
+        }
         if slot == 0 && spec.uses_cloud_init() {
             let seed = storage::instance_dir(&self.data_dir, spec.id).join("seed.iso");
             cloudinit::build_seed(spec, &seed).await?;
@@ -1391,6 +1452,9 @@ impl NodeApi for Agent {
         let (_, options) = spec
             .nic_at(slot)
             .with_context(|| format!("la VM no tiene la tarjeta {slot}"))?;
+        if spec.container.is_some() {
+            return self.live_container_nic(spec).await;
+        }
         if systemd::is_active(spec.id).await? {
             return self.apply_nic_options(spec.id, slot, options).await;
         }
@@ -1457,6 +1521,15 @@ impl NodeApi for Agent {
     async fn resize_live(&self, id: Uuid, change: &LiveResize) -> anyhow::Result<()> {
         if !systemd::is_active(id).await? {
             bail!("la VM no está en ejecución");
+        }
+        if self.is_container(id) {
+            if change.disk_gb.is_some() {
+                bail!("apaga el contenedor para ampliar su disco");
+            }
+            let c = change;
+            return self
+                .resize_container(id, c.vcpus, c.memory_mb, c.swap_mb)
+                .await;
         }
         if let Some(gb) = change.disk_gb {
             let disk = storage::instance_dir(&self.data_dir, id).join("disk0.qcow2");
@@ -1619,6 +1692,10 @@ impl NodeApi for Agent {
         name: &str,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
+        // Un qcow2 ya hecho solo llega de otro nodo: el control no deja subirlo con este nombre.
+        if is_container_image(name) && !import::is_qcow2(&self.data_dir, token).await? {
+            return self.build_template(token, name, progress).await;
+        }
         import::import(&self.data_dir, token, name, progress)
             .await
             .map_err(image_err)
@@ -1888,6 +1965,8 @@ mod tests {
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,
+            container: None,
+            root_hash: None,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:07".into(),
@@ -2149,6 +2228,8 @@ mod tests {
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,
+            container: None,
+            root_hash: None,
             disk_gb: 10,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:01".into(),
@@ -2495,6 +2576,8 @@ mod tests {
             rtc_local: false,
             boot_order: vec![],
             guest_agent: false,
+            container: None,
+            root_hash: None,
             disk_gb: 1,
             nic: NicSpec {
                 mac: "52:54:00:aa:bb:02".into(),
@@ -2961,6 +3044,7 @@ mod tests {
         let change = LiveResize {
             vcpus: Some(2),
             memory_mb: Some(384),
+            swap_mb: None,
             disk_gb: Some(2),
         };
         agent.resize_live(id, &change).await.unwrap();

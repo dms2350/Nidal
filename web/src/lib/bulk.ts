@@ -6,6 +6,7 @@ export type BulkAction = 'start' | 'stop' | 'pause' | 'resume' | 'reboot' | 'res
 /** ¿Tiene sentido la acción con la VM como está? Migrar necesita el nodo de destino. */
 export function applies(action: BulkAction, vm: Instance, target?: string): boolean {
 	const st = vm.observed_state;
+	if (vm.container && !['start', 'stop', 'reboot'].includes(action)) return false;
 	switch (action) {
 		case 'start':
 			return (st === 'stopped' || st === 'hibernated') && !vm.template;

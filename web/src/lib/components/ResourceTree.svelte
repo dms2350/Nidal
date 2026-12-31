@@ -53,7 +53,7 @@
 	{#each vms as vm (vm.id)}
 		<li class="flex">
 			<a href="/vms/{vm.id}" class={item} aria-current={sel('vm', vm.id)} oncontextmenu={(e) => openMenu(e, { vm })}>
-				{#if vm.template}<Icon name="notes" size={14} /><span class="sr-only">{t('vmd.template')}: </span>{:else}<span class="h-2 w-2 shrink-0 rounded-full {dot[vm.observed_state]}" aria-hidden="true"></span>{/if}
+				{#if vm.container}<Icon name="box" size={14} /><span class="sr-only">{t('ct.container')}: </span>{/if}{#if vm.template}<Icon name="notes" size={14} /><span class="sr-only">{t('vmd.template')}: </span>{:else}<span class="h-2 w-2 shrink-0 rounded-full {dot[vm.observed_state]}" aria-hidden="true"></span>{/if}
 				<span class="truncate" title={vmLabel(vm)}>{vmLabel(vm)}</span><span class="sr-only"> ({label(vm.observed_state)})</span>
 			</a>
 		</li>

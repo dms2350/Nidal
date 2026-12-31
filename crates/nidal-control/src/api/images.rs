@@ -7,8 +7,8 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header::CONTENT_LENGTH};
 use futures_util::TryStreamExt;
 use nidal_common::{
-    DEFAULT_PROJECT_ID, DownloadSpec, FieldError, ImageError, download_url, is_image_name,
-    is_iso_name,
+    DEFAULT_PROJECT_ID, DownloadSpec, FieldError, ImageError, download_url, is_container_image,
+    is_image_name, is_iso_name,
 };
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -189,7 +189,7 @@ async fn copy_image(
     ))
 }
 
-fn field(field: &'static str, message: &str) -> ApiError {
+pub(crate) fn field(field: &'static str, message: &str) -> ApiError {
     ApiError::Validation(vec![FieldError {
         field,
         message: message.into(),
@@ -197,7 +197,7 @@ fn field(field: &'static str, message: &str) -> ApiError {
 }
 
 /// Traduce los errores esperables del agente a códigos HTTP.
-fn image_error(e: anyhow::Error) -> ApiError {
+pub(crate) fn image_error(e: anyhow::Error) -> ApiError {
     match e.downcast_ref::<ImageError>() {
         Some(ImageError::InvalidName) => field("name", "nombre de imagen no válido"),
         Some(ImageError::NotAnIso) => field("body", "el contenido no es una ISO (ISO 9660 o UDF)"),
@@ -228,7 +228,7 @@ async fn ensure_fits(s: &AppState, node_id: &str, bytes: u64) -> Result<(), ApiE
     )))
 }
 
-async fn exists(s: &AppState, name: &str) -> Result<bool, ApiError> {
+pub(crate) async fn exists(s: &AppState, name: &str) -> Result<bool, ApiError> {
     Ok(!fetch_images(s, Some(name)).await?.is_empty())
 }
 
@@ -298,10 +298,10 @@ async fn import_disk(
     body: Body,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
-    if !is_image_name(&name) || is_iso_name(&name) {
+    if !is_image_name(&name) || is_iso_name(&name) || is_container_image(&name) {
         return Err(field(
             "name",
-            "nombre no válido: letras, números, . _ - y que no acabe en .iso",
+            "nombre no válido: letras, números, . _ - y que no acabe en .iso ni en .ct",
         ));
     }
     if exists(&s, &name).await? {
@@ -472,7 +472,7 @@ async fn download_cloud_image(
     start_download(&s, &u, (*url).into(), name, None, sums).await
 }
 
-async fn start_download(
+pub(crate) async fn start_download(
     s: &AppState,
     u: &AuthUser,
     url: String,

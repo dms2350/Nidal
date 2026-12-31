@@ -439,6 +439,27 @@ async fn ensure_vlan_bridge(handle: &Handle, parent: &str, tag: u16) -> Result<u
     Ok(br)
 }
 
+/// El bridge `bridge`, o el de una VLAN suya (`br0.100`), que crea si falta. Devuelve su nombre de interfaz.
+pub(crate) async fn ensure_link(bridge: &str) -> Result<String, NetError> {
+    let handle = connect()?;
+    let index = match parse_vlan(bridge) {
+        Some((parent, tag)) => ensure_vlan_bridge(&handle, parent, tag).await?,
+        None if valid_ifname(bridge) => link_index(&handle, bridge)
+            .await?
+            .ok_or_else(|| NetError::LinkTimeout(bridge.to_owned()))?,
+        None => return Err(NetError::Invalid(bridge.to_owned())),
+    };
+    let mut name = [0; libc::IF_NAMESIZE];
+    // SAFETY: el búfer mide lo que pide la función, que lo termina en cero.
+    let ok = unsafe { !libc::if_indextoname(index, name.as_mut_ptr()).is_null() };
+    if !ok {
+        return Err(NetError::LinkTimeout(bridge.to_owned()));
+    }
+    // SAFETY: lo acaba de escribir `if_indextoname`.
+    let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
+    Ok(name.to_string_lossy().into_owned())
+}
+
 /// Engancha el tap (creado por QEMU) al bridge, o al de una VLAN suya (`br0.100`), y lo levanta.
 /// Espera hasta 2 s a que exista el tap.
 pub async fn attach_tap(tap: &str, bridge: &str) -> Result<(), NetError> {
@@ -486,7 +507,7 @@ async fn iproute(cmd: &str, args: &str) -> Result<(), NetError> {
 }
 
 /// La interfaz `ifb` por la que pasa lo que sale de la VM por ese tap: `nv…` → `ni…`.
-fn ifb_name(tap: &str) -> String {
+pub(crate) fn ifb_name(tap: &str) -> String {
     tap.replacen("nv", "ni", 1)
 }
 
@@ -512,11 +533,23 @@ pub async fn limit_tap(tap: &str, mbit: Option<u32>) -> Result<(), NetError> {
     let _ = iproute("tc", &format!("qdisc del dev {tap} root")).await;
     let _ = iproute("tc", &format!("qdisc del dev {tap} ingress")).await;
     drop_limit(tap).await?;
-    let Some(mbit) = mbit else { return Ok(()) };
+    for (cmd, args) in limit_steps(tap, mbit) {
+        iproute(cmd, &args).await?;
+        if args.starts_with("link add") {
+            disable_ipv6(&ifb).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Las órdenes que ponen el límite en un tap que no lo tiene.
+pub(crate) fn limit_steps(tap: &str, mbit: Option<u32>) -> Vec<(&'static str, String)> {
+    let ifb = ifb_name(tap);
+    let Some(mbit) = mbit else { return vec![] };
     // 10 ms de tráfico, y nunca menos de 128 KiB: un paquete sin trocear llega a 64 KiB y pico.
     let burst = (u64::from(mbit) * 1250).max(128 << 10);
     let queue = format!("root tbf rate {mbit}mbit burst {burst} latency 50ms");
-    for (cmd, args) in [
+    vec![
         ("tc", format!("qdisc add dev {tap} {queue}")),
         ("ip", format!("link add {ifb} type ifb")),
         ("tc", format!("qdisc add dev {ifb} {queue}")),
@@ -528,13 +561,7 @@ pub async fn limit_tap(tap: &str, mbit: Option<u32>) -> Result<(), NetError> {
                 "filter add dev {tap} parent ffff: protocol all prio 1 matchall action mirred egress redirect dev {ifb}"
             ),
         ),
-    ] {
-        iproute(cmd, &args).await?;
-        if args.starts_with("link add") {
-            disable_ipv6(&ifb).await?;
-        }
-    }
-    Ok(())
+    ]
 }
 
 #[cfg(test)]

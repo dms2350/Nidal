@@ -18,7 +18,9 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::api::disks::node_error;
 use crate::api::history;
-use crate::api::instances::{assignable, fetch_instance, from_db, load_spec, resolve_as, to_db};
+use crate::api::instances::{
+    assignable, fetch_instance, from_db, load_spec, resolve_any, resolve_as, to_db,
+};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -377,7 +379,7 @@ async fn change_nic(
     Path((key, slot)): Path<(String, u8)>,
     Json(mut req): Json<ChangeNicRequest>,
 ) -> Result<Json<Instance>, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     let invalid = |e| ApiError::Validation(vec![e]);
     validate_static_ip(req.ip.as_deref(), req.gateway.as_deref()).map_err(invalid)?;
     validate_rate(req.rate_mbit.unwrap_or(0)).map_err(invalid)?;
@@ -448,7 +450,11 @@ async fn change(
     let sid = id.to_string();
     let spec = load_spec(s, id).await?;
     // Como al crear la VM: un disco importado sin claves no tiene quien aplique la IP.
-    if req.ip.is_some() && spec.image_format != ImageFormat::Iso && !spec.uses_cloud_init() {
+    if req.ip.is_some()
+        && spec.image_format != ImageFormat::Iso
+        && spec.container.is_none()
+        && !spec.uses_cloud_init()
+    {
         return Err(ip_error(
             "esta VM no tiene cloud-init que aplique la IP fija: configúrala dentro de la VM",
         ));

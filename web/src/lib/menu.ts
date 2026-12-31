@@ -7,7 +7,7 @@ export type Ctx = { kind: 'dc' } | { kind: 'node'; id: string } | { kind: 'vm'; 
 export type Icon =
 	| 'home' | 'search' | 'notes' | 'tasks' | 'server' | 'users' | 'shield' | 'disk' | 'backup'
 	| 'image' | 'net' | 'info' | 'vm' | 'console' | 'chip' | 'sliders' | 'camera' | 'history'
-	| 'move' | 'lock' | 'gauge' | 'tag' | 'bell' | 'heart';
+	| 'box' | 'move' | 'lock' | 'gauge' | 'tag' | 'bell' | 'heart';
 
 // Lo que se usa de la URL (la de `page` es de solo lectura).
 type Loc = { pathname: string; searchParams: { get(k: string): string | null } };
@@ -31,9 +31,12 @@ export const VM_TABS = [
 
 export type VmTab = (typeof VM_TABS)[number][0];
 
+/** Lo que un contenedor todavía no puede hacer. */
+const NOT_IN_CONTAINERS = ['migrar', 'copias', 'instantaneas'];
+
 /** «Migrar» solo tiene sentido con más de un nodo y permiso para mover la VM; «Permisos», con el de gestionar usuarios. */
-export function vmTabs(canMigrate: boolean, canGrant: boolean) {
-	return VM_TABS.filter(([id]) => (id !== 'migrar' || canMigrate) && (id !== 'permisos' || canGrant));
+export function vmTabs(canMigrate: boolean, canGrant: boolean, container = false) {
+	return VM_TABS.filter(([id]) => (id !== 'migrar' || canMigrate) && (id !== 'permisos' || canGrant) && !(container && NOT_IN_CONTAINERS.includes(id)));
 }
 
 /** `/vms/<id>` es una VM, `/nodes/<id>` o cualquier página con `?node=` es un nodo; lo demás, el centro de datos. */

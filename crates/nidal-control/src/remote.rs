@@ -179,10 +179,18 @@ impl NodeApi for RemoteNode {
         self.call(Call::ListImages).await
     }
     async fn create_instance(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
-        self.call(Call::CreateInstance(spec.clone())).await
+        let call = match spec.container {
+            Some(_) => Call::CreateContainer,
+            None => Call::CreateInstance,
+        };
+        self.call(call(spec.clone())).await
     }
     async fn start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
-        self.call(Call::Start(spec.clone())).await
+        let call = match spec.container {
+            Some(_) => Call::StartContainer,
+            None => Call::Start,
+        };
+        self.call(call(spec.clone())).await
     }
     async fn shutdown(&self, id: Uuid, timeout: Duration) -> anyhow::Result<()> {
         let timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);

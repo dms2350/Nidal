@@ -151,14 +151,21 @@ async fn cgroup_dir(id: Uuid) -> anyhow::Result<PathBuf> {
 
 /// Contadores de la VM; el disco llega ya leído por QMP (`blockstats`).
 pub async fn vm_counters(id: Uuid, blockstats: &Value) -> anyhow::Result<VmCounters> {
+    let disk = parse_blockstats(blockstats).context("query-blockstats sin discos")?;
+    counters(id, disk).await
+}
+
+/// Los de su cgroup y sus tarjetas, con lo leído y escrito en sus discos.
+pub(crate) async fn counters(
+    id: Uuid,
+    (disk_rd_bytes, disk_wr_bytes): (u64, u64),
+) -> anyhow::Result<VmCounters> {
     let cg = cgroup_dir(id).await?;
     let cpu_usec = parse_cpu_stat(&read(&cg.join("cpu.stat")).await?).context("cpu.stat")?;
     let cache = parse_memory_stat_cache(&read(&cg.join("memory.stat")).await?).unwrap_or(0);
     let mem_bytes = read_u64(&cg.join("memory.current"))
         .await?
         .saturating_sub(cache);
-    let (disk_rd_bytes, disk_wr_bytes) =
-        parse_blockstats(blockstats).context("query-blockstats sin discos")?;
     // Lo que el tap recibe es lo que la VM transmite, y al revés. Se suman todas sus tarjetas.
     let stats = Path::new("/sys/class/net")
         .join(tap_name(id))

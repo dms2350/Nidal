@@ -19,7 +19,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::history;
-use crate::api::instances::{node_id_of, resolve_as};
+use crate::api::instances::{node_id_of, resolve_any, resolve_as};
 use crate::api::users::{check_name, validation};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
@@ -324,7 +324,7 @@ async fn put_firewall(
     Path(key): Path<String>,
     Json(mut fw): Json<Firewall>,
 ) -> Result<Json<Firewall>, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     clean(&mut fw)?;
     let raw = to_json(&fw)?;
     let sid = id.to_string();

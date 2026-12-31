@@ -6,6 +6,7 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatIp, formatPct, formatRam, vmLabel } from '#lib/format.ts';
+	import Icon from '#lib/components/Icon.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge, { dot, label } from '#lib/components/StateBadge.svelte';
@@ -63,7 +64,7 @@
 
 <div class="mb-4 flex items-center justify-between gap-2">
 	<h1>{t('vms.title')}</h1>
-	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary">{t('nav.createVm')}</a>{/if}
+	{#if can('VM.Allocate')}<div class="flex flex-wrap gap-2"><a href="/vms/new" class="btn btn-primary">{t('nav.createVm')}</a><a href="/containers/new" class="btn">{t('ct.create')}</a></div>{/if}
 </div>
 <ErrorBanner message={error ?? loadError} />
 {#if loaded && here.length === 0}
@@ -114,12 +115,12 @@
 				{#each vms as vm (vm.id)}
 					<tr>
 						{#if bulkable}<td><input type="checkbox" aria-label={t('bulk.pick', { name: vmLabel(vm) })} bind:checked={marked[vm.id]} /></td>{/if}
-						<td><a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a>{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
+						<td><a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a>{#if vm.container}<span class="ml-1 inline-block align-middle" title={t('ct.container')}><Icon name="box" size={14} /><span class="sr-only">{t('ct.container')}</span></span>{/if}{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>
 						<td>{formatRam(vm.memory_mb)}</td>
-						<td>{vm.image}</td>
+						<td>{vm.image.replace(/\.ct$/, '')}</td>
 						{#if multi}<td>{vm.node}</td>{/if}
 						<td class="w-32">
 							{#if metrics.vms[vm.id]?.length && vm.observed_state === 'running'}

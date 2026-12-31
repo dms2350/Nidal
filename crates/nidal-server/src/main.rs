@@ -120,6 +120,9 @@ struct Config {
     /// Lo de los cambios de red y cortafuegos a prueba. Lo usan sus unidades de systemd.
     #[arg(long, value_enum, hide = true)]
     guard: Option<Guard>,
+    /// Trabaja con el disco de un contenedor, dentro de su propia unidad. Lo usa el agente.
+    #[arg(long, hide = true, value_name = "DISPOSITIVO")]
+    container_setup: Option<PathBuf>,
     /// Recupera la red del equipo desde su pantalla y sale: vuelve a la de antes del último cambio hecho en la web o, con
     /// `dhcp`, deja br0 con la primera tarjeta con cable. Quita el cortafuegos del equipo.
     #[arg(long, value_enum, value_name = "CÓMO", num_args = 0..=1, default_missing_value = "undo")]
@@ -157,6 +160,9 @@ async fn main() -> anyhow::Result<()> {
             serde_json::to_string_pretty(&nidal_control::openapi())?
         );
         return Ok(());
+    }
+    if let Some(device) = &cfg.container_setup {
+        return nidal_agent::ct_setup::main(device);
     }
     let log = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()));

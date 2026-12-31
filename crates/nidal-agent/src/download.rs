@@ -20,8 +20,8 @@ use hyper::http::{Request, header};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use nidal_common::{
-    DownloadSpec, ImageError, Progress, Proxy, VERSION, is_image_name, is_iso_name, is_public_ip,
-    validate_download_url,
+    DownloadSpec, ImageError, Progress, Proxy, VERSION, is_container_image, is_image_name,
+    is_iso_name, is_public_ip, validate_download_url,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::{Attempt, Policy};
@@ -305,25 +305,29 @@ fn find_sum(sums: &str, file: &str) -> Option<String> {
     sums.lines().find_map(line)
 }
 
+async fn small_text(url: &str, max: usize, allow_private: bool) -> Result<String, DownloadError> {
+    let mut stream = fetch(parse_url(url, allow_private)?, allow_private)
+        .await?
+        .bytes_stream();
+    let mut text = vec![];
+    while let Some(chunk) = stream.next().await {
+        text.extend_from_slice(&chunk?);
+        if text.len() > max {
+            return Err(DownloadError::Http(format!("{url} es demasiado grande")));
+        }
+    }
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
 /// La suma que tiene ahora en `sums` el fichero de `url`.
 async fn published_sum(
     sums: &str,
     url: &reqwest::Url,
     allow_private: bool,
 ) -> Result<String, DownloadError> {
-    const MAX: usize = 1 << 20;
-    let mut stream = fetch(parse_url(sums, allow_private)?, allow_private)
-        .await?
-        .bytes_stream();
-    let mut text = vec![];
-    while let Some(chunk) = stream.next().await {
-        text.extend_from_slice(&chunk?);
-        if text.len() > MAX {
-            return Err(DownloadError::Http(format!("{sums} es demasiado grande")));
-        }
-    }
+    let text = small_text(sums, 1 << 20, allow_private).await?;
     let file = url.path().rsplit('/').next().unwrap_or_default();
-    find_sum(&String::from_utf8_lossy(&text), file)
+    find_sum(&text, file)
         .ok_or_else(|| DownloadError::Http(format!("{sums} no tiene la suma de {file}")))
 }
 
@@ -333,10 +337,12 @@ pub async fn download(
     data_dir: &std::path::Path,
     spec: &DownloadSpec,
     progress: mpsc::Sender<Progress>,
-) -> Result<u64, DownloadError> {
+) -> Result<(u64, uuid::Uuid), DownloadError> {
     match download_once(data_dir, spec, progress.clone()).await {
         // Pudieron publicar otra versión entre leer su suma y bajar el fichero.
-        Err(DownloadError::HashMismatch { .. }) if spec.sums.is_some() => {
+        Err(DownloadError::HashMismatch { .. })
+            if spec.sums.is_some() || spec.url.starts_with(LXC) =>
+        {
             let again =
                 "la suma no coincide: se vuelve a intentar por si acaban de cambiar el fichero";
             let _ = progress.send(Progress::Log(again.into())).await;
@@ -346,11 +352,38 @@ pub async fn download(
     }
 }
 
+/// Principio de la «dirección» de una plantilla del índice público: `lxc:debian:trixie`.
+const LXC: &str = "lxc:";
+const LXC_SERVER: &str = "https://images.linuxcontainers.org";
+
+/// Dónde está ahora esa plantilla y su suma: el servidor solo guarda las tres últimas.
+async fn find_lxc(want: &str) -> Result<(String, String), DownloadError> {
+    let index = format!("{LXC_SERVER}/streams/v1/images.json");
+    let text = small_text(&index, 32 << 20, false).await?;
+    let index = serde_json::from_str(&text).map_err(|e| DownloadError::Http(e.to_string()))?;
+    let (path, sum) = crate::containers::find_template(&index, want)
+        .ok_or_else(|| DownloadError::Http(format!("{LXC_SERVER} no tiene la plantilla {want}")))?;
+    Ok((format!("{LXC_SERVER}/{path}"), sum))
+}
+
+/// El token es el del fichero que queda por convertir, si es una plantilla de contenedor.
 async fn download_once(
     data_dir: &std::path::Path,
     spec: &DownloadSpec,
     progress: mpsc::Sender<Progress>,
-) -> Result<u64, DownloadError> {
+) -> Result<(u64, uuid::Uuid), DownloadError> {
+    let found = match spec.url.strip_prefix(LXC) {
+        Some(want) => {
+            let (url, sum) = find_lxc(want).await?;
+            Some(DownloadSpec {
+                url,
+                sha256: Some(sum),
+                ..spec.clone()
+            })
+        }
+        None => None,
+    };
+    let spec = found.as_ref().unwrap_or(spec);
     let iso = is_iso_name(&spec.name);
     if !iso && (!is_image_name(&spec.name) || spec.name.ends_with(".iso")) {
         return Err(ImageError::InvalidName.into());
@@ -452,6 +485,9 @@ async fn download_once(
         .await;
     if iso {
         storage::publish(data_dir, &part, &spec.name).await?;
+    } else if is_container_image(&spec.name) {
+        // La convierte `Agent::build_template`, que también la borra.
+        std::mem::forget(part);
     } else {
         let _ = progress
             .send(Progress::Log("comprobando y convirtiendo el disco".into()))
@@ -460,7 +496,7 @@ async fn download_once(
         std::mem::forget(part);
         import::import(data_dir, token, &spec.name, progress).await?;
     }
-    Ok(got)
+    Ok((got, token))
 }
 
 #[cfg(test)]
@@ -589,7 +625,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(16);
         let mut s = spec(format!("http://{addr}/x.iso"), "x.iso");
         s.sha256 = Some(sha(&fake_iso()).to_uppercase());
-        let n = download(tmp.path(), &s, tx).await.unwrap();
+        let (n, _) = download(tmp.path(), &s, tx).await.unwrap();
         assert_eq!(n, fake_iso().len() as u64);
         assert_eq!(images(tmp.path()), ["x.iso"]);
         let mut logs = vec![];

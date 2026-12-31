@@ -14,7 +14,7 @@ const SWTPM_BIN: &str = "/usr/bin/swtpm";
 pub const TPM_SOCK: &str = "tpm.sock";
 const VIRTIOFSD_BIN: &str = "/usr/libexec/virtiofsd";
 
-async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
+pub(crate) async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
     let out = Command::new(program)
         .args(args)
         .output()
@@ -31,7 +31,7 @@ async fn run(program: &str, args: &[&str]) -> anyhow::Result<String> {
 }
 
 /// Lanza `program args` como servicio transitorio `unit`, con esas propiedades de systemd.
-async fn launch(
+pub(crate) async fn launch(
     unit: &str,
     description: &str,
     properties: &[String],
@@ -64,14 +64,20 @@ pub async fn start_unit(
 }
 
 /// Vacía, sin límite.
-fn cpu_quota(percent: Option<u32>) -> String {
+pub(crate) fn cpu_quota(percent: Option<u32>) -> String {
     percent.map_or("CPUQuota=".into(), |p| format!("CPUQuota={p}%"))
 }
 
 /// Cambia el límite de CPU de una VM en marcha. Dura lo que su unidad.
 pub async fn set_cpu_limit(id: Uuid, percent: Option<u32>) -> anyhow::Result<()> {
-    let (svc, quota) = (format!("{}.service", unit_name(id)), cpu_quota(percent));
-    run("systemctl", &["set-property", "--runtime", &svc, &quota]).await?;
+    set_properties(id, &[cpu_quota(percent)]).await
+}
+
+pub(crate) async fn set_properties(id: Uuid, properties: &[String]) -> anyhow::Result<()> {
+    let svc = format!("{}.service", unit_name(id));
+    let mut args = vec!["set-property", "--runtime", &svc];
+    args.extend(properties.iter().map(String::as_str));
+    run("systemctl", &args).await?;
     Ok(())
 }
 
@@ -205,6 +211,18 @@ pub async fn last_log(unit: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Lo último que escribieron los procesos de la unidad, sin lo que dice systemd de ella.
+pub(crate) async fn process_log(unit: &str) -> String {
+    let of = format!("_SYSTEMD_UNIT={unit}.service");
+    let out = Command::new("journalctl")
+        .args([&of, "-n", "4", "-o", "cat", "--no-pager"])
+        .output();
+    out.await.map_or(String::new(), |o| {
+        let text = String::from_utf8_lossy(&o.stdout);
+        text.trim().replace('\n', " / ")
+    })
+}
+
 /// Para la VM, su TPM y sus carpetas; si no existen (ya terminaron) no es un error.
 pub async fn stop_unit(id: Uuid) -> anyhow::Result<()> {
     stop(&[unit_name(id), tpm_unit(id), all_folders(id)]).await
@@ -224,7 +242,7 @@ pub async fn stop_folders(id: Uuid) -> anyhow::Result<()> {
     stop(&[all_folders(id)]).await
 }
 
-async fn stop(units: &[String]) -> anyhow::Result<()> {
+pub(crate) async fn stop(units: &[String]) -> anyhow::Result<()> {
     let units = units.iter().map(|u| format!("{u}.service"));
     let _ = Command::new("systemctl")
         .arg("stop")
@@ -264,6 +282,10 @@ pub async fn host_stopping() -> bool {
 }
 
 pub async fn list_active() -> anyhow::Result<Vec<Uuid>> {
+    list_active_of("nidal-vm-").await
+}
+
+pub(crate) async fn list_active_of(prefix: &str) -> anyhow::Result<Vec<Uuid>> {
     let out = run(
         "systemctl",
         &[
@@ -272,20 +294,20 @@ pub async fn list_active() -> anyhow::Result<Vec<Uuid>> {
             "--all",
             "--plain",
             "--no-legend",
-            "nidal-vm-*",
+            &format!("{prefix}*"),
         ],
     )
     .await?;
-    Ok(parse_live(&out))
+    Ok(parse_live(&out, prefix))
 }
 
 /// Líneas `UNIT LOAD ACTIVE SUB DESCRIPTION`; se quedan las unidades vivas (`alive`) con UUID válido.
-fn parse_live(out: &str) -> Vec<Uuid> {
+fn parse_live(out: &str, prefix: &str) -> Vec<Uuid> {
     out.lines()
         .filter_map(|l| {
             let mut f = l.split_whitespace();
             let (unit, _load, active) = (f.next()?, f.next()?, f.next()?);
-            let id = unit.strip_prefix("nidal-vm-")?.strip_suffix(".service")?;
+            let id = unit.strip_prefix(prefix)?.strip_suffix(".service")?;
             alive(active).then(|| Uuid::parse_str(id).ok()).flatten()
         })
         .collect()
@@ -301,7 +323,7 @@ mod tests {
                    nidal-vm-66666666-2222-3333-4444-555555555555.service loaded failed failed Nidal VM b\n\
                    nidal-vm-77777777-2222-3333-4444-555555555555.service loaded deactivating stop-sigterm Nidal VM c\n\
                    nidal-vm-nope.service loaded active running x\n";
-        let ids = parse_live(out);
+        let ids = parse_live(out, "nidal-vm-");
         assert_eq!(
             ids,
             [

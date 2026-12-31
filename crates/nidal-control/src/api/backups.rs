@@ -1657,6 +1657,11 @@ pub async fn run_job(
     .await?;
     let vms: Vec<(Uuid, String)> = {
         let project = DEFAULT_PROJECT_ID.to_string();
+        // Sus copias llegan en la v0.66: que «todas las VMs» no falle por ellos.
+        let containers: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM instances WHERE container IS NOT NULL")
+                .fetch_all(&s.pool)
+                .await?;
         let rows = sqlx::query!(
             r#"SELECT id AS "id!", name AS "name!" FROM instances WHERE project_id = ? ORDER BY start_order, created_at"#,
             project
@@ -1666,6 +1671,7 @@ pub async fn run_job(
         rows.into_iter()
             .filter_map(|r| Some((Uuid::parse_str(&r.id).ok()?, r.name)))
             .filter(|(id, _)| job.instances.is_empty() || job.instances.contains(id))
+            .filter(|(id, _)| !containers.contains(&id.to_string()))
             .collect()
     };
     let state = s.clone();

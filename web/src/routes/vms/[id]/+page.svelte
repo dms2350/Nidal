@@ -36,6 +36,7 @@
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
+	import ContainerHardware from '#lib/components/ContainerHardware.svelte';
 	import VmHardware from '#lib/components/VmHardware.svelte';
 	import VmHistory from '#lib/components/VmHistory.svelte';
 	import Permissions from '#lib/components/Permissions.svelte';
@@ -58,7 +59,7 @@
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	// Las pestañas (`?tab=`) salen en la segunda columna del menú; aquí solo en pantallas estrechas.
-	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id), can('User.Modify')));
+	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id), can('User.Modify'), !!vm?.container));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
 	// Privilegio que falta para usar los formularios de la pestaña (`null`: ninguno). Quien decide es la API.
 	const TAB_PRIVS: Partial<Record<string, Priv>> = {
@@ -163,14 +164,12 @@
 			const s = settings!;
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, {
 				name: s.name,
-				rtc_local: s.rtc_local,
+				...(vm!.container ? {} : { rtc_local: s.rtc_local, ha: s.ha, template: s.template }),
 				autostart: s.autostart,
 				start_order: s.start_order,
 				start_delay: s.start_delay,
 				shutdown_timeout: s.shutdown_timeout,
-				protection: s.protection,
-				ha: s.ha,
-				template: s.template
+				protection: s.protection
 			});
 			savedSettings = true;
 			load();
@@ -332,6 +331,7 @@
 			{/if}
 		{/if}
 	</div>
+	{#if vm.container}<p class="-mt-2 mb-3 text-sm text-slate-600">{t('ct.container')} ({t('ct.testing')}). {t('ct.later')}</p>{/if}
 	{#snippet more()}
 		{@const off = vm!.observed_state === 'stopped'}
 		{#if can('VM.Allocate')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
@@ -341,7 +341,7 @@
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
 		{/if}
 	{/snippet}
-	<VmActions {vm} more={can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
+	<VmActions {vm} more={!vm.container && (can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id)) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
 	<div class="mt-4">
 		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:hidden">
@@ -368,20 +368,26 @@
 			<dt class="text-slate-600">IP</dt><dd>{formatIp(vm)}</dd>
 			<SshHint {vm} />
 			<dt class="text-slate-600">MAC</dt><dd class="font-mono">{vm.mac}</dd>
-			<dt class="text-slate-600">{t('col.image')}</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
+			{#if vm.container}<dt class="text-slate-600">{t('ct.template')}</dt><dd>{vm.image.replace(/\.ct$/, '')}</dd>{:else}<dt class="text-slate-600">{t('col.image')}</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>{/if}
 			<dt class="text-slate-600">vCPU</dt>
 			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} {t('vmd.onReboot')}</span>{:else}{vm.vcpus}{/if}</dd>
 			<dt class="text-slate-600">RAM</dt>
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{formatRam(vm.booted_memory_mb)} <span class="text-amber-800">→ {formatRam(vm.memory_mb)} {t('vmd.onReboot')}</span>{:else}{formatRam(vm.memory_mb)}{/if}</dd>
 			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
+			{#if vm.container}
+				<dt class="text-slate-600">{t('ct.swapName')}</dt><dd>{formatRam(vm.container.swap_mb ?? 0)}</dd>
+			{:else}
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}{vm.secure_boot ? ' + Secure Boot' : ''}{vm.tpm ? ' · TPM' : ''} · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
+			{/if}
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>
 			<dt class="text-slate-600">{t('vmd.uptime')}</dt>
 			<dd>{runtime?.started_at != null ? formatUptime(now - runtime.started_at) : '—'}</dd>
 			<dt class="text-slate-600">{t('vmd.guestIps')}</dt>
 			<dd>
-				{#if runtime?.guest_agent}
+				{#if vm.container}
+					{runtime?.guest_ips.join(', ') || '—'}
+				{:else if runtime?.guest_agent}
 					{runtime.guest_ips.length ? runtime.guest_ips.join(', ') : t('vmd.noAddresses')}
 				{:else if alive}
 					<details>
@@ -410,7 +416,7 @@
 				<div>
 					<label for="vm-name" class="mb-1 block text-sm">{t('col.name')}</label>
 					<input id="vm-name" class="input max-w-xs" bind:value={settings.name} required pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" aria-describedby="name-help" />
-					<p id="name-help" class="mt-1 text-xs text-slate-600">{t('vmd.nameHelp')}</p>
+					<p id="name-help" class="mt-1 text-xs text-slate-600">{t(vm.container ? 'ct.rename' : 'vmd.nameHelp')}</p>
 				</div>
 				<div class="flex flex-wrap items-end gap-4">
 					<label class="flex items-center gap-2 text-sm">
@@ -431,14 +437,17 @@
 					<input id="stop-timeout" type="number" class="input w-24" min="10" max="300" required bind:value={settings.shutdown_timeout} aria-describedby="stop-help" />
 					<p id="stop-help" class="mt-1 text-xs text-slate-600">{t('vmd.stopHelp')}</p>
 				</div>
+				{#if !vm.container}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.rtc_local} disabled={vm.observed_state !== 'stopped'} aria-describedby="rtc-help" /> {t('vmd.rtcLocal')}
 				</label>
 				<p id="rtc-help" class="-mt-2 text-xs text-slate-600">{t('vmd.rtcLocalHelp')}</p>
+				{/if}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.protection} aria-describedby="prot-help" /> {t('vmd.protection')}
 				</label>
 				<p id="prot-help" class="-mt-2 text-xs text-slate-600">{t('vmd.protectionHelp')}</p>
+				{#if !vm.container}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.ha} disabled={!canMove(vm) || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
@@ -447,19 +456,22 @@
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
 				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
+				{/if}
 				<div class="flex items-center gap-3">
 					<button class="btn btn-primary">{t('common.save')}</button>
 					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
 				</div>
 			</form>
 		</section>
-		<BootOrder {vm} save={(boot_order) => patch({ boot_order })} />
-		<CloudInit id={vm.id} onerror={(m) => (error = m)} />
+		{#if !vm.container}
+			<BootOrder {vm} save={(boot_order) => patch({ boot_order })} />
+			<CloudInit id={vm.id} onerror={(m) => (error = m)} />
+		{/if}
 	{/if}
 
 	{/if}
 	{#if tab === 'hardware'}
-		<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />
+		{#if vm.container}<ContainerHardware {vm} {networks} onchange={load} onerror={(m) => (error = m)} />{:else}<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{/if}
 	{/if}
 	{#if tab === 'resumen'}
 	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}
@@ -619,7 +631,7 @@
 	{/if}
 	</fieldset>
 	{#if tab === 'opciones'}
-	{#if can('Datastore.Allocate')}
+	{#if can('Datastore.Allocate') && !vm.container}
 	<section class="card mt-4" aria-label={t('vmd.saveImage')}>
 		<h2>{t('vmd.saveImage')}</h2>
 		{#if vm.observed_state === 'stopped'}
@@ -635,7 +647,7 @@
 		{/if}
 	</section>
 	{/if}
-	{#if can('VM.Allocate')}
+	{#if can('VM.Allocate') && !vm.container}
 	<section class="card mt-4" aria-labelledby="clone-h">
 		<h2 id="clone-h">{t('vmd.clone')}</h2>
 		{#if vm.observed_state !== 'error'}
@@ -698,11 +710,11 @@
 	<section class="card mt-4" aria-label={t('vmd.consoles')}>
 		<h2>{t('vmd.consoles')}</h2>
 		<div class="mt-2 flex flex-wrap gap-2">
-			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive || !!readOnly} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>{t('vmd.serial')}</button>
-			<button type="button" class="btn" aria-pressed={console_ === 'vnc'} title={vm.display === 'none' ? t('hw.noDisplay') : undefined} disabled={!alive || !!readOnly || vm.display === 'none'} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>
+			<button type="button" class="btn" aria-pressed={console_ === 'serial'} disabled={!alive || !!readOnly} onclick={() => (console_ = console_ === 'serial' ? null : 'serial')}>{t(vm.container ? 'tab.console' : 'vmd.serial')}</button>
+			{#if !vm.container}<button type="button" class="btn" aria-pressed={console_ === 'vnc'} title={vm.display === 'none' ? t('hw.noDisplay') : undefined} disabled={!alive || !!readOnly || vm.display === 'none'} onclick={() => (console_ = console_ === 'vnc' ? null : 'vnc')}>{t('vmd.vnc')}</button>{/if}
 			{#if alive && !readOnly && console_}<a class="btn" href="/console/{vm.id}{console_ === 'serial' ? '?kind=serial' : ''}" target="_blank" onclick={() => setTimeout(() => (console_ = null))}>{t('con.window')} ↗</a>{/if}
 		</div>
-		{#if !alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.consoleNeedsRun')}</p>{/if}
+		{#if !alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.consoleNeedsRun')}</p>{:else if vm.container}<p class="mt-2 text-sm text-slate-600">{t('ct.consoleHelp')}</p>{/if}
 		<div class="mt-3">
 			{#if alive && console_ === 'serial'}
 				{#key vm.id}<SerialConsole id={vm.id} />{/key}

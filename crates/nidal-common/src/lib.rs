@@ -9,9 +9,9 @@ mod validate;
 
 pub use model::*;
 pub use node::{
-    BackupChain, ConsoleStream, FolderError, ImageError, NoKvm, NodeApi, REPLICA_PREFIX,
-    ReplicaDisk, ReplicaManifest, S3Store, S3Target, SECURE_VARS, ShutdownTimeout, StaleRam,
-    TPM_STATE, VM_STATE_FILES, backup_disk_file, backup_state_file, is_vm_file,
+    BackupChain, ConsoleStream, ContainerError, FolderError, ImageError, NoKvm, NodeApi,
+    REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, S3Store, S3Target, SECURE_VARS, ShutdownTimeout,
+    StaleRam, TPM_STATE, VM_STATE_FILES, backup_disk_file, backup_state_file, is_vm_file,
 };
 pub use pace::{Limit, Pace};
 pub use proxy::{Proxy, proxy, proxy_for, set_proxy};
@@ -21,11 +21,12 @@ pub use remote::{
     VM_FILE_SIZE, VmFileQuery,
 };
 pub use validate::{
-    FieldError, MAX_FW_ADDRESSES, MAX_FW_RULES, cidrs_overlap, download_url, firewall_errors,
-    is_domain, is_export, is_folder_name, is_folder_path, is_hostname, is_image_name, is_iso_name,
-    is_public_ip, is_server, is_shared_store, is_snapshot_name, is_ssh_key, is_thin_pool,
-    is_usb_ref, list_name, net_contains, normalize_mac, parse_cidr4, parse_mac, parse_net,
-    parse_ports, validate, validate_cloud_init, validate_cpu_limit, validate_disk_options,
+    CONTAINER_MIN_MB, FieldError, MAX_FW_ADDRESSES, MAX_FW_RULES, VM_MIN_MB, cidrs_overlap,
+    download_url, firewall_errors, is_container_image, is_domain, is_export, is_folder_name,
+    is_folder_path, is_hostname, is_image_name, is_iso_name, is_public_ip, is_server,
+    is_shared_store, is_snapshot_name, is_ssh_key, is_thin_pool, is_usb_ref, list_name,
+    net_contains, normalize_mac, parse_cidr4, parse_mac, parse_net, parse_ports, validate,
+    validate_cloud_init, validate_container, validate_cpu_limit, validate_disk_options,
     validate_dns, validate_download_url, validate_rate, validate_s3, validate_static_ip,
     validate_update,
 };
