@@ -26,7 +26,7 @@ Without it Nidal installs, but it starts no VMs and says so in the summary. The 
 
 1. Download the ISO and `SHA256SUMS` from the [latest release](https://github.com/dms2350/Nidal/releases/latest), and check that it arrived intact: `sha256sum -c SHA256SUMS --ignore-missing`. On Windows, use `Get-FileHash` and compare by eye.
 2. Write it to the USB stick with balenaEtcher, with Rufus in **DD mode**, or with `dd`.
-3. Boot from the stick and answer: keyboard, disk, network, name, time zone and password. DHCP is fine to start with; for a server a fixed IP is better.
+3. Boot from the stick and answer: keyboard, disk, network, name, time zone and password. DHCP is fine to start with; for a server a fixed IP is better, and you can also set it later in "Host network".
 4. Confirm by typing the name of the disk. When it finishes, remove the stick and reboot.
 5. The screen shows the address: `https://<ip>:8443`. Open it from another machine. The browser warns you because your own Nidal signs the certificate: accept the exception. Log in as `admin` with the password you set.
 
@@ -77,6 +77,7 @@ It renews by itself. The name stays in public certificate logs, even if the page
 |---|---|
 | The machine cannot start VMs: `/dev/kvm` is missing | Enable SVM or VT-x in the BIOS (step 2). If Nidal runs inside another VM, enable nested virtualization |
 | It turned itself off | The battery of the motherboard may be flat: if the clock is also late, replace it |
+| I changed the IP of the host and cannot get back in | Wait one minute: unconfirmed, it goes back by itself. If you had already confirmed it, on the screen of the host, as root: `nidal-server --recover-network` |
 | The web UI does not open | Check the `https://` and port 8443. On the node: `systemctl status nidal-server` and `journalctl -u nidal-server -n 50` |
 | There is no memory left on the node | Stop another VM or lower the RAM of this one. Nidal keeps some for the host |
 | I cannot log in to the VM over SSH | Use the user `nidal` and the key you pasted. On the `default` network, connect from the node |
@@ -86,6 +87,7 @@ It renews by itself. The name stays in public certificate logs, even if the page
 
 ## What is not tested
 
+- Changing the network or the firewall of a real machine: only in virtual machines installed from the ISO.
 - Waking a real machine over the network, and removing a store from a physical disk: only with test disks.
 - Automatic certificates with the real Let's Encrypt, DuckDNS and Cloudflare: only with simulated ones.
 - Installing on a real machine has been done once, on a Ryzen 5 booting with BIOS. With UEFI, only in virtual machines.

@@ -26,7 +26,7 @@ Sin ella Nidal se instala, pero no enciende ninguna VM y lo avisa en el resumen.
 
 1. Descarga la ISO y `SHA256SUMS` de la [última versión](https://github.com/dms2350/Nidal/releases/latest), y comprueba que llegó bien: `sha256sum -c SHA256SUMS --ignore-missing`. En Windows, `Get-FileHash` y compara a ojo.
 2. Grábala en el USB con balenaEtcher, con Rufus en **modo DD**, o con `dd`.
-3. Arranca desde el USB y contesta: teclado, disco, red, nombre, zona horaria y contraseña. Con DHCP vale para empezar; para un servidor es mejor una IP fija.
+3. Arranca desde el USB y contesta: teclado, disco, red, nombre, zona horaria y contraseña. Con DHCP vale para empezar; para un servidor es mejor una IP fija, que también se puede poner después en «Red del equipo».
 4. Confirma escribiendo el nombre del disco. Al terminar, quita el USB y reinicia.
 5. La pantalla enseña la dirección: `https://<ip>:8443`. Ábrela desde otro equipo. El navegador avisa porque el certificado lo firma tu propio Nidal: acepta la excepción. Entra como `admin` con la contraseña que pusiste.
 
@@ -77,6 +77,7 @@ Se renueva solo. El nombre queda en registros públicos de certificados, aunque 
 |---|---|
 | «Este equipo no puede encender VMs: falta /dev/kvm» | Activa SVM o VT-x en la BIOS (paso 2). Si Nidal está dentro de otra VM, activa la virtualización anidada |
 | Se desactivó sola | La pila de la placa puede estar gastada: si el reloj también se atrasa, cámbiala |
+| Cambié la IP del equipo y no vuelvo a entrar | Espera un minuto: sin confirmar, vuelve solo a la de antes. Si ya la confirmaste, en la pantalla del equipo, como root: `nidal-server --recover-network` |
 | La web no abre | Comprueba el `https://` y el puerto 8443. En el nodo: `systemctl status nidal-server` y `journalctl -u nidal-server -n 50` |
 | «No queda memoria en el nodo» | Apaga otra VM o baja la RAM de esta. Nidal reserva algo para el equipo |
 | No entro por SSH en la VM | Usa el usuario `nidal` y la clave que pegaste. En la red `default`, entra desde el nodo |
@@ -86,6 +87,7 @@ Se renueva solo. El nombre queda en registros públicos de certificados, aunque 
 
 ## Qué no está probado
 
+- Cambiar la red o el cortafuegos de un equipo real: solo en máquinas virtuales instaladas con la ISO.
 - Encender un equipo real por la red, y quitar un almacén de un disco físico: solo con discos de prueba.
 - Los certificados automáticos con Let's Encrypt, DuckDNS y Cloudflare de verdad: solo con unos simulados.
 - Instalar en un equipo real se ha hecho una vez, en un Ryzen 5 con arranque BIOS. Con UEFI, solo en máquinas virtuales.

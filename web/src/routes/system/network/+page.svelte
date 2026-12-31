@@ -21,7 +21,9 @@
 	let token = $state<string | null>(null);
 	let hosts = $state.raw<string[] | null>(null);
 
-	let edit = $derived(can('Sys.Modify') && !!now && !now.read_only);
+	/** Hay uno recién puesto sin confirmar: no se empieza otro. */
+	let trying = $state(false);
+	let edit = $derived(can('Sys.Modify') && !!now && !now.read_only && !trying);
 	let dirty = $derived(JSON.stringify(draft) !== JSON.stringify(before));
 	let moving = $derived(now ? newHosts(location.hostname, before, draft, now.live) : null);
 	const live = (name: string) => now?.live.find((l) => l.name === name);
@@ -55,6 +57,7 @@
 		now = null;
 		preview = null;
 		hosts = token = null;
+		trying = false;
 		untrack(() => load());
 	});
 
@@ -79,6 +82,7 @@
 			token = trial.token;
 			preview = null;
 			started++;
+			trying = true;
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -116,7 +120,7 @@
 
 <h1 class="mb-1">{t('nav.hostNet')}</h1>
 <p class="mb-4 text-sm text-slate-600">{t('hn.intro')}</p>
-{#key node}<TrialPanel {node} {started} {token} {hosts} onend={() => ((hosts = token = null), load(true))} />{/key}
+{#key node}<TrialPanel {node} {started} {token} {hosts} onend={() => ((trying = false), (hosts = token = null), load(true))} />{/key}
 <ErrorBanner message={error} />
 {#if now?.read_only}<p class="card mt-3 text-sm text-amber-800">{t('hn.readOnly')} {now.read_only}.</p>{/if}
 
