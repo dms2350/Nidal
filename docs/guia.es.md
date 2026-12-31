@@ -48,6 +48,16 @@ Con la red `default`, la VM sale a internet pero solo se llega a ella desde el p
 
 Para instalar desde una ISO (Windows, por ejemplo), súbela en «Imágenes» y elígela en «Crear VM». Windows necesita además la ISO `virtio-win` como segundo CD si quieres sus controladores rápidos.
 
+### Un contenedor en vez de una VM (en pruebas)
+
+Para un servicio Linux que no necesita un equipo entero, un contenedor gasta mucho menos. Aísla menos que una VM, porque comparte el núcleo del equipo: para lo que no sea de fiar, usa una VM.
+
+1. Pulsa «Crear contenedor» y baja una plantilla ahí mismo; Alpine tarda unos segundos.
+2. Ponle una contraseña de root, o tu clave SSH: con la clave se instala el servidor SSH en el primer arranque.
+3. Elige CPU, RAM, disco y red. Entras por la pestaña «Consola», o con `ssh root@IP` si pusiste la clave.
+
+Todavía no tiene copias de seguridad: no guardes en él nada que no puedas perder.
+
 ## 5. Copias de seguridad
 
 1. En la ficha de la VM, haz una copia. No hace falta apagarla.
@@ -83,10 +93,12 @@ Se renueva solo. El nombre queda en registros públicos de certificados, aunque 
 | No entro por SSH en la VM | Usa el usuario `nidal` y la clave que pegaste. En la red `default`, entra desde el nodo |
 | La VM no tiene IP en la red `lan` | La da tu router. Dentro de Hyper-V o VirtualBox hay que permitir otras MAC: está en el [README](../README.es.md#instalar-desde-la-iso) |
 | Olvidé la contraseña y soy el único administrador | Todavía no hay forma de cambiarla sin entrar. Ten un segundo administrador |
+| Un contenedor da errores de disco (Input/output error) | El disco del nodo se llenó. Haz sitio, y apágalo y enciéndelo: sus datos siguen ahí |
 | Perdí el teléfono del doble factor | Usa una clave de recuperación o, en el nodo, `nidal-server --remove-2fa <usuario>` |
 
 ## Qué no está probado
 
+- Los contenedores en un equipo real: solo en máquinas virtuales con Debian 13.
 - Cambiar la red o el cortafuegos de un equipo real: solo en máquinas virtuales instaladas con la ISO.
 - Encender un equipo real por la red, y quitar un almacén de un disco físico: solo con discos de prueba.
 - Los certificados automáticos con Let's Encrypt, DuckDNS y Cloudflare de verdad: solo con unos simulados.

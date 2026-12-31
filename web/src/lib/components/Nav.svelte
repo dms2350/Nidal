@@ -92,7 +92,7 @@
 	<a href="/" class="flex shrink-0 items-center gap-2 pr-2 text-lg font-semibold"><img src={logo} alt="" width="26" height="26" /><span class="max-sm:sr-only">Nidal</span></a>
 	<SearchBox find={(q) => searchRows(nodes, vms, q, networks, stores)} />
 	<a href="/search" class="rounded p-2 hover:bg-slate-100 sm:hidden" title={t('nav.search')}><Icon name="search" /><span class="sr-only">{t('nav.search')}</span></a>
-	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary whitespace-nowrap">{t('nav.createVm')}</a><a href="/containers/new" class="btn whitespace-nowrap">{t('ct.create')}</a>{/if}
+	{#if can('VM.Allocate')}<a href="/vms/new" class="btn btn-primary whitespace-nowrap">{t('nav.createVm')}</a><a href="/containers/new" class="btn hidden whitespace-nowrap md:inline-flex">{t('ct.create')}</a>{/if}
 	<div class="ml-auto flex items-center gap-2 text-sm">
 		{#if update}<a href="/about" class="h-2 w-2 rounded-full bg-red-600" title={t('nav.about')}><span class="sr-only">{t('nav.newVersion')}</span></a>{/if}
 		<a href={helpHref(page.url.pathname)} class="btn px-2" title={t('nav.help')}><span aria-hidden="true">?</span><span class="sr-only">{t('nav.help')}</span></a>

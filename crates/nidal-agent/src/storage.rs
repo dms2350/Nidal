@@ -502,7 +502,8 @@ pub async fn clone_disk(
     name: &str,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
-    if !is_image_name(name) || name.ends_with(".iso") {
+    // El disco de una VM no puede pasar por plantilla de contenedor: esas se montan en el equipo.
+    if !is_image_name(name) || name.ends_with(".iso") || is_container_image(name) {
         return Err(ImageError::InvalidName.into());
     }
     let dst = data_dir.join("images").join(format!("{name}.qcow2"));

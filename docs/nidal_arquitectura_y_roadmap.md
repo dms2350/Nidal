@@ -27,7 +27,7 @@ Construir un **plano de gestión de virtualización ligero y seguro en memoria**
 
 Fuera de alcance hasta tener un núcleo estable. Cualquiera puede volver a la hoja de ruta, pero no se diseña para ellos ahora:
 
-* **Contenedores** (OCI/LXC). La entidad `Instance` modela solo VMs.
+* **Imágenes OCI** y contenedores con privilegios. Los contenedores Linux sin privilegios (LXC) estaban fuera y se adelantaron a la v0.65: son una fila más de `instances` (docs/fase65-plan.md).
 * **Alta disponibilidad** (quórum, *fencing*, reinicio automático en otro nodo).
 * **Almacenamiento distribuido** (Ceph, GlusterFS).
 * **Live migration.**
@@ -201,7 +201,7 @@ Cada fase termina en un producto demostrable. Las semanas asumen **una persona a
 
 ### Más allá de la v1 (sin fecha)
 
-Cloud Hypervisor como segundo motor para VMs Linux, contenedores, live migration sobre almacenamiento compartido, HA, exportador Prometheus.
+Cloud Hypervisor como segundo motor para VMs Linux, live migration sobre almacenamiento compartido, HA, exportador Prometheus.
 
 ## 6. Riesgos Técnicos y Mitigaciones
 

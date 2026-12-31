@@ -140,6 +140,10 @@ jobs:
             test -f /usr/lib/systemd/system/nidal-vm-.service.d/nidal.conf
             test -f /usr/lib/systemd/system/nidal-fs-.service.d/nidal.conf
             test -x /usr/libexec/virtiofsd
+            test -f /usr/lib/systemd/system/nidal-disk-.service.d/nidal.conf
+            test -f /usr/lib/modprobe.d/nidal.conf
+            test -x /usr/bin/lxc-start && test -x /usr/sbin/apparmor_parser && test -x /usr/sbin/nbd-client
+            [ "$(systemctl is-enabled lxc-net 2>/dev/null)" != enabled ]
             dpkg -L nidal | grep -q /etc/default/nidal'
       - uses: actions/upload-artifact@v7
         with:

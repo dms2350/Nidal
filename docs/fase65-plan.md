@@ -23,7 +23,8 @@ Medido en una máquina virtual con Debian 13 (ext4, `fio`, 4 colas):
 
 - **D5. qcow2 con ext4, servido por `qemu-storage-daemon`.** Lo que manda en un disco de verdad es el `fsync`, y ahí empatan. A cambio sirve todo lo que ya hay para las VMs: la plantilla como disco base, almacenes, LVM-thin, copias, instantáneas y clones, y las copias en caliente de la v0.66, porque ese programa habla el mismo protocolo que QEMU.
 - **D6. Nada queda montado tras un corte.** El disco se monta en un espacio propio de la unidad, que desaparece con ella; otra unidad (`nidal-disk-<id>`) conecta y suelta el dispositivo. Si muere quien sirve el disco, el contenedor se para.
-- **D7. Nidal nunca monta el disco de una VM ni uno que venga de fuera:** quien escribe en él sin pasar por el sistema de ficheros podría atacar al núcleo del equipo. Los de los contenedores los crea siempre Nidal.
+- **Si se llena el almacén del nodo,** el contenedor empieza a dar errores de disco y no se recupera solo: hay que hacer sitio y volver a encenderlo; sus datos siguen ahí (probado). Una VM se queda en pausa; a un contenedor no se le puede pausar el disco. Nidal avisa antes, cuando queda poco.
+- **D7. Nidal nunca monta el disco de una VM ni uno que venga de fuera:** quien escribe en él sin pasar por el sistema de ficheros podría atacar al núcleo del equipo. Los de los contenedores los crea siempre Nidal, y ni un disco importado ni el de una VM se pueden guardar con nombre de plantilla. Un almacén NFS con discos de contenedores tiene que ser de confianza.
 
 ## Plantillas
 

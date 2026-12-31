@@ -48,6 +48,16 @@ On the `default` network the VM reaches the internet, but it can only be reached
 
 To install from an ISO (Windows, for example), upload it in "Images" and choose it in "Create VM". Windows also needs the `virtio-win` ISO as a second CD if you want its fast drivers.
 
+### A container instead of a VM (in testing)
+
+For a Linux service that does not need a whole machine, a container uses far less. It isolates less than a VM, because it shares the kernel of the host: for anything you do not trust, use a VM.
+
+1. Click "Create container" and download a template right there; Alpine takes a few seconds.
+2. Set a root password, or your SSH key: with the key, the SSH server is installed on the first boot.
+3. Choose CPU, RAM, disk and network. You log in through the "Console" tab, or with `ssh root@IP` if you set the key.
+
+It does not have backups yet: do not keep in it anything you cannot lose.
+
 ## 5. Backups
 
 1. On the page of the VM, make a backup. There is no need to stop it.
@@ -83,10 +93,12 @@ It renews by itself. The name stays in public certificate logs, even if the page
 | I cannot log in to the VM over SSH | Use the user `nidal` and the key you pasted. On the `default` network, connect from the node |
 | The VM has no IP on the `lan` network | Your router gives it. Inside Hyper-V or VirtualBox you must allow other MACs: see the [README](../README.md#install-from-the-iso) |
 | I forgot the password and I am the only administrator | There is no way yet to change it without logging in. Have a second administrator |
+| A container gives disk errors (Input/output error) | The disk of the node filled up. Make room, then shut it down and start it: its data is still there |
 | I lost the phone with the second factor | Use a recovery key or, on the node, `nidal-server --remove-2fa <user>` |
 
 ## What is not tested
 
+- Containers on a real machine: only in virtual machines with Debian 13.
 - Changing the network or the firewall of a real machine: only in virtual machines installed from the ISO.
 - Waking a real machine over the network, and removing a store from a physical disk: only with test disks.
 - Automatic certificates with the real Let's Encrypt, DuckDNS and Cloudflare: only with simulated ones.

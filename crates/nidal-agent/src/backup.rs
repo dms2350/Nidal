@@ -14,7 +14,7 @@ use anyhow::{Context, bail, ensure};
 use futures_util::future::join_all;
 use nidal_common::{
     BackupChain, ImageError, Limit, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file,
-    backup_state_file, is_export, is_hostname, is_image_name, is_server,
+    backup_state_file, is_container_image, is_export, is_hostname, is_image_name, is_server,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -894,7 +894,8 @@ pub async fn to_image(
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let src = backup_path(store, file).await?;
-    if !is_image_name(name) || name.ends_with(".iso") {
+    // El disco de una VM no puede pasar por plantilla de contenedor: esas se montan en el equipo.
+    if !is_image_name(name) || name.ends_with(".iso") || is_container_image(name) {
         return Err(ImageError::InvalidName.into());
     }
     let images = data_dir.join("images");

@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use nidal_common::{
     BackupChain, BackupJob, BackupJobRequest, BackupView, DEFAULT_PROJECT_ID, DataDiskView,
     DiskOptions, FieldError, ImageError, NodeApi, ObservedState, Progress, backup_disk_file,
-    is_hostname, is_image_name, is_iso_name,
+    is_container_image, is_hostname, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -1280,10 +1280,10 @@ async fn backup_to_image(
     Json(req): Json<ToImageRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
-    if !is_image_name(&req.name) || is_iso_name(&req.name) {
+    if !is_image_name(&req.name) || is_iso_name(&req.name) || is_container_image(&req.name) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
-            message: "letras, números, . _ - y que no acabe en .iso".into(),
+            message: "letras, números, . _ - y que no acabe en .iso ni en .ct".into(),
         }]));
     }
     let project = DEFAULT_PROJECT_ID.to_string();

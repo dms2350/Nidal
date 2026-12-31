@@ -170,6 +170,20 @@ ssh_password && fail "ssh con contraseña desactivado y entra"
 ssh_with 'una frase de paso' -i "$WORK/nidal.key" -o PreferredAuthentications=publickey || fail "la llave creada por Nidal no entra"
 "${SSH[@]}" true || fail "la clave de la instalación ya no entra"
 log "acceso SSH desde la API: ok"
+# Contenedores: bajar la plantilla, crear uno, entrar, apagarlo y que no quede nada conectado.
+T2=$(date +%s)
+TASK="$(api_curl -X POST "$API/container-templates/alpine.ct" | grep -o '"task_id":"[^"]*"' | cut -d'"' -f4)"
+for _ in $(seq 90); do STATE="$(api_curl "$API/tasks/$TASK" | grep -o '"status":"[a-z]*"' | head -1)"; case "$STATE" in *queued* | *running*) sleep 2 ;; *) break ;; esac; done
+[ "$STATE" = '"status":"succeeded"' ] || { api_curl "$API/tasks/$TASK" >&2; fail "plantilla de contenedor: $STATE"; }
+CT="$(api_curl -d '{"name":"ct1","template":"alpine.ct","vcpus":1,"memory_mb":128,"disk_gb":1,"password":"solo-de-prueba"}' "$API/containers" | sed 's/^{"id":"\([^"]*\)".*/\1/')"
+[ -n "$CT" ] || { "${SSH[@]}" 'journalctl -n 40 --no-pager' >&2; fail "no se creó el contenedor"; }
+"${SSH[@]}" "lxc-attach -P /run/nidal/$CT/lxc -n $CT -- sh -c '[ \"\$(hostname)\" = ct1 ] && [ \"\$(id -u)\" = 0 ] && ! mknod /tmp/x b 8 0 2>/dev/null'" || { "${SSH[@]}" 'journalctl -n 40 --no-pager' >&2; fail "contenedor mal configurado"; }
+"${SSH[@]}" "[ \"\$(stat -c %u /proc/\$(lxc-info -P /run/nidal/$CT/lxc -n $CT -pH))\" -ge 1879048192 ]" || fail "contenedor con privilegios"
+sleep 8
+api_curl -X POST -d '{}' "$API/instances/ct1/stop" >/dev/null || fail "el contenedor no se apagó"
+"${SSH[@]}" '! ls /sys/block/nbd*/pid 2>/dev/null && ! ip link show lxcbr0 2>/dev/null' >/dev/null || fail "quedan discos conectados, o el puente de LXC"
+api_curl -X DELETE "$API/instances/ct1" >/dev/null || fail "no se borró el contenedor"
+log "contenedores: ok ($(($(date +%s) - T2)) s)"
 # Actualizaciones de Debian desde la API: buscar e instalar, con el apt de verdad.
 updates() { api_curl "$@" "$API/nodes/local/updates"; }
 apt_action() {

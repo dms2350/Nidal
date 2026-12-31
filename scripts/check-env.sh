@@ -43,6 +43,7 @@ for cmd in qemu-system-x86_64 qemu-img swtpm xorriso; do
 done
 if command -v cc >/dev/null 2>&1; then ok "compilador de C: $(cc --version | head -n1)"; else bad "falta un compilador de C (Rust lo usa para enlazar)" "apt install build-essential"; fi
 if [ -x /usr/libexec/virtiofsd ]; then ok "virtiofsd"; else bad "falta virtiofsd (carpetas compartidas)" "apt install virtiofsd"; fi
+if command -v lxc-start >/dev/null && command -v nbd-client >/dev/null && command -v apparmor_parser >/dev/null; then ok "LXC (contenedores)"; else bad "falta LXC (contenedores)" "apt install lxc lxcfs uidmap apparmor nbd-client"; fi
 for f in /usr/share/OVMF/OVMF_{CODE_4M,VARS_4M,CODE_4M.secboot,VARS_4M.ms}.fd; do
   if [ -f "$f" ]; then ok "$f"; else bad "falta $f" "apt install ovmf"; fi
 done

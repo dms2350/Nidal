@@ -336,7 +336,14 @@ mod tests {
                 (StatusCode::BAD_REQUEST, &json!(on))
             );
         }
-        // Un nombre de plantilla no puede venir por la importación de discos.
+        // Un disco hecho por una VM no puede acabar como plantilla: ni importado ni guardado.
+        let vm = json!({"name": "vm", "image": "debian-13", "vcpus": 1, "memory_mb": 1024, "ssh_keys": [TEST_KEY], "start": false});
+        app.call("POST", "/api/instances", Some(vm)).await;
+        let save = json!({"name": "x.ct"});
+        let (st, _) = app
+            .call("POST", "/api/instances/vm/save-image", Some(save))
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
         let (st, _) = app
             .call("PUT", "/api/images/import/x.ct", Some(json!({})))
             .await;

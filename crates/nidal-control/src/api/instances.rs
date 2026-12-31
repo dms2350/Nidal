@@ -11,8 +11,8 @@ use nidal_common::{
     CloudInit, ContainerConfig, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState,
     DiskOptions, Display, FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource,
     LiveResize, MEM_STEP_MB, NicSpec, ObservedState, ShutdownTimeout, StopPlan,
-    UpdateInstanceRequest, VM_MIN_MB, VM_NUMBERS, gb, is_image_name, is_iso_name, is_shared_store,
-    is_thin_pool, validate, validate_cloud_init, validate_update,
+    UpdateInstanceRequest, VM_MIN_MB, VM_NUMBERS, gb, is_container_image, is_image_name,
+    is_iso_name, is_shared_store, is_thin_pool, validate, validate_cloud_init, validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -2376,10 +2376,10 @@ async fn save_image(
     Path(key): Path<String>,
     Json(req): Json<SaveImageRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
-    if !is_image_name(&req.name) || is_iso_name(&req.name) {
+    if !is_image_name(&req.name) || is_iso_name(&req.name) || is_container_image(&req.name) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
-            message: "nombre de imagen no válido (letras, números, . _ -; sin .iso)".into(),
+            message: "nombre de imagen no válido (letras, números, . _ -; sin .iso ni .ct)".into(),
         }]));
     }
     u.require(Priv::DatastoreAllocate, None)?;
