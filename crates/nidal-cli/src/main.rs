@@ -30,9 +30,12 @@ enum Cmd {
         #[arg(long, default_value = "admin")]
         user: String,
     },
-    /// Gestión de máquinas virtuales.
+    /// Gestión de máquinas virtuales. Salvo `create` y `hibernate`, vale también para los contenedores.
     #[command(subcommand)]
     Vm(VmCmd),
+    /// Contenedores Linux (en pruebas): crearlos y sus plantillas. Lo demás, con `nidal vm`.
+    #[command(subcommand)]
+    Ct(CtCmd),
     /// Nodos de un plano de control.
     #[command(subcommand)]
     Node(NodeCmd),
@@ -62,6 +65,65 @@ enum NodeCmd {
 }
 
 #[derive(Debug, Subcommand)]
+enum CtCmd {
+    Create(Box<CtCreateArgs>),
+    /// Plantillas oficiales, y si ya están descargadas.
+    Templates,
+    /// Descargar una plantilla oficial (p. ej. debian-13.ct).
+    Download {
+        template: String,
+    },
+}
+
+/// La contraseña de root se lee de NIDAL_CT_PASSWORD; sin ella ni claves SSH, se pide sin eco.
+#[derive(Debug, Args)]
+struct CtCreateArgs {
+    #[arg(long)]
+    template: String,
+    #[arg(long = "cpu", default_value_t = 1)]
+    vcpus: u32,
+    /// Memoria en MiB.
+    #[arg(long = "ram", default_value_t = 512)]
+    memory_mb: u32,
+    /// Intercambio en MiB.
+    #[arg(long = "swap", default_value_t = 512)]
+    swap_mb: u32,
+    /// Disco en GiB; por defecto, 8.
+    #[arg(long = "disk")]
+    disk_gb: Option<u32>,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long)]
+    number: Option<u32>,
+    /// Clave pública SSH de root (repetible). Con alguna se instala el servidor SSH en el primer arranque.
+    #[arg(long = "ssh-key")]
+    ssh_keys: Vec<PathBuf>,
+    /// Red: default (interna, con NAT) o lan (puente a la red física).
+    #[arg(long)]
+    network: Option<String>,
+    /// IP fija en la red lan, con prefijo; exige --gateway.
+    #[arg(long, requires = "gateway")]
+    ip: Option<String>,
+    #[arg(long, requires = "ip")]
+    gateway: Option<String>,
+    /// IPv6 fija con prefijo, o none.
+    #[arg(long)]
+    ip6: Option<String>,
+    #[arg(long, requires = "ip6")]
+    gateway6: Option<String>,
+    /// Servidor DNS (repetible, hasta tres).
+    #[arg(long)]
+    dns: Vec<String>,
+    #[arg(long)]
+    node: Option<String>,
+    #[arg(long)]
+    store: Option<String>,
+    /// Sin contenedores dentro (Docker incluido).
+    #[arg(long)]
+    no_nesting: bool,
+}
+
+#[derive(Debug, Subcommand)]
 enum VmCmd {
     Create(Box<CreateArgs>),
     List,
@@ -85,12 +147,32 @@ enum VmCmd {
     Hibernate {
         vm: String,
     },
-    /// Migración en frío a otro nodo (la VM tiene que estar parada).
+    /// Migración a otro nodo: en frío, con la VM parada, o en vivo.
     Migrate {
         vm: String,
         /// Nodo de destino (su id, como en la página de nodos).
         #[arg(long)]
         node: String,
+        /// Encendida: una VM con discos compartidos no se para; un contenedor se apaga, se mueve y se enciende.
+        #[arg(long)]
+        online: bool,
+    },
+    /// Instantánea de los discos.
+    Snapshot {
+        vm: String,
+        name: String,
+    },
+    /// Copia de seguridad ahora.
+    Backup {
+        vm: String,
+        /// Almacén; por defecto, el local del nodo.
+        #[arg(long)]
+        store: Option<String>,
+    },
+    /// Clon con todos sus discos.
+    Clone {
+        vm: String,
+        name: String,
     },
     Delete {
         vm: String,
@@ -165,6 +247,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             user,
         } => login(server, ca_cert, user).await,
         Cmd::Vm(cmd) => vm(cmd).await,
+        Cmd::Ct(cmd) => ct(cmd).await,
         Cmd::Node(NodeCmd::Join {
             control,
             token,
@@ -388,21 +471,97 @@ fn default_ssh_keys(home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn read_keys(paths: &[PathBuf]) -> anyhow::Result<Vec<String>> {
+    let read = |p: &PathBuf| {
+        let key = std::fs::read_to_string(p).with_context(|| p.display().to_string())?;
+        Ok(key.trim().to_owned())
+    };
+    paths.iter().map(read).collect()
+}
+
+fn ct_request(a: CtCreateArgs, password: Option<String>) -> anyhow::Result<Value> {
+    Ok(json!({
+        "template": a.template,
+        "vcpus": a.vcpus,
+        "memory_mb": a.memory_mb,
+        "disk_gb": a.disk_gb,
+        "name": a.name,
+        "number": a.number,
+        "password": password,
+        "ssh_keys": read_keys(&a.ssh_keys)?,
+        "network": a.network,
+        "ip": a.ip,
+        "gateway": a.gateway,
+        "node": a.node,
+        "store": a.store,
+        "config": {
+            "nesting": !a.no_nesting,
+            "swap_mb": a.swap_mb,
+            "ip6": a.ip6,
+            "gateway6": a.gateway6,
+            "dns": a.dns,
+        },
+    }))
+}
+
+async fn ct(cmd: CtCmd) -> anyhow::Result<()> {
+    let api = Api::load()?;
+    match cmd {
+        CtCmd::Create(args) => {
+            let password = match std::env::var("NIDAL_CT_PASSWORD") {
+                Ok(p) if !p.is_empty() => Some(p),
+                _ if !args.ssh_keys.is_empty() => None,
+                _ => Some(rpassword::prompt_password(
+                    "Contraseña de root del contenedor: ",
+                )?),
+            };
+            let body = ct_request(*args, password)?;
+            let req = api.req(Method::POST, "/api/containers").json(&body);
+            let ct: Instance = check(req.send().await?).await?.json().await?;
+            let ip = ct.ip.as_deref().unwrap_or("dhcp");
+            println!(
+                "{} ({}) {:?} ip={ip}",
+                ct.number, ct.name, ct.observed_state
+            );
+        }
+        CtCmd::Templates => {
+            let req = api.req(Method::GET, "/api/container-templates");
+            let all: Vec<Value> = check(req.send().await?).await?.json().await?;
+            for t in all {
+                let have = if t["present"] == true {
+                    "descargada"
+                } else {
+                    "-"
+                };
+                let text = |k: &str| t[k].as_str().unwrap_or("?").to_owned();
+                println!("{:<18} {:<20} {have}", text("name"), text("title"));
+            }
+        }
+        CtCmd::Download { template } => {
+            if !nidal_common::is_container_image(&template) {
+                bail!("plantilla no válida: {template:?}");
+            }
+            let path = format!("/api/container-templates/{template}");
+            let task: Value = check(api.req(Method::POST, &path).send().await?)
+                .await?
+                .json()
+                .await?;
+            println!(
+                "{template}: descargando (tarea {})",
+                task["task_id"].as_str().unwrap_or("?")
+            );
+        }
+    }
+    Ok(())
+}
+
 fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanceRequest> {
     let paths = if args.ssh_keys.is_empty() {
         default_ssh_keys(home)
     } else {
         args.ssh_keys
     };
-    let ssh_keys = paths
-        .iter()
-        .map(|p| {
-            Ok(std::fs::read_to_string(p)
-                .with_context(|| p.display().to_string())?
-                .trim()
-                .to_owned())
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    let ssh_keys = read_keys(&paths)?;
     Ok(CreateInstanceRequest {
         name: args.name,
         image: args.image,
@@ -470,20 +629,21 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .json()
                 .await?;
             println!(
-                "{:<9} {:<20} {:<12} {:>4} {:>7}  {:<15} STATE",
-                "ID", "NAME", "IMAGE", "CPU", "RAM", "IP"
+                "{:<9} {:<20} {:<12} {:>4} {:>7}  {:<15} {:<11} TYPE",
+                "ID", "NAME", "IMAGE", "CPU", "RAM", "IP", "STATE"
             );
             for v in vms {
                 let state = serde_json::to_value(v.observed_state)?;
                 println!(
-                    "{:<9} {:<20} {:<12} {:>4} {:>7}  {:<15} {}",
+                    "{:<9} {:<20} {:<12} {:>4} {:>7}  {:<15} {:<11} {}",
                     v.number,
                     v.name,
                     v.image,
                     v.vcpus,
                     v.memory_mb,
                     v.ip.as_deref().unwrap_or("dhcp"),
-                    state.as_str().unwrap_or("?")
+                    state.as_str().unwrap_or("?"),
+                    if v.container.is_some() { "ct" } else { "vm" }
                 );
             }
         }
@@ -518,10 +678,37 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 task["task_id"].as_str().unwrap_or("?")
             );
         }
-        VmCmd::Migrate { vm, node } => {
+        VmCmd::Snapshot { vm, name } => {
+            let req = api
+                .req(Method::POST, &format!("{}/snapshots", vm_path(&vm)?))
+                .json(&json!({"name": name}));
+            check(req.send().await?).await?;
+            println!("{vm}: instantánea {name} hecha");
+        }
+        VmCmd::Backup { vm, store } => {
+            let req = api
+                .req(Method::POST, &format!("{}/backup", vm_path(&vm)?))
+                .json(&json!({"store": store}));
+            let task: Value = check(req.send().await?).await?.json().await?;
+            println!(
+                "{vm}: copiando (tarea {})",
+                task["task_id"].as_str().unwrap_or("?")
+            );
+        }
+        VmCmd::Clone { vm, name } => {
+            let req = api
+                .req(Method::POST, &format!("{}/clone", vm_path(&vm)?))
+                .json(&json!({"name": name}));
+            let task: Value = check(req.send().await?).await?.json().await?;
+            println!(
+                "{vm}: clonando en {name} (tarea {})",
+                task["task_id"].as_str().unwrap_or("?")
+            );
+        }
+        VmCmd::Migrate { vm, node, online } => {
             let req = api
                 .req(Method::POST, &format!("{}/migrate", vm_path(&vm)?))
-                .json(&json!({"node": node}));
+                .json(&json!({"node": node, "online": online}));
             let task: Value = check(req.send().await?).await?.json().await?;
             println!(
                 "{vm}: migrando a {node} (tarea {})",
@@ -599,6 +786,25 @@ mod tests {
                 .command,
             Cmd::Vm(VmCmd::Stop { force: true, .. })
         ));
+    }
+
+    #[test]
+    fn builds_a_container() {
+        let cli =
+            "nidal ct create --template alpine.ct --name web --swap 0 --dns 1.1.1.1 --no-nesting";
+        let cli = Cli::try_parse_from(cli.split(' ')).unwrap();
+        let Cmd::Ct(CtCmd::Create(args)) = cli.command else {
+            panic!("no es ct create")
+        };
+        let r = ct_request(*args, Some("secreta".into())).unwrap();
+        assert_eq!(
+            (&r["memory_mb"], &r["password"]),
+            (&json!(512), &json!("secreta"))
+        );
+        assert_eq!(r["config"]["dns"], json!(["1.1.1.1"]));
+        let r: nidal_common::CreateContainerRequest = serde_json::from_value(r).unwrap();
+        assert!(nidal_common::validate_container(&r).is_ok());
+        assert_eq!((r.config.nesting, r.config.swap_mb), (false, 0));
     }
 
     #[test]

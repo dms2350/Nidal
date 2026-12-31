@@ -817,12 +817,13 @@ impl NodeApi for Agent {
             return Ok(());
         }
         let container = self.is_container(id);
-        if container {
-            self.halt_container(id).await?;
+        let off = if container {
+            self.halt_and_wait(id, timeout).await?
         } else {
             self.qmp_cmd(id, "system_powerdown").await?;
-        }
-        if !systemd::wait_inactive(id, timeout).await? {
+            systemd::wait_inactive(id, timeout).await?
+        };
+        if !off {
             return Err(ShutdownTimeout.into());
         }
         // Con el equipo apagándose, su unidad espera a la que ejecuta esto: la para systemd después.
@@ -910,6 +911,7 @@ impl NodeApi for Agent {
     ) -> anyhow::Result<u64> {
         let slots = storage::vm_disks(&self.data_dir, id);
         let mut qmp = if systemd::is_active(id).await? {
+            self.settle(id).await;
             Some(self.qmp(id).await?)
         } else {
             None

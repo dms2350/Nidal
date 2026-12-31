@@ -356,7 +356,6 @@ mod tests {
         app.call("POST", "/api/containers", Some(body())).await;
         for (method, path, b) in [
             ("POST", "snapshots", json!({"name": "a", "ram": true})),
-            ("POST", "migrate", json!({"node": "n2"})),
             ("POST", "disks/1/give", json!({"to": "web"})),
             ("POST", "nics", json!({"network": "default"})),
             ("POST", "pause", json!(null)),
@@ -369,19 +368,10 @@ mod tests {
             assert_eq!(st, StatusCode::CONFLICT, "{path}: {e}");
             assert!(e["error"].to_string().contains("contenedor"), "{path}: {e}");
         }
-        for b in [
-            json!({"ha": true}),
-            json!({"tpm": true}),
-            json!({"usb": ["1-1"]}),
-        ] {
+        for b in [json!({"tpm": true}), json!({"usb": ["1-1"]})] {
             let (st, _) = app.call("PATCH", "/api/instances/web", Some(b)).await;
             assert_eq!(st, StatusCode::CONFLICT);
         }
-        let (_, ct) = app.call("GET", "/api/instances/web", None).await;
-        let replica = json!({"instance_id": ct["id"], "node_id": "local", "every_min": 15});
-        let (st, e) = app.call("POST", "/api/replicas", Some(replica)).await;
-        assert_eq!(st, StatusCode::CONFLICT);
-        assert!(e.to_string().contains("contenedor"), "{e}");
     }
 
     async fn done(app: &TestApp, task: &Value) -> Value {
@@ -455,6 +445,60 @@ mod tests {
                 .await;
             assert_eq!(st, code);
         }
+    }
+
+    #[tokio::test]
+    async fn a_running_one_moves_by_stopping_and_starting() {
+        let app = app().await;
+        let other = std::sync::Arc::new(crate::testutil::FakeNode::default());
+        let nodes = &app.state.nodes;
+        nodes.write().unwrap().insert("n2".into(), other.clone());
+        sqlx::query(
+            "INSERT INTO nodes (id, name, url, created_at) VALUES ('n2', 'n2', 'https://n2', 0)",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        app.call("POST", "/api/containers", Some(body())).await;
+        let go = async |online: bool| {
+            let b = json!({"node": "n2", "online": online});
+            app.call("POST", "/api/instances/web/migrate", Some(b))
+                .await
+        };
+        assert_eq!(
+            go(true).await.0,
+            StatusCode::CONFLICT,
+            "le falta la plantilla"
+        );
+        let image = app.node.images.lock().unwrap().last().unwrap().clone();
+        other.images.lock().unwrap().push(image);
+        assert_eq!(go(false).await.0, StatusCode::CONFLICT, "encendido");
+        let (st, t) = go(true).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{t}");
+        let t = done(&app, &t).await;
+        assert_eq!(t["status"], "succeeded", "{t}");
+        let (_, ct) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(
+            (&ct["node"], &ct["observed_state"]),
+            (&json!("n2"), &json!("running"))
+        );
+        assert_eq!(ct["desired_state"], "running");
+        assert!(other.calls().contains(&"start".to_owned()));
+        // Llega, pero no enciende: la tarea lo dice y consta donde está.
+        app.node
+            .fail_start
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let back = json!({"node": "local", "online": true});
+        let (_, t) = app
+            .call("POST", "/api/instances/web/migrate", Some(back))
+            .await;
+        let t = done(&app, &t).await;
+        assert!(
+            t["error"].to_string().contains("ya está en el otro nodo"),
+            "{t}"
+        );
+        let (_, ct) = app.call("GET", "/api/instances/web", None).await;
+        assert_eq!(ct["node"], "local");
     }
 
     #[tokio::test]

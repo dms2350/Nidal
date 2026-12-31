@@ -820,8 +820,7 @@ async fn update_instance(
     let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     if is_container(&s, id).await? {
-        let vm_only = req.ha.is_some()
-            || req.cpu.is_some()
+        let vm_only = req.cpu.is_some()
             || req.tpm.is_some()
             || req.secure_boot.is_some()
             || req.display.is_some()
@@ -2597,7 +2596,6 @@ async fn clone_instance(
         Some(to) if to != current => {
             let dest = s.nodes.read().unwrap().get(&to).cloned();
             let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {to} no existe")))?;
-            ensure_vm(&s, src).await?;
             if !is_shared_store(&store) {
                 return Err(ApiError::Conflict(
                     "clonar en otro nodo exige los discos en un almacén compartido".into(),
@@ -2799,7 +2797,8 @@ async fn ensure_images(
 struct MigrateRequest {
     /// Nodo de destino (`GET /api/nodes`).
     node: String,
-    /// En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido.
+    /// En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido. Un contenedor no
+    /// puede: encendido, se apaga, se mueve y se vuelve a encender, estén donde estén sus discos.
     #[serde(default)]
     online: bool,
 }
@@ -2821,7 +2820,8 @@ async fn migrate_instance(
     Path(key): Path<String>,
     Json(req): Json<MigrateRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmAllocate).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmAllocate).await?;
+    let restart = req.online && is_container(&s, id).await?;
     let dest = s.nodes.read().unwrap().get(&req.node).cloned();
     let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {} no existe", req.node)))?;
     let sid = id.to_string();
@@ -2856,20 +2856,22 @@ async fn migrate_instance(
     let src = s.node_of(id).await?;
     let observed = src.observe(id).await?;
     if req.online {
-        if !shared {
+        if !shared && !restart {
             return Err(ApiError::Conflict(
                 "la migración en vivo exige los discos en un almacén compartido".into(),
             ));
         }
         if observed != ObservedState::Running {
-            return Err(ApiError::Conflict(
-                "la migración en vivo exige la VM encendida".into(),
-            ));
+            return Err(ApiError::Conflict(if restart {
+                "el contenedor no está encendido: muévelo sin «online»".into()
+            } else {
+                "la migración en vivo exige la VM encendida".into()
+            }));
         }
     } else if observed != ObservedState::Stopped {
         return Err(ApiError::Conflict("la instancia debe estar parada".into()));
     }
-    let live = if req.online {
+    let live = if req.online && !restart {
         Some(migration_ip(&s, &current, &req.node).await?)
     } else {
         None
@@ -2903,6 +2905,22 @@ async fn migrate_instance(
                 // Mientras copia, nadie arranca la VM.
                 let _guard = guard;
                 let limit = options::limit(&state.pool, Copies::Migration, None).await?;
+                let plain = |e: ApiError| anyhow::anyhow!(e.summary());
+                if restart {
+                    let log = "apagando el contenedor: se encenderá en el otro nodo".into();
+                    let _ = progress.send(nidal_common::Progress::Log(log)).await;
+                    power_off(&state, id, false).await.map_err(plain)?;
+                    refresh(&state, id, None).await.map_err(plain)?;
+                }
+                // En el nodo donde haya quedado: si no se pudo mover, sigue en el de antes.
+                let back_on = async || {
+                    if !restart {
+                        return Ok(());
+                    }
+                    let spec = load_spec(&state, id).await?;
+                    boot(&state, &spec).await?;
+                    refresh(&state, id, Some(DesiredState::Running)).await
+                };
                 if let Some(ip) = live {
                     let (src, dest) = (src.as_ref(), dest.as_ref());
                     return migrate_live(&state, src, dest, &spec, ip, &to, limit, &progress).await;
@@ -2942,6 +2960,9 @@ async fn migrate_instance(
                     } else {
                         dest.delete_instance(id).await
                     };
+                    if let Err(e) = back_on().await {
+                        tracing::error!(%id, "no volvió a encenderse tras no poder moverlo: {e:?}");
+                    }
                     return moved;
                 }
                 // Ya vive en el destino: si falla, en el origen solo quedan ficheros huérfanos.
@@ -2954,7 +2975,9 @@ async fn migrate_instance(
                     tracing::warn!("no se pudo borrar la VM {id} del nodo de origen: {e:#}");
                 }
                 sync_dhcp_logged(&state).await;
-                Ok(())
+                back_on().await.map_err(|e| {
+                    plain(e).context("el contenedor ya está en el otro nodo, pero no se encendió")
+                })
             })
         },
     )

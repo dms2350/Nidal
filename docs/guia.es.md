@@ -56,7 +56,7 @@ Para un servicio Linux que no necesita un equipo entero, un contenedor gasta muc
 2. Ponle una contraseña de root, o tu clave SSH: con la clave se instala el servidor SSH en el primer arranque.
 3. Elige CPU, RAM, disco y red. Entras por la pestaña «Consola», o con `ssh root@IP` si pusiste la clave.
 
-Sus copias de seguridad, instantáneas y clones son como los de una VM (apartado 5), y en «Hardware» se le añaden más discos y carpetas del equipo.
+Sus copias de seguridad, instantáneas y clones son como los de una VM (apartado 5), y en «Hardware» se le añaden más discos y carpetas del equipo. Dentro puedes usar Docker sin tocar nada.
 
 ## 5. Copias de seguridad
 

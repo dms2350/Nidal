@@ -31,12 +31,9 @@ export const VM_TABS = [
 
 export type VmTab = (typeof VM_TABS)[number][0];
 
-/** Lo que un contenedor todavía no puede hacer. */
-const NOT_IN_CONTAINERS = ['migrar'];
-
 /** «Migrar» solo tiene sentido con más de un nodo y permiso para mover la VM; «Permisos», con el de gestionar usuarios. */
-export function vmTabs(canMigrate: boolean, canGrant: boolean, container = false) {
-	return VM_TABS.filter(([id]) => (id !== 'migrar' || canMigrate) && (id !== 'permisos' || canGrant) && !(container && NOT_IN_CONTAINERS.includes(id)));
+export function vmTabs(canMigrate: boolean, canGrant: boolean) {
+	return VM_TABS.filter(([id]) => (id !== 'migrar' || canMigrate) && (id !== 'permisos' || canGrant));
 }
 
 /** `/vms/<id>` es una VM, `/nodes/<id>` o cualquier página con `?node=` es un nodo; lo demás, el centro de datos. */

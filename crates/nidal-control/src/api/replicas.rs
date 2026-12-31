@@ -217,7 +217,6 @@ async fn create_replica(
             req.node_id
         )));
     }
-    super::instances::ensure_vm(&s, req.instance_id).await?;
     let mut tx = db::begin_write(&s.pool).await?;
     let vm: Option<(String, String)> =
         sqlx::query_as("SELECT node_id, store FROM instances WHERE id = ?")

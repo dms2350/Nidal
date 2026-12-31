@@ -580,6 +580,11 @@ impl Agent {
         prepare_host().await?;
         self.detach_disk(id).await?;
         self.remove_run_dir(id).await;
+        if spec.ha {
+            // Local, y solo mientras está encendido: sin contacto con el control, el nodo lo apaga.
+            tokio::fs::create_dir_all(self.vm_run_dir(id)).await?;
+            tokio::fs::write(self.vm_run_dir(id).join(crate::HA_MARK), b"").await?;
+        }
         let r = self.launch_container(spec, ct).await;
         if r.is_err() {
             let _ = systemd::stop_unit(id).await;
@@ -737,10 +742,22 @@ impl Agent {
         self.container_nic(spec).await
     }
 
-    /// Pide a su sistema que se apague; la espera la hace quien llama.
-    pub(crate) async fn halt_container(&self, id: Uuid) -> anyhow::Result<()> {
-        self.lxc(id, "lxc-stop", &["--nokill", "--nowait"]).await?;
-        Ok(())
+    /// Pide a su sistema que se apague y lo espera; `false` si se agota el plazo. Recién encendido todavía no atiende a
+    /// la señal, y se pierde: por eso se repite.
+    pub(crate) async fn halt_and_wait(&self, id: Uuid, timeout: Duration) -> anyhow::Result<bool> {
+        let end = tokio::time::Instant::now() + timeout;
+        loop {
+            let asked = self.lxc(id, "lxc-stop", &["--nokill", "--nowait"]).await;
+            let left = end.saturating_duration_since(tokio::time::Instant::now());
+            if systemd::wait_inactive(id, left.min(Duration::from_secs(3))).await? {
+                return Ok(true);
+            }
+            // Mientras se apaga, LXC puede no contestar: solo importa si sigue en marcha.
+            asked?;
+            if left.is_zero() {
+                return Ok(false);
+            }
+        }
     }
 
     pub(crate) async fn kill_container(&self, id: Uuid) -> anyhow::Result<()> {

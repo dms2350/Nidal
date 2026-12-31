@@ -6,7 +6,7 @@ export type BulkAction = 'start' | 'stop' | 'pause' | 'resume' | 'reboot' | 'res
 /** ¿Tiene sentido la acción con la VM como está? Migrar necesita el nodo de destino. */
 export function applies(action: BulkAction, vm: Instance, target?: string): boolean {
 	const st = vm.observed_state;
-	if (vm.container && !['start', 'stop', 'reboot'].includes(action)) return false;
+	if (vm.container && !['start', 'stop', 'reboot', 'migrate'].includes(action)) return false;
 	switch (action) {
 		case 'start':
 			return (st === 'stopped' || st === 'hibernated') && !vm.template;
@@ -19,8 +19,8 @@ export function applies(action: BulkAction, vm: Instance, target?: string): bool
 		case 'resume':
 			return st === 'paused';
 		case 'migrate':
-			// Encendida solo se mueve si los dos nodos ven sus discos.
-			return !!target && vm.node !== target && (st === 'stopped' || (st === 'running' && isSharedStore(vm.store)));
+			// Un contenedor encendido se apaga y se enciende allí. Una VM encendida solo se mueve si los dos nodos ven sus discos.
+			return !!target && vm.node !== target && (st === 'stopped' || (st === 'running' && (!!vm.container || isSharedStore(vm.store))));
 	}
 }
 

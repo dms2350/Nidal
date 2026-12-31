@@ -56,7 +56,7 @@ For a Linux service that does not need a whole machine, a container uses far les
 2. Set a root password, or your SSH key: with the key, the SSH server is installed on the first boot.
 3. Choose CPU, RAM, disk and network. You log in through the "Console" tab, or with `ssh root@IP` if you set the key.
 
-Its backups, snapshots and clones are like those of a VM (section 5), and in "Hardware" you can add more disks and folders of the host.
+Its backups, snapshots and clones are like those of a VM (section 5), and in "Hardware" you can add more disks and folders of the host. You can use Docker inside without changing anything.
 
 ## 5. Backups
 

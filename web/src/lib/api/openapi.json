@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.66.0"
+    "version": "0.67.0"
   },
   "paths": {
     "/api/about": {
@@ -11858,7 +11858,7 @@
           },
           "online": {
             "type": "boolean",
-            "description": "En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido."
+            "description": "En vivo, sin apagarla: exige la VM encendida y sus discos en un almacén compartido. Un contenedor no\npuede: encendido, se apaga, se mueve y se vuelve a encender, estén donde estén sus discos."
           }
         }
       },

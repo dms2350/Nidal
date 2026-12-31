@@ -59,7 +59,7 @@
 	let nodes = $state<NodeEntry[]>([]);
 	let migrateTo = $state('');
 	// Las pestañas (`?tab=`) salen en la segunda columna del menú; aquí solo en pantallas estrechas.
-	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id), can('User.Modify'), !!vm?.container));
+	let tabs = $derived(vmTabs(nodes.length > 1 && !!vm && can('VM.Allocate', vm.id), can('User.Modify')));
 	let tab = $derived(tabs.find(([id]) => id === page.url.searchParams.get('tab'))?.[0] ?? 'resumen');
 	// Privilegio que falta para usar los formularios de la pestaña (`null`: ninguno). Quien decide es la API.
 	const TAB_PRIVS: Partial<Record<string, Priv>> = {
@@ -164,7 +164,8 @@
 			const s = settings!;
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, {
 				name: s.name,
-				...(vm!.container ? {} : { rtc_local: s.rtc_local, ha: s.ha }),
+				...(vm!.container ? {} : { rtc_local: s.rtc_local }),
+				ha: s.ha,
 				template: s.template,
 				autostart: s.autostart,
 				start_order: s.start_order,
@@ -283,6 +284,7 @@
 
 	async function migrate(e: SubmitEvent) {
 		e.preventDefault();
+		if (vm!.container && vm!.observed_state === 'running' && !confirm(t('ct.confirmMigrate', { name: vmLabel(vm!) }))) return;
 		try {
 			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/migrate`, {
 				node: migrateTo,
@@ -332,14 +334,14 @@
 			{/if}
 		{/if}
 	</div>
-	{#if vm.container}<p class="-mt-2 mb-3 text-sm text-slate-600">{t('ct.container')} ({t('ct.testing')}). {t('ct.later')}</p>{/if}
+	{#if vm.container}<p class="-mt-2 mb-3 text-sm text-slate-600">{t('ct.container')} ({t('ct.testing')})</p>{/if}
 	{#snippet more()}
 		{@const off = vm!.observed_state === 'stopped'}
 		{#if can('VM.Allocate')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
 		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
 		{#if can('VM.Config', vm!.id)}
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vmLabel(vm!) }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
-			{#if !vm!.container}<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>{/if}
+			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
 		{/if}
 	{/snippet}
 	<VmActions {vm} more={(can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id)) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
@@ -448,12 +450,10 @@
 					<input type="checkbox" bind:checked={settings.protection} aria-describedby="prot-help" /> {t('vmd.protection')}
 				</label>
 				<p id="prot-help" class="-mt-2 text-xs text-slate-600">{t('vmd.protectionHelp')}</p>
-				{#if !vm.container}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.ha} disabled={!canMove(vm) || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
 				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(canMove(vm) ? 'vmd.haHelp' : 'vmd.haLocal')}</p>
-				{/if}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
@@ -660,7 +660,7 @@
 					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
 					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="63" />
 				</div>
-				{#if isSharedStore(vm.store) && nodes.length > 1 && !vm.container}
+				{#if isSharedStore(vm.store) && nodes.length > 1}
 					<div>
 						<label for="clone-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
 						<select id="clone-node" class="input" bind:value={cloneNode}>
@@ -689,7 +689,7 @@
 	{#if nodes.length > 1 && can('VM.Allocate', vm.id)}
 		<section class="card mt-4" aria-label={t('tab.migrate')}>
 			<h2>{t('vmd.migrateTitle')}</h2>
-			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && isSharedStore(vm.store))}
+			{#if vm.observed_state === 'stopped' || (vm.observed_state === 'running' && (vm.container || isSharedStore(vm.store)))}
 				<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={migrate}>
 					<div>
 						<label for="migrate-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
@@ -701,7 +701,7 @@
 					<button class="btn btn-primary" disabled={!migrateTo}>{t('tab.migrate')}</button>
 				</form>
 				<p class="mt-2 text-sm text-slate-600">
-					{t(vm.observed_state === 'running' ? 'vmd.liveMigrateHelp' : 'vmd.migrateHelp')}
+					{t(vm.observed_state !== 'running' ? 'vmd.migrateHelp' : vm.container ? 'ct.migrateHelp' : 'vmd.liveMigrateHelp')}
 				</p>
 			{:else}
 				<p class="text-sm text-slate-600">{t('vmd.stopToMigrate')}</p>
