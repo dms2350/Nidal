@@ -127,11 +127,14 @@ fn news(text: &str, installed: Option<&str>) -> String {
         Some((v, n)) if n.bytes().all(|b| b.is_ascii_digit()) => v,
         _ => v,
     });
-    let old = |line: &&str| {
-        let version = line.split_once(" (").and_then(|(_, v)| v.split_once(')'));
-        !line.starts_with(' ') && version.is_some_and(|(v, _)| Some(v) == installed)
+    let version = |line: &str| {
+        let (_, rest) = line.split_once(" (").filter(|_| !line.starts_with(' '))?;
+        Some(rest.split_once(')')?.0.to_owned())
     };
-    let new: Vec<&str> = text.lines().take_while(|l| !old(l)).collect();
+    // Delante, apt cuenta lo que descarga.
+    let entries = text.lines().skip_while(|l| version(l).is_none());
+    let old = |line: &&str| version(line).is_some_and(|v| Some(&*v) == installed);
+    let new: Vec<&str> = entries.take_while(|l| !old(l)).collect();
     new.join("\n").trim().chars().take(MAX_CHANGELOG).collect()
 }
 
@@ -202,7 +205,8 @@ mod tests {
 
     #[test]
     fn the_changelog_stops_at_the_installed_version() {
-        let text = "x (3-1) trixie; urgency=low\n\n  * Nuevo (2-1)\n\n -- Ana\n\nx (2-1) trixie; urgency=low\n\n  * Viejo\n";
+        let text = "Get:1 https://x.org x 3-1 Changelog [2 kB]\nx (3-1) trixie; urgency=low\n\n  * Nuevo (2-1)\n\n -- Ana\n\nx (2-1) trixie; urgency=low\n\n  * Viejo\n";
+        assert!(news(text, Some("2-1+b1")).starts_with("x (3-1)"));
         assert!(news(text, Some("2-1+b1")).ends_with("* Nuevo (2-1)\n\n -- Ana"));
         assert!(news(text, None).contains("Viejo"));
         assert_eq!(news(text, Some("3-1")), "");

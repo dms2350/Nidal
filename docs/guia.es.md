@@ -36,11 +36,13 @@ Sin ella Nidal se instala, pero no enciende ninguna VM y lo avisa en el resumen.
 
 La forma rápida es una imagen «cloud», un Linux ya instalado:
 
-1. Descarga en tu equipo la de [Debian 13](https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2).
-2. En «Imágenes», en «Importar un disco», elige el fichero, ponle de nombre `debian-13` y pulsa «Subir e importar».
+1. En «Imágenes», «Descargar con un clic», pulsa «Debian 13» o un Ubuntu. Nidal baja la última versión de su web oficial y comprueba que llega entera.
+2. ¿Otra distribución? Pega su dirección en «Descargar por URL», o sube su fichero en «Importar un disco».
 3. «Crear VM»: elige esa imagen. El siguiente paso enseña lo que tiene libre el equipo y propone un tamaño.
 4. En «Acceso», pega tu clave pública SSH. Si no tienes ninguna, `ssh-keygen -t ed25519` la crea; la pública es el fichero que acaba en `.pub`. **Sin clave no podrás entrar** en una imagen cloud: no trae contraseña.
-5. Crea la VM. En menos de un minuto su ficha enseña la IP: `ssh nidal@<ip>`.
+5. Crea la VM. En menos de un minuto su ficha enseña la orden para entrar, `ssh nidal@<ip>`, con un botón para copiarla.
+
+Cada VM lleva un número delante del nombre, como 100 (web). Sirve para buscarla y para nombrarla en la CLI.
 
 Con la red `default`, la VM sale a internet pero solo se llega a ella desde el propio nodo. Para verla desde tu red como un equipo más, elige la red `lan` al crearla.
 
@@ -84,6 +86,7 @@ Se renueva solo. El nombre queda en registros públicos de certificados, aunque 
 
 ## Qué no está probado
 
+- Encender un equipo real por la red, y quitar un almacén de un disco físico: solo con discos de prueba.
 - Los certificados automáticos con Let's Encrypt, DuckDNS y Cloudflare de verdad: solo con unos simulados.
 - Instalar en un equipo real se ha hecho una vez, en un Ryzen 5 con arranque BIOS. Con UEFI, solo en máquinas virtuales.
 - Varios servidores reales a la vez: la réplica, la migración en vivo y la alta disponibilidad se prueban con dos nodos en un mismo equipo o en máquinas virtuales.

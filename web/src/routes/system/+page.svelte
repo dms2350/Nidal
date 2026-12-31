@@ -105,9 +105,9 @@
 					<td>
 						{#if can('Sys.Modify')}
 							<div class="flex flex-wrap gap-2">
-								<a class="btn" aria-label={`${t('sys.viewLog')}: ${s.name}`} href="/system/log?node={encodeURIComponent(node)}&unit={encodeURIComponent(s.name)}">{t('sys.viewLog')}</a>
-								{#if s.stoppable && s.state !== 'active'}<button class="btn" disabled={restarting !== null} aria-label={`${t('sys.start')}: ${s.name}`} onclick={() => set(s, 'start')}>{t('sys.start')}</button>{:else if s.restartable}<button class="btn" disabled={restarting !== null} aria-label={`${t('sys.restart')}: ${s.name}`} onclick={() => restart(s)}>{t('sys.restart')}</button>{/if}
-								{#if s.stoppable && s.state === 'active'}<button class="btn" disabled={restarting !== null} aria-label={`${t('sys.stop')}: ${s.name}`} onclick={() => set(s, 'stop')}>{t('sys.stop')}</button>{/if}
+								<a class="btn btn-sm" aria-label={`${t('sys.viewLog')}: ${s.name}`} href="/system/log?node={encodeURIComponent(node)}&unit={encodeURIComponent(s.name)}">{t('sys.viewLog')}</a>
+								{#if s.stoppable && s.state !== 'active'}<button class="btn btn-sm" disabled={restarting !== null} aria-label={`${t('sys.start')}: ${s.name}`} onclick={() => set(s, 'start')}>{t('sys.start')}</button>{:else if s.restartable}<button class="btn btn-sm" disabled={restarting !== null} aria-label={`${t('sys.restart')}: ${s.name}`} onclick={() => restart(s)}>{t('sys.restart')}</button>{/if}
+								{#if s.stoppable && s.state === 'active'}<button class="btn btn-sm" disabled={restarting !== null} aria-label={`${t('sys.stop')}: ${s.name}`} onclick={() => set(s, 'stop')}>{t('sys.stop')}</button>{/if}
 							</div>
 						{/if}
 					</td>

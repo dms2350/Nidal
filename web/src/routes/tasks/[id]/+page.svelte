@@ -25,7 +25,7 @@
 		if (!task) return;
 		const head = [taskLabel(task.kind), taskTarget(task), taskStatus(task.status), `${formatTime(task.started_at ?? task.created_at)} – ${formatTime(task.finished_at)}`, task.user ?? 'Nidal', task.error ?? ''];
 		const a = document.createElement('a');
-		a.href = URL.createObjectURL(new Blob([`${head.filter(Boolean).join('\n')}\n\n${task.log}\n`], { type: 'text/plain' }));
+		a.href = URL.createObjectURL(new Blob([`${head.filter(Boolean).join('\n')}\n\n${task.log || t('task.emptyLog')}\n`], { type: 'text/plain' }));
 		a.download = `${task.kind}-${task.id.slice(0, 8)}.txt`;
 		a.click();
 		URL.revokeObjectURL(a.href);
@@ -61,7 +61,7 @@
 		{#if active}<div><button type="button" class="btn btn-danger" onclick={cancel}>{t('common.cancel')}</button></div>{/if}
 		<div class="flex items-center justify-between gap-2">
 			<h2>{t('task.log')}</h2>
-			<button type="button" class="btn btn-sm" disabled={!task.log} onclick={download}>{t('task.download')}</button>
+			<button type="button" class="btn btn-sm" onclick={download}>{t('task.download')}</button>
 		</div>
 		<pre class="max-h-96 overflow-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{task.log || t('task.emptyLog')}</pre>
 	</div>

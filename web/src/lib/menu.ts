@@ -82,7 +82,7 @@ export const DC_MENU: Item[] = [
 			{ href: '/stores', label: 'nav.stores', icon: 'server', need: 'Datastore.Audit' },
 			{ href: '/backups', label: 'nav.backups', icon: 'backup' },
 			{ href: '/images', label: 'nav.images', icon: 'image', need: 'Datastore.Audit' },
-			{ href: '/storage', label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' }
+			{ href: '/storage', label: 'nav.volumes', icon: 'disk', need: 'Datastore.Audit' }
 		]
 	},
 	{ href: '/ha', label: 'nav.ha', icon: 'heart', need: 'Sys.Audit' },

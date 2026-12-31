@@ -91,7 +91,7 @@
 			<h2 id="psi-h">{t('psi.title')}</h2>
 			<p class="text-xs text-slate-600">{t('psi.help')}</p>
 			<div class="mt-2 grid gap-3 sm:grid-cols-3">
-				{#each [['CPU', c.pressure.cpu, null], [t('dash.disk'), c.pressure.io, c.pressure.io_full], [t('dash.memory'), c.pressure.memory, c.pressure.memory_full]] as const as [name, some, full] (name)}
+				{#each [['CPU', c.pressure.cpu, null], [t('col.disk'), c.pressure.io, c.pressure.io_full], [t('dash.memory'), c.pressure.memory, c.pressure.memory_full]] as const as [name, some, full] (name)}
 					<div>
 						<p class="flex justify-between text-sm"><span>{name}</span><span class={some >= 20 ? 'font-medium text-amber-800' : ''}>{formatPct(some)}</span></p>
 						<UsageBar pct={some} label={`${t('psi.title')}: ${name}`} />

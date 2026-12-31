@@ -256,6 +256,8 @@ async fn clear_mounted(
             bail!("el almacén {name} no está vacío: tiene {}", file.display());
         }
     }
+    // Con la carpeta abierta no se podría desmontar.
+    drop(entries);
     let out = run("findmnt", &["-rno", "SOURCE,UUID", &dir.to_string_lossy()]).await?;
     let out = String::from_utf8_lossy(&out.stdout).into_owned();
     let mut found = out.split_whitespace();

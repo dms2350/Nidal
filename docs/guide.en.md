@@ -36,11 +36,13 @@ Do you already have a Debian 13 or an Ubuntu 24.04? Install the `.deb`: see the 
 
 The quick way is a "cloud" image, a Linux that is already installed:
 
-1. Download the [Debian 13](https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2) one to your machine.
-2. In "Images", under the option to import a disk, choose the file, name it `debian-13` and upload it.
+1. In "Images", "Download with one click", press "Debian 13" or an Ubuntu. Nidal gets the latest version from its official website and checks that it arrived intact.
+2. Another distribution? Paste its address in "Download by URL", or upload its file in "Import a disk".
 3. "Create VM": choose that image. The next step shows what is free on the host and suggests a size.
 4. In "Access", paste your public SSH key. If you have none, `ssh-keygen -t ed25519` creates it; the public one is the file ending in `.pub`. **Without a key you will not be able to log in** to a cloud image: it has no password.
-5. Create the VM. In less than a minute its page shows the IP: `ssh nidal@<ip>`.
+5. Create the VM. In less than a minute its page shows the command to log in, `ssh nidal@<ip>`, with a button to copy it.
+
+Each VM has a number before its name, like 100 (web). Use it to search for the VM and to name it in the CLI.
 
 On the `default` network the VM reaches the internet, but it can only be reached from the node itself. To see it from your network like any other machine, choose the `lan` network when creating it.
 
@@ -84,6 +86,7 @@ It renews by itself. The name stays in public certificate logs, even if the page
 
 ## What is not tested
 
+- Waking a real machine over the network, and removing a store from a physical disk: only with test disks.
 - Automatic certificates with the real Let's Encrypt, DuckDNS and Cloudflare: only with simulated ones.
 - Installing on a real machine has been done once, on a Ryzen 5 booting with BIOS. With UEFI, only in virtual machines.
 - Several real servers at once: replication, live migration and high availability are tested with two nodes on one machine or in virtual machines.
