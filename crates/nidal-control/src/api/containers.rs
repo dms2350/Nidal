@@ -355,13 +355,9 @@ mod tests {
         let app = app().await;
         app.call("POST", "/api/containers", Some(body())).await;
         for (method, path, b) in [
-            ("POST", "snapshots", json!({"name": "a"})),
-            ("POST", "backup", json!({})),
-            ("POST", "clone", json!({"name": "b"})),
-            ("POST", "save-image", json!({"name": "b"})),
+            ("POST", "snapshots", json!({"name": "a", "ram": true})),
             ("POST", "migrate", json!({"node": "n2"})),
-            ("POST", "move-store", json!({"store": "local"})),
-            ("POST", "disks", json!({"size_gb": 1})),
+            ("POST", "disks/1/give", json!({"to": "web"})),
             ("POST", "nics", json!({"network": "default"})),
             ("POST", "pause", json!(null)),
             ("POST", "hibernate", json!(null)),
@@ -376,7 +372,6 @@ mod tests {
         for b in [
             json!({"ha": true}),
             json!({"tpm": true}),
-            json!({"template": true}),
             json!({"usb": ["1-1"]}),
         ] {
             let (st, _) = app.call("PATCH", "/api/instances/web", Some(b)).await;
@@ -387,6 +382,119 @@ mod tests {
         let (st, e) = app.call("POST", "/api/replicas", Some(replica)).await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert!(e.to_string().contains("contenedor"), "{e}");
+    }
+
+    async fn done(app: &TestApp, task: &Value) -> Value {
+        let id = task["task_id"].as_str().unwrap_or_else(|| panic!("{task}"));
+        for _ in 0..200 {
+            let (_, t) = app.call("GET", &format!("/api/tasks/{id}"), None).await;
+            if t["finished_at"].is_number() {
+                return t;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("tarea sin acabar");
+    }
+
+    #[tokio::test]
+    async fn its_data_is_copied_and_comes_back_as_a_container() {
+        let app = app().await;
+        let mut b = body();
+        b["config"] = json!({"swap_mb": 7});
+        app.call("POST", "/api/containers", Some(b)).await;
+        let snap = json!({"name": "a"});
+        let (st, _) = app
+            .call("POST", "/api/instances/web/snapshots", Some(snap))
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (st, t) = app
+            .call("POST", "/api/instances/web/backup", Some(json!({})))
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{t}");
+        assert_eq!(done(&app, &t).await["status"], "succeeded");
+        let (_, list) = app.call("GET", "/api/backups", None).await;
+        let id = list[0]["id"].as_str().unwrap();
+        let image = json!({"name": "robada"});
+        let (st, _) = app
+            .call("POST", &format!("/api/backups/{id}/image"), Some(image))
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT, "no se convierte en VM");
+        let (st, t) = app
+            .call(
+                "POST",
+                &format!("/api/backups/{id}/instance"),
+                Some(json!({"name": "vuelta"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{t}");
+        done(&app, &t).await;
+        let (st, t) = app
+            .call(
+                "POST",
+                "/api/instances/web/clone",
+                Some(json!({"name": "clon"})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{t}");
+        done(&app, &t).await;
+        for name in ["vuelta", "clon"] {
+            let (_, ct) = app
+                .call("GET", &format!("/api/instances/{name}"), None)
+                .await;
+            assert_eq!(ct["container"]["swap_mb"], 7, "{name}: {ct}");
+        }
+        // Su plantilla se llama como las plantillas.
+        app.call("POST", "/api/instances/web/stop", None).await;
+        for (name, code) in [
+            ("mia", StatusCode::BAD_REQUEST),
+            ("mia.ct", StatusCode::ACCEPTED),
+        ] {
+            let save = json!({"name": name});
+            let (st, _) = app
+                .call("POST", "/api/instances/web/save-image", Some(save))
+                .await;
+            assert_eq!(st, code);
+        }
+    }
+
+    #[tokio::test]
+    async fn more_disks_go_in_a_folder_of_their_own() {
+        let app = app().await;
+        let mut b = body();
+        b["start"] = json!(false);
+        app.call("POST", "/api/containers", Some(b)).await;
+        let add = async |b: Value| app.call("POST", "/api/instances/web/disks", Some(b)).await;
+        for mount in [
+            "",
+            "/",
+            "/etc",
+            "/usr/lib",
+            "/a/../etc",
+            "/con espacio",
+            "/x\n",
+        ] {
+            let (st, _) = add(json!({"size_gb": 1, "mount": mount})).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{mount}");
+        }
+        assert_eq!(add(json!({"size_gb": 1})).await.0, StatusCode::BAD_REQUEST);
+        let (st, d) = add(json!({"size_gb": 1, "mount": "/srv/datos", "read_only": true})).await;
+        assert_eq!(
+            (st, &d["options"]["mount"]),
+            (StatusCode::CREATED, &json!("/srv/datos")),
+            "{d}"
+        );
+        assert!(app.node.calls().contains(&"format_data_disk 1".to_owned()));
+        let (st, _) = add(json!({"size_gb": 1, "mount": "/srv/datos"})).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "carpeta repetida");
+        app.call("POST", "/api/instances/web/start", None).await;
+        let (st, _) = add(json!({"size_gb": 1, "mount": "/srv/b"})).await;
+        assert_eq!(st, StatusCode::CONFLICT, "en marcha no");
+        // En una VM no hay carpeta.
+        let vm = json!({"name": "vm", "image": "debian-13", "vcpus": 1, "memory_mb": 1024, "ssh_keys": [TEST_KEY], "start": false});
+        app.call("POST", "/api/instances", Some(vm)).await;
+        let b = json!({"size_gb": 1, "mount": "/srv/b"});
+        let (st, _) = app.call("POST", "/api/instances/vm/disks", Some(b)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

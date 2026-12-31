@@ -435,6 +435,12 @@ pub struct DiskOptions {
     /// Límites, en operaciones por segundo (1 a 1000000); `null`, sin límite.
     pub read_iops: Option<u32>,
     pub write_iops: Option<u32>,
+    /// En un disco de datos de un contenedor, la carpeta donde se monta. En una VM no hay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mount: Option<String>,
+    /// En un disco de datos de un contenedor, montarlo sin poder escribir.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 impl Default for DiskOptions {
@@ -448,6 +454,8 @@ impl Default for DiskOptions {
             write_mbps: None,
             read_iops: None,
             write_iops: None,
+            mount: None,
+            read_only: false,
         }
     }
 }
@@ -456,6 +464,7 @@ impl DiskOptions {
     /// ¿Se diferencian solo en lo que cambia con la VM en marcha?
     pub fn same_device(&self, other: &Self) -> bool {
         (self.cache, self.discard, self.ssd) == (other.cache, other.discard, other.ssd)
+            && (&self.mount, self.read_only) == (&other.mount, other.read_only)
     }
 }
 
@@ -469,6 +478,12 @@ pub fn disk_options_at(all: &[(u8, DiskOptions)], slot: u8) -> DiskOptions {
 pub struct AddDiskRequest {
     /// 1 a 2048.
     pub size_gb: u32,
+    /// Solo en un contenedor, y obligatoria: la carpeta donde se monta, como `/srv/datos`.
+    #[serde(default)]
+    pub mount: Option<String>,
+    /// Solo en un contenedor.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]

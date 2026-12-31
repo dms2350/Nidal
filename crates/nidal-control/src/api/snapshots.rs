@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::api::history;
 use crate::api::instances::{
-    ensure_free_of_node, ensure_running, load_spec, lock_for_task, refresh, resolve_as,
+    ensure_free_of_node, ensure_running, load_spec, lock_for_task, refresh, resolve_any, resolve_as,
 };
 use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
@@ -147,8 +147,9 @@ async fn create_snapshot(
     if !errs.is_empty() {
         return Err(ApiError::Validation(errs));
     }
-    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmSnapshot).await?;
     if req.ram {
+        super::instances::ensure_vm(&s, id).await?;
         let task = create_with_ram(&s, &u, id, req).await?;
         return Ok((StatusCode::ACCEPTED, Json(task)).into_response());
     }
@@ -255,7 +256,7 @@ async fn revert_snapshot(
     Path((key, name)): Path<(String, String)>,
     Query(q): Query<RevertQuery>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
     super::instances::ensure_no_clones(&s, id).await?;
     let r = async {
@@ -305,7 +306,7 @@ async fn update_snapshot(
     Path((key, name)): Path<(String, String)>,
     Json(req): Json<UpdateSnapshotRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmSnapshot).await?;
     if let Some(e) = description_error(&req.description) {
         return Err(ApiError::Validation(vec![e]));
     }
@@ -331,7 +332,7 @@ async fn delete_snapshot(
     u: AuthUser,
     Path((key, name)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmSnapshot).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmSnapshot).await?;
     let _guard = s.locks.lock(id).await;
     super::instances::ensure_no_clones(&s, id).await?;
     let r = async {

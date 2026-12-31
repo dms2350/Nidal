@@ -185,6 +185,9 @@ impl NodeApi for RemoteNode {
         };
         self.call(call(spec.clone())).await
     }
+    async fn format_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        self.call(Call::FormatDataDisk { id, slot }).await
+    }
     async fn start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
         let call = match spec.container {
             Some(_) => Call::StartContainer,

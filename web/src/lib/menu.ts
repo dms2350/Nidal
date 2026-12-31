@@ -32,7 +32,7 @@ export const VM_TABS = [
 export type VmTab = (typeof VM_TABS)[number][0];
 
 /** Lo que un contenedor todavía no puede hacer. */
-const NOT_IN_CONTAINERS = ['migrar', 'copias', 'instantaneas'];
+const NOT_IN_CONTAINERS = ['migrar'];
 
 /** «Migrar» solo tiene sentido con más de un nodo y permiso para mover la VM; «Permisos», con el de gestionar usuarios. */
 export function vmTabs(canMigrate: boolean, canGrant: boolean, container = false) {

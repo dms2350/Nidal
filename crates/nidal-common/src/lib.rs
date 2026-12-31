@@ -23,12 +23,12 @@ pub use remote::{
 pub use validate::{
     CONTAINER_MIN_MB, FieldError, MAX_FW_ADDRESSES, MAX_FW_RULES, VM_MIN_MB, cidrs_overlap,
     download_url, firewall_errors, is_container_image, is_domain, is_export, is_folder_name,
-    is_folder_path, is_hostname, is_image_name, is_iso_name, is_public_ip, is_server,
-    is_shared_store, is_snapshot_name, is_ssh_key, is_thin_pool, is_usb_ref, list_name,
+    is_folder_path, is_hostname, is_image_name, is_iso_name, is_mount_path, is_public_ip,
+    is_server, is_shared_store, is_snapshot_name, is_ssh_key, is_thin_pool, is_usb_ref, list_name,
     net_contains, normalize_mac, parse_cidr4, parse_mac, parse_net, parse_ports, validate,
-    validate_cloud_init, validate_container, validate_cpu_limit, validate_disk_options,
-    validate_dns, validate_download_url, validate_rate, validate_s3, validate_static_ip,
-    validate_update,
+    validate_cloud_init, validate_container, validate_container_mount, validate_cpu_limit,
+    validate_disk_options, validate_dns, validate_download_url, validate_rate, validate_s3,
+    validate_static_ip, validate_update,
 };
 
 use serde::{Deserialize, Serialize};

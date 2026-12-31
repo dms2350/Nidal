@@ -129,6 +129,48 @@ pub fn validate_disk_options(slot: u8, bus: DiskBus, o: &DiskOptions) -> Result<
     })
 }
 
+/// Carpeta de un contenedor donde se puede montar un disco o una carpeta: ni la raíz, ni las que pone el sistema.
+pub fn is_mount_path(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('/').skip(1).collect();
+    let clean = |p: &&str| {
+        !p.is_empty()
+            && *p != "."
+            && *p != ".."
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    let system = [
+        "proc", "sys", "dev", "run", "etc", "bin", "sbin", "lib", "lib64", "usr", "boot",
+    ];
+    s.starts_with('/')
+        && s.len() <= 200
+        && parts.iter().all(clean)
+        // De /usr, solo lo que es de quien usa el equipo.
+        && (!system.contains(&parts[0]) || (parts[0] == "usr" && parts.get(1) == Some(&"local") && parts.len() > 2))
+}
+
+/// Las opciones de un disco de un contenedor: el del sistema no se monta aparte, y los demás dicen dónde.
+pub fn validate_container_mount(slot: u8, o: &DiskOptions) -> Result<(), FieldError> {
+    let limited = o
+        .read_mbps
+        .or(o.write_mbps)
+        .or(o.read_iops)
+        .or(o.write_iops);
+    let message = match &o.mount {
+        _ if limited.is_some() || o.ssd => "un contenedor todavía no admite esas opciones de disco",
+        None if slot == 0 && !o.read_only && o.backup => return Ok(()),
+        Some(m) if slot > 0 && is_mount_path(m) => return Ok(()),
+        _ if slot == 0 => "el disco del sistema va siempre en la raíz y entra en las copias",
+        _ => {
+            "elige una carpeta para el disco, como /srv/datos: letras, números, . _ - y sin espacios; no valen /, /etc, /usr y demás carpetas del sistema"
+        }
+    };
+    Err(FieldError {
+        field: "mount",
+        message: message.into(),
+    })
+}
+
 /// Límite de CPU, en % de un núcleo; 0 lo quita.
 pub fn validate_cpu_limit(percent: u32) -> Result<(), FieldError> {
     if percent == 0 || (10..=6400).contains(&percent) {
@@ -1090,11 +1132,22 @@ mod tests {
     #[test]
     fn create_checks_disks_nics_tags_and_ha() {
         let mut r = ok_req();
-        r.data_disks = vec![AddDiskRequest { size_gb: 5 }; 3];
+        r.data_disks = vec![
+            AddDiskRequest {
+                size_gb: 5,
+                mount: None,
+                read_only: false
+            };
+            3
+        ];
         r.tags = vec!["web".into()];
         (r.store, r.ha) = (Some("nas".into()), true);
         assert!(validate(&r).is_ok());
-        r.data_disks.push(AddDiskRequest { size_gb: 5 });
+        r.data_disks.push(AddDiskRequest {
+            size_gb: 5,
+            mount: None,
+            read_only: false,
+        });
         r.tags = vec!["Web".into()];
         r.store = Some("vg/pool".into());
         let nic = AddNicRequest {
@@ -1104,7 +1157,11 @@ mod tests {
         r.extra_nics = vec![nic; 8];
         assert_eq!(fields(&r), ["tags", "data_disks", "extra_nics", "ha"]);
         let mut r = ok_req();
-        r.data_disks = vec![AddDiskRequest { size_gb: 0 }];
+        r.data_disks = vec![AddDiskRequest {
+            size_gb: 0,
+            mount: None,
+            read_only: false,
+        }];
         assert_eq!(fields(&r), ["data_disks"]);
     }
 

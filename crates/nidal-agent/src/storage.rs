@@ -494,6 +494,18 @@ pub(crate) async fn write_file(
     r
 }
 
+/// Junto a los discos de un contenedor. Los de la v0.65 lo ganan al encenderse.
+pub(crate) const IS_CONTAINER: &str = "contenedor";
+
+async fn is_container_dir(dir: &Path) -> Result<bool, StorageError> {
+    if tokio::fs::try_exists(dir.join(IS_CONTAINER)).await? {
+        return Ok(true);
+    }
+    let base = img_info(&dir.join("disk0.qcow2")).await?.backing;
+    let base = base.as_deref().and_then(Path::file_stem);
+    Ok(base.is_some_and(|n| is_container_image(&n.to_string_lossy())))
+}
+
 /// Guarda el disco de una VM parada como imagen qcow2 plana (`images/<name>.qcow2`).
 /// El llamador comprueba que la unidad está inactiva.
 pub async fn clone_disk(
@@ -503,7 +515,8 @@ pub async fn clone_disk(
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     // El disco de una VM no puede pasar por plantilla de contenedor: esas se montan en el equipo.
-    if !is_image_name(name) || name.ends_with(".iso") || is_container_image(name) {
+    let container = is_container_dir(&instance_dir(data_dir, id)).await?;
+    if !is_image_name(name) || name.ends_with(".iso") || is_container_image(name) != container {
         return Err(ImageError::InvalidName.into());
     }
     let dst = data_dir.join("images").join(format!("{name}.qcow2"));

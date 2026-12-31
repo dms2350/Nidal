@@ -40,6 +40,9 @@ pub struct Settings {
     pub gateway6: Option<String>,
     pub dns: Vec<String>,
     pub search: Option<String>,
+    /// Es una copia de otro: que systemd le haga un identificador nuevo.
+    #[serde(default)]
+    pub new_identity: bool,
     pub first: Option<First>,
 }
 
@@ -153,6 +156,9 @@ fn configure(root: &Path, s: &Settings) -> anyhow::Result<Found> {
     };
     if let Some(first) = &s.first {
         write_first(&at, first, found.systemd)?;
+    }
+    if s.new_identity && at("/etc/machine-id").exists() {
+        fs::write(at("/etc/machine-id"), "")?;
     }
     if at(MANUAL).symlink_metadata().is_ok() {
         return Ok(found);
@@ -420,6 +426,7 @@ mod tests {
             gateway6: Some("fd00::1".into()),
             dns: vec!["1.1.1.1".into()],
             search: Some("casa.lan".into()),
+            new_identity: false,
             first: None,
         }
     }

@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::api::backup_stores::{LOCAL, check_enabled, disk_node};
 use crate::api::disks::data_disks;
 use crate::api::history;
-use crate::api::instances::{load_spec, resolve_as, sync_dhcp_logged};
+use crate::api::instances::{load_spec, resolve_any, resolve_as, sync_dhcp_logged};
 use crate::api::nics::insert_nic;
 use crate::api::options::{self, Copies};
 use crate::api::quota;
@@ -221,6 +221,7 @@ const CONFIG_SQL: &str = "SELECT json_object(
     'disk_options', json((SELECT options FROM volumes WHERE instance_id = i.id AND slot = 0)),
     'nic_options', json((SELECT json_group_array(json_array(slot, json(iif(link_down, 'true', 'false')), rate_mbit))
                   FROM nics WHERE instance_id = i.id)),
+    'container', json(i.container),
     'fixed_disks', json((SELECT json_group_array(slot) FROM volumes WHERE instance_id = i.id AND fixed_pci = 1)))
   FROM instances i JOIN images img ON img.id = i.image_id
     LEFT JOIN images c0 ON c0.id = i.cdrom0_image_id
@@ -674,7 +675,7 @@ async fn backup_now(
     Path(key): Path<String>,
     body: Option<Json<BackupNowRequest>>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmBackup).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmBackup).await?;
     let req = body.map(|Json(b)| b).unwrap_or_default();
     check_notes(&req.notes)?;
     if req.protected {
@@ -1144,13 +1145,13 @@ async fn backup_to_vm(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, image_id, disk_gb, desired_state, observed_state,
                 created_at, cdrom0_image_id, cdrom1_image_id, node_id, store, firmware, cloud_user, ssh_keys, notes, tags,
                 autostart, start_order, disk_bus, nic_model, firewall, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout)
+                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, container)
              SELECT ?, ?, ?, ?, ?, ?, ?, 'stopped', 'stopped', ?, ?, ?, ?, ?, c ->> 'firmware', c ->> 'cloud_user',
                 c ->> 'ssh_keys', c ->> 'notes', c ->> 'tags', c ->> 'autostart', c ->> 'start_order', c ->> 'disk_bus',
                 c ->> 'nic_model', c ->> 'firewall', c ->> 'cpu', c ->> 'tpm', c ->> 'secure_boot',
                 COALESCE(c ->> 'guest_agent', 0), COALESCE(c ->> 'display', 'std'), COALESCE(c ->> 'balloon', 0),
                 c ->> 'cpu_limit', COALESCE(c ->> 'rtc_local', 0), COALESCE(c ->> 'boot_order', '[]'),
-                COALESCE(c ->> 'start_delay', 0), COALESCE(c ->> 'shutdown_timeout', 30)
+                COALESCE(c ->> 'start_delay', 0), COALESCE(c ->> 'shutdown_timeout', 30), c ->> 'container'
              FROM (SELECT ? AS c)",
         )
         .bind(&sid)
@@ -1286,6 +1287,16 @@ async fn backup_to_image(
             message: "letras, números, . _ - y que no acabe en .iso ni en .ct".into(),
         }]));
     }
+    let b = fetch_backup(&s, id).await?;
+    let of_container: Option<String> = sqlx::query_scalar("SELECT ? ->> 'container'")
+        .bind(&b.config)
+        .fetch_one(&s.pool)
+        .await?;
+    if of_container.is_some() {
+        return Err(ApiError::Conflict(
+            "es la copia de un contenedor: restáurala como contenedor nuevo".into(),
+        ));
+    }
     let project = DEFAULT_PROJECT_ID.to_string();
     let taken = sqlx::query_scalar!(
         "SELECT count(*) FROM images WHERE project_id = ? AND name = ?",
@@ -1300,7 +1311,6 @@ async fn backup_to_image(
             req.name
         )));
     }
-    let b = fetch_backup(&s, id).await?;
     let in_backup = |slot| parse_disks(&b.data_disks).map(|d| d.iter().any(|d| d.slot == slot));
     if req.disk != 0 && !in_backup(req.disk)? {
         return Err(ApiError::NotFound(format!(
@@ -1657,11 +1667,6 @@ pub async fn run_job(
     .await?;
     let vms: Vec<(Uuid, String)> = {
         let project = DEFAULT_PROJECT_ID.to_string();
-        // Sus copias llegan en la v0.66: que «todas las VMs» no falle por ellos.
-        let containers: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM instances WHERE container IS NOT NULL")
-                .fetch_all(&s.pool)
-                .await?;
         let rows = sqlx::query!(
             r#"SELECT id AS "id!", name AS "name!" FROM instances WHERE project_id = ? ORDER BY start_order, created_at"#,
             project
@@ -1671,7 +1676,6 @@ pub async fn run_job(
         rows.into_iter()
             .filter_map(|r| Some((Uuid::parse_str(&r.id).ok()?, r.name)))
             .filter(|(id, _)| job.instances.is_empty() || job.instances.contains(id))
-            .filter(|(id, _)| !containers.contains(&id.to_string()))
             .collect()
     };
     let state = s.clone();

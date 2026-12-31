@@ -374,6 +374,8 @@ pub trait NodeApi: Send + Sync {
         data: Box<dyn AsyncRead + Send + Unpin>,
         max_bytes: u64,
     ) -> anyhow::Result<Uuid>;
+    /// Deja listo para montar un disco de datos recién creado de un contenedor.
+    async fn format_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()>;
     /// Convierte el fichero recibido en la imagen qcow2 `name`; los errores esperables son `ImageError`.
     async fn import_disk(
         &self,

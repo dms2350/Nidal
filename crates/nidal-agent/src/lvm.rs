@@ -230,9 +230,10 @@ pub async fn check_pool(pool: &str) -> Result<(), StorageError> {
     )))
 }
 
-/// Lo que puede ocupar un qcow2 de `size` bytes con sus metadatos, sin instantáneas.
+/// Lo que puede ocupar un qcow2 de `size` bytes con sus metadatos, sin instantáneas. En sectores enteros, que es lo que
+/// admite LVM: un fichero puede acabar a mitad de uno.
 fn room(size: u64) -> u64 {
-    size + size / 256 + (64 << 20)
+    (size + size / 256 + (64 << 20)).next_multiple_of(4096)
 }
 
 /// Crea en `pool` un volumen donde cabe un qcow2 de `size` bytes y lo enlaza en `link`, en la
@@ -353,6 +354,16 @@ pub async fn tidy(vm: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volumes_are_whole_sectors() {
+        for size in [0, 1, 512, 1_075_839_001, 5 << 30] {
+            assert!(
+                room(size) > size && room(size).is_multiple_of(512),
+                "{size}"
+            );
+        }
+    }
 
     #[test]
     fn reads_pools_from_lvs() {

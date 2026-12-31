@@ -8,7 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use nidal_common::{
     AddDiskRequest, ChangeDiskRequest, DEFAULT_PROJECT_ID, DataDiskView, DiskBus, DiskOptions,
-    FieldError, GiveDiskRequest, MAX_DATA_DISKS, ObservedState, validate_disk_options,
+    FieldError, GiveDiskRequest, MAX_DATA_DISKS, ObservedState, validate_container_mount,
+    validate_disk_options,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -16,7 +17,9 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::api::history;
-use crate::api::instances::{fetch_instance, from_db, load_spec, resolve_as};
+use crate::api::instances::{
+    fetch_instance, from_db, is_container, load_spec, resolve_any, resolve_as,
+};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::perm::Priv;
@@ -102,6 +105,9 @@ async fn ensure_changeable(s: &AppState, id: Uuid, slot: Option<u8>) -> Result<b
         return Ok(false);
     }
     let conflict = |m: &str| Err(ApiError::Conflict(m.into()));
+    if is_container(s, id).await? {
+        return conflict("apaga el contenedor para añadirle o quitarle discos");
+    }
     if observed != ObservedState::Running {
         return conflict("la VM debe estar encendida o apagada para cambiar sus discos");
     }
@@ -149,12 +155,61 @@ async fn add_disk(
     Json(req): Json<AddDiskRequest>,
 ) -> Result<(StatusCode, Json<DataDiskView>), ApiError> {
     check_size(req.size_gb)?;
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     let _guard = s.locks.lock(id).await;
     let live = ensure_changeable(&s, id, None).await?;
-    let r = add(&s, id, req.size_gb, live).await;
+    let container = is_container(&s, id).await?;
+    let options = DiskOptions {
+        mount: req.mount,
+        read_only: req.read_only,
+        ..Default::default()
+    };
+    if container {
+        check_mount(&s, id, None, &options).await?;
+    } else if options != DiskOptions::default() {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "mount",
+            message: "solo se elige la carpeta en un contenedor".into(),
+        }]));
+    }
+    let mut r = add(&s, id, req.size_gb, live).await;
+    if container && let Ok(disk) = &mut r {
+        let ready = async {
+            let node = s.node_of(id).await?;
+            node.format_data_disk(id, disk.slot).await?;
+            save_options(&s, id, disk.slot, &options).await
+        };
+        match ready.await {
+            Ok(()) => disk.options = options,
+            Err(e) => {
+                // Sin formato no se podría montar, y el contenedor no encendería.
+                let _ = remove(&s, id, disk.slot, false).await;
+                r = Err(e);
+            }
+        }
+    }
     history::record(&s, id, Some(&u), "disk_add", &r).await;
     Ok((StatusCode::CREATED, Json(r?)))
+}
+
+/// Dónde se monta un disco de un contenedor: una carpeta válida, y que no use otro.
+async fn check_mount(
+    s: &AppState,
+    id: Uuid,
+    slot: Option<u8>,
+    o: &DiskOptions,
+) -> Result<(), ApiError> {
+    let bad = |e| ApiError::Validation(vec![e]);
+    validate_container_mount(slot.unwrap_or(1), o).map_err(bad)?;
+    let others = data_disks(s, Some(&id.to_string())).await?;
+    let mut others = others.into_values().flatten();
+    if o.mount.is_some() && others.any(|d| Some(d.slot) != slot && d.options.mount == o.mount) {
+        return Err(bad(FieldError {
+            field: "mount",
+            message: "ya hay otro disco en esa carpeta".into(),
+        }));
+    }
+    Ok(())
 }
 
 async fn free_slot(s: &AppState, id: Uuid) -> Result<u8, ApiError> {
@@ -234,7 +289,7 @@ async fn change_disk(
     if let Some(gb) = req.size_gb {
         check_size(gb)?;
     }
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     if slot == 0 && req.size_gb.is_some() {
         return Err(ApiError::Conflict(
             "el disco del sistema se agranda en los recursos de la VM".into(),
@@ -290,6 +345,14 @@ async fn set_options(s: &AppState, id: Uuid, slot: u8, new: &DiskOptions) -> Res
         .fetch_one(&s.pool)
         .await?;
     validate_disk_options(slot, from_db(&bus)?, new).map_err(|e| ApiError::Validation(vec![e]))?;
+    if is_container(s, id).await? {
+        check_mount(s, id, Some(slot), new).await?;
+    } else if new.mount.is_some() || new.read_only {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "mount",
+            message: "solo se elige la carpeta en un contenedor".into(),
+        }]));
+    }
     if *new == old {
         return Ok(());
     }
@@ -349,6 +412,11 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<(), ApiE
     .await?;
     let node = s.node_of(id).await?;
     let observed = node.observe(id).await?;
+    if observed != ObservedState::Stopped && is_container(s, id).await? {
+        return Err(ApiError::Conflict(
+            "apaga el contenedor para ampliar un disco".into(),
+        ));
+    }
     if !matches!(observed, ObservedState::Stopped | ObservedState::Running) {
         return Err(ApiError::Conflict(format!(
             "la VM debe estar encendida o apagada para agrandar un disco (ahora: {observed:?})"
@@ -466,7 +534,7 @@ async fn remove_disk(
     u: AuthUser,
     Path((key, slot)): Path<(String, u8)>,
 ) -> Result<StatusCode, ApiError> {
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     if slot == 0 {
         return Err(ApiError::Conflict(
             "el disco del sistema no se puede quitar".into(),

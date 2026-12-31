@@ -828,9 +828,7 @@ async fn update_instance(
             || req.balloon.is_some()
             || req.rtc_local.is_some()
             || req.boot_order.is_some()
-            || req.usb.is_some()
-            || req.folders.is_some()
-            || req.template.is_some();
+            || req.usb.is_some();
         if vm_only {
             ensure_vm(&s, id).await?;
         }
@@ -2376,7 +2374,7 @@ async fn save_image(
     Path(key): Path<String>,
     Json(req): Json<SaveImageRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
-    if !is_image_name(&req.name) || is_iso_name(&req.name) || is_container_image(&req.name) {
+    if !is_image_name(&req.name) || is_iso_name(&req.name) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
             message: "nombre de imagen no válido (letras, números, . _ -; sin .iso ni .ct)".into(),
@@ -2384,7 +2382,18 @@ async fn save_image(
     }
     u.require(Priv::DatastoreAllocate, None)?;
     let id = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
-    ensure_vm(&s, id).await?;
+    // El disco de una VM no puede pasar por plantilla, que se monta en el nodo; ni al revés.
+    let container = is_container(&s, id).await?;
+    if is_container_image(&req.name) != container {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "name",
+            message: if container {
+                "el nombre de una plantilla de contenedor acaba en .ct".into()
+            } else {
+                "el nombre no puede acabar en .ct: es el de las plantillas de contenedor".into()
+            },
+        }]));
+    }
     let project = project();
     let taken = sqlx::query_scalar!(
         r#"SELECT 1 AS "x!: i64" FROM images WHERE project_id = ? AND name = ?"#,
@@ -2453,7 +2462,7 @@ async fn move_store(
     Json(req): Json<MoveStoreRequest>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     u.require(Priv::DatastoreAllocate, None)?;
-    let id = resolve_as(&s, &u, &key, Priv::VmConfig).await?;
+    let id = resolve_any(&s, &u, &key, Priv::VmConfig).await?;
     let sid = id.to_string();
     let guard = lock_for_task(&s, id).await?;
     let (current, ha, linked, node_id): (String, bool, bool, String) = sqlx::query_as(
@@ -2558,7 +2567,6 @@ async fn clone_instance(
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     u.require(Priv::VmAllocate, None)?;
     let src = resolve_as(&s, &u, &key, Priv::VmAudit).await?;
-    ensure_vm(&s, src).await?;
     if !nidal_common::is_hostname(&req.name) {
         return Err(ApiError::Validation(vec![FieldError {
             field: "name",
@@ -2589,6 +2597,7 @@ async fn clone_instance(
         Some(to) if to != current => {
             let dest = s.nodes.read().unwrap().get(&to).cloned();
             let dest = dest.ok_or_else(|| ApiError::NotFound(format!("el nodo {to} no existe")))?;
+            ensure_vm(&s, src).await?;
             if !is_shared_store(&store) {
                 return Err(ApiError::Conflict(
                     "clonar en otro nodo exige los discos en un almacén compartido".into(),
@@ -2643,11 +2652,11 @@ async fn clone_instance(
             "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 desired_state, observed_state, created_at, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, linked_to)
+                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, container, linked_to)
              SELECT ?, project_id, ?, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user, ssh_keys,
                 'stopped', 'stopped', ?, cdrom0_image_id, cdrom1_image_id, notes, tags, autostart,
                 start_order, disk_bus, nic_model, firewall, node_id, store, cpu, tpm, secure_boot, guest_agent,
-                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, CASE WHEN ? THEN id ELSE linked_to END
+                display, balloon, cpu_limit, rtc_local, boot_order, start_delay, shutdown_timeout, container, CASE WHEN ? THEN id ELSE linked_to END
              FROM instances WHERE id = ?",
         )
         .bind(&sid)

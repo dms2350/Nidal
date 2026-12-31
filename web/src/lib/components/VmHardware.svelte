@@ -40,7 +40,7 @@
 	let ip = $state('');
 	let gateway = $state('');
 	let connected = $state(true);
-	const PLAIN: DiskOptions = { cache: 'writeback', discard: true, ssd: false, backup: true, read_mbps: null, write_mbps: null, read_iops: null, write_iops: null };
+	const PLAIN: DiskOptions = { cache: 'writeback', discard: true, ssd: false, backup: true, read_mbps: null, write_mbps: null, read_iops: null, write_iops: null, mount: null, read_only: false };
 	let disk = $state<DiskOptions>({ ...PLAIN });
 	/** Mbit/s en una tarjeta, % de un núcleo en la CPU; vacío, sin límite. */
 	let rate = $state<number | null>(null);

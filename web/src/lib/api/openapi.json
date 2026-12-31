@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.65.0"
+    "version": "0.66.0"
   },
   "paths": {
     "/api/about": {
@@ -8359,6 +8359,17 @@
           "size_gb"
         ],
         "properties": {
+          "mount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Solo en un contenedor, y obligatoria: la carpeta donde se monta, como `/srv/datos`."
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Solo en un contenedor."
+          },
           "size_gb": {
             "type": "integer",
             "format": "int32",
@@ -9800,6 +9811,14 @@
             "description": "Devolver al nodo el espacio que el invitado libera.",
             "default": true
           },
+          "mount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "En un disco de datos de un contenedor, la carpeta donde se monta. En una VM no hay.",
+            "default": null
+          },
           "read_iops": {
             "type": [
               "integer",
@@ -9819,6 +9838,11 @@
             "description": "Límites, en MB por segundo (1 a 100000); `null`, sin límite.",
             "default": null,
             "minimum": 0
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "En un disco de datos de un contenedor, montarlo sin poder escribir.",
+            "default": false
           },
           "ssd": {
             "type": "boolean",

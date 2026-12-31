@@ -290,6 +290,11 @@ pub enum Call {
     Trial(TrialOp),
     /// Nuevas en la v0.65: un nodo anterior las rechaza, en vez de tomar el contenedor por una VM.
     CreateContainer(InstanceSpec),
+    /// Nueva en la v0.66: un nodo anterior la rechaza.
+    FormatDataDisk {
+        id: Uuid,
+        slot: u8,
+    },
     StartContainer(InstanceSpec),
 }
 

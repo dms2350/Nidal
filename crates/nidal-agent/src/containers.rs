@@ -4,14 +4,14 @@
 //! `/dev/nbdN`; `nidal-vm-<id>`, la misma unidad que la de una VM, lo monta en su propio espacio de montajes y
 //! ejecuta `lxc-start`. Al acabar la segunda, no queda nada montado.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
     ConsoleStream, ContainerConfig, ImageError, InstanceSpec, NicOptions, Progress, VmCounters,
-    tap_name, unit_name,
+    disk_options_at, is_mount_path, tap_name, unit_name,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::ct_setup::{First, Found, Ip6, Job, Settings};
 use crate::storage::{self, StorageError};
-use crate::{Agent, import, lvm, metrics, net, systemd};
+use crate::{Agent, folders, import, lvm, metrics, net, systemd};
 
 /// Usuarios de los contenedores: por encima de los que reparte systemd, y hasta 2^31.
 const FIRST_UID: u32 = 1_879_048_192;
@@ -34,6 +34,8 @@ const CONF: &str = "lxc.conf";
 const NET_UP: &str = "net-up.sh";
 /// Junto al disco, hasta que tiene su contraseña y sus claves. Si Nidal se corta ahí, no se podría entrar en él.
 const UNFINISHED: &str = "sin-terminar";
+/// Junto al disco hasta que se enciende por primera vez.
+const COPIED: &str = "recien-copiado";
 const DEVICE: &str = "nbd";
 const SLOT: &str = "slot";
 /// Una bomba de procesos se queda en el contenedor.
@@ -108,13 +110,15 @@ async fn ensure_nbd() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// El primer `/dev/nbdN` sin usar.
-fn free_device(sys: &Path) -> Option<u32> {
-    (0..DEVICES).find(|n| {
+/// Los `want` primeros `/dev/nbdN` sin usar.
+fn free_devices(sys: &Path, want: usize) -> Option<Vec<u32>> {
+    let free = (0..DEVICES).filter(|n| {
         let dev = sys.join(format!("nbd{n}"));
         let size = std::fs::read_to_string(dev.join("size"));
         size.is_ok_and(|s| s.trim() == "0") && !dev.join("pid").exists()
-    })
+    });
+    let found: Vec<_> = free.take(want).collect();
+    (found.len() == want).then_some(found)
 }
 
 /// CPUs del contenedor `slot`: tantas como pide, empezando cada uno por una distinta para repartirlos.
@@ -147,6 +151,19 @@ fn limits(
         l.push(format!("MemorySwapMax={mb}M"));
     }
     l
+}
+
+/// Monta `from` en la carpeta `to` del contenedor, con sus usuarios traducidos. LXC no sigue enlaces de dentro.
+fn mount_entry(from: &str, to: &str, read_only: bool) -> anyhow::Result<String> {
+    if !is_mount_path(to) || from.contains('\n') {
+        bail!("no se puede montar nada en {to:?}");
+    }
+    let from = from.replace('\\', "\\134").replace(' ', "\\040");
+    let ro = if read_only { ",ro" } else { "" };
+    let to = to.trim_start_matches('/');
+    Ok(format!(
+        "lxc.mount.entry = {from} {to} none bind,create=dir,idmap=container,nodev,nosuid{ro} 0 0\n"
+    ))
 }
 
 struct Conf<'a> {
@@ -225,6 +242,7 @@ fn settings(spec: &InstanceSpec, ct: &ContainerConfig, first: bool) -> Settings 
         gateway6: ct.gateway6.clone(),
         dns,
         search: ct.search.clone(),
+        new_identity: false,
         first: first.then(|| First {
             password_hash: spec.root_hash.clone(),
             ssh_keys: spec.ssh_keys.clone(),
@@ -278,8 +296,8 @@ impl Agent {
         self.vm_run_dir(id).join(CONF).exists()
     }
 
-    /// Sirve `disk` y lo conecta. La unidad suelta el dispositivo al parar, también si muere.
-    async fn attach_disk(&self, id: Uuid, disk: &Path) -> anyhow::Result<String> {
+    /// Sirve estos discos (hueco y fichero) y los conecta. La unidad suelta los dispositivos al parar, también si muere.
+    async fn attach_disks(&self, id: Uuid, disks: &[(u8, PathBuf)]) -> anyhow::Result<Vec<String>> {
         ensure_nbd().await?;
         let run_dir = self.vm_run_dir(id);
         tokio::fs::create_dir_all(&run_dir).await?;
@@ -288,41 +306,46 @@ impl Agent {
         // De uno en uno: dos no pueden elegir el mismo dispositivo.
         let _turn = self.devices.lock().await;
         self.detach_disk(id).await?;
-        let n = free_device(Path::new("/sys/block")).with_context(|| {
+        let free = free_devices(Path::new("/sys/block"), disks.len()).with_context(|| {
             format!(
-                "no quedan discos de contenedor libres: como mucho {DEVICES} encendidos por nodo"
+                "no quedan discos de contenedor libres: como mucho {DEVICES} conectados por nodo"
             )
         })?;
-        let dev = format!("/dev/nbd{n}");
-        let connect = format!(
-            "/bin/sh -c 'for i in $(seq 100); do [ -S {dir}/disk.sock ] && break; sleep 0.05; done; nbd-client -unix {dir}/disk.sock {dev} -N disk0 -C 4 >/dev/null && echo {n} > {dir}/{DEVICE}'"
-        );
-        // Solo si llegó a conectarse: si no, podría ser de otro.
-        let release = format!(
-            "-/bin/sh -c '[ ! -e {dir}/{DEVICE} ] || {{ rm -f {dir}/{DEVICE}; nbd-client -d {dev} >/dev/null; }}'"
+        let mut connect = format!(
+            "for i in $(seq 100); do [ -S {dir}/disk.sock ] && break; sleep 0.05; done; true"
         );
         let node = |v: serde_json::Value| ["--blockdev".to_owned(), v.to_string()];
-        let file = serde_json::json!({ "driver": lvm::driver(disk), "node-name": "file0", "filename": disk,
-            "aio": "io_uring", "discard": "unmap" });
-        let top = serde_json::json!({ "driver": "qcow2", "node-name": "disk0", "file": "file0", "discard": "unmap" });
-        let mut args = vec![];
-        args.extend(node(file));
-        args.extend(node(top));
-        args.extend(
-            [
-                "--chardev".into(),
-                format!("socket,id=qmp,path={dir}/disk-qmp.sock,server=on,wait=off"),
-                "--monitor".into(),
-                "chardev=qmp".into(),
-                "--nbd-server".into(),
-                format!("addr.type=unix,addr.path={dir}/disk.sock,max-connections=8"),
+        let mut args = vec![
+            "--chardev".into(),
+            format!("socket,id=qmp,path={dir}/disk-qmp.sock,server=on,wait=off"),
+            "--monitor".into(),
+            "chardev=qmp".into(),
+            "--nbd-server".into(),
+            format!("addr.type=unix,addr.path={dir}/disk.sock,max-connections=32"),
+        ];
+        for ((slot, disk), n) in disks.iter().zip(&free) {
+            args.extend(node(
+                serde_json::json!({ "driver": lvm::driver(disk), "node-name": format!("file{slot}"),
+                "filename": disk, "aio": "io_uring", "discard": "unmap" }),
+            ));
+            args.extend(node(
+                serde_json::json!({ "driver": "qcow2", "node-name": format!("disk{slot}"),
+                "file": format!("file{slot}"), "discard": "unmap" }),
+            ));
+            args.extend([
                 "--export".into(),
-                "type=nbd,id=disk0,node-name=disk0,name=disk0,writable=on".into(),
-            ]
-            .map(|s: String| s),
+                format!("type=nbd,id=disk{slot},node-name=disk{slot},name=disk{slot},writable=on"),
+            ]);
+            connect += &format!(
+                " && nbd-client -unix {dir}/disk.sock /dev/nbd{n} -N disk{slot} -C 4 >/dev/null && echo {n} >> {dir}/{DEVICE}"
+            );
+        }
+        // Solo los que llegaron a conectarse: los demás podrían ser de otro.
+        let release = format!(
+            "-/bin/sh -c '[ ! -e {dir}/{DEVICE} ] || {{ for n in $(cat {dir}/{DEVICE}); do nbd-client -d /dev/nbd$n >/dev/null; done; rm -f {dir}/{DEVICE}; }}'"
         );
         let properties = [
-            format!("ExecStartPost={connect}"),
+            format!("ExecStartPost=/bin/sh -c '{connect}'"),
             format!("ExecStop={release}"),
             format!("ExecStopPost={release}"),
             "TimeoutStopSec=60".into(),
@@ -335,7 +358,50 @@ impl Agent {
             let _ = self.detach_disk(id).await;
             bail!("no se pudo abrir el disco del contenedor: {e:#} {log}");
         }
-        Ok(dev)
+        Ok(free.iter().map(|n| format!("/dev/nbd{n}")).collect())
+    }
+
+    async fn attach_disk(&self, id: Uuid, disk: &Path) -> anyhow::Result<String> {
+        let mut devices = self.attach_disks(id, &[(0, disk.to_owned())]).await?;
+        devices.pop().context("sin dispositivo")
+    }
+
+    /// Manda al disco lo que el contenedor tiene en memoria: lo que se copie después es de este momento.
+    pub(crate) async fn settle(&self, id: Uuid) {
+        if !self.is_container(id) {
+            return;
+        }
+        let r = async {
+            let main = systemd::main_pid(id).await?;
+            let dir = self.vm_run_dir(id);
+            for name in ["rootfs", "mp1", "mp2", "mp3"] {
+                let path = dir.join(name);
+                if path.exists() {
+                    let path = path.to_string_lossy();
+                    run("nsenter", &["-t", &main, "-m", "sync", "-f", &path]).await?;
+                }
+            }
+            anyhow::Ok(())
+        };
+        let r = tokio::time::timeout(Duration::from_secs(30), r).await;
+        if !matches!(r, Ok(Ok(()))) {
+            tracing::warn!(%id, "no se vació la memoria del disco antes de copiarlo: {r:?}");
+        }
+    }
+
+    /// Prepara un disco de datos recién creado, con el contenedor apagado.
+    pub(crate) async fn format_disk_of(&self, id: Uuid, disk: &Path) -> anyhow::Result<()> {
+        let _working = self.work_on(id)?;
+        prepare_host().await?;
+        let r = async {
+            let dev = self.attach_disk(id, disk).await?;
+            run("mkfs.ext4", &["-q", "-F", "-m", "1", &dev]).await
+        }
+        .await;
+        let off = self.detach_disk(id).await;
+        self.remove_run_dir(id).await;
+        r?;
+        off
     }
 
     pub(crate) async fn detach_disk(&self, id: Uuid) -> anyhow::Result<()> {
@@ -462,6 +528,9 @@ impl Agent {
     ) -> anyhow::Result<()> {
         let idir = storage::instance_dir(&self.data_dir, spec.id);
         tokio::fs::write(idir.join(UNFINISHED), b"").await?;
+        tokio::fs::write(idir.join(storage::IS_CONTAINER), b"").await?;
+        // Su disco puede acabar siendo el de otro (un clon, una copia): que estrene identificador al encenderse.
+        tokio::fs::write(idir.join(COPIED), b"").await?;
         prepare_host().await?;
         let r = async {
             let disk = idir.join("disk0.qcow2");
@@ -528,13 +597,44 @@ impl Agent {
         let id = spec.id;
         let idir = storage::instance_dir(&self.data_dir, id);
         lvm::activate(&idir).await?;
-        let dev = self.attach_disk(id, &idir.join("disk0.qcow2")).await?;
+        tokio::fs::write(idir.join(storage::IS_CONTAINER), b"").await?;
+        let slots = std::iter::once(0).chain(spec.data_disks.iter().copied());
+        let files: Vec<_> = slots
+            .map(|slot| (slot, idir.join(format!("disk{slot}.qcow2"))))
+            .collect();
+        let devices = self.attach_disks(id, &files).await?;
+        let dev = devices.first().context("sin disco")?.clone();
         let run_dir = tokio::fs::canonicalize(self.vm_run_dir(id)).await?;
         let run_dir = run_dir.to_str().context("ruta de ejecución")?;
-        check_fs(&dev).await?;
-        let found = self
-            .setup(id, &dev, &Job::Configure(settings(spec, ct, false)))
-            .await?;
+        for dev in &devices {
+            check_fs(dev).await?;
+        }
+        let mut mounts = vec![];
+        let mut mount = format!("mount -t ext4 -o nodev,noatime,discard {dev} {run_dir}/rootfs");
+        for ((slot, _), dev) in files.iter().zip(&devices).skip(1) {
+            let o = disk_options_at(&spec.disk_options, *slot);
+            let to = o
+                .mount
+                .with_context(|| format!("el disco {slot} no dice dónde se monta"))?;
+            let from = format!("{run_dir}/mp{slot}");
+            tokio::fs::create_dir_all(&from).await?;
+            mount += &format!(" && mount -t ext4 -o nodev,nosuid,noatime,discard {dev} {from}");
+            mounts.push(mount_entry(&from, &to, o.read_only)?);
+        }
+        for f in &spec.folders {
+            // Otra vez: pudo cambiar desde que se añadió.
+            folders::check(&f.path, &self.data_dir)?;
+            mounts.push(mount_entry(
+                &f.path,
+                &format!("/mnt/{}", f.name),
+                f.read_only,
+            )?);
+        }
+        let mut inside = settings(spec, ct, false);
+        let copied = idir.join(COPIED);
+        inside.new_identity = copied.exists();
+        let found = self.setup(id, &dev, &Job::Configure(inside)).await?;
+        storage::ignore_missing(tokio::fs::remove_file(copied).await)?;
         let slot = self.take_slot(id).await?;
         self.write_net(spec).await?;
         for d in ["rootfs", "lxc"] {
@@ -549,6 +649,7 @@ impl Agent {
             slot,
             run_dir,
         });
+        let conf = conf + &mounts.concat();
         tokio::fs::write(format!("{run_dir}/{CONF}"), conf).await?;
         let disk = disk_unit(id);
         let mut properties = vec![
@@ -572,9 +673,8 @@ impl Agent {
         ));
         properties.extend(spec.cpu_limit.map(|p| systemd::cpu_quota(Some(p))));
         let name = id.to_string();
-        let script = format!(
-            "mount -t ext4 -o nodev,noatime,discard {dev} {run_dir}/rootfs && exec lxc-start -F -P {run_dir}/lxc -n {name} -f {run_dir}/{CONF}"
-        );
+        let script =
+            format!("{mount} && exec lxc-start -F -P {run_dir}/lxc -n {name} -f {run_dir}/{CONF}");
         let args = ["-c".into(), script];
         let description = format!("Nidal contenedor {}", spec.name);
         systemd::launch(&unit_name(id), &description, &properties, "/bin/sh", &args).await?;
@@ -582,10 +682,8 @@ impl Agent {
         for _ in 0..150 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if !systemd::is_active(id).await? {
-                bail!(
-                    "el contenedor terminó al arrancar: {}",
-                    systemd::process_log(&unit_name(id)).await
-                );
+                let log = systemd::process_log(&unit_name(id)).await;
+                bail!("el contenedor terminó al arrancar: {}", reason(&log));
             }
             if self
                 .lxc(id, "lxc-info", &["-s", "-H"])
@@ -597,7 +695,7 @@ impl Agent {
         }
         bail!(
             "LXC no arrancó el contenedor en 15 s: {}",
-            systemd::process_log(&unit_name(id)).await
+            reason(&systemd::process_log(&unit_name(id)).await)
         )
     }
 
@@ -679,9 +777,14 @@ impl Agent {
     }
 
     pub(crate) async fn container_counters(&self, id: Uuid) -> anyhow::Result<VmCounters> {
-        let n = tokio::fs::read_to_string(self.vm_run_dir(id).join(DEVICE)).await?;
-        let stat = tokio::fs::read_to_string(format!("/sys/block/nbd{}/stat", n.trim())).await?;
-        metrics::counters(id, disk_bytes(&stat).context("contadores del disco")?).await
+        let devices = tokio::fs::read_to_string(self.vm_run_dir(id).join(DEVICE)).await?;
+        let (mut rd, mut wr) = (0, 0);
+        for n in devices.split_whitespace() {
+            let stat = tokio::fs::read_to_string(format!("/sys/block/nbd{n}/stat")).await?;
+            let (r, w) = disk_bytes(&stat).context("contadores del disco")?;
+            (rd, wr) = (rd + r, wr + w);
+        }
+        metrics::counters(id, (rd, wr)).await
     }
 
     /// Una sesión en su primera consola; al cerrarla, el contenedor no se entera.
@@ -711,6 +814,30 @@ impl Agent {
             stdout,
         }))
     }
+}
+
+/// Lo primero que dijo LXC, que es la causa, sin su nombre ni el fichero de su código. Los errores que se repiten detrás sobran.
+fn reason(log: &str) -> String {
+    let clean = |l: &str| match l.split_once(".c: ").and_then(|(_, r)| r.split_once(": ")) {
+        Some((_, rest)) => rest
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim()
+            .to_owned(),
+        None => l.trim().to_owned(),
+    };
+    let lines: Vec<_> = log
+        .lines()
+        .map(clean)
+        .filter(|l| !l.is_empty())
+        .take(2)
+        .collect();
+    let text = lines.join("; ");
+    if text.contains("symbolic link") || text.contains("target mountpoint") {
+        return format!(
+            "no se pudo montar un disco o una carpeta: puede que dentro del contenedor su sitio sea un enlace o un fichero; elige otra carpeta para el disco ({text})"
+        );
+    }
+    text
 }
 
 /// Leídos y escritos, de `/sys/block/<disco>/stat`, que cuenta sectores de 512 bytes.
@@ -845,9 +972,10 @@ mod tests {
             std::fs::create_dir(&d).unwrap();
             std::fs::write(d.join("size"), size).unwrap();
         }
-        assert_eq!(free_device(dir.path()), Some(1));
+        assert_eq!(free_devices(dir.path(), 2), Some(vec![1, 2]));
+        assert_eq!(free_devices(dir.path(), 3), None);
         std::fs::write(dir.path().join("nbd1/pid"), "7").unwrap();
-        assert_eq!(free_device(dir.path()), Some(2));
+        assert_eq!(free_devices(dir.path(), 1), Some(vec![2]));
     }
 
     #[test]
@@ -885,6 +1013,36 @@ mod tests {
             },
         );
         assert!(s.contains("nvabc down") && !s.contains("tc "), "{s}");
+    }
+
+    #[test]
+    fn says_the_cause_first() {
+        let log = "lxc-start: 4a50: ../src/lxc/utils.c: safe_mount: 1163 Numerical result - Failed to mount \"x\"\nlxc-start: 4a50: ../src/lxc/conf.c: mount_entry: 2200 Otra\nlxc-start: 4a50: ../src/lxc/start.c: do: 1 Sobra";
+        assert_eq!(
+            reason(log),
+            "Numerical result - Failed to mount \"x\"; Otra"
+        );
+        assert_eq!(reason("mount: /x: mal"), "mount: /x: mal");
+    }
+
+    #[test]
+    fn mounts_only_in_its_own_folders() {
+        let l = mount_entry("/srv/mis fotos", "/mnt/fotos", true).unwrap();
+        assert_eq!(
+            l,
+            "lxc.mount.entry = /srv/mis\\040fotos mnt/fotos none bind,create=dir,idmap=container,nodev,nosuid,ro 0 0\n"
+        );
+        for bad in [
+            "/",
+            "datos",
+            "/proc/x",
+            "/a/../b",
+            "/a b",
+            "/a\nlxc.idmap = u 0 0 1",
+        ] {
+            assert!(mount_entry("/srv/x", bad, false).is_err(), "{bad}");
+        }
+        assert!(mount_entry("/srv/x\nlxc.idmap = u 0 0 1", "/mnt/x", false).is_err());
     }
 
     #[test]

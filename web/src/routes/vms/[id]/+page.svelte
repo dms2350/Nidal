@@ -164,7 +164,8 @@
 			const s = settings!;
 			vm = await api<Instance>('PATCH', `/api/instances/${vm!.id}`, {
 				name: s.name,
-				...(vm!.container ? {} : { rtc_local: s.rtc_local, ha: s.ha, template: s.template }),
+				...(vm!.container ? {} : { rtc_local: s.rtc_local, ha: s.ha }),
+				template: s.template,
 				autostart: s.autostart,
 				start_order: s.start_order,
 				start_delay: s.start_delay,
@@ -259,7 +260,7 @@
 	async function saveImage(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: tplName });
+			const res = await api<{ task_id: string }>('POST', `/api/instances/${vm!.id}/save-image`, { name: vm!.container && !tplName.endsWith('.ct') ? `${tplName}.ct` : tplName });
 			await goto(`/tasks/${res.task_id}`);
 		} catch (err) {
 			error = errorText(err);
@@ -338,10 +339,10 @@
 		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
 		{#if can('VM.Config', vm!.id)}
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vmLabel(vm!) }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
-			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
+			{#if !vm!.container}<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>{/if}
 		{/if}
 	{/snippet}
-	<VmActions {vm} more={!vm.container && (can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id)) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
+	<VmActions {vm} more={(can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id)) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
 	<div class="mt-4">
 		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:hidden">
@@ -452,11 +453,11 @@
 					<input type="checkbox" bind:checked={settings.ha} disabled={!canMove(vm) || vm.observed_state !== 'stopped'} aria-describedby="ha-help" /> {t('vmd.ha')}
 				</label>
 				<p id="ha-help" class="-mt-2 text-xs text-slate-600">{t(canMove(vm) ? 'vmd.haHelp' : 'vmd.haLocal')}</p>
+				{/if}
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={settings.template} disabled={vm.ha || vm.observed_state !== 'stopped'} aria-describedby="tpl-help" /> {t('vmd.template')}
 				</label>
 				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
-				{/if}
 				<div class="flex items-center gap-3">
 					<button class="btn btn-primary">{t('common.save')}</button>
 					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
@@ -471,7 +472,7 @@
 
 	{/if}
 	{#if tab === 'hardware'}
-		{#if vm.container}<ContainerHardware {vm} {networks} onchange={load} onerror={(m) => (error = m)} />{:else}<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{/if}
+		{#if vm.container}<ContainerHardware {vm} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{:else}<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{/if}
 	{/if}
 	{#if tab === 'resumen'}
 	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}
@@ -533,7 +534,7 @@
 	<section class="card mt-4" aria-label={t('tab.snapshots')}>
 		<h2>{t('tab.snapshots')}</h2>
 		<p class="text-sm text-slate-600">
-			{t('vmd.snapIntro')}
+			{t(vm.container ? 'ct.snapIntro' : 'vmd.snapIntro')}
 		</p>
 		{#if snapshots.length}
 			<div class="mt-2 overflow-x-auto">
@@ -582,11 +583,13 @@
 				<input id="snapdesc" class="input w-full" maxlength="500" bind:value={snapDesc} />
 			</div>
 			<button class="btn btn-primary" disabled={snapBusy || !snapName}>{t('action.snapshot')}</button>
+			{#if !vm.container}
 			<label class="flex w-full items-center gap-2 text-sm">
 				<input type="checkbox" bind:checked={snapRam} disabled={vm.observed_state !== 'running'} />
 				{t('vmd.snapRam')}
 			</label>
 			<p class="w-full text-xs text-slate-600">{t(vm.observed_state === 'running' ? 'vmd.snapRamHelp' : 'vmd.snapRamOff')}</p>
+			{/if}
 		</form>
 	</section>
 
@@ -631,23 +634,24 @@
 	{/if}
 	</fieldset>
 	{#if tab === 'opciones'}
-	{#if can('Datastore.Allocate') && !vm.container}
-	<section class="card mt-4" aria-label={t('vmd.saveImage')}>
-		<h2>{t('vmd.saveImage')}</h2>
+	{#if can('Datastore.Allocate')}
+	<section class="card mt-4" aria-label={t(vm.container ? 'ct.saveTemplate' : 'vmd.saveImage')}>
+		<h2>{t(vm.container ? 'ct.saveTemplate' : 'vmd.saveImage')}</h2>
+		{#if vm.container}<p class="text-sm text-slate-600">{t('ct.saveTemplateHelp')}</p>{/if}
 		{#if vm.observed_state === 'stopped'}
 			<form class="mt-2 flex flex-wrap items-end gap-2" onsubmit={saveImage}>
 				<div>
 					<label for="tpl" class="mb-1 block text-sm">{t('img.imageName')}</label>
-					<input id="tpl" class="input" bind:value={tplName} required />
+					<input id="tpl" class="input" bind:value={tplName} required placeholder={vm.container ? `${vm.name}.ct` : undefined} />
 				</div>
 				<button class="btn btn-primary" disabled={!tplName}>{t('common.save')}</button>
 			</form>
 		{:else}
-			<p class="text-sm text-slate-600">{t('vmd.stopToSave')}</p>
+			<p class="text-sm text-slate-600">{t(vm.container ? 'ct.stopToSave' : 'vmd.stopToSave')}</p>
 		{/if}
 	</section>
 	{/if}
-	{#if can('VM.Allocate') && !vm.container}
+	{#if can('VM.Allocate')}
 	<section class="card mt-4" aria-labelledby="clone-h">
 		<h2 id="clone-h">{t('vmd.clone')}</h2>
 		{#if vm.observed_state !== 'error'}
@@ -656,7 +660,7 @@
 					<label for="clone-name" class="mb-1 block text-sm">{t('col.name')}</label>
 					<input id="clone-name" class="input" bind:value={cloneName} required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="63" />
 				</div>
-				{#if isSharedStore(vm.store) && nodes.length > 1}
+				{#if isSharedStore(vm.store) && nodes.length > 1 && !vm.container}
 					<div>
 						<label for="clone-node" class="mb-1 block text-sm">{t('vmd.targetNode')}</label>
 						<select id="clone-node" class="input" bind:value={cloneNode}>
@@ -672,9 +676,9 @@
 				{/if}
 				<button class="btn btn-primary" disabled={!cloneName}>{t('vmd.cloneBtn')}</button>
 			</form>
-			<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHelp')}</p>
+			<p class="mt-2 text-sm text-slate-600">{t(vm.container ? 'ct.cloneHelp' : 'vmd.cloneHelp')}</p>
 			{#if vm.template}<p id="linked-help" class="mt-2 text-sm text-slate-600">{t('vmd.cloneLinkedHelp')}</p>{/if}
-			{#if alive}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneLiveHelp')}</p>{/if}
+			{#if alive && !vm.container}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneLiveHelp')}</p>{/if}
 			{#if hibernated}<p class="mt-2 text-sm text-slate-600">{t('vmd.cloneHibernatedHelp')}</p>{/if}
 		{/if}
 	</section>

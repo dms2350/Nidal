@@ -409,6 +409,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::StartUpgrade(ver) => v(node.start_upgrade(&ver).await?)?,
         Call::ListImages => v(node.list_images().await?)?,
         Call::CreateInstance(s) | Call::CreateContainer(s) => v(node.create_instance(&s).await?)?,
+        Call::FormatDataDisk { id, slot } => v(node.format_data_disk(id, slot).await?)?,
         Call::Start(s) | Call::StartContainer(s) => v(node.start(&s).await?)?,
         Call::Shutdown { id, timeout_ms } => {
             v(node.shutdown(id, Duration::from_millis(timeout_ms)).await?)?

@@ -270,6 +270,11 @@ impl NodeApi for FakeNode {
         Ok(())
     }
 
+    async fn format_data_disk(&self, _id: Uuid, slot: u8) -> anyhow::Result<()> {
+        self.record(&format!("format_data_disk {slot}"));
+        Ok(())
+    }
+
     async fn start(&self, spec: &InstanceSpec) -> anyhow::Result<()> {
         self.record("start");
         if let Some(cpu) = &spec.cpu {

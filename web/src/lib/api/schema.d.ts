@@ -2708,6 +2708,10 @@ export interface components {
             wait_secs: number;
         };
         AddDiskRequest: {
+            /** @description Solo en un contenedor, y obligatoria: la carpeta donde se monta, como `/srv/datos`. */
+            mount?: string | null;
+            /** @description Solo en un contenedor. */
+            read_only?: boolean;
             /**
              * Format: int32
              * @description 1 a 2048.
@@ -3259,6 +3263,11 @@ export interface components {
              */
             discard: boolean;
             /**
+             * @description En un disco de datos de un contenedor, la carpeta donde se monta. En una VM no hay.
+             * @default null
+             */
+            mount: string | null;
+            /**
              * Format: int32
              * @description Límites, en operaciones por segundo (1 a 1000000); `null`, sin límite.
              * @default null
@@ -3270,6 +3279,11 @@ export interface components {
              * @default null
              */
             read_mbps: number | null;
+            /**
+             * @description En un disco de datos de un contenedor, montarlo sin poder escribir.
+             * @default false
+             */
+            read_only: boolean;
             /**
              * @description Que el invitado lo vea como SSD; solo con el bus SATA.
              * @default false

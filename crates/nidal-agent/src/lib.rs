@@ -142,7 +142,13 @@ impl Agent {
     }
 
     async fn qmp(&self, id: Uuid) -> anyhow::Result<Qmp<UnixStream>> {
-        Ok(Qmp::connect_unix(&self.vm_run_dir(id).join("qmp.sock")).await?)
+        // El de un contenedor es el del programa que sirve sus discos: entiende las órdenes de disco de QEMU.
+        let sock = if self.is_container(id) {
+            "disk-qmp.sock"
+        } else {
+            "qmp.sock"
+        };
+        Ok(Qmp::connect_unix(&self.vm_run_dir(id).join(sock)).await?)
     }
 
     async fn qmp_cmd(&self, id: Uuid, cmd: &str) -> anyhow::Result<Value> {
@@ -192,6 +198,7 @@ impl Agent {
         let mut slots = storage::vm_disks(&self.data_dir, id);
         slots.retain(|slot| !skip.contains(slot));
         let r = if systemd::is_active(id).await? {
+            self.settle(id).await;
             backup::live(
                 &storage::instance_dir(&self.data_dir, id),
                 dir,
@@ -1199,6 +1206,15 @@ impl NodeApi for Agent {
         r
     }
 
+    async fn format_data_disk(&self, id: Uuid, slot: u8) -> anyhow::Result<()> {
+        if systemd::is_active(id).await? {
+            bail!("apaga el contenedor para añadirle un disco");
+        }
+        let disk = data_disk_path(&self.data_dir, id, slot)?;
+        let r = self.format_disk_of(id, &disk).await;
+        r.map_err(|e| ContainerError(format!("no se pudo preparar el disco: {e:#}")).into())
+    }
+
     async fn resize_data_disk(&self, id: Uuid, slot: u8, size_gb: u32) -> anyhow::Result<()> {
         let disk = data_disk_path(&self.data_dir, id, slot)?;
         if !systemd::is_active(id).await? {
@@ -1237,7 +1253,8 @@ impl NodeApi for Agent {
     }
 
     async fn set_disk_options(&self, spec: &InstanceSpec, slot: u8) -> anyhow::Result<()> {
-        if !systemd::is_active(spec.id).await? {
+        // De un contenedor en marcha solo cambia si entra en las copias.
+        if spec.container.is_some() || !systemd::is_active(spec.id).await? {
             return Ok(());
         }
         let options = disk_options_at(&spec.disk_options, slot);
@@ -1482,10 +1499,11 @@ impl NodeApi for Agent {
         match op {
             SnapshotOp::Create => {
                 drop(qmp);
+                self.settle(id).await;
                 self.snapshot_live(id, name, false).await?;
             }
             SnapshotOp::Delete => {
-                let blocks = qmp.execute("query-block", None).await?;
+                let blocks = backup::blocks(&mut qmp).await?;
                 for device in disks {
                     let has = blocks
                         .as_array()
@@ -1616,6 +1634,7 @@ impl NodeApi for Agent {
             if linked {
                 bail!("un clon enlazado exige la VM origen apagada");
             }
+            self.settle(src).await;
             Some((self.qmp(src).await?, qga.as_path()))
         } else {
             None
@@ -1735,7 +1754,7 @@ impl NodeApi for Agent {
             Some(_) => self.s3_bases(id, chain.job),
             None => backup::store_dir(&self.data_dir, store).await?,
         };
-        let blocks = self.qmp(id).await?.execute("query-block", None).await?;
+        let blocks = backup::blocks(&mut self.qmp(id).await?).await?;
         let names: Vec<_> = storage::vm_disks(&self.data_dir, id)
             .into_iter()
             .filter_map(|slot| backup::base_of(&blocks, &dir, &format!("disk{slot}"), chain))

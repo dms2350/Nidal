@@ -450,6 +450,27 @@ pub(crate) fn bitmap(chain: &BackupChain, file: &str) -> String {
     format!("nidal-{}-{file}", chain.job)
 }
 
+/// `query-block`. El programa que sirve los discos de un contenedor lo da vacío: los suyos son nodos con ese nombre.
+pub(crate) async fn blocks(qmp: &mut Qmp<UnixStream>) -> Result<Value, crate::qmp::QmpError> {
+    let blocks = qmp.execute("query-block", None).await?;
+    if blocks.as_array().is_some_and(|b| !b.is_empty()) {
+        return Ok(blocks);
+    }
+    let nodes = qmp.execute("query-named-block-nodes", None).await?;
+    Ok(as_devices(&nodes))
+}
+
+fn as_devices(nodes: &Value) -> Value {
+    let disk = |n: &&Value| {
+        let slot = n["node-name"].as_str().and_then(|n| n.strip_prefix("disk"));
+        slot.is_some_and(|s| s.parse::<u8>().is_ok())
+    };
+    let nodes = nodes.as_array().into_iter().flatten().filter(disk);
+    nodes
+        .map(|n| json!({ "device": n["node-name"], "inserted": n }))
+        .collect()
+}
+
 /// Mapas de bits de `device` según `query-block`.
 fn bitmaps<'a>(blocks: &'a Value, device: &str) -> impl Iterator<Item = &'a str> {
     blocks
@@ -478,7 +499,7 @@ pub(crate) async fn drop_bitmaps(
     chain: &BackupChain,
     which: impl Fn(&str) -> bool,
 ) -> Result<(), crate::qmp::QmpError> {
-    let blocks = qmp.execute("query-block", None).await?;
+    let blocks = blocks(qmp).await?;
     let prefix = bitmap(chain, "");
     for device in blocks.as_array().into_iter().flatten() {
         let device = device["device"].as_str().unwrap_or_default();
@@ -554,7 +575,7 @@ pub(crate) async fn copy_to_temps(
 ) -> Result<Vec<(Temp, Option<String>)>, StorageError> {
     let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
     release_leftovers(qmp).await.map_err(qerr)?;
-    let blocks = qmp.execute("query-block", None).await.map_err(qerr)?;
+    let blocks = blocks(qmp).await.map_err(qerr)?;
     let mut temps = vec![];
     let mut targets = vec![];
     let mut need = 0;

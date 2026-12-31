@@ -1,13 +1,15 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
-	import { api, ApiError, errorText, type Instance, type NetworkView } from '#lib/api/client.ts';
+	import { onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { api, ApiError, errorText, type DiskOptions, type Instance, type NetworkView, type SharedFolder } from '#lib/api/client.ts';
 	import { buildConfig, configForm } from '#lib/container.ts';
 	import { toGb, toMb } from '#lib/format.ts';
+	import { can } from '#lib/session.svelte.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import ContainerFields from '#lib/components/ContainerFields.svelte';
 
 	/** Recursos, red y opciones de un contenedor. */
-	let { vm, networks, onchange, onerror }: { vm: Instance; networks: NetworkView[]; onchange: () => Promise<void>; onerror: (message: string | null) => void } = $props();
+	let { vm, networks, moveTargets, onchange, onerror }: { vm: Instance; networks: NetworkView[]; /** Almacenes a los que se pueden llevar los discos. */ moveTargets: string[]; onchange: () => Promise<void>; onerror: (message: string | null) => void } = $props();
 
 	let off = $derived(vm.observed_state === 'stopped');
 	// Copia para editar: no la pisa la recarga de cada 5 s.
@@ -65,6 +67,54 @@
 			busy = false;
 		}
 	}
+
+	let folders = $state.raw<SharedFolder[]>([]);
+	onMount(() => {
+		if (can('Sys.Modify') && can('Sys.Audit')) api<SharedFolder[]>('GET', `/api/nodes/${vm.node}/folders`).then((x) => (folders = x), () => {});
+	});
+	let disk = $state({ size: 8, mount: '', readOnly: false });
+	let folder = $state({ name: '', readOnly: false });
+	let store = $state('');
+	let free = $derived(folders.filter((x) => !vm.folders.some((o) => o.name === x.name)));
+
+	/** Lo que se hace en la lista de discos y carpetas. */
+	async function act(run: () => Promise<unknown>) {
+		busy = true;
+		saved = null;
+		onerror(null);
+		try {
+			await run();
+			await onchange();
+			f.diskGb = vm.disk_gb;
+		} catch (err) {
+			onerror(errorText(err));
+		} finally {
+			busy = false;
+		}
+	}
+	const url = () => `/api/instances/${vm.id}`;
+	/** El servidor las da siempre enteras. */
+	const setDisk = (slot: number, options: Partial<DiskOptions>) => act(() => api('PATCH', `${url()}/disks/${slot}`, { options }));
+	const grow = (slot: number, size_gb: number) => act(() => api('PATCH', `${url()}/disks/${slot}`, { size_gb }));
+	const addDisk = (e: SubmitEvent) => {
+		e.preventDefault();
+		act(async () => {
+			await api('POST', `${url()}/disks`, { size_gb: disk.size, mount: disk.mount.trim(), read_only: disk.readOnly });
+			disk = { size: 8, mount: '', readOnly: false };
+		});
+	};
+	const setFolders = (list: { name: string; read_only?: boolean }[]) => act(() => api('PATCH', url(), { folders: list }));
+	const addFolder = (e: SubmitEvent) => {
+		e.preventDefault();
+		setFolders([...vm.folders, { name: folder.name, read_only: folder.readOnly }]).then(() => (folder = { name: '', readOnly: false }));
+	};
+	const move = (e: SubmitEvent) => {
+		e.preventDefault();
+		act(async () => {
+			const task = await api<{ task_id: string }>('POST', `${url()}/move-store`, { store });
+			await goto(`/tasks/${task.task_id}`);
+		});
+	};
 </script>
 
 <section class="card mt-4" aria-labelledby="res-h">
@@ -83,6 +133,53 @@
 			{#if saved === 'res'}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
 		</div>
 	</form>
+</section>
+
+<section class="card mt-4" aria-labelledby="disks-h">
+	<h2 id="disks-h">{t('ct.disks')}</h2>
+	{#if !off}<p class="text-sm text-slate-600">{t('ct.disksOff')}</p>{/if}
+	<ul class="mt-2 divide-y divide-slate-100 text-sm">
+		<li class="py-2"><span class="font-medium">{t('ct.rootDisk')}</span> · {vm.disk_gb} GB · <code>/</code> · {vm.store === 'local' ? t('new.localDisk') : vm.store}</li>
+		{#each vm.data_disks as d (d.slot)}
+			<li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+				<span class="mr-auto"><span class="font-medium">{t('ct.disk', { slot: d.slot })}</span></span>
+				<label class="flex items-center gap-2">{t('ct.mountShort')} <input class="input w-44 font-mono" value={d.options?.mount} disabled={busy || !off} onchange={(e) => setDisk(d.slot, { ...d.options, mount: e.currentTarget.value.trim() })} /></label>
+				<label class="flex items-center gap-2">GB <input type="number" class="input w-20" min={d.size_gb} max="2048" value={d.size_gb} disabled={busy || !off} onchange={(e) => grow(d.slot, e.currentTarget.valueAsNumber)} /></label>
+				<label class="flex items-center gap-2"><input type="checkbox" checked={d.options?.backup} disabled={busy} onchange={(e) => setDisk(d.slot, { ...d.options, backup: e.currentTarget.checked })} /> {t('ct.inBackups')}</label>
+				<label class="flex items-center gap-2"><input type="checkbox" checked={d.options?.read_only} disabled={busy || !off} onchange={(e) => setDisk(d.slot, { ...d.options, read_only: e.currentTarget.checked })} /> {t('ct.readOnly')}</label>
+				<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {t('ct.disk', { slot: d.slot })}" disabled={busy || !off} onclick={() => confirm(t('ct.confirmRemoveDisk', { slot: d.slot, name: vm.name })) && act(() => api('DELETE', `${url()}/disks/${d.slot}`))}>{t('users.remove')}</button>
+			</li>
+		{/each}
+		{#each vm.folders as x (x.name)}
+			<li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+				<span class="mr-auto">{t('ct.folderAt', { name: x.name })}{x.read_only ? ` · ${t('hw.readOnly')}` : ''}</span>
+				<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {x.name}" disabled={busy || !off} onclick={() => setFolders(vm.folders.filter((o) => o.name !== x.name))}>{t('users.remove')}</button>
+			</li>
+		{/each}
+	</ul>
+	{#if vm.data_disks.length < 3}
+		<form class="mt-2 flex flex-wrap items-end gap-3 text-sm" onsubmit={addDisk}>
+			<label>{t('new.diskGib')}<input type="number" class="input mt-1 w-24" min="1" max="2048" required bind:value={disk.size} /></label>
+			<label>{t('ct.mount')}<input class="input mt-1 font-mono" required placeholder="/srv/datos" bind:value={disk.mount} aria-describedby="mount-help" /></label>
+			<label class="flex items-center gap-2 py-2"><input type="checkbox" bind:checked={disk.readOnly} /> {t('ct.readOnly')}</label>
+			<button class="btn" disabled={busy || !off}>{t('ct.addDisk')}</button>
+			<p id="mount-help" class="w-full text-xs text-slate-600">{t('ct.mountHelp')}</p>
+		</form>
+	{/if}
+	{#if free.length}
+		<form class="mt-3 flex flex-wrap items-end gap-3 text-sm" onsubmit={addFolder}>
+			<label>{t('hw.folder')}<select class="input mt-1" required bind:value={folder.name}><option value="" disabled>{t('hw.chooseFolder')}</option>{#each free as x (x.name)}<option value={x.name}>{x.name} · {x.path}</option>{/each}</select></label>
+			<label class="flex items-center gap-2 py-2"><input type="checkbox" bind:checked={folder.readOnly} /> {t('ct.readOnly')}</label>
+			<button class="btn" disabled={busy || !off || vm.folders.length >= 4}>{t('ct.addFolder')}</button>
+			<p class="w-full text-xs text-slate-600">{t('ct.folderHelp')}</p>
+		</form>
+	{/if}
+	{#if moveTargets.length && can('Datastore.Allocate')}
+		<form class="mt-3 flex flex-wrap items-end gap-3 text-sm" onsubmit={move}>
+			<label>{t('vmd.moveDisks')}<select class="input mt-1" required bind:value={store}><option value="" disabled>{t('vmd.chooseStore')}</option>{#each moveTargets as x (x)}<option value={x}>{x === 'local' ? t('new.localDisk') : x}</option>{/each}</select></label>
+			<button class="btn" disabled={busy || !off}>{t('vmd.move')}</button>
+		</form>
+	{/if}
 </section>
 
 <section class="card mt-4" aria-labelledby="net-h">

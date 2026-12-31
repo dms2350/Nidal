@@ -161,6 +161,16 @@ pub async fn start_folder(
     launch(&unit, &description, &properties, VIRTIOFSD_BIN, &args).await
 }
 
+pub(crate) async fn main_pid(id: Uuid) -> anyhow::Result<String> {
+    let svc = format!("{}.service", unit_name(id));
+    let pid = run("systemctl", &["show", &svc, "-p", "MainPID", "--value"]).await?;
+    let pid = pid.trim();
+    if pid.is_empty() || pid == "0" {
+        bail!("{svc} no está en marcha");
+    }
+    Ok(pid.to_owned())
+}
+
 fn alive(state: &str) -> bool {
     matches!(state, "active" | "deactivating")
 }
@@ -215,12 +225,34 @@ pub async fn last_log(unit: &str) -> String {
 pub(crate) async fn process_log(unit: &str) -> String {
     let of = format!("_SYSTEMD_UNIT={unit}.service");
     let out = Command::new("journalctl")
-        .args([&of, "-n", "4", "-o", "cat", "--no-pager"])
+        .args([
+            &of,
+            "-n",
+            "40",
+            "-o",
+            "json",
+            "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID",
+            "--no-pager",
+        ])
         .output();
     out.await.map_or(String::new(), |o| {
         let text = String::from_utf8_lossy(&o.stdout);
-        text.trim().replace('\n', " / ")
+        last_run(&text)
     })
+}
+
+/// Los mensajes del último arranque, de lo que da `journalctl -o json`.
+fn last_run(json: &str) -> String {
+    let lines: Vec<serde_json::Value> = json
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let run = lines.last().map(|l| l["_SYSTEMD_INVOCATION_ID"].clone());
+    let of_run = lines
+        .iter()
+        .filter(|l| Some(&l["_SYSTEMD_INVOCATION_ID"]) == run.as_ref());
+    let text: Vec<_> = of_run.filter_map(|l| l["MESSAGE"].as_str()).collect();
+    text.join("\n")
 }
 
 /// Para la VM, su TPM y sus carpetas; si no existen (ya terminaron) no es un error.
@@ -331,6 +363,18 @@ mod tests {
                 Uuid::parse_str("77777777-2222-3333-4444-555555555555").unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn keeps_only_the_last_run() {
+        let l = |id: &str, m: &str| {
+            format!("{{\"_SYSTEMD_INVOCATION_ID\":\"{id}\",\"MESSAGE\":\"{m}\"}}\n")
+        };
+        assert_eq!(
+            last_run(&(l("a", "viejo") + &l("b", "uno") + &l("b", "dos"))),
+            "uno\ndos"
+        );
+        assert_eq!(last_run(""), "");
     }
 
     #[test]
