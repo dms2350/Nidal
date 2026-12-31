@@ -1,6 +1,6 @@
 # Nidal: plan de la v0.59 (carpetas del nodo, USB y PCI)
 
-> Fecha: 2026-12-29. Punto de partida: v0.58.0. Estado: las carpetas y la lista de PCI están programadas; pasar un PCI a una VM espera al PC de pruebas.
+> Fecha: 2026-12-29. Punto de partida: v0.58.0. Estado: las carpetas y la lista de PCI salen en la v0.59.0; pasar un PCI a una VM espera al PC de pruebas.
 > Objetivo: dar a una VM algo de su nodo: una carpeta, un USB o una tarjeta PCI.
 
 ## Qué hay ya

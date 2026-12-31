@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.58.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.59.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -29,7 +29,7 @@ Nidal apunta a ser una plataforma de virtualización completa. Llega paso a paso
 
 | | Nidal hoy | Nidal próximamente ([hoja de ruta](#hoja-de-ruta)) |
 |---|---|---|
-| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de la VM entera (discos, variables UEFI, TPM y, si quieres, memoria), varios discos y tarjetas de red por VM (se añaden, quitan y cambian de red en caliente), IP fija que se puede cambiar, modelo de CPU elegible, TPM virtual y Secure Boot, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | — |
+| Máquinas virtuales | KVM con interfaz web, API, CLI, consolas, recursos en caliente, instantáneas de la VM entera (discos, variables UEFI, TPM y, si quieres, memoria), varios discos y tarjetas de red por VM (se añaden, quitan y cambian de red en caliente), IP fija que se puede cambiar, modelo de CPU elegible, TPM virtual y Secure Boot, carpetas del nodo compartidas con las VMs, mover discos entre almacenamientos, plantillas, clones completos (también de una VM encendida) y enlazados, e importación desde VMware (OVA/VMDK) | — |
 | Almacenamiento | Discos qcow2, en el disco local, en LVM-thin o en NFS, y la salud de los discos físicos de cada nodo | Más tipos |
 | Red | Redes internas con NAT y DHCP (aisladas entre sí), puente a la red local, redes VLAN, cortafuegos de entrada y salida por VM y reglas para todo el centro de datos | — |
 | Copias de seguridad | Copias en caliente (todos los discos en el mismo instante, con el invitado congelado si tiene Guest Agent, junto con las variables UEFI y el TPM) y programadas con retención, completas o incrementales, comprobar que una copia no está dañada (también de forma programada), restaurar sobre la VM o como VM nueva, copia a imagen, almacenes NFS o S3 fuera del host | Cifrado |
@@ -87,7 +87,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.58.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.59.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -290,6 +290,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.57.1**: certificado propio. En «Certificado» se pone uno de una autoridad conocida, con su clave, para que el navegador entre sin avisos. Sale al entrar por uno de sus nombres; por la IP sigue saliendo el de Nidal, así que la CLI y los nodos no notan nada. Vale desde la siguiente conexión, sin reiniciar, y la página dice hasta cuándo dura. Nidal no lo pide ni lo renueva solo: lo puede hacer otro programa con la API (`PUT /api/certificate`).
 - **v0.57.2**: avisos claros cuando un equipo no puede encender VMs. Si falta `/dev/kvm`, casi siempre porque la virtualización está desactivada en la BIOS (SVM en AMD, VT-x en Intel), Nidal lo dice al encender, en el historial, en el resumen, en «Nodos» y con un aviso, en vez de «error interno». Una VM con inicio automático que no se pudo encender ya no sale como apagada desde dentro. Y la página «Sistema» deja de llenar el registro con errores de `nidal-upgrade.service`.
 - **v0.58.0**: réplica de una VM en otro nodo, sin almacén compartido. En «Réplica» se elige la VM, el nodo que guarda la copia y cada cuántos minutos. La primera viaja entera y después solo lo que cambió, también tras apagar la VM. Si su nodo se rompe, «Encender aquí» la arranca en el otro con los discos de la última réplica; se pierde lo escrito después. Una VM replicada también se puede proteger con alta disponibilidad: entonces se enciende sola a los 2 minutos, salvo que la réplica sea vieja. El nodo averiado, al volver, para su VM, aparta sus discos sin borrarlos y pasa a guardar la réplica. Migrar una VM apagada al nodo que guarda su réplica manda solo lo que falta. Es para VMs con los discos en la carpeta local de su nodo, y todos los nodos tienen que estar en esta versión.
+- **v0.59.0**: carpetas compartidas del nodo en las VMs. En «Carpetas compartidas» de un nodo se elige qué carpetas suyas se ofrecen; en «Hardware» de cada VM apagada se añaden, para leer y escribir o solo para leer, y dentro se montan sin pasar por la red (virtiofs). Las carpetas del sistema del nodo no se pueden compartir. Con una carpeta, la VM no se hiberna, no se lleva a otro nodo ni tiene alta disponibilidad, y su RAM solo cambia con ella apagada. Está probado con Linux dentro de la VM; con Windows, que necesita WinFsp y los controladores virtio-win, todavía no. Además, «Dispositivos PCI» enseña las tarjetas de cada nodo con su grupo IOMMU: es solo para verlas, pasar una a una VM todavía no se puede. El paquete trae ahora `virtiofsd`.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
