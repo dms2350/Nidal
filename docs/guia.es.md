@@ -1,0 +1,78 @@
+# Guía de instalación y primeros pasos
+
+*[Read in English](guide.en.md)*
+
+De un equipo vacío a una VM en marcha y con copia. Al final está lo que [no se ha probado](#qué-no-está-probado): léelo antes de confiarle algo importante. Nidal es experimental.
+
+## 1. Lo que hace falta
+
+- Un equipo x86_64 de 64 bits con virtualización (casi todos desde 2010) y un disco de 16 GB o más, que **se borra entero**.
+- 4 GB de RAM como mínimo. Cada VM usa la suya: con 16 GB caben varias.
+- Cable de red. El instalador no configura wifi.
+- Un USB de 2 GB o más, y monitor y teclado solo para instalar.
+
+## 2. Preparar la BIOS
+
+Al encender, entra en la BIOS o UEFI (suele ser Supr, F2 o F10) y activa la virtualización:
+
+| Procesador | Cómo se llama | Dónde suele estar |
+|---|---|---|
+| AMD | SVM Mode | Avanzado, configuración de la CPU, u «OC» |
+| Intel | Intel Virtualization Technology o VT-x | Avanzado, configuración de la CPU |
+
+Sin ella Nidal se instala, pero no enciende ninguna VM y lo avisa en el resumen. El IOMMU (AMD-Vi o VT-d) solo sirve para dar tarjetas PCI a una VM, que Nidal todavía no hace: no lo necesitas.
+
+## 3. Instalar
+
+1. Descarga la ISO y `SHA256SUMS` de la [última versión](https://github.com/dms2350/Nidal/releases/latest), y comprueba que llegó bien: `sha256sum -c SHA256SUMS --ignore-missing`. En Windows, `Get-FileHash` y compara a ojo.
+2. Grábala en el USB con balenaEtcher, con Rufus en **modo DD**, o con `dd`.
+3. Arranca desde el USB y contesta: teclado, disco, red, nombre, zona horaria y contraseña. Con DHCP vale para empezar; para un servidor es mejor una IP fija.
+4. Confirma escribiendo el nombre del disco. Al terminar, quita el USB y reinicia.
+5. La pantalla enseña la dirección: `https://<ip>:8443`. Ábrela desde otro equipo. El navegador avisa porque el certificado lo firma tu propio Nidal: acepta la excepción. Entra como `admin` con la contraseña que pusiste.
+
+¿Ya tienes un Debian 13 o un Ubuntu 24.04? Instala el `.deb`: está en el [README](../README.es.md#instalar-en-un-debian-13--ubuntu-2404-existente).
+
+## 4. La primera VM
+
+La forma rápida es una imagen «cloud», un Linux ya instalado:
+
+1. Descarga en tu equipo la de [Debian 13](https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2).
+2. En «Imágenes», en «Importar un disco», elige el fichero, ponle de nombre `debian-13` y pulsa «Subir e importar».
+3. «Crear VM»: elige esa imagen. El siguiente paso enseña lo que tiene libre el equipo y propone un tamaño.
+4. En «Acceso», pega tu clave pública SSH. Si no tienes ninguna, `ssh-keygen -t ed25519` la crea; la pública es el fichero que acaba en `.pub`. **Sin clave no podrás entrar** en una imagen cloud: no trae contraseña.
+5. Crea la VM. En menos de un minuto su ficha enseña la IP: `ssh nidal@<ip>`.
+
+Con la red `default`, la VM sale a internet pero solo se llega a ella desde el propio nodo. Para verla desde tu red como un equipo más, elige la red `lan` al crearla.
+
+Para instalar desde una ISO (Windows, por ejemplo), súbela en «Imágenes» y elígela en «Crear VM». Windows necesita además la ISO `virtio-win` como segundo CD si quieres sus controladores rápidos.
+
+## 5. Copias de seguridad
+
+1. En la ficha de la VM, haz una copia. No hace falta apagarla.
+2. En «Copias», crea una tarea programada: qué días, a qué hora y cuántas guardar.
+3. **Una copia en el mismo disco no salva de un disco roto.** Añade en «Almacenes» un NFS, un S3 u otro disco, y elígelo en la tarea.
+4. Prueba a restaurar antes de necesitarlo: en «Copias», «Como VM nueva» no toca la original.
+
+## 6. Actualizar
+
+«Acerca de» avisa cuando hay una versión nueva y la instala con un botón. Las VMs siguen encendidas; la web se corta unos segundos. Antes de cambiar la base de datos se guarda una copia en `/var/lib/nidal/backups`. Las actualizaciones de Debian están en la ficha del nodo. Con varios nodos, actualízalos todos.
+
+## 7. Problemas frecuentes
+
+| Qué pasa | Qué hacer |
+|---|---|
+| «Este equipo no puede encender VMs: falta /dev/kvm» | Activa SVM o VT-x en la BIOS (paso 2). Si Nidal está dentro de otra VM, activa la virtualización anidada |
+| Se desactivó sola | La pila de la placa puede estar gastada: si el reloj también se atrasa, cámbiala |
+| La web no abre | Comprueba el `https://` y el puerto 8443. En el nodo: `systemctl status nidal-server` y `journalctl -u nidal-server -n 50` |
+| «No queda memoria en el nodo» | Apaga otra VM o baja la RAM de esta. Nidal reserva algo para el equipo |
+| No entro por SSH en la VM | Usa el usuario `nidal` y la clave que pegaste. En la red `default`, entra desde el nodo |
+| La VM no tiene IP en la red `lan` | La da tu router. Dentro de Hyper-V o VirtualBox hay que permitir otras MAC: está en el [README](../README.es.md#instalar-desde-la-iso) |
+| Olvidé la contraseña y soy el único administrador | Todavía no hay forma de cambiarla sin entrar. Ten un segundo administrador |
+| Perdí el teléfono del doble factor | Usa una clave de recuperación o, en el nodo, `nidal-server --remove-2fa <usuario>` |
+
+## Qué no está probado
+
+- Instalar en un equipo real se ha hecho una vez, en un Ryzen 5 con arranque BIOS. Con UEFI, solo en máquinas virtuales.
+- Varios servidores reales a la vez: la réplica, la migración en vivo y la alta disponibilidad se prueban con dos nodos en un mismo equipo o en máquinas virtuales.
+- Instalar un Windows completo, y las carpetas compartidas en Windows.
+- Cientos de VMs encendidas a la vez. Con 500 apagadas, la web y la API responden bien.

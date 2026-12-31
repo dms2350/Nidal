@@ -45,6 +45,13 @@ impl IntoResponse for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
+        // SQLITE_FULL: el usuario lo puede arreglar.
+        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("13") {
+            error!("base de datos: {e}");
+            return ApiError::Conflict(
+                "el disco del nodo está lleno: no se ha guardado nada. Haz sitio y repítelo".into(),
+            );
+        }
         ApiError::Internal(e.to_string())
     }
 }
@@ -60,6 +67,21 @@ impl From<anyhow::Error> for ApiError {
         }
         ApiError::Internal(format!("{e:#}"))
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_full_disk_is_told() {
+    let app = crate::testutil::TestApp::new().await;
+    let small = "PRAGMA max_page_count = 1";
+    sqlx::query(small).execute(&app.pool).await.unwrap();
+    let big = "UPDATE projects SET notes = hex(zeroblob(1000000))";
+    let e = sqlx::query(big).execute(&app.pool).await.unwrap_err();
+    let e = ApiError::from(e);
+    assert!(
+        matches!(&e, ApiError::Conflict(m) if m.contains("lleno")),
+        "{e:?}"
+    );
 }
 
 impl ApiError {

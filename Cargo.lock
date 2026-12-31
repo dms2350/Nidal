@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-agent"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-cli"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-common"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2199,7 +2199,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-control"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2237,7 +2237,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-installer"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "insta",
@@ -2251,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-server"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "axum",
