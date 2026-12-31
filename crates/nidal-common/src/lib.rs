@@ -31,7 +31,27 @@ pub use validate::{
 
 use serde::{Deserialize, Serialize};
 
+/// MiB de RAM como los enseña la web: 1536 → `1,5 GB`, con dos decimales como mucho.
+pub fn gb(mib: u64) -> String {
+    let n = format!("{:.2}", mib as f64 / 1024.0);
+    let n = n.trim_end_matches('0').trim_end_matches('.');
+    format!("{} GB", n.replace('.', ","))
+}
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+#[test]
+fn memory_is_shown_in_gb() {
+    for (mib, text) in [
+        (512, "0,5 GB"),
+        (1024, "1 GB"),
+        (700, "0,68 GB"),
+        (10_240, "10 GB"),
+    ] {
+        assert_eq!(gb(mib), text);
+    }
+}
 
 /// Así empieza la línea del registro con la contraseña inicial de `admin`: la web no la enseña.
 pub const ADMIN_PASSWORD_LOG: &str = "usuario admin creado con contraseña aleatoria";

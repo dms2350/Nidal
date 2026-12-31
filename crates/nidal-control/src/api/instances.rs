@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use nidal_common::{
     CloudInit, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display,
     FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB,
-    NicSpec, ObservedState, ShutdownTimeout, StopPlan, UpdateInstanceRequest, is_image_name,
+    NicSpec, ObservedState, ShutdownTimeout, StopPlan, UpdateInstanceRequest, gb, is_image_name,
     is_iso_name, is_shared_store, is_thin_pool, validate, validate_cloud_init, validate_update,
 };
 use serde::de::DeserializeOwned;
@@ -40,6 +40,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_instances, create_instance))
         .routes(routes!(get_instance, update_instance, delete_instance))
         .routes(routes!(get_cloud_init, set_cloud_init))
+        .routes(routes!(capacity))
         .routes(routes!(start_instance))
         .routes(routes!(stop_instance))
         .routes(routes!(pause_instance))
@@ -107,12 +108,16 @@ pub(crate) fn pick_node(free: &[(String, u64)]) -> Option<&str> {
 }
 
 /// ¿Tiene el nodo la imagen y la ISO extra que pide la VM?
-async fn has_images(node: &dyn nidal_common::NodeApi, req: &CreateInstanceRequest) -> bool {
+async fn has_images(
+    node: &dyn nidal_common::NodeApi,
+    image: &str,
+    extra_iso: Option<&str>,
+) -> bool {
     let Ok(imgs) = node.list_images().await else {
         return false;
     };
     let has = |n: &str| imgs.iter().any(|i| i.name == n);
-    has(&req.image) && req.extra_iso.as_deref().is_none_or(has)
+    has(image) && extra_iso.is_none_or(has)
 }
 
 async fn has_pool(node: &dyn nidal_common::NodeApi, pool: &str) -> bool {
@@ -167,7 +172,7 @@ async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String
             .iter()
             .find(|(id, _)| id == want)
             .ok_or_else(|| ApiError::NotFound(format!("el nodo {want} no existe")))?;
-        if id != "local" && !has_images(node.as_ref(), req).await {
+        if id != "local" && !has_images(node.as_ref(), &req.image, req.extra_iso.as_deref()).await {
             return Err(ApiError::Conflict(format!(
                 "el nodo {} no tiene la imagen {}",
                 s.node_name(want).await,
@@ -176,16 +181,28 @@ async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String
         }
         return Ok(id.clone());
     }
+    let (iso, store) = (req.extra_iso.as_deref(), req.store.as_deref());
+    Ok(auto_node(s, &req.image, iso, store).await)
+}
+
+/// El nodo que se elige solo: el de más memoria libre con las imágenes y el pool que hacen falta.
+async fn auto_node(
+    s: &AppState,
+    image: &str,
+    extra_iso: Option<&str>,
+    store: Option<&str>,
+) -> String {
+    let nodes = s.all_nodes();
     if nodes.len() == 1 {
-        return Ok("local".into());
+        return "local".into();
     }
     // shortcut: pregunta a los nodos uno tras otro; con muchos nodos, hacerlo en paralelo.
     let mut free = Vec::new();
     for (id, node) in nodes {
-        if id != "local" && !has_images(node.as_ref(), req).await {
+        if id != "local" && !has_images(node.as_ref(), image, extra_iso).await {
             continue;
         }
-        let pool = req.store.as_deref().filter(|store| is_thin_pool(store));
+        let pool = store.filter(|store| is_thin_pool(store));
         if let Some(pool) = pool
             && !has_pool(node.as_ref(), pool).await
         {
@@ -195,7 +212,7 @@ async fn choose_node(s: &AppState, req: &CreateInstanceRequest) -> Result<String
             free.push((id, h.mem_available));
         }
     }
-    Ok(pick_node(&free).unwrap_or("local").to_owned())
+    pick_node(&free).unwrap_or("local").to_owned()
 }
 
 pub(crate) async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
@@ -1232,6 +1249,104 @@ fn free_memory_mb(host: &nidal_common::HostCounters, live_mb: u64) -> u64 {
     available.min(unassigned)
 }
 
+/// MiB que se pueden dar a una VM más en `node`, que mide ahora `host`.
+async fn room_for_vm(
+    s: &AppState,
+    node: &dyn nidal_common::NodeApi,
+    host: &nidal_common::HostCounters,
+) -> Result<u64, ApiError> {
+    let live = node.list_live().await?;
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT id, COALESCE(booted_memory_mb, memory_mb) FROM instances")
+            .fetch_all(&s.pool)
+            .await?;
+    let live_mb = rows
+        .iter()
+        .filter(|(id, _)| Uuid::parse_str(id).is_ok_and(|id| live.contains(&id)))
+        .map(|(_, mb)| *mb as u64)
+        .sum();
+    Ok(free_memory_mb(host, live_mb))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+struct CapacityQuery {
+    /// Lo que va a usar la VM: decide qué nodo se elegiría solo.
+    image: Option<String>,
+    extra_iso: Option<String>,
+    store: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct NodeCapacity {
+    /// Id del nodo.
+    node: String,
+    /// El que se elegiría para la VM si no se dice ninguno.
+    auto: bool,
+    /// Zócalos con CPU; 0 si no se sabe.
+    sockets: u32,
+    /// CPUs en total, contando los hilos.
+    cpus: u32,
+    /// RAM del nodo, en MiB.
+    memory_mb: u64,
+    /// La que está libre ahora.
+    memory_free_mb: u64,
+    /// La que se puede dar a una VM para encenderla: sin lo reservado para el nodo ni lo prometido a las
+    /// que están encendidas.
+    memory_vm_mb: u64,
+    /// Bytes libres en su disco local.
+    disk_free: u64,
+}
+
+/// Lo que hay en cada nodo que responde, para elegir los recursos de una VM nueva.
+#[utoipa::path(get, path = "/api/capacity", params(CapacityQuery), responses(
+    (status = 200, body = Vec<NodeCapacity>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Sys.Audit"),
+))]
+async fn capacity(
+    State(s): State<AppState>,
+    u: AuthUser,
+    axum::extract::Query(q): axum::extract::Query<CapacityQuery>,
+) -> Result<Json<Vec<NodeCapacity>>, ApiError> {
+    u.require(Priv::SysAudit, None)?;
+    let some = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+    let (iso, store) = (some(&q.extra_iso), some(&q.store));
+    let image = q.image.unwrap_or_default();
+    let auto = auto_node(&s, &image, iso.as_deref(), store.as_deref());
+    let nodes = s.all_nodes().into_iter();
+    let nodes = nodes.filter(|(id, _)| s.down.since(id).is_none());
+    let ask = nodes.map(|(id, node)| {
+        let s = &s;
+        async move {
+            let all = async {
+                let (info, host) = (node.host_info().await?, node.host_sample().await?);
+                let room = room_for_vm(s, node.as_ref(), &host).await?;
+                Ok::<_, ApiError>(NodeCapacity {
+                    node: id,
+                    auto: false,
+                    sockets: info.sockets,
+                    cpus: info.cpus,
+                    memory_mb: host.mem_total >> 20,
+                    memory_free_mb: host.mem_available >> 20,
+                    memory_vm_mb: room,
+                    disk_free: host.disk_available,
+                })
+            };
+            // Uno que no contesta no sale.
+            tokio::time::timeout(crate::ha::BEAT_TIMEOUT, all)
+                .await
+                .ok()?
+                .ok()
+        }
+    });
+    let (auto, all) = tokio::join!(auto, futures_util::future::join_all(ask));
+    let mut out: Vec<_> = all.into_iter().flatten().collect();
+    for n in &mut out {
+        n.auto = n.node == auto;
+    }
+    Ok(Json(out))
+}
+
 /// 409 si al nodo no le quedan `need_mb`: sin memoria se cuelga el servidor entero, no solo la VM.
 /// El candado se mantiene hasta que la VM arranca, para que dos a la vez no cuenten la misma RAM.
 async fn reserve_memory(
@@ -1245,21 +1360,13 @@ async fn reserve_memory(
         .await;
     let node = s.nodes.read().unwrap().get(node_id).cloned();
     let node = node.ok_or_else(|| ApiError::NotFound(format!("el nodo {node_id} no existe")))?;
-    let live = node.list_live().await?;
-    let rows: Vec<(String, i64)> =
-        sqlx::query_as("SELECT id, COALESCE(booted_memory_mb, memory_mb) FROM instances")
-            .fetch_all(&s.pool)
-            .await?;
-    let live_mb = rows
-        .iter()
-        .filter(|(id, _)| Uuid::parse_str(id).is_ok_and(|id| live.contains(&id)))
-        .map(|(_, mb)| *mb as u64)
-        .sum();
-    let free = free_memory_mb(&node.host_sample().await?, live_mb);
+    let free = room_for_vm(s, node.as_ref(), &node.host_sample().await?).await?;
     if u64::from(need_mb) > free {
         return Err(ApiError::Conflict(format!(
-            "no queda memoria en el nodo {}: hacen falta {need_mb} MiB y quedan {free} MiB libres. Apaga otra VM o baja la RAM de esta",
-            s.node_name(node_id).await
+            "no queda memoria en el nodo {}: hacen falta {} y quedan {} libres. Apaga otra VM o baja la RAM de esta",
+            s.node_name(node_id).await,
+            gb(need_mb.into()),
+            gb(free)
         )));
     }
     Ok(guard)
@@ -1350,7 +1457,7 @@ async fn update_resources(
         return Err(ApiError::Validation(vec![FieldError {
             field: "disk_gb",
             message: format!(
-                "el disco solo puede crecer (ahora tiene {} GiB)",
+                "el disco solo puede crecer (ahora tiene {} GB)",
                 current.disk_gb
             ),
         }]));

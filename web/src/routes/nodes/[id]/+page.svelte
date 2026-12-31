@@ -7,7 +7,7 @@
 	import NodeCharts from '#lib/components/NodeCharts.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { formatBytes, formatPct, formatQemu, formatUptime } from '#lib/format.ts';
+	import { formatBytes, formatPct, formatQemu, formatRam, formatUptime } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let id = $derived(page.params.id ?? '');
@@ -111,7 +111,7 @@
 						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a></td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{vm.vcpus}</td>
-						<td>{vm.memory_mb} MiB</td>
+						<td>{formatRam(vm.memory_mb)}</td>
 					</tr>
 				{/each}
 			</tbody>

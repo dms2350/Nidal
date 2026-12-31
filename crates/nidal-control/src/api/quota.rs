@@ -75,20 +75,33 @@ async fn usage(s: &AppState) -> Result<Usage, ApiError> {
 
 /// Qué recurso pasaría la cuota si se añade `add` a lo usado; solo cuenta lo que crece.
 fn exceeded(q: Quota, used: Usage, add: Usage) -> Option<String> {
+    let plain: fn(u64) -> String = |n| n.to_string();
+    let disk: fn(u64) -> String = |n| format!("{n} GB");
     [
-        ("vCPU", q.vcpus, used.vcpus, add.vcpus, ""),
-        ("RAM", q.memory_mb, used.memory_mb, add.memory_mb, " MiB"),
-        ("disco", q.disk_gb, used.disk_gb, add.disk_gb, " GiB"),
+        ("vCPU", q.vcpus, used.vcpus, add.vcpus, plain),
+        (
+            "RAM",
+            q.memory_mb,
+            used.memory_mb,
+            add.memory_mb,
+            nidal_common::gb,
+        ),
+        ("disco", q.disk_gb, used.disk_gb, add.disk_gb, disk),
     ]
     .into_iter()
-    .find_map(|(what, max, used, add, unit)| {
-        let max = max?;
-        (add > 0 && used + add > max).then(|| {
+    .find_map(
+        |(what, max, used, add, show): (_, _, _, _, fn(u64) -> String)| {
+            let max = max?;
+            (add > 0 && used + add > max).then(|| {
             format!(
-                "se pasaría la cuota de {what} del centro de datos: en uso {used}{unit} de {max}{unit}, pides {add}{unit} más"
+                "se pasaría la cuota de {what} del centro de datos: en uso {} de {}, pides {} más",
+                show(used),
+                show(max),
+                show(add)
             )
         })
-    })
+        },
+    )
 }
 
 /// 409 si sumar `add` a lo asignado pasa la cuota.
@@ -184,7 +197,7 @@ mod tests {
         assert!(
             exceeded(q, used, add(0, 0, 1))
                 .unwrap()
-                .contains("120 GiB de 100 GiB")
+                .contains("120 GB de 100 GB")
         );
     }
 }

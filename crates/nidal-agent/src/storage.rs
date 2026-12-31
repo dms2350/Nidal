@@ -52,9 +52,7 @@ pub enum StorageError {
     Image(#[from] ImageError),
     #[error("salida de qemu-img no válida: {0}")]
     Json(#[from] serde_json::Error),
-    #[error(
-        "el disco pedido ({requested_gb} GiB) es menor que la imagen base ({base_bytes} bytes)"
-    )]
+    #[error("el disco pedido ({requested_gb} GB) es menor que la imagen base ({base_bytes} bytes)")]
     DiskTooSmall { requested_gb: u32, base_bytes: u64 },
     #[error("{0}")]
     NoSpace(String),
@@ -111,10 +109,10 @@ pub(crate) async fn ensure_space(dir: &Path, need: u64) -> Result<(), StorageErr
     let gib = |n: u64| n as f64 / GIB as f64;
     let (dir, free) = (dir.display(), gib(free));
     Err(StorageError::NoSpace(if need == 0 {
-        format!("operación cancelada: en {dir} solo quedan {free:.1} GiB libres")
+        format!("operación cancelada: en {dir} solo quedan {free:.1} GB libres")
     } else {
         format!(
-            "no cabe: hacen falta {:.1} GiB en {dir} y quedan {free:.1} GiB libres (se deja siempre 1 GiB)",
+            "no cabe: hacen falta {:.1} GB en {dir} y quedan {free:.1} GB libres (se deja siempre 1 GB)",
             gib(need)
         )
     }))

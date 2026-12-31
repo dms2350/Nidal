@@ -108,7 +108,7 @@ pub async fn limit(
 pub fn limit_error(field: &'static str, limit: Option<u32>) -> Option<FieldError> {
     limit.filter(|l| *l > MAX_LIMIT).map(|_| FieldError {
         field,
-        message: format!("como mucho {MAX_LIMIT} MiB/s"),
+        message: format!("como mucho {MAX_LIMIT} MB/s"),
     })
 }
 

@@ -861,7 +861,18 @@ mod tests {
         let body = Some(create_body(Some("d")));
         let (st, v) = app.call("POST", "/api/instances", body.clone()).await;
         assert_eq!(st, StatusCode::CONFLICT);
-        assert!(v.to_string().contains("quedan 1536 MiB"), "{v}");
+        assert!(v.to_string().contains("quedan 1,5 GB"), "{v}");
+        // El asistente enseña lo mismo que se comprueba al encender.
+        let url = "/api/capacity?image=debian-13&store=";
+        let (st, c) = app.call("GET", url, None).await;
+        assert_eq!((st, c[0]["auto"].as_bool()), (StatusCode::OK, Some(true)));
+        assert_eq!(
+            (&c[0]["node"], &c[0]["memory_vm_mb"]),
+            (&json!("local"), &json!(1536))
+        );
+        let (_, t) = app.user_with_token("sin-permiso").await;
+        let (st, _) = app.call_as(&t, "GET", url, None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
         let grow = Some(json!({"memory_mb": 4096}));
         let (st, _) = app.call("PATCH", "/api/instances/c", grow).await;
         assert_eq!(st, StatusCode::CONFLICT);

@@ -430,7 +430,7 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     {
         errs.push(FieldError {
             field: "data_disks",
-            message: format!("como mucho {MAX_DATA_DISKS} discos de datos, de 1 a 2048 GiB"),
+            message: format!("como mucho {MAX_DATA_DISKS} discos de datos, de 1 a 2048 GB"),
         });
     }
     if req.extra_nics.len() > MAX_EXTRA_NICS.into() {

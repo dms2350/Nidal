@@ -5,7 +5,7 @@
 	import { api, errorText, type Instance, type NodeEntry, type ObservedState } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { formatIp, formatPct } from '#lib/format.ts';
+	import { formatIp, formatPct, formatRam } from '#lib/format.ts';
 	import Tag from '#lib/components/Tag.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge, { dot, label } from '#lib/components/StateBadge.svelte';
@@ -118,7 +118,7 @@
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>
-						<td>{vm.memory_mb} MiB</td>
+						<td>{formatRam(vm.memory_mb)}</td>
 						<td>{vm.image}</td>
 						{#if multi}<td>{vm.node}</td>{/if}
 						<td class="w-32">

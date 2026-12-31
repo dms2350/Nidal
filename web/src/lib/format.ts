@@ -4,14 +4,24 @@ import { dicts, i18n, t, type Key } from '#lib/i18n/index.svelte.ts';
 /** Coma decimal en español, punto en inglés. */
 const dec = (s: string) => (i18n.lang === 'es' ? s.replace('.', ',') : s);
 
-const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+// Las de siempre, de 1024 en 1024: 1 GB de RAM son 1024 MB, y un disco de 10 GB, 10 × 1024 MB.
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
-/** 1536 → "1,5 KiB". */
+/** La API da la RAM en MiB; la web la enseña y la pide en GB. */
+export const toGb = (mb: number) => mb / 1024;
+export const toMb = (gb: number) => Math.round(gb * 1024);
+
+/** RAM en MiB → "1,5 GB", con dos decimales como mucho. */
+export function formatRam(mb: number): string {
+	return dec(`${Number(toGb(mb).toFixed(2))} GB`);
+}
+
 /** ¿Ven todos los nodos los discos de este almacén? Los de `local` y los de un pool (`grupo/pool`), no. */
 export function isSharedStore(store: string): boolean {
 	return store !== 'local' && !store.includes('/');
 }
 
+/** 1536 → "1,5 KB". */
 export function formatBytes(n: number): string {
 	if (!Number.isFinite(n) || n < 0) return '–';
 	let v = n;

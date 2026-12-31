@@ -1,6 +1,6 @@
-# Nidal: plan de la v0.60 (límites de velocidad y proxy de salida)
+# Nidal: plan de la v0.60 (límites de velocidad, proxy de salida y Crear VM según los recursos)
 
-> Fecha: 2026-12-30. Punto de partida: v0.59.0. Estado: programada. Las dos partes salen en la v0.60.0.
+> Fecha: 2026-12-30. Punto de partida: v0.59.0. Estado: programada. Las tres partes salen en la v0.60.0.
 > Objetivo: que una copia o una migración no se coman el disco y la red del nodo, y que Nidal funcione donde solo se sale a internet por un proxy.
 
 ## 1. Límites de velocidad
@@ -36,6 +36,14 @@
 - Lo que cuesta: el nodo tiene que poder resolver nombres de internet, y el proxy tiene que admitir `CONNECT` a una IP. Muchos solo lo admiten al puerto 443: una descarga por `http://` puede fallar. El error dice qué pasó.
 - El control da el proxy a cada nodo en cada vuelta, como las claves de S3.
 - apt lo recibe en un fichero que solo lee root (`apt-proxy.conf`), con `APT_CONFIG`: la contraseña no sale en la unidad de systemd. Lo que diga `/etc/apt` manda sobre él.
+
+## 3. Crear VM según los recursos
+
+- `GET /api/capacity` da, por nodo que responde, zócalos, CPU, RAM total y libre, la que se puede dar a una VM (el cálculo que se hace al encender) y el disco local libre, y cuál se elegiría solo para esa imagen y ese almacén. Pide `Sys.Audit`; sin él, el asistente funciona sin esos datos.
+- Tamaños: en Linux, 1 vCPU, 1 GB y 10 GB; 2, 4 y 20; 4, 8 y 40. En Windows, 2, 4 y 64; 4, 8 y 100; 6, 16 y 200. Solo se ofrecen los que caben. Se propone el mediano si se lleva como mucho la cuarta parte de la RAM libre; si no, el pequeño.
+- Pasarse solo avisa: el servidor deja crear la VM con más vCPU que CPU tiene el nodo (hasta 64) y con un disco mayor que lo libre, que crece poco a poco. Sin RAM no la enciende, y eso ya lo impedía.
+- La RAM se pide y se enseña en GB, con decimales, y la unidad es la misma para el disco: 1 GB son 1024 MB. La API y la CLI siguen en MiB.
+- Fuera: elegir zócalos y núcleos dentro de la VM.
 
 ## Pruebas
 

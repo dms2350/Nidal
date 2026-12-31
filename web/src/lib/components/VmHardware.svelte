@@ -7,7 +7,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel, type SharedFolder, type UsbDevice } from '#lib/api/client.ts';
-	import { CPU_MODELS, NIC_MODELS, formatIp } from '#lib/format.ts';
+	import { CPU_MODELS, NIC_MODELS, formatIp, formatRam, toGb, toMb } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -107,7 +107,7 @@
 		error = null;
 		choice = ip = gateway = '';
 		if (x.kind === 'vcpus') number = vm.vcpus;
-		if (x.kind === 'memory') number = vm.memory_mb;
+		if (x.kind === 'memory') number = toGb(vm.memory_mb);
 		if (x.kind === 'cpu') choice = vm.cpu;
 		if (x.kind === 'secure_boot') on = vm.secure_boot;
 		if (x.kind === 'tpm') on = vm.tpm;
@@ -169,7 +169,7 @@
 			case 'vcpus':
 				return api('PATCH', base, { vcpus: number });
 			case 'memory':
-				return api('PATCH', base, { memory_mb: number });
+				return api('PATCH', base, { memory_mb: toMb(number) });
 			case 'cpu':
 				return api('PATCH', base, { cpu: choice });
 			case 'secure_boot':
@@ -318,7 +318,7 @@
 		<table class="w-full text-sm">
 			<tbody>
 				{@render row({ kind: 'vcpus' }, String(vm.booted_vcpus ?? vm.vcpus), noResources, vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus ? { value: String(vm.vcpus), undo: () => api('PATCH', base, { vcpus: vm.booted_vcpus }) } : null)}
-				{@render row({ kind: 'memory' }, `${vm.booted_memory_mb ?? vm.memory_mb} MiB`, noResources, vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb ? { value: `${vm.memory_mb} MiB`, undo: () => api('PATCH', base, { memory_mb: vm.booted_memory_mb }) } : null)}
+				{@render row({ kind: 'memory' }, formatRam(vm.booted_memory_mb ?? vm.memory_mb), noResources, vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb ? { value: formatRam(vm.memory_mb), undo: () => api('PATCH', base, { memory_mb: vm.booted_memory_mb }) } : null)}
 				{@render row({ kind: 'cpu' }, vm.cpu, noFixed)}
 				{@render row({ kind: 'cpu_limit' }, vm.cpu_limit ? t('hw.cpuLimitValue', { percent: vm.cpu_limit }) : t('hw.noLimit'), noResources)}
 				{@render row({ kind: 'balloon' }, t(vm.balloon ? 'common.yes' : 'common.no'), noFixed)}
@@ -330,7 +330,7 @@
 					{@render row({ kind: 'cd', slot }, iso ?? t('vmd.empty'), noCd)}
 				{/each}
 				{#each disks as d (d.slot)}
-					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GiB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}${diskNotes(d.options)}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined, d.slot)}
+					{@render row({ kind: 'disk', slot: d.slot }, `${d.size_gb} GB · ${t(d.slot ? 'vmd.dataDisk' : 'vmd.systemDisk')} · ${vm.disk_bus} · ${store}${diskNotes(d.options)}`, noResources, null, d.slot ? { locked: noDisks, ask: t('vmd.confirmRemoveDisk', { slot: d.slot, vm: vm.name }), run: () => api('DELETE', `${base}/disks/${d.slot}`) } : undefined, d.slot)}
 				{/each}
 				{#each nics as n (n.slot)}
 					{@render row({ kind: 'nic', slot: n.slot }, `${n.network} · ${NIC_MODELS[n.model]} · ${n.mac} · ${n.ip}${n.rate_mbit ? ` · ${n.rate_mbit} Mbit/s` : ''}${n.link_down ? ` · ${t('hw.unplugged')}` : ''}`, noNics, null, n.slot ? { locked: noNics, ask: t('vmd.confirmRemoveNic', { slot: n.slot, vm: vm.name }), run: () => api('DELETE', `${base}/nics/${n.slot}`) } : undefined)}
@@ -368,7 +368,7 @@
 				<label>vCPU<input type="number" class="input mt-1" min="1" max="64" required bind:value={number} /></label>
 				{#if st === 'running'}<p class="text-xs text-slate-600">{t('vmd.hotplug')}</p>{/if}
 			{:else if kind === 'memory'}
-				<label>RAM (MiB)<input type="number" class="input mt-1" min="256" max="262144" step="128" required bind:value={number} /></label>
+				<label>RAM (GB)<input type="number" class="input mt-1" min="0.25" max="256" step="any" required bind:value={number} /></label>
 				{#if st === 'running'}<p class="text-xs text-slate-600">{t('vmd.hotplug')}</p>{/if}
 			{:else if kind === 'cpu'}
 				<label>{t('new.cpu')}<select class="input mt-1" bind:value={choice}>{#each CPU_MODELS as c (c)}<option value={c}>{c}</option>{/each}</select></label>

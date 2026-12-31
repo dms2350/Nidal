@@ -1,5 +1,5 @@
 import type { CreateInstanceRequest, FieldError, ImageView, NicModel } from '#lib/api/client.ts';
-import { isSharedStore, parseTags } from '#lib/format.ts';
+import { isSharedStore, parseTags, toGb, toMb } from '#lib/format.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 
 /** Sistema que se va a instalar desde una ISO: ajusta el resto del hardware. */
@@ -15,14 +15,15 @@ export interface CreateForm {
 	ha: boolean;
 	/** Encenderla al terminar de crearla. */
 	start: boolean;
-	/** Tamaños en GiB de los discos de datos. */
+	/** Tamaños en GB de los discos de datos. */
 	dataDisks: (number | null)[];
 	extraNics: { network: string; model: NicModel }[];
 	source: 'cloud' | 'iso';
 	image: string;
 	name: string;
 	vcpus: number;
-	memoryMb: number;
+	/** En GB; la API la quiere en MiB. */
+	memoryGb: number;
 	diskGb: number | null;
 	firmware: 'bios' | 'uefi';
 	sshKeys: string;
@@ -67,7 +68,7 @@ export function osDefaults(os: Os, images: Pick<ImageView, 'name' | 'format'>[])
 		nicModel: windows ? 'e1000' : 'virtio',
 		extraIso: windows ? suggestExtraIso(images) : '',
 		vcpus: windows ? 2 : 1,
-		memoryMb: windows ? 4096 : 1024,
+		memoryGb: windows ? 4 : 1,
 		diskGb: windows ? 64 : DEFAULT_ISO_DISK_GB
 	};
 	if (os === 'windows11') return { ...base, firmware: 'uefi', secureBoot: true, tpm: true };
@@ -91,7 +92,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		image: f.image,
 		name: f.name.trim() || null,
 		vcpus: f.vcpus,
-		memory_mb: f.memoryMb,
+		memory_mb: toMb(f.memoryGb),
 		disk_gb: f.diskGb ?? (iso ? DEFAULT_ISO_DISK_GB : null),
 		firmware: f.firmware,
 		network: f.network || null,
@@ -127,16 +128,62 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 const HOSTNAME = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const IPV4 = /^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$/;
 
+export const SIZES = ['small', 'medium', 'large'] as const;
+export type Size = (typeof SIZES)[number];
+/** vCPU, RAM y disco, en GB, de cada tamaño. */
+const LINUX: Record<Size, Resources> = { small: [1, 1, 10], medium: [2, 4, 20], large: [4, 8, 40] };
+const WINDOWS: Record<Size, Resources> = { small: [2, 4, 64], medium: [4, 8, 100], large: [6, 16, 200] };
+type Resources = [vcpus: number, memoryGb: number, diskGb: number];
+
+/** Lo que hay donde va a ir la VM; lo que no se sabe, sin poner. */
+export interface Room {
+	cpus?: number;
+	/** MiB que se pueden dar a una VM para encenderla. */
+	memoryMb?: number;
+	/** Bytes libres del almacén de sus discos. */
+	disk?: number;
+}
+
+const fits = ([vcpus, gb, disk]: Resources, room: Room) =>
+	vcpus <= (room.cpus || Infinity) && toMb(gb) <= (room.memoryMb ?? Infinity) && disk * 1024 ** 3 <= (room.disk ?? Infinity);
+
+/** Los tamaños que caben para ese sistema. El disco no baja de `minDisk`, el de la imagen. */
+export function sizesFor(os: Os, room: Room, minDisk = 0): [Size, Resources][] {
+	const all = os.startsWith('windows') ? WINDOWS : LINUX;
+	return SIZES.map((s): [Size, Resources] => [s, [all[s][0], all[s][1], Math.max(all[s][2], minDisk)]]).filter(([, x]) => fits(x, room));
+}
+
+/** El que se propone: el mediano si se lleva como mucho la cuarta parte de la RAM libre; si no, el pequeño. */
+export function suggestSize(os: Os, room: Room, minDisk = 0): Resources | undefined {
+	const sizes = Object.fromEntries(sizesFor(os, room, minDisk)) as Partial<Record<Size, Resources>>;
+	const { small, medium } = sizes;
+	return medium && toMb(medium[1]) * 4 <= (room.memoryMb ?? 0) ? medium : small;
+}
+
+/** Lo que pide de más el formulario. El servidor lo deja crear: solo se avisa. */
+export function excess(f: CreateForm, room: Room): ('vcpus' | 'memory' | 'disk')[] {
+	const disk = [f.diskGb ?? 0, ...f.dataDisks.map((d) => d ?? 0)].reduce((a, b) => a + b, 0);
+	return [
+		f.vcpus > (room.cpus || Infinity) && ('vcpus' as const),
+		toMb(f.memoryGb) > (room.memoryMb ?? Infinity) && ('memory' as const),
+		disk * 1024 ** 3 > (room.disk ?? Infinity) && ('disk' as const)
+	].filter((x) => x !== false);
+}
+
+/** Los topes del servidor. */
+export const MAX_VCPUS = 64;
+export const [MIN_RAM_MB, MAX_RAM_MB] = [256, 262144];
+
 /** Las mismas reglas que valida el servidor, para avisar antes de enviar. */
-export function validateForm(f: CreateForm, hostCpus: number): FieldError[] {
+export function validateForm(f: CreateForm): FieldError[] {
 	const errs: FieldError[] = [];
 	const bad = (field: string, message: string) => errs.push({ field, message });
 	if (!f.image) bad('image', t('val.image'));
 	if (f.name.trim() && !HOSTNAME.test(f.name.trim()))
 		bad('name', t('val.name'));
-	if (!Number.isInteger(f.vcpus) || f.vcpus < 1 || f.vcpus > Math.max(hostCpus, 1))
-		bad('vcpus', t('val.vcpus', { max: Math.max(hostCpus, 1) }));
-	if (!Number.isInteger(f.memoryMb) || f.memoryMb < 256) bad('memory_mb', t('val.memory'));
+	if (!Number.isInteger(f.vcpus) || f.vcpus < 1 || f.vcpus > MAX_VCPUS) bad('vcpus', t('val.vcpus', { max: MAX_VCPUS }));
+	const mb = toMb(f.memoryGb);
+	if (!(mb >= MIN_RAM_MB && mb <= MAX_RAM_MB)) bad('memory_mb', t('val.memory'));
 	if (f.diskGb !== null && (!Number.isInteger(f.diskGb) || f.diskGb < 1 || f.diskGb > 2048))
 		bad('disk_gb', t('val.disk'));
 	if (f.dataDisks.some((d) => d === null || !Number.isInteger(d) || d < 1 || d > 2048)) bad('data_disks', t('val.disk'));

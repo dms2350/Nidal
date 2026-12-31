@@ -22,7 +22,7 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
 	import { canMove } from '#lib/ha.ts';
-	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
+	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatRam, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import CloudInit from '#lib/components/CloudInit.svelte';
@@ -370,8 +370,8 @@
 			<dt class="text-slate-600">vCPU</dt>
 			<dd>{#if vm.booted_vcpus != null && vm.booted_vcpus !== vm.vcpus}{vm.booted_vcpus} <span class="text-amber-800">→ {vm.vcpus} {t('vmd.onReboot')}</span>{:else}{vm.vcpus}{/if}</dd>
 			<dt class="text-slate-600">RAM</dt>
-			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{vm.booted_memory_mb} MiB <span class="text-amber-800">→ {vm.memory_mb} MiB {t('vmd.onReboot')}</span>{:else}{vm.memory_mb} MiB{/if}</dd>
-			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GiB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
+			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{formatRam(vm.booted_memory_mb)} <span class="text-amber-800">→ {formatRam(vm.memory_mb)} {t('vmd.onReboot')}</span>{:else}{formatRam(vm.memory_mb)}{/if}</dd>
+			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}{vm.secure_boot ? ' + Secure Boot' : ''}{vm.tpm ? ' · TPM' : ''} · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
 			<dt class="text-slate-600">{t('vmd.desired')}</dt><dd>{vm.desired_state === 'running' ? t('vmd.wantRunning') : t('vmd.wantStopped')}</dd>

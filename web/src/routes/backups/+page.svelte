@@ -5,7 +5,7 @@
 	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance, type NodeEntry } from '#lib/api/client.ts';
 	import { uncovered } from '#lib/backups.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { formatBytes, formatTime } from '#lib/format.ts';
+	import { formatBytes, formatRam, formatTime } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	const DAYS = ['day.0', 'day.1', 'day.2', 'day.3', 'day.4', 'day.5', 'day.6'] as const;
@@ -90,7 +90,7 @@
 	function toImage(b: BackupView) {
 		let disk = 0;
 		if (b.data_disks.length) {
-			const list = [{ slot: 0, size_gb: b.disk_gb }, ...b.data_disks].map((d) => `${d.slot} (${d.size_gb} GiB)`);
+			const list = [{ slot: 0, size_gb: b.disk_gb }, ...b.data_disks].map((d) => `${d.slot} (${d.size_gb} GB)`);
 			const answer = prompt(t('bk.diskPrompt', { list: list.join(', ') }), '0');
 			if (answer === null) return;
 			if (!/^\d+$/.test(answer.trim())) return (error = t('common.needNumber'));
@@ -204,7 +204,7 @@
 					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
 					<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}</td>
 					<td>{formatBytes(b.size_bytes)}{#if b.base}{' '}<span class="text-xs text-slate-600" title={t('bk.incrementalTitle')}>({t('bk.incrementalMark')})</span>{/if}</td>
-					<td class="text-sm">{b.vcpus} vCPU · {b.memory_mb} MiB · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
+					<td class="text-sm">{b.vcpus} vCPU · {formatRam(b.memory_mb)} · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
 					<td class="text-sm whitespace-normal">{#if b.verify_error}<span class="text-red-400">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}✓ {formatTime(b.verified_at)}{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>

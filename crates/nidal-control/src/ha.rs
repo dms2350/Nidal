@@ -120,7 +120,7 @@ async fn beat_one(s: &AppState, id: &str, node: &dyn NodeApi) {
 /// Apunta los problemas del nodo (no responde, su watchdog no se puede usar, le queda poco disco o
 /// poca memoria) y avisa una vez de cada uno, y otra al arreglarse.
 async fn alert(s: &AppState, id: &str, node: &dyn NodeApi) {
-    let gib = |n: u64| format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64);
+    let gib = |n: u64| format!("{:.1} GB", n as f64 / (1u64 << 30) as f64);
     let mut problems = Vec::new();
     let (mut disk, mut memory, mut pool) = (0, 0, String::new());
     match s.down.since(id) {

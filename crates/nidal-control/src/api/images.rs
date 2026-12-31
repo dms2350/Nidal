@@ -219,7 +219,7 @@ async fn ensure_fits(s: &AppState, node_id: &str, bytes: u64) -> Result<(), ApiE
     }
     let gib = |n: u64| n as f64 / (1u64 << 30) as f64;
     Err(ApiError::Conflict(format!(
-        "no cabe en el disco del nodo {}: hacen falta {:.1} GiB y quedan {:.1} GiB libres (se deja siempre 1 GiB)",
+        "no cabe en el disco del nodo {}: hacen falta {:.1} GB y quedan {:.1} GB libres (se deja siempre 1 GB)",
         s.node_name(node_id).await,
         gib(bytes),
         gib(free)

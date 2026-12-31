@@ -12,11 +12,12 @@
 		type BackupStore,
 		type NodeThinPool,
 		type NodeEntry,
-		type NodeView
+		type StoreStatus,
+		type NodeCapacity
 	} from '#lib/api/client.ts';
-	import { CPU_MODELS, isSharedStore, NIC_MODELS, parseTags } from '#lib/format.ts';
+	import { CPU_MODELS, formatBytes, formatRam, isSharedStore, NIC_MODELS, parseTags } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { buildRequest, DEFAULT_ISO_DISK_GB, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, osDefaults, validateForm, type CreateForm, type Os } from '#lib/create.ts';
+	import { buildRequest, DEFAULT_ISO_DISK_GB, excess, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, MAX_VCPUS, osDefaults, sizesFor, suggestSize, validateForm, type CreateForm, type Os, type Room } from '#lib/create.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
@@ -29,7 +30,11 @@
 	let step = $state(0);
 	let advanced = $state(false);
 	let images = $state<ImageView[]>([]);
-	let hostCpus = $state(64);
+	// Lo que hay en cada nodo; vacío sin Sys.Audit: el asistente funciona igual, sin estos datos.
+	let capacity = $state.raw<NodeCapacity[]>([]);
+	let storeFree = $state.raw<Record<string, number>>({});
+	// Lo escrito a mano no se cambia por una propuesta.
+	let touched = $state(false);
 	let networks = $state<NetworkView[]>([]);
 	let nodes = $state<NodeEntry[]>([]);
 	// NFS donde guardar los discos; sin Datastore.Audit, solo el local.
@@ -46,7 +51,7 @@
 		image: '',
 		name: '',
 		vcpus: 1,
-		memoryMb: 1024,
+		memoryGb: 1,
 		diskGb: null,
 		firmware: 'bios',
 		sshKeys: '',
@@ -76,7 +81,19 @@
 	let cloud = $derived(images.filter((i) => i.format === 'qcow2'));
 	let isos = $derived(images.filter((i) => i.format === 'iso'));
 	let choices = $derived(form.source === 'cloud' ? cloud : isos);
-	let problems = $derived(validateForm(form, hostCpus));
+	let problems = $derived(validateForm(form));
+	let place = $derived(capacity.find((n) => (form.node ? n.node === form.node : n.auto)));
+	let placeName = $derived(nodes.find((n) => n.id === place?.node)?.name ?? '');
+	let room = $derived<Room>({
+		cpus: place?.cpus,
+		memoryMb: place?.memory_vm_mb,
+		disk: !form.store ? place?.disk_free : form.store.includes('/') ? pools.find((p) => p.name === form.store && p.node === place?.node)?.free : storeFree[form.store]
+	});
+	// Una imagen cloud no cabe en un disco más pequeño que ella.
+	let minDisk = $derived(form.source === 'cloud' ? Math.ceil((images.find((i) => i.name === form.image && i.format === 'qcow2')?.size_bytes ?? 0) / 1024 ** 3) : 0);
+	let os = $derived<Os>(form.source === 'cloud' ? 'linux' : form.os);
+	let sizes = $derived(sizesFor(os, room, minDisk));
+	let over = $derived(excess(form, room));
 	const problem = (f: string) => serverFields[f] ?? problems.find((p) => p.field === f)?.message;
 	let stepOk = $derived(
 		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway', 'data_disks', 'tags', 'start_order'].some((f) => problem(f)) : true
@@ -84,26 +101,45 @@
 
 	onMount(async () => {
 		try {
-			const [imgs, node, nets] = await Promise.all([
+			const [imgs, nets] = await Promise.all([
 				api<ImageView[]>('GET', '/api/images'),
-				// Sin Sys.Audit no se ve el nodo: queda el límite general de vCPU.
-				can('Sys.Audit') ? api<NodeView>('GET', '/api/node') : null,
 				api<NetworkView[]>('GET', '/api/networks')
 			]);
 			images = imgs;
-			if (node) hostCpus = node.info.cpus;
 			networks = nets.filter((n) => n.available);
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
-			// Otro nodo puede tener más CPUs que el local.
-			if (nodes.length > 1) hostCpus = 64;
 			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local' && !s.s3 && !s.node && s.enabled);
 			pools = await api<NodeThinPool[]>('GET', '/api/thin-pools').catch(() => []);
+			if (stores.length) {
+				const all = await api<StoreStatus[]>('GET', '/api/stores').catch(() => []);
+				storeFree = Object.fromEntries(all.filter((s) => s.free != null).map((s) => [s.name, s.free!]));
+			}
 		} catch (e) {
 			error = errorText(e);
 		}
 		loaded = true;
 	});
+
+	// El nodo automático depende de la imagen y del almacén.
+	async function loadCapacity() {
+		if (!can('Sys.Audit')) return;
+		const q = new URLSearchParams({ image: form.image, extra_iso: form.source === 'iso' ? form.extraIso : '', store: form.store });
+		capacity = await api<NodeCapacity[]>('GET', `/api/capacity?${q}`).catch(() => []);
+	}
+
+	function use([vcpus, memoryGb, diskGb]: [number, number, number]) {
+		Object.assign(form, { vcpus, memoryGb, diskGb });
+	}
+
+	async function next() {
+		if (step === 0) {
+			await loadCapacity();
+			const best = suggestSize(os, room, minDisk);
+			if (!touched && best && place) use(best);
+		}
+		step += 1;
+	}
 
 	// Un pool es de un nodo: al cambiar de nodo puede dejar de valer.
 	function clearPool() {
@@ -150,6 +186,16 @@
 	}
 </script>
 
+{#snippet warnings()}
+	{#if over.length}
+		<ul class="text-sm text-amber-800" role="status">
+			{#each over as x (x)}
+				<li>{x === 'vcpus' ? t('new.overCpu', { n: room.cpus! }) : x === 'memory' ? t('new.overRam', { free: formatRam(room.memoryMb!) }) : t('new.overDisk', { free: formatBytes(room.disk!) })}</li>
+			{/each}
+		</ul>
+	{/if}
+{/snippet}
+
 <svelte:head><title>{t('nav.createVm')} · Nidal</title></svelte:head>
 
 <h1 class="mb-2">{t('new.title')}</h1>
@@ -164,7 +210,7 @@
 	class="card mt-3 flex max-w-xl flex-col gap-4"
 	onsubmit={(e) => {
 		e.preventDefault();
-		if (step < 3) step += 1;
+		if (step < 3) next();
 		else create();
 	}}
 >
@@ -207,23 +253,45 @@
 			<input id="name" class="input" bind:value={form.name} placeholder={t('new.namePh')} aria-invalid={!!problem('name')} aria-describedby="name-err" />
 			<p id="name-err" class="mt-1 text-sm text-red-800">{problem('name') ?? ''}</p>
 		</div>
+		{#if place}
+			<div class="rounded border border-sky-200 bg-sky-50 p-3 text-sm" role="status">
+				<p class="font-medium">{t(form.node || nodes.length < 2 ? 'new.room' : 'new.roomAuto', { name: placeName })}</p>
+				<ul>
+					<li>{place.sockets > 0 ? t(place.sockets === 1 ? 'new.roomCpu1' : 'new.roomCpu', { sockets: place.sockets, each: place.cpus / place.sockets, total: place.cpus }) : t('new.roomCpuTotal', { total: place.cpus })}</li>
+					<li>{t('new.roomRam', { total: formatRam(place.memory_mb), free: formatRam(place.memory_free_mb), vm: formatRam(place.memory_vm_mb) })}</li>
+					{#if room.disk != null}<li>{t('new.roomDisk', { store: form.store || t('new.localDisk'), free: formatBytes(room.disk) })}</li>{/if}
+				</ul>
+			</div>
+		{/if}
+		<div role="group" aria-label={t('new.sizes')} class="flex flex-wrap gap-2">
+			{#each sizes as [size, x] (size)}
+				{@const on = form.vcpus === x[0] && form.memoryGb === x[1] && form.diskGb === x[2]}
+				<button type="button" class={['btn btn-sm', on && 'btn-primary']} aria-pressed={on} onclick={() => ((touched = true), use(x))}>
+					<span class="font-medium">{t(`new.size.${size}`)}</span>
+					<span class="text-xs font-normal">{x[0]} vCPU · {x[1]} GB · {t('new.diskLower')} {x[2]} GB</span>
+				</button>
+			{:else}
+				<p class="text-sm text-amber-800">{t('new.noSize')}</p>
+			{/each}
+		</div>
 		<div class="grid grid-cols-2 gap-3">
 			<div>
 				<label for="vcpus" class="mb-1 block text-sm font-medium">vCPU</label>
-				<input id="vcpus" type="number" class="input" bind:value={form.vcpus} min="1" max={hostCpus} aria-invalid={!!problem('vcpus')} aria-describedby="vcpus-err" />
+				<input id="vcpus" type="number" class="input" bind:value={form.vcpus} min="1" max={MAX_VCPUS} oninput={() => (touched = true)} aria-invalid={!!problem('vcpus')} aria-describedby="vcpus-err" />
 				<p id="vcpus-err" class="mt-1 text-sm text-red-800">{problem('vcpus') ?? ''}</p>
 			</div>
 			<div>
-				<label for="mem" class="mb-1 block text-sm font-medium">RAM (MiB)</label>
-				<input id="mem" type="number" class="input" bind:value={form.memoryMb} min="256" step="256" aria-invalid={!!problem('memory_mb')} aria-describedby="mem-err" />
+				<label for="mem" class="mb-1 block text-sm font-medium">RAM (GB)</label>
+				<input id="mem" type="number" class="input" bind:value={form.memoryGb} min="0.25" max="256" step="any" oninput={() => (touched = true)} aria-invalid={!!problem('memory_mb')} aria-describedby="mem-err" />
 				<p id="mem-err" class="mt-1 text-sm text-red-800">{problem('memory_mb') ?? ''}</p>
 			</div>
 		</div>
 		<div>
 			<label for="disk" class="mb-1 block text-sm font-medium">{t('new.diskGib')}{form.source === 'cloud' ? t('new.diskDefault') : ''}</label>
-			<input id="disk" type="number" class="input" bind:value={form.diskGb} min="1" max="2048" aria-invalid={!!problem('disk_gb')} aria-describedby="disk-err" />
+			<input id="disk" type="number" class="input" bind:value={form.diskGb} min="1" max="2048" oninput={() => (touched = true)} aria-invalid={!!problem('disk_gb')} aria-describedby="disk-err" />
 			<p id="disk-err" class="mt-1 text-sm text-red-800">{problem('disk_gb') ?? ''}</p>
 		</div>
+		{@render warnings()}
 		<div>
 			<label for="net" class="mb-1 block text-sm font-medium">{t('new.network')}</label>
 			<select id="net" class="input" bind:value={form.network} aria-describedby="net-help" onchange={clearStaticIp}>
@@ -250,7 +318,7 @@
 		{#if stores.length || poolNames.length}
 			<div>
 				<label for="store" class="mb-1 block text-sm font-medium">{t('bk.store')}</label>
-				<select id="store" class="input" bind:value={form.store} aria-describedby="store-help">
+				<select id="store" class="input" bind:value={form.store} aria-describedby="store-help" onchange={loadCapacity}>
 					<option value="">{t('new.localDisk')}</option>
 					{#each stores as s (s.name)}<option value={s.name}>{s.name} ({s.server}:{s.export})</option>{/each}
 					{#each poolNames as p (p)}<option value={p}>{p} (LVM-thin)</option>{/each}
@@ -415,7 +483,7 @@
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
 			<dt class="text-slate-600">{t('new.source')}</dt><dd>{form.source === 'cloud' ? t('new.diskImage') : 'ISO'} · {form.image}</dd>
 			<dt class="text-slate-600">{t('col.name')}</dt><dd>{form.name.trim() || `(${t('new.autoLower')})`}</dd>
-			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {form.memoryMb} MiB · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GiB · {form.firmware.toUpperCase()}{form.secureBoot && form.firmware === 'uefi' ? ' + Secure Boot' : ''}{form.tpm ? ' · TPM' : ''} · CPU {form.cpu} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
+			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {formatRam(form.memoryGb * 1024)} · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GB · {form.firmware.toUpperCase()}{form.secureBoot && form.firmware === 'uefi' ? ' + Secure Boot' : ''}{form.tpm ? ' · TPM' : ''} · CPU {form.cpu} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{form.network}{#if form.ip.trim()} · {t('new.staticIpLower')} {form.ip.trim()}, {t('new.gatewayLower')} {form.gateway.trim()}{/if}</dd>
 			{#if nodes.length > 1}<dt class="text-slate-600">{t('col.node')}</dt><dd>{nodes.find((n) => n.id === form.node)?.name ?? t('new.autoLower')}</dd>{/if}
 			{#if stores.length || poolNames.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}
@@ -424,11 +492,12 @@
 			{:else}
 				<dt class="text-slate-600">{t('new.secondCdShort')}</dt><dd>{form.extraIso || t('new.noneLower')}</dd>
 			{/if}
-			{#if form.dataDisks.length}<dt class="text-slate-600">{t('new.moreDisks')}</dt><dd>{form.dataDisks.map((d) => `${d} GiB`).join(', ')}</dd>{/if}
+			{#if form.dataDisks.length}<dt class="text-slate-600">{t('new.moreDisks')}</dt><dd>{form.dataDisks.map((d) => `${d} GB`).join(', ')}</dd>{/if}
 			{#if form.extraNics.length}<dt class="text-slate-600">{t('new.moreNics')}</dt><dd>{form.extraNics.map((n) => `${n.network} (${NIC_MODELS[n.model]})`).join(', ')}</dd>{/if}
 			{#if form.tags.trim()}<dt class="text-slate-600">{t('new.tags')}</dt><dd>{parseTags(form.tags).join(', ')}</dd>{/if}
 			<dt class="text-slate-600">{t('new.autostart')}</dt><dd>{form.autostart ? t('common.yes') : t('common.no')}{form.ha && form.store && isSharedStore(form.store) ? ' · HA' : ''}</dd>
 		</dl>
+		{@render warnings()}
 		<label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" bind:checked={form.start} /> {t('new.startNow')}</label>
 		{#if problems.length}<p class="text-sm text-red-800">{t('new.fix')}: {problems.map((p) => p.message).join('; ')}</p>{/if}
 	{/if}

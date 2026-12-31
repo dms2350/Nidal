@@ -15,7 +15,7 @@
 		const slot = Number(device.replace(/\D+/, ''));
 		if (device.startsWith('cd')) return `CD ${slot} · ${vm.cdroms[slot] ?? t('vmd.empty')}`;
 		if (device.startsWith('net')) return `${t('hw.nic', { slot })} · ${slot ? vm.extra_nics.find((n) => n.slot === slot)?.network : vm.network}`;
-		return `${t('hw.disk', { slot })} · ${slot ? vm.data_disks.find((d) => d.slot === slot)?.size_gb : vm.disk_gb} GiB`;
+		return `${t('hw.disk', { slot })} · ${slot ? vm.data_disks.find((d) => d.slot === slot)?.size_gb : vm.disk_gb} GB`;
 	}
 
 	function up(i: number) {

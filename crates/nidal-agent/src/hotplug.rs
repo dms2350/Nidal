@@ -293,7 +293,7 @@ pub async fn apply<S: AsyncRead + AsyncWrite + Unpin>(
         if want > now {
             let delta = want - now;
             if delta % (u64::from(MEM_STEP_MB) << 20) != 0 {
-                bail!("con la VM encendida la RAM crece en múltiplos de {MEM_STEP_MB} MiB");
+                bail!("con la VM encendida la RAM crece en múltiplos de 0,125 GB");
             }
             let used = qmp.execute("query-memory-devices", None).await?;
             let k = used.as_array().map_or(0, Vec::len);

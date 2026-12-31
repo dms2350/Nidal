@@ -67,6 +67,7 @@ export type NodeEntry = S['NodeEntry'];
 export type JoinToken = S['JoinToken'];
 export type Options = S['Options'];
 export type ProxyView = S['ProxyView'];
+export type NodeCapacity = S['NodeCapacity'];
 export type LoginNotice = S['LoginNotice'];
 export type Notes = S['Notes'];
 

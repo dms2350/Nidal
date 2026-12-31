@@ -325,7 +325,7 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<(), ApiE
     let now = disk(s, id, slot).await?;
     if size_gb < now.size_gb {
         return Err(bad_size(format!(
-            "el disco solo puede crecer (ahora tiene {} GiB)",
+            "el disco solo puede crecer (ahora tiene {} GB)",
             now.size_gb
         )));
     }

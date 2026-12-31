@@ -342,6 +342,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lo que hay en cada nodo que responde, para elegir los recursos de una VM nueva. */
+        get: operations["capacity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/certificate": {
         parameters: {
             query?: never;
@@ -3389,6 +3406,43 @@ export interface components {
          * @enum {string}
          */
         NicModel: "virtio" | "e1000" | "e1000e" | "vmxnet3";
+        NodeCapacity: {
+            /** @description El que se elegiría para la VM si no se dice ninguno. */
+            auto: boolean;
+            /**
+             * Format: int32
+             * @description CPUs en total, contando los hilos.
+             */
+            cpus: number;
+            /**
+             * Format: int64
+             * @description Bytes libres en su disco local.
+             */
+            disk_free: number;
+            /**
+             * Format: int64
+             * @description La que está libre ahora.
+             */
+            memory_free_mb: number;
+            /**
+             * Format: int64
+             * @description RAM del nodo, en MiB.
+             */
+            memory_mb: number;
+            /**
+             * Format: int64
+             * @description La que se puede dar a una VM para encenderla: sin lo reservado para el nodo ni lo prometido a las
+             *     que están encendidas.
+             */
+            memory_vm_mb: number;
+            /** @description Id del nodo. */
+            node: string;
+            /**
+             * Format: int32
+             * @description Zócalos con CPU; 0 si no se sabe.
+             */
+            sockets: number;
+        };
         NodeEntry: {
             /**
              * Format: int64
@@ -5277,6 +5331,44 @@ export interface operations {
             };
             /** @description No existe la copia */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    capacity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lo que va a usar la VM: decide qué nodo se elegiría solo. */
+                image: string | null;
+                extra_iso: string | null;
+                store: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeCapacity"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

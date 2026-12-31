@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setLang } from './i18n/index.svelte.ts';
-import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatMs, formatRate, formatUptime, lastDay, lastDayEnd, parseTags, taskTarget } from './format';
+import { actionLabel, clampPct, formatBytes, formatPct, formatQemu, formatIp, formatMs, formatRam, formatRate, formatUptime, lastDay, lastDayEnd, parseTags, taskTarget, toGb, toMb } from './format';
 
 setLang('es');
 
@@ -8,12 +8,18 @@ describe('format', () => {
 	it('bytes en unidades binarias', () => {
 		expect(formatBytes(0)).toBe('0 B');
 		expect(formatBytes(1023)).toBe('1023 B');
-		expect(formatBytes(1536)).toBe('1,5 KiB');
-		expect(formatBytes(512 * 1024 * 1024)).toBe('512 MiB');
-		expect(formatBytes(10 * 1024 ** 3)).toBe('10 GiB');
-		expect(formatBytes(3 * 1024 ** 5)).toBe('3072 TiB');
+		expect(formatBytes(1536)).toBe('1,5 KB');
+		expect(formatBytes(512 * 1024 * 1024)).toBe('512 MB');
+		expect(formatBytes(10 * 1024 ** 3)).toBe('10 GB');
+		expect(formatBytes(3 * 1024 ** 5)).toBe('3072 TB');
 		expect(formatBytes(-1)).toBe('–');
 		expect(formatBytes(NaN)).toBe('–');
+	});
+
+	it('RAM en GB, y de vuelta a la misma', () => {
+		expect([512, 1024, 1536, 700, 256].map(formatRam)).toEqual(['0,5 GB', '1 GB', '1,5 GB', '0,68 GB', '0,25 GB']);
+		for (const mb of [256, 700, 1000, 1023, 4097, 262144]) expect(toMb(toGb(mb))).toBe(mb);
+		expect(toMb(0.5)).toBe(512);
 	});
 	it('caducidad: el día elegido entra entero', () => {
 		const end = lastDayEnd('2027-03-31')!;
@@ -23,7 +29,7 @@ describe('format', () => {
 		expect([lastDay(null), lastDayEnd('')]).toEqual(['', null]);
 	});
 	it('tasas y porcentajes', () => {
-		expect(formatRate(2048)).toBe('2,0 KiB/s');
+		expect(formatRate(2048)).toBe('2,0 KB/s');
 		expect(formatRate(115.90597707139968)).toBe('116 B/s');
 		expect(formatPct(5.25)).toBe('5,3 %');
 		expect(formatPct(73.4)).toBe('73 %');
@@ -72,7 +78,7 @@ describe('formatIp', () => {
 describe('formato en inglés', () => {
 	it('punto decimal y etiquetas traducidas', () => {
 		setLang('en');
-		expect(formatBytes(1536)).toBe('1.5 KiB');
+		expect(formatBytes(1536)).toBe('1.5 KB');
 		expect(actionLabel('force_stop')).toBe('Force stop');
 		expect(formatIp({ ip: '192.168.1.50', ip_source: 'static' })).toBe('192.168.1.50 (static)');
 		setLang('es');

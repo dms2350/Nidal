@@ -930,6 +930,68 @@
         }
       }
     },
+    "/api/capacity": {
+      "get": {
+        "summary": "Lo que hay en cada nodo que responde, para elegir los recursos de una VM nueva.",
+        "operationId": "capacity",
+        "parameters": [
+          {
+            "name": "image",
+            "in": "path",
+            "description": "Lo que va a usar la VM: decide qué nodo se elegiría solo.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "extra_iso",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "store",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeCapacity"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      }
+    },
     "/api/certificate": {
       "get": {
         "operationId": "get_certificate",
@@ -10033,6 +10095,65 @@
           "e1000e",
           "vmxnet3"
         ]
+      },
+      "NodeCapacity": {
+        "type": "object",
+        "required": [
+          "node",
+          "auto",
+          "sockets",
+          "cpus",
+          "memory_mb",
+          "memory_free_mb",
+          "memory_vm_mb",
+          "disk_free"
+        ],
+        "properties": {
+          "auto": {
+            "type": "boolean",
+            "description": "El que se elegiría para la VM si no se dice ninguno."
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "CPUs en total, contando los hilos.",
+            "minimum": 0
+          },
+          "disk_free": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes libres en su disco local.",
+            "minimum": 0
+          },
+          "memory_free_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "La que está libre ahora.",
+            "minimum": 0
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "RAM del nodo, en MiB.",
+            "minimum": 0
+          },
+          "memory_vm_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "La que se puede dar a una VM para encenderla: sin lo reservado para el nodo ni lo prometido a las\nque están encendidas.",
+            "minimum": 0
+          },
+          "node": {
+            "type": "string",
+            "description": "Id del nodo."
+          },
+          "sockets": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Zócalos con CPU; 0 si no se sabe.",
+            "minimum": 0
+          }
+        }
       },
       "NodeEntry": {
         "type": "object",

@@ -139,7 +139,7 @@
 								<td><a class="link" href="/vms/{vm.id}?tab=hardware">{vm.name}</a></td>
 								<td><StateBadge state={vm.observed_state} /></td>
 								<td>{vm.node_name}</td>
-								<td>{vm.disk_gb + vm.data_disks.reduce((n, d) => n + d.size_gb, 0)} GiB</td>
+								<td>{vm.disk_gb + vm.data_disks.reduce((n, d) => n + d.size_gb, 0)} GB</td>
 							</tr>
 						{/each}
 					</tbody>
