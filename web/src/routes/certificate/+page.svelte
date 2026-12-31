@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type CertificateView } from '#lib/api/client.ts';
+	import AcmeSettings from '#lib/components/AcmeSettings.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -13,6 +14,8 @@
 	let busy = $state(false);
 	let cert = $state('');
 	let key = $state('');
+	/** Poner uno a mano o quitarlo apaga la renovación: se vuelve a leer. */
+	let changes = $state(0);
 
 	let rows = $derived(view ? [{ label: t('cert.custom'), c: view.custom }, { label: t('cert.own'), c: view.own }] : []);
 
@@ -33,6 +36,7 @@
 			await f();
 			cert = key = '';
 			await load();
+			changes++;
 			done = message;
 		} catch (e) {
 			if (e instanceof ApiError && e.fields.length) certErr = e.fields.map((f) => f.message).join('. ');
@@ -94,6 +98,8 @@
 			</tbody>
 		</table>
 	</div>
+
+	{#key changes}<AcmeSettings manual={!!view.custom} onissued={load} />{/key}
 
 	{#if can('User.Modify')}
 		<form class="card mt-4 grid gap-3" onsubmit={save}>

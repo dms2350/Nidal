@@ -32,7 +32,7 @@ pub fn is_hostname(s: &str) -> bool {
 }
 
 /// Dominio en minúsculas, de una etiqueta (`lan`) o varias.
-fn is_domain(s: &str) -> bool {
+pub fn is_domain(s: &str) -> bool {
     let label = |l: &str| {
         (1..=63).contains(&l.len())
             && !l.starts_with('-')

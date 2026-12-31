@@ -237,6 +237,7 @@ async fn main() -> anyhow::Result<()> {
     nidal_control::api::replicas::spawn_scheduler(state.clone());
     metrics::spawn_collector(state.clone());
     nidal_control::api::metric_servers::spawn_sender(state.clone());
+    nidal_control::api::acme::spawn_renewer(state.clone());
 
     let tls = RustlsConfig::from_config(Arc::new(tls::server_config(
         &files,

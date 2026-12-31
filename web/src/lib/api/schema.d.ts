@@ -36,6 +36,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/acme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_acme"];
+        put: operations["put_acme"];
+        post?: never;
+        delete: operations["delete_acme"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/acme/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["order_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/acme/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_terms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -2205,6 +2253,57 @@ export interface components {
             update_available: boolean;
             version: string;
         };
+        AcmeRequest: {
+            /**
+             * @description Dirección de las condiciones que el usuario acepta, la de `/api/acme/terms`. Hace falta la primera vez y al
+             *     cambiar de correo o de autoridad.
+             */
+            accepted_terms?: string | null;
+            authority: components["schemas"]["Authority"];
+            /** @description Un nombre completo, sin comodín. */
+            domain: string;
+            /** @description Para la cuenta en la autoridad. */
+            email: string;
+            provider: components["schemas"]["Provider"];
+            /**
+             * @description DuckDNS: la clave de la cuenta. Cloudflare: un token que pueda editar el DNS de esa zona. Sin ella sigue la que
+             *     hay, si el proveedor es el mismo.
+             */
+            token?: string | null;
+            /**
+             * Format: int32
+             * @description Segundos entre poner el registro y avisar a la autoridad.
+             */
+            wait_secs?: number;
+        };
+        AcmeView: {
+            authority: components["schemas"]["Authority"];
+            domain: string;
+            email: string;
+            /** @description Se renueva solo. Se apaga al quitar el certificado o al poner otro a mano. */
+            enabled: boolean;
+            error?: string | null;
+            has_token: boolean;
+            /**
+             * Format: int64
+             * @description Cuándo acabó el último pedido, y por qué falló si falló.
+             */
+            last_at?: number | null;
+            /**
+             * Format: int64
+             * @description Cuándo se pedirá solo la próxima vez.
+             */
+            next_at?: number | null;
+            provider: components["schemas"]["Provider"];
+            /** @description Se está pidiendo ahora. */
+            running: boolean;
+            /** @description Las condiciones que se aceptaron, y cuándo (segundos Unix). */
+            terms: string;
+            /** Format: int64 */
+            terms_at: number;
+            /** Format: int32 */
+            wait_secs: number;
+        };
         AddDiskRequest: {
             /**
              * Format: int32
@@ -2223,6 +2322,8 @@ export interface components {
             /** @description Red: `default` (NAT) o `lan`. */
             network: string;
         };
+        /** @enum {string} */
+        Authority: "letsencrypt" | "staging";
         /**
          * @description Tarea programada de copias: ciertos días a cierta hora (del servidor), de todas las VMs o de
          *     las elegidas, guardando las `keep_last` más recientes de cada una y las que digan los periodos.
@@ -3657,6 +3758,8 @@ export interface components {
          * @enum {string}
          */
         Priv: "Sys.Audit" | "Sys.Modify" | "User.Modify" | "VM.Audit" | "VM.Console" | "VM.PowerMgmt" | "VM.Config" | "VM.Allocate" | "VM.Snapshot" | "VM.Backup" | "Datastore.Audit" | "Datastore.Allocate";
+        /** @enum {string} */
+        Provider: "duckdns" | "cloudflare";
         ProxyRequest: {
             /** @description `http://servidor:puerto`; vacía, sin proxy. */
             address: string;
@@ -3957,6 +4060,9 @@ export interface components {
             /** @description Nombre de la VM o de la copia programada, si aún existe. */
             target_name?: string | null;
             user?: string | null;
+        };
+        Terms: {
+            url: string;
         };
         /** @description Pool de volúmenes finos de LVM de un nodo. */
         ThinPool: {
@@ -4267,6 +4373,215 @@ export interface operations {
                 content?: never;
             };
             /** @description No hay versión nueva, o no se pudo descargar o lanzar la instalación */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sin las claves; `null` si no se ha configurado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeView"] | null;
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcmeRequest"];
+            };
+        };
+        responses: {
+            /** @description Guardado; no pide nada todavía */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeView"];
+                };
+            };
+            /** @description Algún valor no es válido, o faltan por aceptar las condiciones */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Se está pidiendo el certificado */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_acme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrada, con sus claves: el certificado puesto sigue hasta que caduque */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Se está pidiendo el certificado */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    order_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `certificate_order` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta configurarlo, ya se está pidiendo, el que hay aún sirve o la autoridad pide esperar */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_terms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authority: "letsencrypt" | "staging";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dónde están ahora las condiciones de la autoridad */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Terms"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se pudo preguntar a la autoridad */
             409: {
                 headers: {
                     [name: string]: unknown;

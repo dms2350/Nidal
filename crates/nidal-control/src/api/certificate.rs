@@ -21,6 +21,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use x509_parser::prelude::{FromDer, GeneralName, X509Certificate};
 
+use super::acme;
 use super::users::validation;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
@@ -36,13 +37,13 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
-struct CertificateInfo {
+pub(super) struct CertificateInfo {
     /// Nombres y direcciones para los que vale.
-    names: Vec<String>,
-    issuer: String,
+    pub(super) names: Vec<String>,
+    pub(super) issuer: String,
     /// Segundos Unix.
-    not_before: i64,
-    expires_at: i64,
+    pub(super) not_before: i64,
+    pub(super) expires_at: i64,
 }
 
 #[derive(Debug)]
@@ -70,6 +71,18 @@ impl Cert {
             key: Arc::new(key),
             info,
         })
+    }
+
+    /// Como `parse`, para uno que se va a poner.
+    fn usable(cert: &str, key: &str) -> anyhow::Result<Self> {
+        let c = Cert::parse(cert.as_bytes(), key.as_bytes())?;
+        let is_name = |n: &String| n.parse::<std::net::IpAddr>().is_err();
+        anyhow::ensure!(
+            c.info.names.iter().any(is_name),
+            "no lleva ningún nombre: Nidal lo usa al entrar por uno de sus nombres, no por la IP"
+        );
+        anyhow::ensure!(c.info.expires_at > now(), "ha caducado");
+        Ok(c)
     }
 }
 
@@ -136,6 +149,31 @@ impl Certificates {
         })
     }
 
+    /// El propio, si vale para `host`.
+    pub(super) fn current(&self, host: &str) -> Option<CertificateInfo> {
+        let custom = self.custom.read().unwrap_or_else(|e| e.into_inner());
+        let info = custom.as_ref().map(|c| &c.info);
+        info.filter(|i| covers(&i.names, host)).cloned()
+    }
+
+    /// Pone el que ha dado una autoridad para `domain`, si vale.
+    pub(super) fn install(
+        &self,
+        cert: &str,
+        key: &str,
+        domain: &str,
+    ) -> anyhow::Result<CertificateInfo> {
+        let new = Cert::usable(cert, key).context("el certificado recibido no vale")?;
+        anyhow::ensure!(
+            covers(&new.info.names, domain),
+            "el certificado recibido no es para {domain}"
+        );
+        let info = new.info.clone();
+        let set = self.set(Some((cert, key, new)));
+        set.context("guardar el certificado")?;
+        Ok(info)
+    }
+
     fn set(&self, new: Option<(&str, &str, Cert)>) -> std::io::Result<()> {
         let path = self.dir.join("custom.pem");
         let mut custom = self.custom.write().unwrap_or_else(|e| e.into_inner());
@@ -193,7 +231,7 @@ struct CertificateRequest {
     key: String,
 }
 
-fn store(s: &AppState) -> Result<&Certificates, ApiError> {
+pub(super) fn store(s: &AppState) -> Result<&Certificates, ApiError> {
     s.certificates
         .as_deref()
         .ok_or_else(|| ApiError::Conflict("este servidor no usa certificados".into()))
@@ -231,25 +269,13 @@ async fn put_certificate(
     // Con él se puede escuchar a quien entra: solo un administrador.
     u.require(Priv::UserModify, None)?;
     let store = store(&s)?;
-    let cert = Cert::parse(req.cert.as_bytes(), req.key.as_bytes())
-        .map_err(|e| validation("cert", &e.to_string()))?;
-    if !cert
-        .info
-        .names
-        .iter()
-        .any(|n| n.parse::<std::net::IpAddr>().is_err())
-    {
-        return Err(validation(
-            "cert",
-            "no lleva ningún nombre: Nidal lo usa al entrar por uno de sus nombres, no por la IP",
-        ));
-    }
-    if cert.info.expires_at <= now() {
-        return Err(validation("cert", "ha caducado"));
-    }
+    let cert = Cert::usable(&req.cert, &req.key).map_err(|e| validation("cert", &e.to_string()))?;
+    let _turn = acme::turn(&s)?;
     store
         .set(Some((&req.cert, &req.key, cert)))
         .map_err(|e| ApiError::Internal(format!("guardar el certificado: {e}")))?;
+    // Si no, la próxima renovación lo cambiaría.
+    acme::stop(&s).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -263,9 +289,12 @@ async fn delete_certificate(
     u: AuthUser,
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::UserModify, None)?;
-    store(&s)?
+    let store = store(&s)?;
+    let _turn = acme::turn(&s)?;
+    store
         .set(None)
         .map_err(|e| ApiError::Internal(format!("quitar el certificado: {e}")))?;
+    acme::stop(&s).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

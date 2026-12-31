@@ -1,6 +1,7 @@
 //! API REST de recursos (todo en el proyecto `default`).
 
 pub mod about;
+pub mod acme;
 pub mod backup_stores;
 pub mod backups;
 pub mod certificate;
@@ -37,6 +38,7 @@ use crate::AppState;
 pub fn routes() -> OpenApiRouter<AppState> {
     instances::routes()
         .merge(about::routes())
+        .merge(acme::routes())
         .merge(history::routes())
         .merge(snapshots::routes())
         .merge(backups::routes())

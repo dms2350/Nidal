@@ -110,6 +110,8 @@ pub struct AppState {
     pub stopping: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Notify>>>>,
     /// Por qué falló el último envío a cada servidor de métricas, por id.
     pub metric_errors: Arc<Mutex<HashMap<String, String>>>,
+    /// Autoridad y proveedores de DNS del certificado automático.
+    pub acme: Arc<api::acme::Endpoints>,
     /// Certificados de la web.
     pub certificates: Option<Arc<api::certificate::Certificates>>,
     /// Carpeta de datos del servidor; sin ella, este equipo no se puede unir a otro Nidal.
@@ -143,6 +145,7 @@ impl AppState {
             delayed: Arc::default(),
             stopping: Arc::default(),
             metric_errors: Arc::default(),
+            acme: Arc::default(),
             certificates: None,
             data_dir: None,
             restart: Arc::default(),

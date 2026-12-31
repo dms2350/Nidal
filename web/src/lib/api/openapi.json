@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.61.0"
+    "version": "0.62.0"
   },
   "paths": {
     "/api/about": {
@@ -48,6 +48,156 @@
           },
           "409": {
             "description": "No hay versión nueva, o no se pudo descargar o lanzar la instalación"
+          }
+        }
+      }
+    },
+    "/api/acme": {
+      "get": {
+        "operationId": "get_acme",
+        "responses": {
+          "200": {
+            "description": "Sin las claves; `null` si no se ha configurado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AcmeView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_acme",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcmeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Guardado; no pide nada todavía",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Algún valor no es válido, o faltan por aceptar las condiciones"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Se está pidiendo el certificado"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_acme",
+        "responses": {
+          "204": {
+            "description": "Borrada, con sus claves: el certificado puesto sigue hasta que caduque"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Se está pidiendo el certificado"
+          }
+        }
+      }
+    },
+    "/api/acme/order": {
+      "post": {
+        "operationId": "order_certificate",
+        "responses": {
+          "202": {
+            "description": "Tarea `certificate_order` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "Falta configurarlo, ya se está pidiendo, el que hay aún sirve o la autoridad pide esperar"
+          }
+        }
+      }
+    },
+    "/api/acme/terms": {
+      "get": {
+        "operationId": "get_terms",
+        "parameters": [
+          {
+            "name": "authority",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "letsencrypt",
+                "staging"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dónde están ahora las condiciones de la autoridad",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Terms"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "409": {
+            "description": "No se pudo preguntar a la autoridad"
           }
         }
       }
@@ -6821,6 +6971,126 @@
           }
         }
       },
+      "AcmeRequest": {
+        "type": "object",
+        "required": [
+          "email",
+          "authority",
+          "domain",
+          "provider"
+        ],
+        "properties": {
+          "accepted_terms": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Dirección de las condiciones que el usuario acepta, la de `/api/acme/terms`. Hace falta la primera vez y al\ncambiar de correo o de autoridad."
+          },
+          "authority": {
+            "$ref": "#/components/schemas/Authority"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Un nombre completo, sin comodín."
+          },
+          "email": {
+            "type": "string",
+            "description": "Para la cuenta en la autoridad."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "DuckDNS: la clave de la cuenta. Cloudflare: un token que pueda editar el DNS de esa zona. Sin ella sigue la que\nhay, si el proveedor es el mismo."
+          },
+          "wait_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Segundos entre poner el registro y avisar a la autoridad.",
+            "minimum": 0
+          }
+        }
+      },
+      "AcmeView": {
+        "type": "object",
+        "required": [
+          "email",
+          "authority",
+          "domain",
+          "provider",
+          "has_token",
+          "wait_secs",
+          "terms",
+          "terms_at",
+          "enabled",
+          "running"
+        ],
+        "properties": {
+          "authority": {
+            "$ref": "#/components/schemas/Authority"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Se renueva solo. Se apaga al quitar el certificado o al poner otro a mano."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_token": {
+            "type": "boolean"
+          },
+          "last_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cuándo acabó el último pedido, y por qué falló si falló."
+          },
+          "next_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cuándo se pedirá solo la próxima vez."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider"
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Se está pidiendo ahora."
+          },
+          "terms": {
+            "type": "string",
+            "description": "Las condiciones que se aceptaron, y cuándo (segundos Unix)."
+          },
+          "terms_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "wait_secs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "AddDiskRequest": {
         "type": "object",
         "required": [
@@ -6868,6 +7138,13 @@
             "description": "Red: `default` (NAT) o `lan`."
           }
         }
+      },
+      "Authority": {
+        "type": "string",
+        "enum": [
+          "letsencrypt",
+          "staging"
+        ]
       },
       "BackupJob": {
         "type": "object",
@@ -10690,6 +10967,13 @@
           "Datastore.Allocate"
         ]
       },
+      "Provider": {
+        "type": "string",
+        "enum": [
+          "duckdns",
+          "cloudflare"
+        ]
+      },
       "ProxyRequest": {
         "type": "object",
         "required": [
@@ -11550,6 +11834,17 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Terms": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
           }
         }
       },

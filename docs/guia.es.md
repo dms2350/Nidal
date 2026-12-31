@@ -57,7 +57,19 @@ Para instalar desde una ISO (Windows, por ejemplo), súbela en «Imágenes» y e
 
 «Acerca de» avisa cuando hay una versión nueva y la instala con un botón. Las VMs siguen encendidas; la web se corta unos segundos. Antes de cambiar la base de datos se guarda una copia en `/var/lib/nidal/backups`. Las actualizaciones de Debian están en la ficha del nodo. Con varios nodos, actualízalos todos.
 
-## 7. Problemas frecuentes
+## 7. Entrar sin el aviso del navegador (opcional)
+
+Hace falta un nombre propio: uno gratuito de DuckDNS o un dominio en Cloudflare.
+
+1. Apunta el nombre a la IP de este equipo en tu red, en la web de DuckDNS o de Cloudflare (sin su proxy, la nube gris). Algunos routers no dejan que un nombre de internet lleve a una IP de casa («DNS rebinding»): hay que permitirlo para ese nombre.
+2. En «Certificado», «Certificado automático», pon el dominio, el proveedor, su clave y un correo. Empieza con el entorno de pruebas.
+3. «Ver las condiciones», léelas, acéptalas y guarda.
+4. «Pedir el certificado». Tarda alrededor de un minuto; los pasos están en «Tareas».
+5. Si ha ido bien, cambia a «Let's Encrypt», acepta otra vez las condiciones, guarda y vuelve a pedirlo. Entra por `https://tu-nombre:8443`.
+
+Se renueva solo. El nombre queda en registros públicos de certificados, aunque a la web solo se llegue desde tu casa.
+
+## 8. Problemas frecuentes
 
 | Qué pasa | Qué hacer |
 |---|---|
@@ -72,6 +84,7 @@ Para instalar desde una ISO (Windows, por ejemplo), súbela en «Imágenes» y e
 
 ## Qué no está probado
 
+- Los certificados automáticos con Let's Encrypt, DuckDNS y Cloudflare de verdad: solo con unos simulados.
 - Instalar en un equipo real se ha hecho una vez, en un Ryzen 5 con arranque BIOS. Con UEFI, solo en máquinas virtuales.
 - Varios servidores reales a la vez: la réplica, la migración en vivo y la alta disponibilidad se prueban con dos nodos en un mismo equipo o en máquinas virtuales.
 - Instalar un Windows completo, y las carpetas compartidas en Windows.

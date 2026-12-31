@@ -57,7 +57,19 @@ To install from an ISO (Windows, for example), upload it in "Images" and choose 
 
 "About" tells you when there is a new version and installs it with one button. VMs keep running; the web UI is away for a few seconds. Before changing the database, a copy is kept in `/var/lib/nidal/backups`. Debian updates are on the page of the node. With several nodes, upgrade them all.
 
-## 7. Common problems
+## 7. Open the page without the browser warning (optional)
+
+You need a name of your own: a free one from DuckDNS or a domain in Cloudflare.
+
+1. Point the name to the IP of this machine in your network, on the DuckDNS or Cloudflare website (without its proxy, the grey cloud). Some routers do not let an internet name lead to a home IP ("DNS rebinding"): allow it for that name.
+2. In "Certificate", "Automatic certificate", enter the domain, the provider, its token and an email. Start with the staging environment.
+3. "See the terms", read them, accept them and save.
+4. "Request the certificate". It takes about a minute; the steps are in "Tasks".
+5. If it went well, change to "Let's Encrypt", accept the terms again, save and request it once more. Open `https://your-name:8443`.
+
+It renews by itself. The name stays in public certificate logs, even if the page can only be reached from your home.
+
+## 8. Common problems
 
 | What happens | What to do |
 |---|---|
@@ -72,6 +84,7 @@ To install from an ISO (Windows, for example), upload it in "Images" and choose 
 
 ## What is not tested
 
+- Automatic certificates with the real Let's Encrypt, DuckDNS and Cloudflare: only with simulated ones.
 - Installing on a real machine has been done once, on a Ryzen 5 booting with BIOS. With UEFI, only in virtual machines.
 - Several real servers at once: replication, live migration and high availability are tested with two nodes on one machine or in virtual machines.
 - Installing a whole Windows, and shared folders in Windows.
