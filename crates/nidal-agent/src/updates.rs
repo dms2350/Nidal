@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use nidal_common::{HostUpdates, PackageUpdate, Proxy, UpdateAction, UpdateState};
 use tokio::io::AsyncWriteExt;
 
@@ -117,6 +117,57 @@ pub async fn busy() -> anyhow::Result<bool> {
     Ok(units.iter().any(|(_, state)| is_running(state)))
 }
 
+/// En caracteres: algunos traen la historia entera del paquete.
+const MAX_CHANGELOG: usize = 100_000;
+
+/// Lo que hay en un changelog de Debian por encima de la versión instalada. Las entradas empiezan por
+/// `paquete (versión) …`; una recompilación (`+b1`) no tiene la suya.
+fn news(text: &str, installed: Option<&str>) -> String {
+    let installed = installed.map(|v| match v.rsplit_once("+b") {
+        Some((v, n)) if n.bytes().all(|b| b.is_ascii_digit()) => v,
+        _ => v,
+    });
+    let old = |line: &&str| {
+        let version = line.split_once(" (").and_then(|(_, v)| v.split_once(')'));
+        !line.starts_with(' ') && version.is_some_and(|(v, _)| Some(v) == installed)
+    };
+    let new: Vec<&str> = text.lines().take_while(|l| !old(l)).collect();
+    new.join("\n").trim().chars().take(MAX_CHANGELOG).collect()
+}
+
+/// Los cambios de un paquete desde la versión instalada, de la web de Debian.
+pub async fn changelog(data_dir: &Path, package: &str) -> anyhow::Result<String> {
+    let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-:".contains(&b);
+    let start = package.bytes().next();
+    if !start.is_some_and(|b| b.is_ascii_alphanumeric())
+        || package.len() > 128
+        || !package.bytes().all(ok)
+    {
+        bail!("nombre de paquete no válido");
+    }
+    let mut apt = tokio::process::Command::new("apt-get");
+    apt.args(["-q", "changelog", package]);
+    if let Some(conf) = Some(data_dir.join(APT_PROXY)).filter(|p| p.exists()) {
+        apt.env("APT_CONFIG", conf);
+    }
+    apt.env("LC_ALL", "C").kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(45), apt.output())
+        .await
+        .context("el servidor de Debian tarda demasiado")??;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("no se pudieron descargar los cambios: {}", stderr.trim());
+    }
+    // Sin instalar, todos son nuevos.
+    let installed = run("dpkg-query", &["-W", "-f", "${Version}", package])
+        .await
+        .ok();
+    Ok(news(
+        &String::from_utf8_lossy(&out.stdout),
+        installed.as_deref(),
+    ))
+}
+
 /// Vuelve en cuanto apt arranca; cómo va, en `list` y en el registro.
 pub async fn start(data_dir: &Path, action: UpdateAction) -> anyhow::Result<()> {
     if busy().await? {
@@ -148,6 +199,22 @@ pub async fn start(data_dir: &Path, action: UpdateAction) -> anyhow::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_changelog_stops_at_the_installed_version() {
+        let text = "x (3-1) trixie; urgency=low\n\n  * Nuevo (2-1)\n\n -- Ana\n\nx (2-1) trixie; urgency=low\n\n  * Viejo\n";
+        assert!(news(text, Some("2-1+b1")).ends_with("* Nuevo (2-1)\n\n -- Ana"));
+        assert!(news(text, None).contains("Viejo"));
+        assert_eq!(news(text, Some("3-1")), "");
+    }
+
+    #[tokio::test]
+    async fn only_a_package_name_reaches_apt() {
+        for bad in ["", "-oX=1", "a b", "../x", "Mal"] {
+            let e = changelog(Path::new("/"), bad).await.unwrap_err();
+            assert!(e.to_string().contains("no válido"), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_unit_that_is_gone_is_not_running() {

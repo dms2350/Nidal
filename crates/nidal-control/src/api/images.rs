@@ -33,6 +33,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_images))
         .routes(routes!(download_iso))
+        .routes(routes!(list_cloud_images))
+        .routes(routes!(download_cloud_image))
         .routes(routes!(delete_image))
         .routes(routes!(copy_image))
         .merge(upload)
@@ -351,14 +353,15 @@ async fn import_disk(
 #[derive(Deserialize, ToSchema)]
 struct DownloadRequest {
     url: String,
-    /// Por defecto, el último segmento de la ruta de la URL.
+    /// Si acaba en `.iso` se espera una ISO; si no, un disco (qcow2, img, raw, VMDK, VHDX…), que se convierte a qcow2
+    /// como al importarlo. Por defecto, el último segmento de la ruta de la URL, sin la extensión si es un disco.
     name: Option<String>,
     /// SHA-256 esperado (64 caracteres hexadecimales).
     sha256: Option<String>,
 }
 
 #[utoipa::path(post, path = "/api/isos/download", request_body = DownloadRequest, responses(
-    (status = 202, body = TaskRef, description = "Tarea `iso_download` en curso"),
+    (status = 202, body = TaskRef, description = "Tarea `iso_download` (o `image_download`, si es un disco) en curso"),
     (status = 400, description = "URL, nombre o hash no válidos"),
     (status = 401, description = "Sin credenciales"),
     (status = 409, description = "Ya existe"),
@@ -372,14 +375,16 @@ async fn download_iso(
     let url = download_url(&req.url, s.limits.allow_private_downloads)
         .map_err(|e| ApiError::Validation(vec![e]))?;
     let name = req.name.clone().or_else(|| {
-        url.path_segments()
-            .and_then(|mut p| p.next_back())
+        let file = url.path_segments().and_then(|mut p| p.next_back())?;
+        let disk = [".qcow2", ".img", ".raw", ".vmdk", ".ova", ".vhdx", ".vhd"];
+        let disk = disk.iter().find_map(|ext| file.strip_suffix(ext));
+        disk.or(is_iso_name(file).then_some(file))
             .map(str::to_owned)
     });
-    let name = name.filter(|n| is_iso_name(n)).ok_or_else(|| {
+    let name = name.filter(|n| is_image_name(n)).ok_or_else(|| {
         field(
             "name",
-            "nombre de ISO no válido: debe acabar en .iso (indícalo con `name`)",
+            "indica un nombre: letras, números, . _ -; el de una ISO acaba en .iso",
         )
     })?;
     if let Some(h) = &req.sha256
@@ -387,21 +392,119 @@ async fn download_iso(
     {
         return Err(field("sha256", "deben ser 64 caracteres hexadecimales"));
     }
-    if exists(&s, &name).await? {
+    let sha256 = req.sha256.map(|h| h.to_ascii_lowercase());
+    start_download(&s, &u, url.to_string(), name, sha256, None).await
+}
+
+/// Imágenes cloud de las webs oficiales que se descargan con un clic. Las direcciones son las de «la última versión»,
+/// y la suma se lee al descargar: siguen valiendo cuando publican otra.
+const CLOUD_IMAGES: [(&str, &str, &str, &str); 3] = [
+    (
+        "ubuntu-26.04",
+        "Ubuntu Server 26.04 LTS",
+        "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img",
+        "SHA256SUMS",
+    ),
+    (
+        "ubuntu-24.04",
+        "Ubuntu Server 24.04 LTS",
+        "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img",
+        "SHA256SUMS",
+    ),
+    (
+        "debian-13",
+        "Debian 13",
+        "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+        "SHA512SUMS",
+    ),
+];
+
+#[derive(Serialize, ToSchema)]
+struct CloudImage {
+    /// También el nombre que tendrá la imagen.
+    name: String,
+    title: String,
+    url: String,
+    /// ¿Hay ya una imagen con ese nombre?
+    present: bool,
+}
+
+/// Imágenes cloud oficiales que se pueden descargar con `POST /api/cloud-images/{name}`.
+#[utoipa::path(get, path = "/api/cloud-images", responses(
+    (status = 200, body = Vec<CloudImage>),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Audit"),
+))]
+async fn list_cloud_images(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Vec<CloudImage>>, ApiError> {
+    u.require(Priv::DatastoreAudit, None)?;
+    let have = fetch_images(&s, None).await?;
+    let view = |(name, title, url, _): (&str, &str, &str, &str)| CloudImage {
+        present: have.iter().any(|i| i.name == name),
+        name: name.into(),
+        title: title.into(),
+        url: url.into(),
+    };
+    Ok(Json(CLOUD_IMAGES.map(view).into()))
+}
+
+/// Descarga la última versión de una de ellas y comprueba su suma.
+#[utoipa::path(post, path = "/api/cloud-images/{name}", params(("name" = String, Path, description = "De `GET /api/cloud-images`")), responses(
+    (status = 202, body = TaskRef, description = "Tarea `image_download` en curso"),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta Datastore.Allocate"),
+    (status = 404, description = "No está en la lista"),
+    (status = 409, description = "Ya existe"),
+))]
+async fn download_cloud_image(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(name): Path<String>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    u.require(Priv::DatastoreAllocate, None)?;
+    let found = CLOUD_IMAGES.iter().find(|i| i.0 == name);
+    let (_, _, url, sums) =
+        found.ok_or_else(|| ApiError::NotFound(format!("{name} no está en la lista")))?;
+    let folder = url.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let sums = Some(format!("{folder}/{sums}"));
+    start_download(&s, &u, (*url).into(), name, None, sums).await
+}
+
+async fn start_download(
+    s: &AppState,
+    u: &AuthUser,
+    url: String,
+    name: String,
+    sha256: Option<String>,
+    sums: Option<String>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    if exists(s, &name).await? {
         return Err(ApiError::Conflict(format!("la imagen {name} ya existe")));
     }
+    let iso = is_iso_name(&name);
     let spec = DownloadSpec {
-        url: url.to_string(),
+        url,
         name: name.clone(),
-        sha256: req.sha256.map(|h| h.to_ascii_lowercase()),
-        max_bytes: s.limits.max_iso_bytes,
+        sha256,
+        sums,
+        max_bytes: if iso {
+            s.limits.max_iso_bytes
+        } else {
+            s.limits.max_import_bytes
+        },
         allow_private: s.limits.allow_private_downloads,
     };
     let state = s.clone();
     let id = tasks::spawn(
-        &s,
+        s,
         Some(&u.user_id),
-        "iso_download",
+        if iso {
+            "iso_download"
+        } else {
+            "image_download"
+        },
         Some(&name),
         move |progress| {
             Box::pin(async move {
@@ -525,6 +628,53 @@ mod tests {
             Err(ApiError::Conflict(m)) => assert!(m.starts_with("no cabe"), "{m}"),
             r => panic!("{r:?}"),
         }
+    }
+
+    /// Una dirección sirve para una ISO o para un disco, según el nombre, y las oficiales se bajan con un clic.
+    #[tokio::test]
+    async fn disks_are_downloaded_too() {
+        let app = TestApp::new().await;
+        let get = async |body: Value| app.call("POST", "/api/isos/download", Some(body)).await;
+        let format = async |name: &str| {
+            let (_, list) = app.call("GET", "/api/images", None).await;
+            let list = list.as_array().unwrap().clone();
+            let found = list.into_iter().find(|i| i["name"] == name);
+            found.map(|i| i["format"].as_str().unwrap().to_owned())
+        };
+        let (st, v) = get(json!({"url": "https://example.com/a/fedora-43.x86_64.qcow2"})).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        let t = task_status(&app, v["task_id"].as_str().unwrap()).await;
+        assert_eq!(
+            (&t["status"], &t["kind"]),
+            (&json!("succeeded"), &json!("image_download"))
+        );
+        assert_eq!(format("fedora-43.x86_64").await.as_deref(), Some("qcow2"));
+        for body in [
+            json!({"url": "https://example.com/bajar?id=3"}),
+            json!({"url": "https://example.com/a.qcow2", "name": "../a"}),
+        ] {
+            assert_eq!(get(body).await.0, StatusCode::BAD_REQUEST);
+        }
+        let (_, list) = app.call("GET", "/api/cloud-images", None).await;
+        assert_eq!(list[0]["name"], "ubuntu-26.04");
+        assert_eq!(list[0]["present"], false);
+        // La de las pruebas ya está.
+        assert_eq!(
+            (&list[2]["name"], &list[2]["present"]),
+            (&json!("debian-13"), &json!(true))
+        );
+        let post = async |name: &str| {
+            let (st, v) = app
+                .call("POST", &format!("/api/cloud-images/{name}"), None)
+                .await;
+            (st, v["task_id"].as_str().unwrap_or_default().to_owned())
+        };
+        let (st, id) = post("ubuntu-24.04").await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        task_status(&app, &id).await;
+        assert_eq!(format("ubuntu-24.04").await.as_deref(), Some("qcow2"));
+        assert_eq!(post("ubuntu-24.04").await.0, StatusCode::CONFLICT);
+        assert_eq!(post("otra").await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

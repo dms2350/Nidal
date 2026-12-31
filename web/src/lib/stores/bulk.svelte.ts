@@ -2,6 +2,7 @@
 // avance se ve en el aviso del layout. Recargar o cerrar la pestaña deja sin hacer las que falten.
 import { api, ApiError, errorText, type Instance, type TaskView } from '#lib/api/client.ts';
 import { pool, type BulkAction } from '#lib/bulk.ts';
+import { vmLabel } from '#lib/format.ts';
 
 /** Peticiones a la vez: un apagado dura hasta 30 s y el navegador solo abre 6 conexiones con el servidor. */
 const PARALLEL = 3;
@@ -58,7 +59,7 @@ class BulkStore {
 			try {
 				await act(action, vm, opts);
 			} catch (e) {
-				this.errors.push(`${vm.name}: ${errorText(e)}`);
+				this.errors.push(`${vmLabel(vm)}: ${errorText(e)}`);
 			}
 			this.done++;
 		});

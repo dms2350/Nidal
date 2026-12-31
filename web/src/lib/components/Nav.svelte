@@ -14,6 +14,7 @@
 	import UserMenu from './UserMenu.svelte';
 	import { helpHref } from '#lib/help.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { named, vmList } from '#lib/stores/vms.svelte.ts';
 
 	let { username, onlogout }: { username: string; onlogout: () => void } = $props();
 
@@ -35,7 +36,7 @@
 			can('Datastore.Audit') ? api<BackupStore[]>('GET', '/api/backup-stores') : Promise.resolve([])
 		]);
 		if (n.status === 'fulfilled') nodes = n.value;
-		if (v.status === 'fulfilled') vms = v.value;
+		if (v.status === 'fulfilled') vms = vmList.all = v.value;
 		if (net.status === 'fulfilled') networks = net.value;
 		if (st.status === 'fulfilled') stores = st.value;
 	}
@@ -57,7 +58,7 @@
 			? t('tree.datacenter')
 			: ctx.kind === 'node'
 				? t('tree.node', { name: tree.find((n) => n.id === ctx.id)?.name ?? ctx.id })
-				: (vms.find((v) => v.id === ctx.id)?.name ?? '')
+				: named(ctx.id, '')
 	);
 	let items = $derived.by((): Item[] => {
 		if (ctx.kind === 'dc') return visible(DC_MENU, (p) => can(p));
@@ -67,8 +68,17 @@
 	});
 
 	const link = 'flex items-center gap-2 rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
+	/** Grupos que el usuario ha abierto o cerrado; los demás se abren si se está dentro. */
+	let toggled = $state<Record<string, boolean>>({});
+	const isOpen = (i: Item) => toggled[i.href] ?? [i, ...(i.children ?? [])].some((c) => isCurrent(c.href, page.url));
 	const cur = (href: string) => (isCurrent(href, page.url) ? 'page' : undefined);
 </script>
+
+{#snippet children(list: Item[])}
+	{#each list as c (c.href)}
+		<li><a href={c.href} class={link} aria-current={cur(c.href)}><Icon name={c.icon} />{t(c.label)}</a></li>
+	{/each}
+{/snippet}
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (open = false)} />
 
@@ -106,13 +116,20 @@
 		<ul class="flex flex-col gap-0.5">
 			{#each items as i (i.label + i.href)}
 				<li>
-					{#if i.children}
+					{#if i.children && i.href}
+						{@const id = `m${i.href.replace(/\W/g, '-')}`}
+						<div class="flex">
+							<a href={i.href} class="{link} min-w-0 flex-1" aria-current={cur(i.href)}><Icon name={i.icon} />{t(i.label)}</a>
+							<button type="button" class="w-6 shrink-0 rounded text-xs text-slate-500 hover:bg-slate-100" aria-expanded={isOpen(i)} aria-controls={id} onclick={() => (toggled[i.href] = !isOpen(i))}
+								><span aria-hidden="true">{isOpen(i) ? '▾' : '▸'}</span><span class="sr-only">{t('tree.branch', { name: t(i.label) })}</span></button
+							>
+						</div>
+						<ul {id} hidden={!isOpen(i)} class={['ml-4 flex-col gap-0.5 border-l border-slate-200 pl-1', isOpen(i) && 'flex']}>{@render children(i.children)}</ul>
+					{:else if i.children}
 						<details open={i.children.some((c) => cur(c.href))}>
 							<summary class="{link} cursor-pointer list-none"><Icon name={i.icon} />{t(i.label)}<span class="ml-auto text-xs text-slate-500" aria-hidden="true">▾</span></summary>
 							<ul class="ml-4 flex flex-col gap-0.5 border-l border-slate-200 pl-1">
-								{#each i.children as c (c.href)}
-									<li><a href={c.href} class={link} aria-current={cur(c.href)}><Icon name={c.icon} />{t(c.label)}</a></li>
-								{/each}
+								{@render children(i.children)}
 							</ul>
 						</details>
 					{:else}

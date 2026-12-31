@@ -262,6 +262,23 @@ pub enum Call {
     },
     ReplicaMark(Uuid),
     ReplicaDelete(Uuid),
+    /// Nuevas en la v0.63: un nodo anterior las rechaza.
+    HostsFile,
+    SetHostsFile {
+        before: String,
+        text: String,
+    },
+    SetService {
+        name: String,
+        on: bool,
+    },
+    Changelog(String),
+    WakeHost(String),
+    RemoveThinPool(String),
+    ClearDiskStore {
+        name: String,
+        uuid: Uuid,
+    },
 }
 
 /// Métodos del `NodeApi` que informan de su avance.

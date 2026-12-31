@@ -10,11 +10,11 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
-    HostDns, HostInfo, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat, ImageInfo,
-    InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState,
-    PciDevice, PowerAction, Progress, Proxy, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest,
-    RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange,
-    StaleRam, StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall,
+    HostDns, HostInfo, HostNic, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat,
+    ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi,
+    ObservedState, PciDevice, PowerAction, Progress, Proxy, REPLICA_PREFIX, ReplicaDisk,
+    ReplicaManifest, RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp,
+    SshChange, StaleRam, StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall,
     WatchdogState,
 };
 use serde_json::Value;
@@ -465,6 +465,10 @@ impl NodeApi for FakeNode {
             sockets: 1,
             uefi: Some(true),
             kvm: Some(!self.no_kvm.load(Ordering::SeqCst)),
+            nics: vec![HostNic {
+                name: "eno1".into(),
+                mac: "aa:bb:cc:dd:ee:01".into(),
+            }],
         })
     }
 
@@ -472,6 +476,7 @@ impl NodeApi for FakeNode {
         let full = self.full.load(Ordering::SeqCst);
         let n = self.ticks.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(HostCounters {
+            pressure: Some(Default::default()),
             cpu_busy_ticks: 50 * n,
             cpu_total_ticks: 100 * n,
             mem_total: 8 << 30,
@@ -544,7 +549,11 @@ impl NodeApi for FakeNode {
     ) -> anyhow::Result<u64> {
         self.record("download_iso");
         self.long_job(&progress).await?;
-        self.add_image(&spec.name, ImageFormat::Iso, 1024);
+        let format = match spec.name.ends_with(".iso") {
+            true => ImageFormat::Iso,
+            false => ImageFormat::Qcow2,
+        };
+        self.add_image(&spec.name, format, 1024);
         Ok(1024)
     }
 
@@ -606,11 +615,50 @@ impl NodeApi for FakeNode {
             state: "active".into(),
             since: Some(1),
             restartable: true,
+            stoppable: false,
+            system: false,
         }])
     }
 
     async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
         self.record(&format!("restart_service {name}"));
+        Ok(())
+    }
+
+    async fn set_service(&self, name: &str, on: bool) -> anyhow::Result<()> {
+        self.record(&format!("set_service {name} {on}"));
+        anyhow::ensure!(name == "cron.service", "{name} no se puede parar");
+        Ok(())
+    }
+
+    async fn hosts_file(&self) -> anyhow::Result<String> {
+        Ok("127.0.0.1 localhost\n".into())
+    }
+
+    async fn set_hosts_file(&self, before: &str, text: &str) -> anyhow::Result<()> {
+        self.record(&format!("set_hosts_file {text}"));
+        anyhow::ensure!(before == self.hosts_file().await?, "el fichero ha cambiado");
+        Ok(())
+    }
+
+    async fn wake_host(&self, mac: &str) -> anyhow::Result<()> {
+        self.record(&format!("wake_host {mac}"));
+        anyhow::ensure!(!self.down.load(Ordering::SeqCst), "nodo caído");
+        Ok(())
+    }
+
+    async fn changelog(&self, package: &str) -> anyhow::Result<String> {
+        Ok(format!("cambios de {package}"))
+    }
+
+    async fn remove_thin_pool(&self, name: &str) -> anyhow::Result<()> {
+        self.record(&format!("remove_thin_pool {name}"));
+        Ok(())
+    }
+
+    async fn clear_disk_store(&self, name: &str, _uuid: Uuid) -> anyhow::Result<()> {
+        self.record(&format!("clear_disk_store {name}"));
+        anyhow::ensure!(!self.fail_mount.load(Ordering::SeqCst), "no está vacío");
         Ok(())
     }
 

@@ -10,12 +10,13 @@ use axum::http::StatusCode;
 use nidal_common::{
     CloudInit, CreateInstanceRequest, DEFAULT_PROJECT_ID, DesiredState, DiskOptions, Display,
     FieldError, Firmware, ImageFormat, Instance, InstanceSpec, IpSource, LiveResize, MEM_STEP_MB,
-    NicSpec, ObservedState, ShutdownTimeout, StopPlan, UpdateInstanceRequest, gb, is_image_name,
-    is_iso_name, is_shared_store, is_thin_pool, validate, validate_cloud_init, validate_update,
+    NicSpec, ObservedState, ShutdownTimeout, StopPlan, UpdateInstanceRequest, VM_NUMBERS, gb,
+    is_image_name, is_iso_name, is_shared_store, is_thin_pool, validate, validate_cloud_init,
+    validate_update,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Row};
+use sqlx::{FromRow, Row, SqliteConnection};
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -41,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(get_instance, update_instance, delete_instance))
         .routes(routes!(get_cloud_init, set_cloud_init))
         .routes(routes!(capacity))
+        .routes(routes!(next_vm_number))
         .routes(routes!(start_instance))
         .routes(routes!(stop_instance))
         .routes(routes!(pause_instance))
@@ -215,9 +217,96 @@ async fn auto_node(
     pick_node(&free).unwrap_or("local").to_owned()
 }
 
+/// El siguiente al número más alto que se ha usado, aunque su VM ya no exista: sus copias pueden seguir ahí. Gastado el
+/// último posible, el primero libre.
+async fn next_number(c: &mut SqliteConnection) -> sqlx::Result<u32> {
+    let last: u32 = sqlx::query_scalar("SELECT last_number FROM projects WHERE id = ?")
+        .bind(project())
+        .fetch_one(&mut *c)
+        .await?;
+    if last < *VM_NUMBERS.end() {
+        return Ok(last + 1);
+    }
+    sqlx::query_scalar(
+        "SELECT MIN(n) FROM (SELECT 100 AS n UNION SELECT number + 1 FROM instances)
+         WHERE n NOT IN (SELECT number FROM instances WHERE number IS NOT NULL)",
+    )
+    .fetch_one(c)
+    .await
+}
+
+/// Da su número a una VM recién insertada, en la misma transacción: `want` o el siguiente.
+pub(crate) async fn give_number(
+    c: &mut SqliteConnection,
+    id: &str,
+    want: Option<u32>,
+) -> Result<(), ApiError> {
+    let number = match want {
+        Some(n) => n,
+        None => next_number(c).await?,
+    };
+    let given = sqlx::query("UPDATE instances SET number = ? WHERE id = ?")
+        .bind(number)
+        .bind(id)
+        .execute(&mut *c)
+        .await;
+    given.map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError::Conflict(format!("ya hay una VM con el número {number}"))
+        }
+        _ => e.into(),
+    })?;
+    sqlx::query("UPDATE projects SET last_number = MAX(last_number, ?) WHERE id = ?")
+        .bind(number)
+        .bind(project())
+        .execute(c)
+        .await?;
+    Ok(())
+}
+
+/// Una VM en un texto para personas: `100 (web)`. La que ya no existe, por su id.
+pub(crate) async fn vm_label(pool: &sqlx::SqlitePool, id: &str) -> String {
+    let label =
+        sqlx::query_scalar("SELECT number || ' (' || name || ')' FROM instances WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await;
+    label.ok().flatten().unwrap_or_else(|| id.to_owned())
+}
+
+#[derive(Serialize, ToSchema)]
+struct NextNumber {
+    number: u32,
+}
+
+/// Número que recibiría ahora una VM nueva. No lo reserva.
+#[utoipa::path(get, path = "/api/next-vm-number", responses(
+    (status = 200, body = NextNumber),
+    (status = 401, description = "Sin credenciales"),
+    (status = 403, description = "Falta VM.Allocate"),
+))]
+async fn next_vm_number(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<NextNumber>, ApiError> {
+    u.require(Priv::VmAllocate, None)?;
+    let mut c = s.pool.acquire().await?;
+    Ok(Json(NextNumber {
+        number: next_number(&mut c).await?,
+    }))
+}
+
+/// La VM que se llama `key`, o que tiene ese UUID o ese número: un nombre nunca empieza por una cifra.
 pub(crate) async fn resolve(s: &AppState, key: &str) -> Result<Uuid, ApiError> {
     let p = project();
     let found = match Uuid::parse_str(key) {
+        Err(_) if key.parse::<u32>().is_ok() => {
+            sqlx::query_scalar("SELECT id FROM instances WHERE number = ? AND project_id = ?")
+                .bind(key.parse::<u32>().ok())
+                .bind(p)
+                .fetch_optional(&s.pool)
+                .await?
+        }
         Ok(u) => {
             let u = u.to_string();
             sqlx::query_scalar!(
@@ -305,6 +394,7 @@ async fn iso_id(s: &AppState, name: &str, field: &'static str) -> Result<String,
 /// Columnas posteriores a la caché de consultas (.sqlx).
 #[derive(sqlx::FromRow)]
 struct Later {
+    number: u32,
     store: String,
     ha: bool,
     replicated: bool,
@@ -358,7 +448,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
     let mut disks = crate::api::disks::data_disks(s, only.as_deref()).await?;
     let mut folders = crate::api::folders::in_use(s, only.as_deref()).await?;
     let mut later: std::collections::HashMap<String, Later> = sqlx::query(
-        "SELECT id, store, ha, cpu, template, linked_to, tpm, secure_boot,
+        "SELECT id, number, store, ha, cpu, template, linked_to, tpm, secure_boot,
                 COALESCE((SELECT name FROM nodes WHERE nodes.id = node_id), node_id) AS node_name, state,
                 display, balloon, cpu_limit, usb, rtc_local, boot_order, start_delay, shutdown_timeout,
                 EXISTS (SELECT 1 FROM replicas WHERE instance_id = instances.id AND removed = 0) AS replicated
@@ -415,6 +505,7 @@ async fn fetch_instances(s: &AppState, only: Option<String>) -> Result<Vec<Insta
                 gateway,
                 extra_nics,
                 data_disks: disks.remove(&r.id).unwrap_or_default(),
+                number: l.number,
                 store: l.store,
                 ha: l.ha,
                 replicated: l.replicated,
@@ -653,7 +744,7 @@ async fn list_instances(
     Ok(Json(all))
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(get, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -668,7 +759,7 @@ async fn get_instance(
     ))
 }
 
-#[utoipa::path(patch, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(patch, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = UpdateInstanceRequest, responses(
     (status = 200, body = Instance),
     (status = 400, description = "Valores fuera de rango o disco más pequeño que el actual"),
@@ -778,7 +869,7 @@ async fn update_instance(
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}/cloud-init", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(get, path = "/api/instances/{id}/cloud-init", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = CloudInit, description = "Sin claves, la VM no usa cloud-init"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -797,7 +888,7 @@ async fn get_cloud_init(
 
 /// Cambia el usuario y las claves en cualquier estado de la VM; el sistema los lee en su próximo
 /// arranque. Añade lo nuevo: no borra del sistema ni el usuario anterior ni las claves que ya tenía.
-#[utoipa::path(put, path = "/api/instances/{id}/cloud-init", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(put, path = "/api/instances/{id}/cloud-init", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = CloudInit, responses(
     (status = 200, body = CloudInit),
     (status = 400, description = "Usuario o claves no válidos, o ninguna clave"),
@@ -1565,7 +1656,7 @@ async fn update_resources(
     (status = 400, description = "Datos no válidos"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "La imagen o el almacén no existen"),
-    (status = 409, description = "Nombre en uso, sin IPs libres o sin memoria en el nodo"),
+    (status = 409, description = "Nombre o número en uso, sin IPs libres o sin memoria en el nodo"),
 ))]
 async fn create_instance(
     State(s): State<AppState>,
@@ -1706,6 +1797,7 @@ async fn create_instance(
             .bind(&sid)
             .execute(&mut *tx)
             .await?;
+        give_number(&mut tx, &sid, req.number).await?;
         let (vol_id, nic_id) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         let (vol_path, vol_size) = (
             format!("instances/{sid}/disk0.qcow2"),
@@ -1760,7 +1852,7 @@ async fn create_instance(
     Ok((StatusCode::CREATED, Json(fetch_instance(&s, id).await?)))
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/start", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(post, path = "/api/instances/{id}/start", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -1853,7 +1945,7 @@ pub(crate) async fn ensure_running(s: &AppState, id: Uuid) -> Result<(), ApiErro
     Ok(())
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/stop", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/stop", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = Option<StopRequest>, responses(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
@@ -1883,7 +1975,7 @@ async fn stop_instance(
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/pause", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(post, path = "/api/instances/{id}/pause", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -1905,7 +1997,7 @@ async fn pause_instance(
     Ok(Json(fetch_instance(&s, id).await?))
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/resume", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(post, path = "/api/instances/{id}/resume", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -1928,7 +2020,7 @@ async fn resume_instance(
 }
 
 /// Apaga la VM y la vuelve a encender, así que aplica los cambios pendientes de CPU y RAM.
-#[utoipa::path(post, path = "/api/instances/{id}/reboot", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/reboot", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = Option<StopRequest>, responses(
     (status = 200, body = Instance),
     (status = 400, description = "La RAM pendiente no cabe en el nodo; la VM sigue en marcha"),
@@ -1978,7 +2070,7 @@ async fn reboot_instance(
 }
 
 /// Reinicio en seco, como el botón de reset. No aplica los cambios pendientes.
-#[utoipa::path(post, path = "/api/instances/{id}/reset", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(post, path = "/api/instances/{id}/reset", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Instance),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -2003,7 +2095,7 @@ async fn reset_instance(
 }
 
 /// Guarda la memoria de la VM en el disco y la apaga; `start` la deja donde estaba.
-#[utoipa::path(post, path = "/api/instances/{id}/hibernate", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(post, path = "/api/instances/{id}/hibernate", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 202, body = TaskRef, description = "Tarea `vm_hibernate` en curso; si falla, la VM sigue en marcha"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -2055,7 +2147,7 @@ struct CdromRequest {
 }
 
 #[utoipa::path(put, path = "/api/instances/{id}/cdroms/{slot}",
-    params(("id" = String, Path, description = "UUID o nombre"), ("slot" = u8, Path, description = "Ranura de CD: 0 o 1")),
+    params(("id" = String, Path, description = "UUID, número o nombre"), ("slot" = u8, Path, description = "Ranura de CD: 0 o 1")),
     request_body = CdromRequest, responses(
     (status = 200, body = Instance),
     (status = 400, description = "Ranura o ISO no válidas"),
@@ -2127,7 +2219,7 @@ struct SaveImageRequest {
     name: String,
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/save-image", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/save-image", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = SaveImageRequest, responses(
     (status = 202, body = TaskRef, description = "Tarea `disk_clone` en curso"),
     (status = 400, description = "Nombre no válido"),
@@ -2201,7 +2293,7 @@ struct MoveStoreRequest {
     store: String,
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/move-store", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/move-store", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = MoveStoreRequest, responses(
     (status = 202, body = TaskRef, description = "Tarea `vm_move_store` en curso"),
     (status = 401, description = "Sin credenciales"),
@@ -2301,7 +2393,7 @@ struct CloneRequest {
     linked: bool,
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/clone", params(("id" = String, Path, description = "UUID o nombre de la VM origen")),
+#[utoipa::path(post, path = "/api/instances/{id}/clone", params(("id" = String, Path, description = "UUID, número o nombre de la VM origen")),
     request_body = CloneRequest, responses(
     (status = 202, body = TaskRef, description = "Tarea `vm_clone` en curso"),
     (status = 400, description = "Nombre no válido"),
@@ -2420,6 +2512,7 @@ async fn clone_instance(
         .bind(&ssrc)
         .execute(&mut *tx)
         .await?;
+        give_number(&mut tx, &sid, None).await?;
         // `disk<slot>.qcow2` se llama igual en la carpeta de la VM nueva.
         let vols: Vec<(String, i64, i64, Option<String>, bool)> = sqlx::query_as(
             "SELECT path, slot, size_bytes, backing_image_id, fixed_pci FROM volumes WHERE instance_id = ?",
@@ -2557,7 +2650,7 @@ struct MigrateRequest {
     online: bool,
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/migrate", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/migrate", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = MigrateRequest, responses(
     (status = 202, body = TaskRef, description = "Tarea `vm_migrate` o, en vivo, `vm_migrate_live` en curso"),
     (status = 401, description = "Sin credenciales"),
@@ -2899,7 +2992,7 @@ async fn copy_vm(
     Ok(())
 }
 
-#[utoipa::path(delete, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(delete, path = "/api/instances/{id}", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 204, description = "Borrada"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -2924,7 +3017,62 @@ async fn delete_instance(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::testutil::{TEST_KEY, TestApp};
+
+    #[tokio::test]
+    async fn every_vm_has_its_own_number() {
+        let app = TestApp::new().await;
+        let make = async |name: &str, number: Value| {
+            let body = json!({"name": name, "image": "debian-13", "vcpus": 1, "memory_mb": 256,
+                "ssh_keys": [TEST_KEY], "start": false, "number": number});
+            let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+            (st, v["number"].clone())
+        };
+        let next = async || app.call("GET", "/api/next-vm-number", None).await.1["number"].clone();
+        assert_eq!(next().await, 100);
+        let made = |n: u32| (StatusCode::CREATED, json!(n));
+        assert_eq!(make("a", Value::Null).await, made(100));
+        assert_eq!(make("b", json!(200)).await, made(200));
+        assert_eq!(
+            make("c", json!(150)).await,
+            made(150),
+            "libre, aunque menor"
+        );
+        assert_eq!(make("d", json!(200)).await.0, StatusCode::CONFLICT);
+        for bad in [0, 99, 1_000_000_000] {
+            assert_eq!(make("d", json!(bad)).await.0, StatusCode::BAD_REQUEST);
+        }
+        // El de una borrada no se propone solo, pero se puede pedir.
+        let (st, _) = app.call("DELETE", "/api/instances/200", None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert_eq!(next().await, 201);
+        assert_eq!(make("b", json!(200)).await, made(200));
+        // Dos a la vez no reciben el mismo.
+        let (x, y) = tokio::join!(make("x", Value::Null), make("y", Value::Null));
+        let mut both = [x.1.as_u64(), y.1.as_u64()];
+        both.sort();
+        assert_eq!(both, [Some(201), Some(202)]);
+        // Se busca por él, y un clon lleva uno nuevo.
+        let (_, vm) = app.call("GET", "/api/instances/150", None).await;
+        assert_eq!(vm["name"], "c");
+        let clone = Some(json!({"name": "c2"}));
+        let (st, _) = app.call("POST", "/api/instances/150/clone", clone).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        let (_, vm) = app.call("GET", "/api/instances/c2", None).await;
+        assert_eq!(vm["number"], 203);
+        // Gastado el último, el primero libre.
+        let max = *VM_NUMBERS.end();
+        assert_eq!(make("z", json!(max)).await, made(max));
+        assert_eq!(next().await, 101);
+        let (_, other) = app.user_with_token("ana").await;
+        let (st, _) = app
+            .call_as(&other, "GET", "/api/next-vm-number", None)
+            .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
 
     #[test]
     fn pick_node_prefers_free_memory_then_local() {

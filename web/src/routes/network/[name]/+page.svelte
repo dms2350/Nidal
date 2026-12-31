@@ -6,6 +6,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
+	import { named } from '#lib/stores/vms.svelte.ts';
 
 	let name = $derived(page.params.name ?? '');
 	let net = $state.raw<NetworkView>();
@@ -98,7 +99,7 @@
 					{#each net.leases as l (l.mac)}
 						<tr>
 							<td>{l.ip ?? t('net.dhcp')}</td>
-							<td><a class="link" href="/vms/{l.vm}?tab=hardware">{l.instance}</a></td>
+							<td><a class="link" href="/vms/{l.vm}?tab=hardware">{named(l.vm, l.instance)}</a></td>
 							<td>{l.slot === 0 ? t('net.mainCard') : t('net.extraCard', { n: l.slot })}</td>
 							<td><code>{l.mac}</code></td>
 							<td>{l.model}</td>

@@ -747,7 +747,7 @@ async fn tidy(s: &AppState) -> Result<(), ApiError> {
 /// cuando vuelve a ir bien.
 async fn run_due(s: &AppState, now: i64) -> Result<Vec<JoinHandle<()>>, ApiError> {
     let due: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT r.instance_id, i.name, i.node_id, r.node_id FROM replicas r JOIN instances i ON i.id = r.instance_id
+        "SELECT r.instance_id, i.number || ' (' || i.name || ')', i.node_id, r.node_id FROM replicas r JOIN instances i ON i.id = r.instance_id
          WHERE r.removed = 0 AND r.enabled = 1 AND COALESCE(r.last_try_at, 0) + r.every_min * 60 <= ?
          ORDER BY r.last_try_at",
     )

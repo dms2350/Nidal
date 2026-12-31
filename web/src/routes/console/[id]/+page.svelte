@@ -8,6 +8,7 @@
 	import VmActions from '#lib/components/VmActions.svelte';
 	import VncConsole from '#lib/components/VncConsole.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { vmLabel } from '#lib/format.ts';
 
 	// La consola sola, sin menús, para tenerla en su propia ventana. `?kind=serial`: la de texto.
 	const serial = page.url.searchParams.get('kind') === 'serial';
@@ -37,7 +38,7 @@
 <ErrorBanner message={error ?? loadError} />
 {#if vm}
 	<div class="mb-3 flex flex-wrap items-center gap-3">
-		<h1><a href="/vms/{vm.id}">{vm.name}</a></h1>
+		<h1><a href="/vms/{vm.id}">{vmLabel(vm)}</a></h1>
 		<StateBadge state={vm.observed_state} />
 		<VmActions {vm} compact powerOnly onchange={() => { error = null; load(); }} onerror={(m) => (error = m)} />
 	</div>

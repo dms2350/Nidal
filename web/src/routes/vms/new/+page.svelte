@@ -17,12 +17,12 @@
 	} from '#lib/api/client.ts';
 	import { CPU_MODELS, formatBytes, formatRam, isSharedStore, NIC_MODELS, parseTags } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { buildRequest, DEFAULT_ISO_DISK_GB, excess, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, MAX_VCPUS, osDefaults, sizesFor, suggestSize, validateForm, type CreateForm, type Os, type Room } from '#lib/create.ts';
+	import { buildRequest, DEFAULT_ISO_DISK_GB, DEFAULT_USER, excess, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, MAX_VCPUS, osDefaults, sizesFor, suggestSize, validateForm, type CreateForm, type Os, type Room } from '#lib/create.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
 	// Paso en el que vive cada campo, para saltar al que el servidor rechace.
-	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, tpm: 1, secure_boot: 1, network: 1, node: 1, store: 1, cpu: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2, tags: 1, start_order: 1, ha: 1, data_disks: 1, extra_nics: 1 };
+	const FIELD_STEP: Record<string, number> = { image: 0, name: 1, number: 1, vcpus: 1, memory_mb: 1, disk_gb: 1, firmware: 1, tpm: 1, secure_boot: 1, network: 1, node: 1, store: 1, cpu: 1, ip: 1, gateway: 1, ssh_keys: 2, extra_iso: 2, user: 2, tags: 1, start_order: 1, ha: 1, data_disks: 1, extra_nics: 1 };
 	// Campos que solo se ven en «Avanzado»: si el servidor rechaza uno, se abre.
 	const ADVANCED = ['firmware', 'secure_boot', 'tpm', 'cpu', 'start_order'];
 	const OS: [Os, Key][] = [['linux', 'new.osLinux'], ['windows11', 'new.osWin11'], ['windows', 'new.osWindows'], ['other', 'new.osOther']];
@@ -35,6 +35,8 @@
 	let storeFree = $state.raw<Record<string, number>>({});
 	// Lo escrito a mano no se cambia por una propuesta.
 	let touched = $state(false);
+	/** El que se dará si no se pide otro. */
+	let nextNumber = $state<number>();
 	let networks = $state<NetworkView[]>([]);
 	let nodes = $state<NodeEntry[]>([]);
 	// NFS donde guardar los discos; sin Datastore.Audit, solo el local.
@@ -50,6 +52,8 @@
 		source: 'cloud',
 		image: '',
 		name: '',
+		number: null,
+		user: '',
 		vcpus: 1,
 		memoryGb: 1,
 		diskGb: null,
@@ -96,7 +100,7 @@
 	let over = $derived(excess(form, room));
 	const problem = (f: string) => serverFields[f] ?? problems.find((p) => p.field === f)?.message;
 	let stepOk = $derived(
-		step === 0 ? !!form.image : step === 1 ? !['name', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway', 'data_disks', 'tags', 'start_order'].some((f) => problem(f)) : true
+		step === 0 ? !!form.image : step === 1 ? !['name', 'number', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway', 'data_disks', 'tags', 'start_order'].some((f) => problem(f)) : true
 	);
 
 	onMount(async () => {
@@ -107,6 +111,7 @@
 			]);
 			images = imgs;
 			networks = nets.filter((n) => n.available);
+			api<{ number: number }>('GET', '/api/next-vm-number').then((n) => (nextNumber = n.number), () => {});
 			// Sin Sys.Audit no se ven los nodos: el servidor elige.
 			nodes = await api<NodeEntry[]>('GET', '/api/nodes').catch(() => []);
 			stores = (await api<BackupStore[]>('GET', '/api/backup-stores').catch(() => [])).filter((s) => s.name !== 'local' && !s.s3 && !s.node && s.enabled);
@@ -252,6 +257,11 @@
 			<label for="name" class="mb-1 block text-sm font-medium">{t('new.nameOpt')}</label>
 			<input id="name" class="input" bind:value={form.name} placeholder={t('new.namePh')} aria-invalid={!!problem('name')} aria-describedby="name-err" />
 			<p id="name-err" class="mt-1 text-sm text-red-800">{problem('name') ?? ''}</p>
+		</div>
+		<div>
+			<label for="number" class="mb-1 block text-sm font-medium">{t('new.number')}</label>
+			<input id="number" type="number" class="input w-40" bind:value={form.number} min="100" max="999999999" placeholder={nextNumber ? String(nextNumber) : ''} aria-invalid={!!problem('number')} aria-describedby="number-help" />
+			<p id="number-help" class="mt-1 text-sm {problem('number') ? 'text-red-800' : 'text-slate-600'}">{problem('number') ?? (nextNumber ? t('new.numberHelp', { n: nextNumber }) : t('new.numberAuto'))}</p>
 		</div>
 		{#if place}
 			<div class="rounded border border-sky-200 bg-sky-50 p-3 text-sm" role="status">
@@ -448,6 +458,14 @@
 				<textarea id="keys" rows="4" class="input font-mono text-xs" bind:value={form.sshKeys} aria-invalid={!!problem('ssh_keys')} aria-describedby="keys-err"></textarea>
 				<p id="keys-err" class="mt-1 text-sm text-red-800">{problem('ssh_keys') ?? ''}</p>
 			</div>
+			{#if form.sshKeys.trim()}
+				<div>
+					<label for="user" class="mb-1 block text-sm font-medium">{t('ci.user')}</label>
+					<input id="user" class="input max-w-xs" bind:value={form.user} placeholder={DEFAULT_USER} autocapitalize="off" spellcheck="false" aria-invalid={!!serverFields.user} aria-describedby="user-help" />
+					<p id="user-help" class="mt-1 text-sm text-slate-600">{t('new.enterWith')} <code>ssh {form.user.trim() || DEFAULT_USER}@{form.ip.split('/')[0].trim() || t('new.ipPh')}</code></p>
+					{#if serverFields.user}<p class="text-sm text-red-800">{serverFields.user}</p>{/if}
+				</div>
+			{/if}
 			<div>
 				<label class="flex items-center gap-2 text-sm font-medium">
 					<input type="checkbox" bind:checked={form.guestAgent} disabled={!form.sshKeys.trim()} aria-describedby="agent-help" /> {t('new.agent')}
@@ -482,6 +500,7 @@
 	{:else}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
 			<dt class="text-slate-600">{t('new.source')}</dt><dd>{form.source === 'cloud' ? t('new.diskImage') : 'ISO'} · {form.image}</dd>
+			<dt class="text-slate-600">{t('new.number')}</dt><dd>{form.number ?? nextNumber ?? `(${t('new.autoLower')})`}</dd>
 			<dt class="text-slate-600">{t('col.name')}</dt><dd>{form.name.trim() || `(${t('new.autoLower')})`}</dd>
 			<dt class="text-slate-600">{t('bk.resources')}</dt><dd>{form.vcpus} vCPU · {formatRam(form.memoryGb * 1024)} · {form.diskGb ?? (form.source === 'iso' ? DEFAULT_ISO_DISK_GB : 10)} GB · {form.firmware.toUpperCase()}{form.secureBoot && form.firmware === 'uefi' ? ' + Secure Boot' : ''}{form.tpm ? ' · TPM' : ''} · CPU {form.cpu} · {t('new.diskLower')} {form.diskBus === 'sata' ? 'SATA' : 'virtio'} · {t('new.netLower')} {form.nicModel}</dd>
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{form.network}{#if form.ip.trim()} · {t('new.staticIpLower')} {form.ip.trim()}, {t('new.gatewayLower')} {form.gateway.trim()}{/if}</dd>
@@ -489,6 +508,7 @@
 			{#if stores.length || poolNames.length}<dt class="text-slate-600">{t('bk.store')}</dt><dd>{form.store || t('new.localDisk')}</dd>{/if}
 			{#if form.source === 'cloud'}
 				<dt class="text-slate-600">{t('new.sshKeys')}</dt><dd>{form.sshKeys.split('\n').filter((k) => k.trim()).length}{form.guestAgent && form.sshKeys.trim() ? ' · qemu-guest-agent' : ''}</dd>
+				{#if form.sshKeys.trim()}<dt class="text-slate-600">{t('ci.user')}</dt><dd>{form.user.trim() || DEFAULT_USER}</dd>{/if}
 			{:else}
 				<dt class="text-slate-600">{t('new.secondCdShort')}</dt><dd>{form.extraIso || t('new.noneLower')}</dd>
 			{/if}

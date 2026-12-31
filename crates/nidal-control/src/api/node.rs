@@ -297,7 +297,7 @@ pub(super) fn find_node(s: &AppState, id: &str) -> Result<Arc<dyn NodeApi>, ApiE
     node.ok_or_else(|| ApiError::NotFound(format!("el nodo {id} no existe")))
 }
 
-/// Servicios de Nidal en un nodo, sin los de cada VM.
+/// Servicios de Nidal en un nodo, sin los de cada VM, y los del sistema de los que depende.
 #[utoipa::path(get, path = "/api/nodes/{id}/services", params(("id" = String, Path, description = "Id del nodo")), responses(
     (status = 200, body = Vec<nidal_common::Service>),
     (status = 401, description = "Sin credenciales"),
@@ -363,7 +363,7 @@ async fn power_node(
     Ok(StatusCode::ACCEPTED)
 }
 
-/// Reinicia un servicio de Nidal. Las VMs siguen encendidas.
+/// Reinicia un servicio de Nidal, o uno del sistema de los que lo permiten. Las VMs siguen encendidas.
 #[utoipa::path(post, path = "/api/nodes/{id}/services/{name}/restart", params(
     ("id" = String, Path, description = "Id del nodo"),
     ("name" = String, Path, description = "Unidad, como nidal-server.service"),
@@ -381,7 +381,10 @@ async fn restart_service(
 ) -> Result<StatusCode, ApiError> {
     u.require(Priv::SysModify, None)?;
     let node = find_node(&s, &id)?;
-    no_tasks(&s).await?;
+    // Los del sistema no cortan ninguna.
+    if name.starts_with("nidal-") {
+        no_tasks(&s).await?;
+    }
     let restarted = node.restart_service(&name).await;
     restarted.map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)

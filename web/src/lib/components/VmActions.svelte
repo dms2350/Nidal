@@ -3,6 +3,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { api, ApiError, errorText, type Instance } from '#lib/api/client.ts';
 	import { can } from '#lib/session.svelte.ts';
+	import { vmLabel } from '#lib/format.ts';
 
 	let {
 		vm,
@@ -99,13 +100,13 @@
 		<button type="button" class="btn btn-sm" disabled={busy} title={t('vm.hibernateHelp')} onclick={() => run('hibernate')}>{t('vm.hibernate')}</button>
 	{/if}
 	{#if power && st === 'hibernated'}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmDiscard', { name: vm.name })) && force('stop')}>{t('vm.discard')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmDiscard', { name: vmLabel(vm) })) && force('stop')}>{t('vm.discard')}</button>
 	{/if}
 	{#if power && alive}
-		<button type="button" class="btn btn-sm" disabled={busy && !waiting} onclick={() => confirm(t('vm.confirmForce', { name: vm.name })) && force('stop')}>{t('vm.forceStop')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy && !waiting} onclick={() => confirm(t('vm.confirmForce', { name: vmLabel(vm) })) && force('stop')}>{t('vm.forceStop')}</button>
 	{/if}
 	{#if power && st === 'running'}
-		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmReset', { name: vm.name })) && run('reset')}>{t('vm.reset')}</button>
+		<button type="button" class="btn btn-sm" disabled={busy} onclick={() => confirm(t('vm.confirmReset', { name: vmLabel(vm) })) && run('reset')}>{t('vm.reset')}</button>
 	{/if}
 {/snippet}
 
@@ -158,19 +159,19 @@
 {#if compact}
 	<div class="flex items-center gap-1">
 		{@render primary()}
-		{#if power || allocate}{@render dropdown('⋯', t('vm.moreActions', { name: vm.name }), compactItems)}{/if}
+		{#if power || allocate}{@render dropdown('⋯', t('vm.moreActions', { name: vmLabel(vm) }), compactItems)}{/if}
 	</div>
 {:else}
 	<div class="flex flex-wrap gap-1">
 		{@render primary()}
 		{@render secondary()}
-		{#if more || (allocate && !vm.protection)}{@render dropdown(`${t('vm.more')} ▾`, t('vm.moreActions', { name: vm.name }), moreItems)}{/if}
+		{#if more || (allocate && !vm.protection)}{@render dropdown(`${t('vm.more')} ▾`, t('vm.moreActions', { name: vmLabel(vm) }), moreItems)}{/if}
 	</div>
 {/if}
 
 <dialog bind:this={forceDialog} class="m-auto max-w-sm rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="force-{vm.id}">
 	<h2 id="force-{vm.id}">{t('vm.noShutdown')}</h2>
-	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vm.name, secs: vm.shutdown_timeout })}</p>
+	<p class="my-3 text-sm">{t('vm.noShutdownText', { name: vmLabel(vm), secs: vm.shutdown_timeout })}</p>
 	<div class="flex justify-end gap-2">
 		<button type="button" class="btn" onclick={() => forceDialog?.close()}>{t('common.cancel')}</button>
 		<button type="button" class="btn btn-danger" onclick={() => force(pending)}>{t('vm.force')}</button>
@@ -184,7 +185,7 @@
 			remove();
 		}}
 	>
-		<h2 id="del-{vm.id}">{t('vm.deleteTitle', { name: vm.name })}</h2>
+		<h2 id="del-{vm.id}">{t('vm.deleteTitle', { name: vmLabel(vm) })}</h2>
 		<p class="my-3 text-sm">{t('vm.deleteText')}</p>
 		<label for="confirm-{vm.id}" class="sr-only">{t('vm.nameLabel')}</label>
 		<input id="confirm-{vm.id}" class="input" bind:value={typed} autocomplete="off" />

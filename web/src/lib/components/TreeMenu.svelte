@@ -6,6 +6,7 @@
 
 <script lang="ts">
 	import { applies } from '#lib/bulk.ts';
+	import { vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { bulk } from '#lib/stores/bulk.svelte.ts';
@@ -16,11 +17,11 @@
 	let h = $state(0);
 	const ACTIONS = ['start', 'resume', 'pause', 'stop', 'reboot', 'hibernate', 'reset'] as const;
 	const item = 'block w-full rounded px-3 py-1.5 text-left text-sm hover:bg-slate-100 focus:bg-slate-100';
-	let title = $derived('vm' in target ? target.vm.name : t('tree.node', { name: target.node.name }));
+	let title = $derived('vm' in target ? vmLabel(target.vm) : t('tree.node', { name: target.node.name }));
 	let links = $derived.by((): [string, string][] => {
 		if ('node' in target) {
 			const q = `?node=${encodeURIComponent(target.node.id)}`;
-			return [[`/vms${q}`, t('nav.vms')], [`/tasks${q}`, t('nav.tasks')]];
+			return [[`/vms${q}`, t('nav.vms')], [`/tasks${q}`, t('nav.tasks')], ...(can('Sys.Modify') ? [[`/system/options${q}`, t('nav.options')] as [string, string]] : [])];
 		}
 		const { id } = target.vm;
 		const tab = (name: string) => `/vms/${id}?tab=${name}`;
@@ -80,7 +81,7 @@
 					class={item}
 					onclick={() => {
 						onclose();
-						if (a !== 'reset' || confirm(t('vm.confirmReset', { name: vm.name }))) bulk.run(a, [vm]);
+						if (a !== 'reset' || confirm(t('vm.confirmReset', { name: vmLabel(vm) }))) bulk.run(a, [vm]);
 					}}>{t(`vm.${a}`)}</button
 				>
 			{/if}

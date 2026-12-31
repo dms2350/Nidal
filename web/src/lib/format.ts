@@ -59,9 +59,12 @@ export function lastDayEnd(day: string): number | null {
 	return day ? new Date(y, m - 1, d + 1).getTime() / 1000 : null;
 }
 
+/** Una VM allí donde se la nombra: «100 (web)». */
+export const vmLabel = (vm: { number?: number | null; name: string }) => (vm.number == null ? vm.name : `${vm.number} (${vm.name})`);
+
 /** Destino de una tarea; "–" si es el código de algo ya borrado. */
-export function taskTarget(task: { target_name?: string | null; target_id?: string | null }): string {
-	if (task.target_name) return task.target_name;
+export function taskTarget(task: { target_name?: string | null; target_number?: number | null; target_id?: string | null }): string {
+	if (task.target_name) return vmLabel({ number: task.target_number, name: task.target_name });
 	return task.target_id && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(task.target_id) ? task.target_id : '–';
 }
 
@@ -120,6 +123,9 @@ export const ACTIONS = Object.keys(dicts.es).filter((k) => k.startsWith('action.
 export const actionLabel = (action: string) => lookup('action', action);
 
 export const taskLabel = (kind: string) => lookup('taskKind', kind);
+
+/** Tipos de tarea que conoce la web. */
+export const TASK_KINDS = Object.keys(dicts.es).filter((k) => k.startsWith('taskKind.')).map((k) => k.slice(9));
 
 /** Nombre del estado de una tarea. */
 export const taskStatus = (status: string) => lookup('taskStatus', status);

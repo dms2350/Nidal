@@ -1,4 +1,5 @@
 import type { Instance, NetworkView, NodeEntry, Point, StoreStatus } from '#lib/api/client.ts';
+import { vmLabel } from './format.ts';
 import { storeHref } from './storage.ts';
 
 export type SearchRow = {
@@ -23,7 +24,7 @@ export function searchRows(nodes: NodeEntry[], vms: Instance[], q: string, netwo
 	const nodeName = (id?: string | null) => (id ? (nodes.find((n) => n.id === id)?.name ?? id) : '');
 	const rows: SearchRow[] = [
 		...nodes.map((n) => ({ kind: 'node' as const, id: n.id, name: n.name, href: `/nodes/${encodeURIComponent(n.id)}`, node: n.name, host: n })),
-		...vms.map((v) => ({ kind: 'vm' as const, id: v.id, name: v.name, href: `/vms/${v.id}`, node: nodeName(v.node), vm: v })),
+		...vms.map((v) => ({ kind: 'vm' as const, id: v.id, name: vmLabel(v), href: `/vms/${v.id}`, node: nodeName(v.node), vm: v })),
 		...networks.map((n) => ({ kind: 'net' as const, id: n.name, name: n.name, href: `/network/${n.name}`, node: '' })),
 		// Cada nodo tiene su almacén «local»: el nombre solo no los distingue.
 		...stores.map((s) => ({ kind: 'store' as const, id: `${s.name}@${s.node ?? ''}`, name: s.name, href: storeHref(s.name, s.node), node: nodeName(s.node), store: s }))

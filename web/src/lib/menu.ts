@@ -12,6 +12,7 @@ export type Icon =
 // Lo que se usa de la URL (la de `page` es de solo lectura).
 type Loc = { pathname: string; searchParams: { get(k: string): string | null } };
 
+/** Un grupo con `href` es también una página; sin él, solo agrupa. */
 export type Item = { href: string; label: Key; icon: Icon; need?: Priv; children?: Item[] };
 
 /** Pestañas de la página de una VM (`?tab=`), en el orden del menú. */
@@ -97,34 +98,66 @@ export function nodeMenu(id: string): Item[] {
 	const q = `?node=${encodeURIComponent(id)}`;
 	return [
 		{ href: `/nodes/${encodeURIComponent(id)}`, label: 'tab.summary', icon: 'home' },
+		{ href: `/notes${q}`, label: 'nav.notes', icon: 'notes', need: 'Sys.Audit' },
 		{ href: `/vms${q}`, label: 'nav.vms', icon: 'vm' },
+		{
+			href: `/system${q}`,
+			label: 'nav.system',
+			icon: 'sliders',
+			need: 'Sys.Audit',
+			children: [
+				{ href: `/certificate${q}`, label: 'nav.certificate', icon: 'lock', need: 'Sys.Audit' },
+				{ href: `/system/dns${q}`, label: 'nav.dnsTime', icon: 'net', need: 'Sys.Audit' },
+				{ href: `/system/hosts${q}`, label: 'nav.hosts', icon: 'notes', need: 'Sys.Audit' },
+				{ href: `/system/ssh${q}`, label: 'nav.ssh', icon: 'console', need: 'User.Modify' },
+				{ href: `/system/options${q}`, label: 'nav.options', icon: 'sliders', need: 'Sys.Audit' },
+				{ href: `/system/log${q}`, label: 'nav.log', icon: 'history', need: 'Sys.Modify' }
+			]
+		},
+		{ href: `/updates${q}`, label: 'nav.updates', icon: 'history', need: 'Sys.Audit' },
+		{
+			href: `/disks${q}`,
+			label: 'nav.disks',
+			icon: 'gauge',
+			need: 'Sys.Audit',
+			children: [
+				{ href: `/disks/thin${q}`, label: 'nav.thin', icon: 'disk', need: 'Datastore.Audit' },
+				{ href: `/disks/folders${q}`, label: 'nav.diskFolders', icon: 'backup', need: 'Datastore.Audit' }
+			]
+		},
+		{ href: `/storage${q}`, label: 'nav.volumes', icon: 'disk', need: 'Datastore.Audit' },
+		{
+			href: `/pci${q}`,
+			label: 'nav.devices',
+			icon: 'chip',
+			need: 'Sys.Audit',
+			children: [{ href: `/folders${q}`, label: 'nav.folders', icon: 'notes', need: 'Sys.Audit' }]
+		},
 		{ href: `/stores${q}`, label: 'nav.stores', icon: 'server', need: 'Datastore.Audit' },
 		{ href: `/images${q}`, label: 'nav.images', icon: 'image', need: 'Datastore.Audit' },
-		{ href: `/storage${q}`, label: 'nav.disks', icon: 'disk', need: 'Datastore.Audit' },
-		{ href: `/disks${q}`, label: 'nav.hostDisks', icon: 'gauge', need: 'Sys.Audit' },
-		{ href: `/folders${q}`, label: 'nav.folders', icon: 'notes', need: 'Sys.Audit' },
-		{ href: `/pci${q}`, label: 'nav.pci', icon: 'chip', need: 'Sys.Audit' },
-		{ href: `/network${q}`, label: 'nav.networks', icon: 'net' },
-		{ href: `/system${q}`, label: 'nav.system', icon: 'sliders', need: 'Sys.Audit' },
-		{ href: `/updates${q}`, label: 'nav.updates', icon: 'history', need: 'Sys.Audit' },
+		{ href: `/network${q}`, label: 'nav.vmNetworks', icon: 'net' },
+		{ href: `/replicas${q}`, label: 'nav.replicas', icon: 'move', need: 'Sys.Audit' },
+		{ href: `/search${q}`, label: 'nav.search', icon: 'search' },
 		{ href: `/tasks${q}`, label: 'nav.tasks', icon: 'tasks' }
 	];
 }
 
-/** Quita lo que no se puede ver y los grupos que se quedan vacíos. */
+/** Quita lo que no se puede ver y los grupos que se quedan vacíos; uno que es también página, sin hijos, queda como enlace. */
 export function visible(items: Item[], can: (p: Priv) => boolean): Item[] {
 	return items.flatMap((i) => {
 		if (i.need && !can(i.need)) return [];
 		if (!i.children) return [i];
 		const children = visible(i.children, can);
-		return children.length ? [{ ...i, children }] : [];
+		if (!children.length) return i.href ? [{ ...i, children: undefined }] : [];
+		return [{ ...i, children }];
 	});
 }
 
 /** Un enlace está activo si coincide la ruta o es una subpágina suya (y, si lleva `?tab=`, la pestaña; sin ella, la primera). */
 export function isCurrent(href: string, url: Loc): boolean {
 	const h = new URL(href, 'http://x');
-	const sub = h.pathname !== '/' && url.pathname.startsWith(h.pathname + '/');
+	// Las páginas de un grupo tienen su propio enlace.
+	const sub = !['/', '/system', '/disks'].includes(h.pathname) && url.pathname.startsWith(h.pathname + '/');
 	if (h.pathname !== url.pathname && !sub) return false;
 	const tab = h.searchParams.get('tab');
 	return !tab || tab === (url.searchParams.get('tab') ?? 'resumen');

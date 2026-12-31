@@ -423,6 +423,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Imágenes cloud oficiales que se pueden descargar con `POST /api/cloud-images/{name}`. */
+        get: operations["list_cloud_images"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud-images/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Descarga la última versión de una de ellas y comprueba su suma. */
+        post: operations["download_cloud_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -1359,6 +1393,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/next-vm-number": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Número que recibiría ahora una VM nueva. No lo reserva. */
+        get: operations["next_vm_number"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/node": {
         parameters: {
             query?: never;
@@ -1476,6 +1527,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/disk-stores/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Quita un almacén en un disco creado por Nidal, vacío, y deja su disco listo para usarlo en otra cosa. Para dejar de
+         *     usarlo sin tocar el disco está `DELETE /api/backup-stores/{name}`.
+         */
+        delete: operations["remove_disk_store"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/disks": {
         parameters: {
             query?: never;
@@ -1528,6 +1599,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** El fichero `/etc/hosts` de un nodo. */
+        get: operations["get_hosts"];
+        /** Cambia el fichero `/etc/hosts` de un nodo. No se pueden quitar las líneas que el equipo necesita. */
+        put: operations["put_hosts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/log": {
         parameters: {
             query?: never;
@@ -1555,6 +1644,42 @@ export interface paths {
         /** Uso de un nodo cualquiera, para sus gráficas. */
         get: operations["metrics_of_node"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notas de un nodo. */
+        get: operations["get_node_notes"];
+        /** Cambia las notas de un nodo. */
+        put: operations["put_node_notes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Opciones de un nodo. */
+        get: operations["get_node_options"];
+        /** Cambia las opciones de un nodo, también si está apagado. */
+        put: operations["put_node_options"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1603,7 +1728,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Servicios de Nidal en un nodo, sin los de cada VM. */
+        /** Servicios de Nidal en un nodo, sin los de cada VM, y los del sistema de los que depende. */
         get: operations["list_services"];
         put?: never;
         post?: never;
@@ -1622,8 +1747,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reinicia un servicio de Nidal. Las VMs siguen encendidas. */
+        /** Reinicia un servicio de Nidal, o uno del sistema de los que lo permiten. Las VMs siguen encendidas. */
         post: operations["restart_service"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/services/{name}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enciende un servicio del sistema parado. */
+        post: operations["start_service"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/services/{name}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Para un servicio del sistema hasta que se encienda o se reinicie el equipo. Nunca Nidal, el SSH ni la red. */
+        post: operations["stop_service"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1734,6 +1893,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/thin-pools/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Quita un pool de LVM-thin creado por Nidal, vacío, y deja su disco listo para usarlo en otra cosa. */
+        delete: operations["remove_thin_pool"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/updates": {
         parameters: {
             query?: never;
@@ -1752,6 +1928,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/updates/{package}/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Qué cambia en un paquete desde la versión instalada. El nodo lo descarga de Debian. */
+        get: operations["get_changelog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/usb": {
         parameters: {
             query?: never;
@@ -1763,6 +1956,23 @@ export interface paths {
         get: operations["list_usb"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enciende por la red un nodo apagado: el paquete lo mandan los que responden. */
+        post: operations["wake_node"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2314,7 +2524,7 @@ export interface components {
         AddGrant: {
             /** @description Rol predefinido o propio. */
             role: string;
-            /** @description UUID o nombre de la VM; sin ella, para todo el nodo. */
+            /** @description UUID, número o nombre de la VM; sin ella, para todo el nodo. */
             vm?: string | null;
         };
         AddNicRequest: {
@@ -2460,6 +2670,11 @@ export interface components {
              */
             instance_id?: string | null;
             instance_name: string;
+            /**
+             * Format: int32
+             * @description Número que tenía la VM; sin él, la copia es anterior a la v0.63 y la VM ya no existía.
+             */
+            instance_number?: number | null;
             /** @description La hizo una tarea programada (su nombre) o alguien a mano (`None`). */
             job?: string | null;
             /** Format: int32 */
@@ -2536,6 +2751,10 @@ export interface components {
              */
             rate_mbit?: number | null;
         };
+        Changelog: {
+            /** @description Vacío si su versión no trae ninguno. */
+            text: string;
+        };
         CloneRequest: {
             /**
              * @description Clon enlazado: sus discos se apoyan en los de la origen, que debe ser una plantilla, en vez
@@ -2549,6 +2768,14 @@ export interface components {
              *     estén en un almacén compartido.
              */
             node?: string | null;
+        };
+        CloudImage: {
+            /** @description También el nombre que tendrá la imagen. */
+            name: string;
+            /** @description ¿Hay ya una imagen con ese nombre? */
+            present: boolean;
+            title: string;
+            url: string;
         };
         /** @description Usuario y claves que cloud-init pone en la VM. Sin claves, la VM no usa cloud-init. */
         CloudInit: {
@@ -2624,6 +2851,11 @@ export interface components {
             nic_model?: components["schemas"]["NicModel"] | null;
             /** @description Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen. */
             node?: string | null;
+            /**
+             * Format: int32
+             * @description Número corto, uno libre desde 100; sin él, el siguiente al más alto que se ha usado.
+             */
+            number?: number | null;
             /** @description Dar a la VM la hora local del nodo en vez de UTC, como espera Windows. Por defecto no. */
             rtc_local?: boolean;
             /** @description Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no. */
@@ -2787,7 +3019,10 @@ export interface components {
          */
         Display: "std" | "virtio" | "none";
         DownloadRequest: {
-            /** @description Por defecto, el último segmento de la ruta de la URL. */
+            /**
+             * @description Si acaba en `.iso` se espera una ISO; si no, un disco (qcow2, img, raw, VMDK, VHDX…), que se convierte a qcow2
+             *     como al importarlo. Por defecto, el último segmento de la ruta de la URL, sin la extensión si es un disco.
+             */
             name?: string | null;
             /** @description SHA-256 esperado (64 caracteres hexadecimales). */
             sha256?: string | null;
@@ -3006,6 +3241,7 @@ export interface components {
             net_rx_bytes?: number;
             /** Format: int64 */
             net_tx_bytes?: number;
+            pressure?: components["schemas"]["Pressure"] | null;
             /** Format: int64 */
             swap_free?: number;
             /** Format: int64 */
@@ -3057,6 +3293,8 @@ export interface components {
             kernel: string;
             /** @description Tiene `/dev/kvm`; sin él no puede encender VMs. `null`, un agente anterior a la v0.57.2. */
             kvm?: boolean | null;
+            /** @description Tarjetas físicas; ninguna en un agente anterior a la v0.63. */
+            nics?: components["schemas"]["HostNic"][];
             qemu_version: string;
             /**
              * Format: int32
@@ -3068,6 +3306,11 @@ export interface components {
             /** @description Arrancó con UEFI; `false`, con BIOS; `null`, un agente anterior a la v0.49. */
             uefi?: boolean | null;
             watchdog?: components["schemas"]["WatchdogState"] | null;
+        };
+        /** @description Tarjeta de red física de un nodo. */
+        HostNic: {
+            mac: string;
+            name: string;
         };
         HostPoint: {
             /** Format: double */
@@ -3117,6 +3360,9 @@ export interface components {
             /** @description Algo ya instalado, como un kernel, espera a que se reinicie el equipo. */
             reboot_required: boolean;
             state: components["schemas"]["UpdateState"];
+        };
+        HostsFile: {
+            text: string;
         };
         /** @enum {string} */
         ImageFormat: "qcow2" | "iso";
@@ -3207,6 +3453,11 @@ export interface components {
             /** @description Nombre de ese nodo: quien no puede ver los nodos solo lo recibe aquí. */
             node_name: string;
             notes: string;
+            /**
+             * Format: int32
+             * @description Número corto, único en todo el centro de datos; vale donde se pide el UUID o el nombre.
+             */
+            number: number;
             observed_state: components["schemas"]["ObservedState"];
             /** @description Protegida contra borrado: no se puede borrar ni quitarle discos. */
             protection: boolean;
@@ -3501,6 +3752,10 @@ export interface components {
             /** @description La misma, como enlace `otpauth://`. */
             uri: string;
         };
+        NextNumber: {
+            /** Format: int32 */
+            number: number;
+        };
         /**
          * @description Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel
          *     e1000e o VMware vmxnet3 (el driver que traen las VMs importadas de ESXi).
@@ -3572,6 +3827,19 @@ export interface components {
             url?: string | null;
             usage?: components["schemas"]["NodeUsage"] | null;
         };
+        NodeOptions: {
+            /**
+             * Format: int32
+             * @description Segundos que espera al arrancar antes de encender la primera VM: de 0 a 300.
+             */
+            start_delay: number;
+            /** @description Dirección MAC para encenderlo por la red desde otro nodo; vacía, no se puede. */
+            wol_mac: string;
+        };
+        NodeOptionsView: components["schemas"]["NodeOptions"] & {
+            /** @description Sus tarjetas físicas; ninguna si no responde. */
+            nics: components["schemas"]["HostNic"][];
+        };
         /** @description Uso de un nodo, para sus gráficas. */
         NodePoint: {
             /** Format: double */
@@ -3613,6 +3881,11 @@ export interface components {
              * @description 0 si el agente del nodo es anterior a la v0.44.
              */
             cpus: number;
+            /**
+             * Format: double
+             * @description Parte del tiempo de CPU que se fue en esperar al disco, en %; 0 si no se sabe.
+             */
+            io_pct: number;
             /**
              * Format: int64
              * @description Segundos que lleva encendido el host; 0 si el agente del nodo es anterior a la v0.44.
@@ -3751,6 +4024,22 @@ export interface components {
             action: components["schemas"]["PowerAction"];
             /** @description Nombre del equipo (`info.hostname`), para no equivocarse de nodo. */
             hostname: string;
+        };
+        /**
+         * @description Qué parte de los últimos 10 segundos, en %, hubo algo parado por falta de un recurso (PSI de Linux). Con `_full`,
+         *     estaba parado todo a la vez.
+         */
+        Pressure: {
+            /** Format: double */
+            cpu: number;
+            /** Format: double */
+            io: number;
+            /** Format: double */
+            io_full: number;
+            /** Format: double */
+            memory: number;
+            /** Format: double */
+            memory_full: number;
         };
         /**
          * @description Privilegio fino. Los de sistema, usuarios y almacenamiento solo cuentan si se asignan para todo
@@ -3893,11 +4182,20 @@ export interface components {
             since?: number | null;
             /** @description El de systemd: `active`, `inactive`, `failed`... */
             state: string;
+            /** @description Se puede parar y encender: sin él se sigue pudiendo entrar al equipo. */
+            stoppable?: boolean;
+            /** @description Es del sistema, no de Nidal. */
+            system?: boolean;
         };
         /** @description Lo que falte se queda como está. */
         SetHostSettings: {
             dns?: components["schemas"]["HostDns"] | null;
             timezone?: string | null;
+        };
+        SetHostsFile: {
+            /** @description Lo que había al empezar a editarlo: si ya no es eso, no se cambia. */
+            before: string;
+            text: string;
         };
         SetPassword: {
             password: string;
@@ -4043,7 +4341,7 @@ export interface components {
             /** Format: int64 */
             finished_at?: number | null;
             id: string;
-            /** @description `iso_download`, `disk_clone` o `disk_import`. */
+            /** @description Qué hace: `iso_download`, `vm_clone`, `backup`… */
             kind: string;
             /** @description Solo en el detalle. */
             log?: string | null;
@@ -4059,6 +4357,11 @@ export interface components {
             target_id?: string | null;
             /** @description Nombre de la VM o de la copia programada, si aún existe. */
             target_name?: string | null;
+            /**
+             * Format: int32
+             * @description Número de la VM, si es de una y aún existe.
+             */
+            target_number?: number | null;
             user?: string | null;
         };
         Terms: {
@@ -4071,6 +4374,13 @@ export interface components {
              * @description Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.
              */
             free: number;
+            /**
+             * Format: int64
+             * @description Bytes para los metadatos, y los usados. Si se llenan, el pool deja de admitir cambios.
+             */
+            meta_size?: number;
+            /** Format: int64 */
+            meta_used?: number;
             /** @description `grupo/pool`: lo que se pone en `store`. */
             name: string;
             /**
@@ -4078,6 +4388,16 @@ export interface components {
              * @description Bytes.
              */
             size: number;
+            /**
+             * Format: int64
+             * @description Lo que sigue es 0 en un agente anterior a la v0.63. Bytes con datos.
+             */
+            used?: number;
+            /**
+             * Format: int32
+             * @description Discos de VMs que hay en él.
+             */
+            volumes?: number;
         };
         ToImageRequest: {
             /**
@@ -5335,7 +5655,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre de una VM: solo sus copias. */
+                /** @description UUID, número o nombre de una VM: solo sus copias. */
                 instance: string | null;
             };
             cookie?: never;
@@ -5792,6 +6112,90 @@ export interface operations {
             };
             /** @description Falta User.Modify */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_cloud_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudImage"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    download_cloud_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description De `GET /api/cloud-images` */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarea `image_download` en curso */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Datastore.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No está en la lista */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ya existe */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6925,7 +7329,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Nombre en uso, sin IPs libres o sin memoria en el nodo */
+            /** @description Nombre o número en uso, sin IPs libres o sin memoria en el nodo */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6939,7 +7343,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -6975,7 +7379,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7010,7 +7414,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7064,7 +7468,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7126,7 +7530,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description Ranura de CD: 0 o 1 */
                 slot: number;
@@ -7182,7 +7586,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre de la VM origen */
+                /** @description UUID, número o nombre de la VM origen */
                 id: string;
             };
             cookie?: never;
@@ -7237,7 +7641,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7274,7 +7678,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7328,7 +7732,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description serial o vnc */
                 kind: components["schemas"]["ConsoleKind"];
@@ -7379,7 +7783,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7434,7 +7838,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description 1 a 3; el disco del sistema (0) no se quita */
                 slot: number;
@@ -7478,7 +7882,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description 0 a 3; el del sistema (0) se agranda con `disk_gb` de la VM */
                 slot: number;
@@ -7535,7 +7939,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description 1 a 3; el disco del sistema (0) no se puede pasar */
                 slot: number;
@@ -7603,7 +8007,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7640,7 +8044,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7676,7 +8080,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7724,7 +8128,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7776,7 +8180,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7820,7 +8224,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7868,7 +8272,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7916,7 +8320,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -7964,7 +8368,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description 1 a 7; la principal (0) no se quita */
                 slot: number;
@@ -8008,7 +8412,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description 0 a 7 (la 0 es la principal) */
                 slot: number;
@@ -8065,7 +8469,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8101,7 +8505,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8155,7 +8559,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8198,7 +8602,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8234,7 +8638,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8271,7 +8675,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8326,7 +8730,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8363,7 +8767,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8426,7 +8830,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description Instantánea */
                 name: string;
@@ -8463,7 +8867,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description Instantánea */
                 name: string;
@@ -8517,7 +8921,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
                 /** @description Instantánea */
                 name: string;
@@ -8561,7 +8965,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8604,7 +9008,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description UUID o nombre */
+                /** @description UUID, número o nombre */
                 id: string;
             };
             cookie?: never;
@@ -8659,7 +9063,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Tarea `iso_download` en curso */
+            /** @description Tarea `iso_download` (o `image_download`, si es un disco) en curso */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -9253,6 +9657,39 @@ export interface operations {
             };
         };
     };
+    next_vm_number: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextNumber"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta VM.Allocate */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_node: {
         parameters: {
             query?: never;
@@ -9498,6 +9935,57 @@ export interface operations {
             };
         };
     };
+    remove_disk_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Almacén */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Guarda algo, no está montado, o el nodo no pudo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_disks: {
         parameters: {
             query?: never;
@@ -9695,6 +10183,111 @@ export interface operations {
             };
         };
     };
+    get_hosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostsFile"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo leerlo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_hosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHostsFile"];
+            };
+        };
+        responses: {
+            /** @description Como queda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostsFile"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Una línea no vale, falta una necesaria, o el fichero cambió mientras tanto */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     read_log: {
         parameters: {
             query?: {
@@ -9799,6 +10392,199 @@ export interface operations {
                 content?: never;
             };
             /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_node_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notes"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_node_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Notes"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notes"];
+                };
+            };
+            /** @description Demasiado largas */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_node_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeOptionsView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_node_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeOptions"];
+            };
+        };
+        responses: {
+            /** @description Cambiadas */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Espera o MAC no válidas */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10003,6 +10789,108 @@ export interface operations {
                 content?: never;
             };
             /** @description No se puede reiniciar, o hay tareas en marcha que se cortarían */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_service: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Unidad, como cron.service */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hecho */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No es de los que se pueden parar, o el nodo no pudo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    stop_service: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Unidad, como cron.service */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hecho */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No es de los que se pueden parar, o el nodo no pudo */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10465,6 +11353,57 @@ export interface operations {
             };
         };
     };
+    remove_thin_pool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description El de <name>/vms */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Guarda algún disco, no lo creó Nidal, o el nodo no pudo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_updates: {
         parameters: {
             query?: never;
@@ -10568,6 +11507,58 @@ export interface operations {
             };
         };
     };
+    get_changelog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+                /** @description Paquete */
+                package: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Changelog"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No se pudo descargar */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_usb: {
         parameters: {
             query?: never;
@@ -10604,6 +11595,55 @@ export interface operations {
             };
             /** @description No existe */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    wake_node: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Enviado. Nadie contesta a ese paquete: si se enciende, el nodo volverá a responder */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No tiene MAC, ya responde, o ningún nodo pudo enviarlo */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11734,6 +12774,19 @@ export interface operations {
             path: {
                 /** @description Máximo de tareas (1 a 200; 50 por defecto). */
                 limit: number | null;
+                /** @description Empezadas desde este momento (segundos Unix). */
+                since: number | null;
+                /** @description Empezadas hasta este momento, incluido (segundos Unix). */
+                until: number | null;
+                kind: string | null;
+                /** @description `queued`, `running`, `succeeded` o `failed`. */
+                status: string | null;
+                /** @description Parte del nombre de quien la lanzó; `Nidal`, las que lanzó él solo. */
+                user: string | null;
+                /** @description UUID, número o nombre de una VM. */
+                vm: string | null;
+                /** @description Id de un nodo: solo las de VMs que están ahora en él. */
+                node: string | null;
             };
             cookie?: never;
         };

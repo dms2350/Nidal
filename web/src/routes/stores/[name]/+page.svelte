@@ -8,7 +8,7 @@
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import StoreState from '#lib/components/StoreState.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { formatBytes, formatPct, formatTime } from '#lib/format.ts';
+	import { formatBytes, formatPct, formatTime, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { storeHolds, storeKind } from '#lib/storage.ts';
@@ -136,7 +136,7 @@
 					<tbody>
 						{#each vms as vm (vm.id)}
 							<tr>
-								<td><a class="link" href="/vms/{vm.id}?tab=hardware">{vm.name}</a></td>
+								<td><a class="link" href="/vms/{vm.id}?tab=hardware">{vmLabel(vm)}</a></td>
 								<td><StateBadge state={vm.observed_state} /></td>
 								<td>{vm.node_name}</td>
 								<td>{vm.disk_gb + vm.data_disks.reduce((n, d) => n + d.size_gb, 0)} GB</td>
@@ -157,7 +157,7 @@
 					<tbody>
 						{#each backups as b (b.id)}
 							<tr>
-								<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}?tab=copias">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
+								<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}?tab=copias">{vmLabel({ number: b.instance_number, name: b.instance_name })}</a>{:else}{vmLabel({ number: b.instance_number, name: b.instance_name })} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
 								<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}{#if b.notes}<span class="block text-xs text-slate-600 whitespace-normal">{b.notes}</span>{/if}</td>
 								<td>{formatBytes(b.size_bytes)}</td>
 								<td>{b.job ?? t('bk.manual')}</td>

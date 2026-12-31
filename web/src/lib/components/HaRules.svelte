@@ -4,6 +4,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
+	import { vmLabel } from '#lib/format.ts';
 
 	let { vms, nodes }: { vms: Instance[]; nodes: NodeEntry[] } = $props();
 
@@ -146,7 +147,7 @@
 		<fieldset class="sm:col-span-3">
 			<legend class="mb-1 text-sm font-medium">VMs</legend>
 			<div class="flex max-h-40 flex-wrap gap-3 overflow-y-auto">
-				{#each vms.filter((v) => !v.template || inVms.includes(v.id)) as v (v.id)}<label class="flex items-center gap-1"><input type="checkbox" bind:group={inVms} value={v.id} /> {v.name}</label>{/each}
+				{#each vms.filter((v) => !v.template || inVms.includes(v.id)) as v (v.id)}<label class="flex items-center gap-1"><input type="checkbox" bind:group={inVms} value={v.id} /> {vmLabel(v)}</label>{/each}
 			</div>
 			{@render problem('vms')}
 		</fieldset>

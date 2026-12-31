@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use nidal_common::{
-    HostCounters, HostInfo, MAX_EXTRA_NICS, VERSION, VmCounters, nic_tap_name, tap_name, unit_name,
+    HostCounters, HostInfo, MAX_EXTRA_NICS, Pressure, VERSION, VmCounters, nic_tap_name, tap_name,
+    unit_name,
 };
 use serde_json::Value;
 use tokio::process::Command;
@@ -242,6 +243,37 @@ pub async fn host_counters(data_dir: &Path) -> anyhow::Result<HostCounters> {
         swap_free: meminfo(&mem, "SwapFree").unwrap_or(0),
         net_rx_bytes,
         net_tx_bytes,
+        pressure: pressure().await,
+    })
+}
+
+/// Los `avg10` de `some` y de `full` en un fichero de `/proc/pressure`.
+fn parse_pressure(s: &str) -> Option<(f64, f64)> {
+    let of = |kind: &str| {
+        let line = s.lines().find_map(|l| l.strip_prefix(kind))?;
+        let avg = line
+            .split_whitespace()
+            .find_map(|f| f.strip_prefix("avg10="))?;
+        avg.parse().ok()
+    };
+    // El de la CPU no tenía `full` en kernels antiguos.
+    Some((of("some ")?, of("full ").unwrap_or(0.0)))
+}
+
+/// `None` si el kernel no la mide.
+async fn pressure() -> Option<Pressure> {
+    let of = async |what: &str| {
+        let text = tokio::fs::read_to_string(format!("/proc/pressure/{what}")).await;
+        parse_pressure(&text.ok()?)
+    };
+    let (cpu, _) = of("cpu").await?;
+    let ((io, io_full), (memory, memory_full)) = (of("io").await?, of("memory").await?);
+    Some(Pressure {
+        cpu,
+        io,
+        io_full,
+        memory,
+        memory_full,
     })
 }
 
@@ -291,6 +323,7 @@ pub async fn host_info() -> anyhow::Result<HostInfo> {
         sockets,
         uefi: Some(Path::new("/sys/firmware/efi").exists()),
         kvm: Some(has_kvm(Path::new(KVM))),
+        nics: crate::hosts::nics().await,
     })
 }
 
@@ -318,6 +351,17 @@ mod tests {
             loads("0.52 0.40 0.31 1/234 5678\n").collect::<Vec<_>>(),
             [0.52, 0.40, 0.31]
         );
+    }
+
+    #[test]
+    fn pressure_is_the_average_of_ten_seconds() {
+        let s = "some avg10=3.25 avg60=1.00 avg300=0.10 total=9\nfull avg10=1.50 avg60=0.00 avg300=0.00 total=1\n";
+        assert_eq!(parse_pressure(s), Some((3.25, 1.5)));
+        assert_eq!(
+            parse_pressure(&s[..s.find("full").unwrap()]),
+            Some((3.25, 0.0))
+        );
+        assert_eq!(parse_pressure(""), None);
     }
 
     #[test]

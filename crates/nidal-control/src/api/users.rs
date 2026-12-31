@@ -608,7 +608,7 @@ async fn user_permissions(
 pub(super) struct AddGrant {
     /// Rol predefinido o propio.
     role: String,
-    /// UUID o nombre de la VM; sin ella, para todo el nodo.
+    /// UUID, número o nombre de la VM; sin ella, para todo el nodo.
     #[serde(default)]
     vm: Option<String>,
 }

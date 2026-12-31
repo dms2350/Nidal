@@ -3,6 +3,7 @@
 	import { actionLabel, formatTime, taskLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import { clampHeight, MAX, MIN, panel, savePanel } from '#lib/stores/panel.svelte.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { named } from '#lib/stores/vms.svelte.ts';
 
 	let tasks = $state<TaskView[]>([]);
 	let events = $state<EventEntry[]>([]);
@@ -119,7 +120,7 @@
 							<tr>
 								<td>{formatTime(e.at)}</td>
 								<td>{e.node}</td>
-								<td><a class="link" href="/vms/{e.instance_id}?tab=historial">{e.instance_name}</a></td>
+								<td><a class="link" href="/vms/{e.instance_id}?tab=historial">{named(e.instance_id, e.instance_name)}</a></td>
 								<td>{actionLabel(e.action)}</td>
 								<td>{e.user ?? 'Nidal'}</td>
 								<td class={e.error ? 'text-red-700' : 'text-slate-600'}>{e.error ?? t('panel.ok')}</td>

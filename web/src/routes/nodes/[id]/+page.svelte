@@ -7,7 +7,7 @@
 	import NodeCharts from '#lib/components/NodeCharts.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { formatBytes, formatPct, formatQemu, formatRam, formatUptime } from '#lib/format.ts';
+	import { formatBytes, formatPct, formatQemu, formatRam, formatUptime, vmLabel } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let id = $derived(page.params.id ?? '');
@@ -62,7 +62,7 @@
 			<h2 class="stat-label">CPU</h2>
 			<p class="stat-value">{usage ? formatPct(usage.cpu_pct) : '–'}</p>
 			<UsageBar pct={usage?.cpu_pct ?? 0} label={t('dash.cpuUse')} />
-			<p class="text-xs text-slate-600">{t('dash.ofCpus', { n: node.info.cpus })} · {t('dash.load')} {[c.load1, c.load5, c.load15].map(load2).join(' / ')}</p>
+			<p class="text-xs text-slate-600">{t('dash.ofCpus', { n: node.info.cpus })} · {t('dash.load')} {[c.load1, c.load5, c.load15].map(load2).join(' / ')}{#if usage} · {t('node.iowait')}: {formatPct(usage.io_pct)}{/if}</p>
 		</div>
 		<div class="card flex flex-col gap-1">
 			<h2 class="stat-label">{t('dash.memory')}</h2>
@@ -86,6 +86,21 @@
 			</div>
 		{/each}
 	</section>
+	{#if c.pressure}
+		<section class="card mt-3" aria-labelledby="psi-h">
+			<h2 id="psi-h">{t('psi.title')}</h2>
+			<p class="text-xs text-slate-600">{t('psi.help')}</p>
+			<div class="mt-2 grid gap-3 sm:grid-cols-3">
+				{#each [['CPU', c.pressure.cpu, null], [t('dash.disk'), c.pressure.io, c.pressure.io_full], [t('dash.memory'), c.pressure.memory, c.pressure.memory_full]] as const as [name, some, full] (name)}
+					<div>
+						<p class="flex justify-between text-sm"><span>{name}</span><span class={some >= 20 ? 'font-medium text-amber-800' : ''}>{formatPct(some)}</span></p>
+						<UsageBar pct={some} label={`${t('psi.title')}: ${name}`} />
+						{#if full !== null}<p class="text-xs text-slate-600">{t('psi.full', { pct: formatPct(full) })}</p>{/if}
+					</div>
+				{/each}
+			</div>
+		</section>
+	{/if}
 	<section class="card mt-3" aria-labelledby="host-h">
 		<h2 id="host-h">{t('node.host')}</h2>
 		<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -108,7 +123,7 @@
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
-						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a></td>
+						<td><a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a></td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{vm.vcpus}</td>
 						<td>{formatRam(vm.memory_mb)}</td>

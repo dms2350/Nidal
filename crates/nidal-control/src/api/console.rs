@@ -56,7 +56,7 @@ impl Drop for SerialGuard {
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}/console/{kind}",
-    params(("id" = String, Path, description = "UUID o nombre"), ("kind" = ConsoleKind, Path, description = "serial o vnc")),
+    params(("id" = String, Path, description = "UUID, número o nombre"), ("kind" = ConsoleKind, Path, description = "serial o vnc")),
     responses(
         (status = 101, description = "WebSocket binario (subprotocolo `binary`) hacia la consola"),
         (status = 401, description = "Sin credenciales"),

@@ -108,6 +108,9 @@ struct CreateArgs {
     memory_mb: u32,
     #[arg(long)]
     name: Option<String>,
+    /// Número de la VM, uno libre desde 100; por defecto, el siguiente.
+    #[arg(long)]
+    number: Option<u32>,
     /// Disco en GiB.
     #[arg(long = "disk")]
     disk_gb: Option<u32>,
@@ -366,7 +369,7 @@ impl Api {
     }
 }
 
-/// Nombre o UUID: se interpola en la URL, así que solo caracteres seguros.
+/// Nombre, número o UUID: se interpola en la URL, así que solo caracteres seguros.
 fn vm_path(vm: &str) -> anyhow::Result<String> {
     if vm.is_empty() || !vm.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         bail!("nombre de VM no válido: {vm:?}");
@@ -422,6 +425,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         tpm: false,
         secure_boot: false,
         guest_agent: Some(!args.no_guest_agent),
+        number: args.number,
         rtc_local: false,
         start: None,
         start_order: None,
@@ -449,7 +453,10 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
             .json()
             .await?;
             let ip = vm.ip.as_deref().unwrap_or("dhcp");
-            print!("{} {:?} ip={ip}", vm.name, vm.observed_state);
+            print!(
+                "{} ({}) {:?} ip={ip}",
+                vm.number, vm.name, vm.observed_state
+            );
             // Una VM desde ISO no tiene usuario ni claves: se entra por la consola. Y sin IP todavía
             // (red puente) no hay adónde conectarse.
             if vm.image_format == ImageFormat::Qcow2 && vm.ip.is_some() {
@@ -463,13 +470,14 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .json()
                 .await?;
             println!(
-                "{:<20} {:<12} {:>4} {:>7}  {:<15} STATE",
-                "NAME", "IMAGE", "CPU", "RAM", "IP"
+                "{:<9} {:<20} {:<12} {:>4} {:>7}  {:<15} STATE",
+                "ID", "NAME", "IMAGE", "CPU", "RAM", "IP"
             );
             for v in vms {
                 let state = serde_json::to_value(v.observed_state)?;
                 println!(
-                    "{:<20} {:<12} {:>4} {:>7}  {:<15} {}",
+                    "{:<9} {:<20} {:<12} {:>4} {:>7}  {:<15} {}",
+                    v.number,
                     v.name,
                     v.image,
                     v.vcpus,
@@ -566,6 +574,7 @@ mod tests {
                 gateway: None,
                 node: None,
                 no_guest_agent: false,
+                number: None,
             }
         );
         assert!(
@@ -610,6 +619,7 @@ mod tests {
             gateway: None,
             node: None,
             no_guest_agent: false,
+            number: None,
         };
         // sin clave por defecto no falla: lo decide el servidor según la imagen
         assert!(

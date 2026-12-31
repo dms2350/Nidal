@@ -18,13 +18,14 @@ export function buildTree(nodes: NodeEntry[], vms: Instance[]): TreeNode[] {
 }
 
 export type TreeView = 'server' | 'folder' | 'tag';
-export type TreeSort = 'name' | 'state';
+export type TreeSort = 'number' | 'name' | 'state';
 
 const STATE_ORDER = ['error', 'running', 'paused', 'hibernated', 'stopped'];
 
-/** Por nombre, o por estado (con error y en marcha primero) y dentro por nombre. */
+/** Por número, por nombre, o por estado (con error y en marcha primero) y dentro por nombre. */
 export function sortVms(vms: Instance[], by: TreeSort): Instance[] {
 	const rank = (v: Instance) => (by === 'state' ? STATE_ORDER.indexOf(v.observed_state) : 0);
+	if (by === 'number') return [...vms].sort((a, b) => a.number - b.number);
 	return [...vms].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 

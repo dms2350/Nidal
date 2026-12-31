@@ -4,6 +4,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
+	import { byName } from '#lib/stores/vms.svelte.ts';
 
 	let node = $derived(page.url.searchParams.get('node') ?? 'local');
 	let base = $derived(`/api/nodes/${encodeURIComponent(node)}/folders`);
@@ -79,7 +80,7 @@
 					<td>{f.name}</td>
 					<td class="break-all whitespace-normal"><code>{f.path}</code></td>
 					<td class="whitespace-normal">{f.comment}</td>
-					<td class="whitespace-normal">{f.vms.join(', ') || '–'}</td>
+					<td class="whitespace-normal">{f.vms.map(byName).join(', ') || '–'}</td>
 					{#if can('Sys.Modify')}
 						<td><button type="button" class="btn btn-sm btn-danger" disabled={busy || !!f.vms.length} title={f.vms.length ? t('fo.used') : undefined} aria-label={t('nt.removeLabel', { name: f.name })} onclick={() => confirm(t('fo.confirm', { name: f.name })) && act(() => api('DELETE', `${base}/${encodeURIComponent(f.name)}`))}>{t('st.remove')}</button></td>
 					{/if}

@@ -282,12 +282,24 @@ pub trait NodeApi: Send + Sync {
     async fn create_thin_pool(&self, disk: &str, name: &str) -> anyhow::Result<()>;
     /// Da al disco `disk` un sistema de ficheros con ese UUID. Se niega si no está vacío.
     async fn format_disk(&self, disk: &str, uuid: Uuid) -> anyhow::Result<()>;
+    /// Quita el pool `<name>/vms` que hizo `create_thin_pool` y deja su disco vacío. Se niega si guarda algo.
+    async fn remove_thin_pool(&self, name: &str) -> anyhow::Result<()>;
+    /// Desmonta el almacén que hizo `format_disk` y deja su disco vacío. Se niega si guarda algo.
+    async fn clear_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()>;
     /// Monta como almacén de copias el sistema de ficheros con ese UUID, si no lo está ya.
     async fn mount_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()>;
     /// Servicios de Nidal en el nodo, sin los de cada VM.
     async fn services(&self) -> anyhow::Result<Vec<Service>>;
     /// Reinicia uno de ellos sin tocar las VMs. El de Nidal se reinicia después de contestar.
     async fn restart_service(&self, name: &str) -> anyhow::Result<()>;
+    /// Enciende o para uno de los que se pueden parar. Al reiniciar el equipo vuelve a como estaba.
+    async fn set_service(&self, name: &str, on: bool) -> anyhow::Result<()>;
+    /// El fichero `/etc/hosts`.
+    async fn hosts_file(&self) -> anyhow::Result<String>;
+    /// Lo cambia, ya comprobado, si sigue siendo `before`.
+    async fn set_hosts_file(&self, before: &str, text: &str) -> anyhow::Result<()>;
+    /// Enciende por la red el equipo con esa dirección MAC.
+    async fn wake_host(&self, mac: &str) -> anyhow::Result<()>;
     /// Reinicia o apaga el equipo después de contestar; antes, systemd apaga las VMs en su orden.
     async fn power(&self, action: PowerAction) -> anyhow::Result<()>;
     /// Hora y DNS del equipo.
@@ -299,6 +311,8 @@ pub trait NodeApi: Send + Sync {
     async fn change_ssh(&self, change: &SshChange) -> anyhow::Result<()>;
     /// Actualizaciones de Debian pendientes, según la última vez que se miró.
     async fn host_updates(&self) -> anyhow::Result<HostUpdates>;
+    /// Qué cambia en un paquete respecto al instalado. Lo descarga de Debian.
+    async fn changelog(&self, package: &str) -> anyhow::Result<String>;
     /// Las busca o las instala, en segundo plano.
     async fn start_updates(&self, action: UpdateAction) -> anyhow::Result<()>;
     /// Las últimas 500 líneas del registro del equipo que cumplen el filtro, en orden.

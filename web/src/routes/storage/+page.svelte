@@ -4,8 +4,13 @@
 	import { api, errorText, type VolumeView } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import { byName, vmList } from '#lib/stores/vms.svelte.ts';
+	import { page } from '$app/state';
 
 	let volumes = $state<VolumeView[]>([]);
+	// Desde el menú de un nodo, los de sus VMs.
+	let onNode = $derived(page.url.searchParams.get('node'));
+	let shown = $derived(onNode ? volumes.filter((v) => vmList.all.some((m) => m.name === v.instance && m.node === onNode)) : volumes);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 
@@ -19,17 +24,17 @@
 	});
 </script>
 
-<svelte:head><title>{t('nav.disks')} · Nidal</title></svelte:head>
+<svelte:head><title>{t('nav.volumes')} · Nidal</title></svelte:head>
 
-<h1 class="mb-4">{t('nav.disks')}</h1>
+<h1 class="mb-4">{t('nav.volumes')}</h1>
 <ErrorBanner message={error} />
 <div class="card table-wrap mt-3">
 	<table>
 		<thead><tr><th>{t('col.instance')}</th><th>{t('disks.path')}</th><th>{t('col.size')}</th><th>{t('disks.base')}</th></tr></thead>
 		<tbody>
-			{#each volumes as v (v.id)}
+			{#each shown as v (v.id)}
 				<tr>
-					<td>{v.instance ?? '–'}</td>
+					<td>{v.instance ? byName(v.instance) : '–'}</td>
 					<td><code>{v.path}</code></td>
 					<td>{formatBytes(v.size_bytes)}</td>
 					<td>{v.base_image ?? t('disks.blank')}</td>

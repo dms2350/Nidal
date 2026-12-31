@@ -108,7 +108,7 @@ async fn metrics_of_store(
 }
 
 #[utoipa::path(get, path = "/api/instances/{id}/metrics",
-    params(("id" = String, Path, description = "UUID o nombre"), HistoryQuery), responses(
+    params(("id" = String, Path, description = "UUID, número o nombre"), HistoryQuery), responses(
     (status = 200, body = Vec<Point>, description = "Puntos del periodo, del más antiguo al más reciente"),
     (status = 400, description = "Periodo no válido"),
     (status = 401, description = "Sin credenciales"),

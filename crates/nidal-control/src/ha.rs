@@ -779,6 +779,7 @@ mod tests {
             name: "vg0/vms".into(),
             size: 100 << 30,
             free,
+            ..Default::default()
         };
         *n2.thin_pools.lock().unwrap() = vec![pool(50 << 30)];
         beat(&app.state).await;

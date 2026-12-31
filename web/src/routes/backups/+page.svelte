@@ -5,8 +5,9 @@
 	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance, type NodeEntry } from '#lib/api/client.ts';
 	import { uncovered } from '#lib/backups.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { formatBytes, formatRam, formatTime } from '#lib/format.ts';
+	import { formatBytes, formatRam, formatTime, vmLabel } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import { named } from '#lib/stores/vms.svelte.ts';
 
 	const DAYS = ['day.0', 'day.1', 'day.2', 'day.3', 'day.4', 'day.5', 'day.6'] as const;
 
@@ -68,7 +69,9 @@
 	}
 	onMount(load);
 
-	const vmName = (id: string) => vms.find((v) => v.id === id)?.name ?? id.slice(0, 8);
+	/** El número que tenía al hacer la copia, y el nombre de entonces. */
+	const label = (b: BackupView) => vmLabel({ number: b.instance_number, name: b.instance_name });
+	const vmName = (id: string) => named(id, id.slice(0, 8));
 
 	async function task(method: string, path: string, body?: unknown) {
 		error = null;
@@ -83,7 +86,7 @@
 	}
 
 	function restore(b: BackupView) {
-		if (confirm(t('bk.confirmRestore', { name: b.instance_name, time: formatTime(b.created_at) })))
+		if (confirm(t('bk.confirmRestore', { name: label(b), time: formatTime(b.created_at) })))
 			task('POST', `/api/backups/${b.id}/restore`);
 	}
 
@@ -113,7 +116,7 @@
 	}
 
 	async function removeBackup(b: BackupView) {
-		if (!confirm(t('bk.confirmDelete', { name: b.instance_name, time: formatTime(b.created_at) }))) return;
+		if (!confirm(t('bk.confirmDelete', { name: label(b), time: formatTime(b.created_at) }))) return;
 		try {
 			await api('DELETE', `/api/backups/${b.id}`);
 			await load();
@@ -201,7 +204,7 @@
 			{#each backups as b (b.id)}
 				<!-- Las acciones, en una segunda línea: en la misma quedarían fuera de la vista. -->
 				<tr class="[&>td]:border-b-0">
-					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{b.instance_name}</a>{:else}{b.instance_name} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
+					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{label(b)}</a>{:else}{label(b)} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
 					<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}</td>
 					<td>{formatBytes(b.size_bytes)}{#if b.base}{' '}<span class="text-xs text-slate-600" title={t('bk.incrementalTitle')}>({t('bk.incrementalMark')})</span>{/if}</td>
 					<td class="text-sm">{b.vcpus} vCPU · {formatRam(b.memory_mb)} · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
@@ -218,7 +221,7 @@
 						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backups/${b.id}/verify`)}>{t('bk.verify')}</button>
 						<button type="button" class="btn" onclick={() => editNotes(b)}>{t('bk.notes')}</button>
 						{#if can('Datastore.Allocate')}<button type="button" class="btn" onclick={() => patch(b, { protected: !b.protected })}>{t(b.protected ? 'bk.unprotect' : 'bk.protect')}</button>{/if}
-						<button type="button" class="btn btn-danger" disabled={b.protected} title={b.protected ? t('bk.protectedTitle') : undefined} onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: b.instance_name, time: formatTime(b.created_at) })}>{t('common.delete')}</button>
+						<button type="button" class="btn btn-danger" disabled={b.protected} title={b.protected ? t('bk.protectedTitle') : undefined} onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: label(b), time: formatTime(b.created_at) })}>{t('common.delete')}</button>
 					</td>
 				</tr>
 			{:else}
@@ -228,7 +231,7 @@
 	</table>
 	{#if fresh}
 		<form class="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-700 pt-4" onsubmit={createVm}>
-			<h3 class="w-full font-medium">{t('bk.toVmTitle', { name: fresh.instance_name, time: formatTime(fresh.created_at) })}</h3>
+			<h3 class="w-full font-medium">{t('bk.toVmTitle', { name: label(fresh), time: formatTime(fresh.created_at) })}</h3>
 			<div>
 				<label for="new-name" class="mb-1 block text-sm">{t('col.name')}</label>
 				<!-- svelte-ignore a11y_autofocus -->
@@ -287,7 +290,7 @@
 	</table>
 
 	{#if loaded && missing.length}
-		<p class="mt-3 text-sm whitespace-normal"><strong>{t('bk.uncovered')}</strong>{' '}{#each missing as v, i (v.id)}{i ? ', ' : ''}<a class="link" href="/vms/{v.id}">{v.name}</a>{/each}</p>
+		<p class="mt-3 text-sm whitespace-normal"><strong>{t('bk.uncovered')}</strong>{' '}{#each missing as v, i (v.id)}{i ? ', ' : ''}<a class="link" href="/vms/{v.id}">{vmLabel(v)}</a>{/each}</p>
 	{/if}
 
 	<form class="mt-4 flex flex-col gap-3 border-t border-slate-700 pt-4" onsubmit={saveJob}>
@@ -350,7 +353,7 @@
 			<legend class="mb-1 text-sm font-medium">VMs <span class="font-normal text-slate-600">({t('bk.vmsHelp')})</span></legend>
 			<div class="flex flex-wrap gap-3">
 				{#each vms as v (v.id)}
-					<label class="flex items-center gap-1"><input type="checkbox" bind:group={picked} value={v.id} /> {v.name}</label>
+					<label class="flex items-center gap-1"><input type="checkbox" bind:group={picked} value={v.id} /> {vmLabel(v)}</label>
 				{:else}
 					<span class="text-sm text-slate-600">{t('bk.noVms')}</span>
 				{/each}

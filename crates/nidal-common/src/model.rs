@@ -129,7 +129,13 @@ pub struct CreateInstanceRequest {
     /// Dar a la VM la hora local del nodo en vez de UTC, como espera Windows. Por defecto no.
     #[serde(default)]
     pub rtc_local: bool,
+    /// Número corto, uno libre desde 100; sin él, el siguiente al más alto que se ha usado.
+    #[serde(default)]
+    pub number: Option<u32>,
 }
+
+/// Los números de VM que se pueden pedir.
+pub const VM_NUMBERS: std::ops::RangeInclusive<u32> = 100..=999_999_999;
 
 /// Cuerpo de `PATCH /api/instances/{id}`: lo que falte no cambia. Con la VM encendida solo se
 /// puede aumentar (la RAM en múltiplos de 128 MiB); para reducir CPU o RAM hay que apagarla.
@@ -203,6 +209,8 @@ pub struct CloudInit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Instance {
     pub id: Uuid,
+    /// Número corto, único en todo el centro de datos; vale donde se pide el UUID o el nombre.
+    pub number: u32,
     pub name: String,
     pub vcpus: u32,
     pub memory_mb: u32,
@@ -729,6 +737,27 @@ pub struct HostCounters {
     pub net_rx_bytes: u64,
     #[serde(default)]
     pub net_tx_bytes: u64,
+    /// `null` si el kernel no la mide o el agente es anterior a la v0.63.
+    #[serde(default)]
+    pub pressure: Option<Pressure>,
+}
+
+/// Qué parte de los últimos 10 segundos, en %, hubo algo parado por falta de un recurso (PSI de Linux). Con `_full`,
+/// estaba parado todo a la vez.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Pressure {
+    pub cpu: f64,
+    pub io: f64,
+    pub io_full: f64,
+    pub memory: f64,
+    pub memory_full: f64,
+}
+
+/// Tarjeta de red física de un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostNic {
+    pub name: String,
+    pub mac: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -756,10 +785,13 @@ pub struct HostInfo {
     /// Tiene `/dev/kvm`; sin él no puede encender VMs. `null`, un agente anterior a la v0.57.2.
     #[serde(default)]
     pub kvm: Option<bool>,
+    /// Tarjetas físicas; ninguna en un agente anterior a la v0.63.
+    #[serde(default)]
+    pub nics: Vec<HostNic>,
 }
 
 /// Pool de volúmenes finos de LVM de un nodo.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ThinPool {
     /// `grupo/pool`: lo que se pone en `store`.
     pub name: String,
@@ -767,6 +799,17 @@ pub struct ThinPool {
     pub size: u64,
     /// Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.
     pub free: u64,
+    /// Lo que sigue es 0 en un agente anterior a la v0.63. Bytes con datos.
+    #[serde(default)]
+    pub used: u64,
+    /// Bytes para los metadatos, y los usados. Si se llenan, el pool deja de admitir cambios.
+    #[serde(default)]
+    pub meta_size: u64,
+    #[serde(default)]
+    pub meta_used: u64,
+    /// Discos de VMs que hay en él.
+    #[serde(default)]
+    pub volumes: u32,
 }
 
 /// Disco físico de un nodo.
@@ -831,6 +874,12 @@ pub struct Service {
     /// Desde cuándo está así (segundos Unix).
     pub since: Option<i64>,
     pub restartable: bool,
+    /// Se puede parar y encender: sin él se sigue pudiendo entrar al equipo.
+    #[serde(default)]
+    pub stoppable: bool,
+    /// Es del sistema, no de Nidal.
+    #[serde(default)]
+    pub system: bool,
 }
 
 /// Qué hacer con el equipo entero.
@@ -1042,12 +1091,16 @@ pub enum WatchdogState {
     Failed,
 }
 
-/// Descarga de una ISO por URL (la valida el control y la vuelve a comprobar el agente).
+/// Descarga por URL de una ISO o, si `name` no acaba en `.iso`, de un disco que se convierte como al importarlo. La
+/// valida el control y la vuelve a comprobar el agente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadSpec {
     pub url: String,
     pub name: String,
     pub sha256: Option<String>,
+    /// En vez de `sha256`, la URL del fichero `SHA256SUMS` o `SHA512SUMS` donde está la suma del que se descarga.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sums: Option<String>,
     pub max_bytes: u64,
     /// Permite destinos en redes privadas (`--allow-private-downloads`).
     pub allow_private: bool,
@@ -1137,6 +1190,8 @@ pub struct BackupView {
     /// `None` si la VM ya no existe (la copia se puede convertir en imagen).
     pub instance_id: Option<Uuid>,
     pub instance_name: String,
+    /// Número que tenía la VM; sin él, la copia es anterior a la v0.63 y la VM ya no existía.
+    pub instance_number: Option<u32>,
     pub created_at: i64,
     pub size_bytes: u64,
     /// La hizo una tarea programada (su nombre) o alguien a mano (`None`).

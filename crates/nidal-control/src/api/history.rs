@@ -111,7 +111,7 @@ type EventRow = (
     Option<String>,
 );
 
-#[utoipa::path(get, path = "/api/instances/{id}/events", params(("id" = String, Path, description = "UUID o nombre"), EventFilter), responses(
+#[utoipa::path(get, path = "/api/instances/{id}/events", params(("id" = String, Path, description = "UUID, número o nombre"), EventFilter), responses(
     (status = 200, body = Vec<InstanceEvent>, description = "Las 100 acciones más recientes que cumplen el filtro, de la última a la primera"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -204,7 +204,7 @@ async fn list_all_events(
     Ok(Json(rows))
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}/runtime", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(get, path = "/api/instances/{id}/runtime", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = RuntimeInfo, description = "Puede tardar hasta 2 s si la VM no tiene Guest Agent"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),

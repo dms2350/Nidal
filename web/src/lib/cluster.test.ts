@@ -3,7 +3,7 @@ import type { NodeEntry } from '#lib/api/client.ts';
 import { health, sumUsage } from '#lib/cluster.ts';
 
 const usage = (cpus: number, cpu_pct: number) => ({
-	ts: 0, load1: 0, uptime_secs: 60, cpus, cpu_pct,
+	ts: 0, load1: 0, uptime_secs: 60, io_pct: 0, cpus, cpu_pct,
 	mem_used_bytes: 1, mem_total_bytes: 4, disk_used_bytes: 2, disk_total_bytes: 10
 });
 const node = (over: Partial<NodeEntry>) => ({ online: true, low_disk: false, low_memory: false, no_kvm: false, usage: null, ...over }) as NodeEntry;

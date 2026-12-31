@@ -10,6 +10,7 @@ use std::time::Duration;
 use nidal_common::{ThinPool, is_thin_pool};
 use serde::Deserialize;
 use tokio::process::Command;
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::storage::{StorageError, ignore_missing, sync};
@@ -18,6 +19,9 @@ use crate::storage::{StorageError, ignore_missing, sync};
 const POOL: &str = ".nidal-pool";
 /// En la carpeta de la VM: tiene, o tuvo a medias, algún volumen.
 const VOLUMES: &str = ".nidal-volumes";
+
+/// Quitar un pool espera a que nadie esté creando volúmenes, y no deja empezar.
+static VOLUMES_LOCK: RwLock<()> = RwLock::const_new(());
 
 /// `host_info` no puede quedarse esperando a un disco que no contesta.
 const LIST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -66,6 +70,12 @@ struct Lv {
     data_percent: String,
     #[serde(default)]
     metadata_percent: String,
+    #[serde(default)]
+    lv_metadata_size: String,
+    #[serde(default)]
+    thin_count: String,
+    #[serde(default)]
+    segtype: String,
 }
 
 fn parse_lvs(json: &str) -> Result<Vec<Lv>, StorageError> {
@@ -86,12 +96,19 @@ fn thin_pools(lvs: Vec<Lv>) -> Vec<ThinPool> {
         .filter_map(|lv| {
             let size: u64 = lv.lv_size.parse().ok()?;
             let data: f64 = lv.data_percent.parse().ok()?;
-            let used = data.max(lv.metadata_percent.parse().unwrap_or(0.0));
+            let meta = lv.metadata_percent.parse().unwrap_or(0.0);
+            let used = data.max(meta);
+            let meta_size: u64 = lv.lv_metadata_size.parse().unwrap_or(0);
+            let part = |size: u64, pct: f64| (size as f64 * pct / 100.0) as u64;
             let name = format!("{}/{}", lv.vg_name, lv.lv_name);
             is_thin_pool(&name).then(|| ThinPool {
                 name,
                 size,
                 free: (size as f64 * (1.0 - used / 100.0)).max(0.0) as u64,
+                used: part(size, data),
+                meta_size,
+                meta_used: part(meta_size, meta),
+                volumes: lv.thin_count.parse().unwrap_or(0),
             })
         })
         .collect()
@@ -99,7 +116,8 @@ fn thin_pools(lvs: Vec<Lv>) -> Vec<ThinPool> {
 
 /// Pools de volúmenes finos del nodo; ninguno si no tiene LVM.
 pub async fn pools() -> Vec<ThinPool> {
-    let columns = "vg_name,lv_name,lv_size,data_percent,metadata_percent";
+    let columns =
+        "vg_name,lv_name,lv_size,data_percent,metadata_percent,lv_metadata_size,thin_count";
     match tokio::time::timeout(LIST_TIMEOUT, lvs(columns, "segtype=thin-pool")).await {
         Ok(Ok(found)) => thin_pools(found),
         Ok(Err(e)) => {
@@ -126,6 +144,37 @@ pub async fn create_pool(disk: &str, group: &str) -> Result<(), StorageError> {
         let _ = lvm("pvremove", &["-q", disk]).await;
     }
     made.map(drop)
+}
+
+/// El disco del grupo `group`, si es de los que hace `create_pool` y no guarda nada.
+async fn empty_group(group: &str) -> Result<String, StorageError> {
+    let all = lvs("vg_name,lv_name,segtype", &format!("vg_name={group}")).await?;
+    let args = ["--noheadings", "-o", "pv_name", "-S"];
+    let disks = lvm("pvs", &[&args[..], &[&format!("vg_name={group}")]].concat()).await?;
+    let disks: Vec<&str> = disks.split_whitespace().collect();
+    let pool = |lv: &Lv| lv.lv_name == "vms" && lv.segtype == "thin-pool";
+    match (&disks[..], all.iter().any(pool), all.len()) {
+        ([disk], true, 1) => Ok((*disk).to_owned()),
+        ([_], true, n) => Err(other(format!(
+            "el pool {group}/vms guarda {} volúmenes: borra o mueve antes esas VMs",
+            n - 1
+        ))),
+        _ => Err(other(format!("{group}/vms no es un pool creado por Nidal"))),
+    }
+}
+
+/// Deshace `create_pool` y devuelve el disco, que queda vacío. `check` puede negarse al ver cuál es.
+pub async fn remove_pool(
+    group: &str,
+    check: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
+) -> anyhow::Result<String> {
+    let _alone = VOLUMES_LOCK.write().await;
+    let disk = empty_group(group).await?;
+    check(&disk).await?;
+    lvm("lvremove", &["-q", "-f", "-y", &format!("{group}/vms")]).await?;
+    lvm("vgremove", &["-q", group]).await?;
+    lvm("pvremove", &["-q", &disk]).await?;
+    Ok(disk)
 }
 
 /// ¿Es el disco un volumen (o un enlace a uno) y no un fichero?
@@ -192,6 +241,7 @@ pub async fn create(pool: &str, link: &Path, size: u64) -> Result<(), StorageErr
     if !is_thin_pool(pool) {
         return Err(other(format!("pool no válido: {pool:?}")));
     }
+    let _shared = VOLUMES_LOCK.read().await;
     let vm = link.parent().unwrap_or(link);
     let random = &Uuid::new_v4().simple().to_string()[..8];
     let name = format!("{}{random}", prefix(vm)?);

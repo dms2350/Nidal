@@ -5,6 +5,8 @@ const base: CreateForm = {
 	source: 'cloud',
 	image: 'debian-13',
 	name: ' web ',
+	number: null,
+	user: '',
 	vcpus: 2,
 	memoryGb: 1,
 	diskGb: null,
@@ -143,6 +145,11 @@ describe('validateForm', () => {
 		expect(fields({ ...base, ip: '192.168.1.300/24', gateway: '192.168.1.1' })).toEqual(['ip']);
 		expect(fields({ ...base, ip: '192.168.1.50/24' })).toEqual(['gateway']);
 		expect(fields({ ...base, gateway: '192.168.1.1' })).toEqual(['ip']);
+	});
+	it('el número y el usuario van solo si se piden', () => {
+		expect(buildRequest(base)).toMatchObject({ number: null, user: null });
+		expect(buildRequest({ ...base, number: 250, user: ' ana ' })).toMatchObject({ number: 250, user: 'ana' });
+		for (const number of [99, 100.5, 1_000_000_000]) expect(fields({ ...base, number })).toEqual(['number']);
 	});
 	it('rechaza lo que rechazaría el servidor', () => {
 		expect(fields({ ...base, name: 'Web_1' })).toEqual(['name']);

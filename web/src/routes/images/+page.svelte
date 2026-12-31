@@ -3,11 +3,12 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, errorText, type ImageView, type NodeEntry } from '#lib/api/client.ts';
+	import { api, ApiError, errorText, type CloudImage, type ImageView, type NodeEntry } from '#lib/api/client.ts';
 	import { formatBytes } from '#lib/format.ts';
-	import { diskNameFromFile, isDiskImageName, isIsoName, isoNameFromUrl } from '#lib/upload.ts';
+	import { diskNameFromFile, isDiskFile, isDiskImageName, isIsoName, nameFromUrl } from '#lib/upload.ts';
 	import { upload } from '#lib/stores/upload.svelte.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import { can } from '#lib/session.svelte.ts';
 
 	let all = $state<ImageView[]>([]);
 	// Desde el menú de un nodo (`?node=`) solo las imágenes que tiene.
@@ -23,6 +24,28 @@
 	let disk = $state<File>();
 	let diskName = $state('');
 
+	let cloud = $state.raw<CloudImage[]>([]);
+	let mayAdd = $derived(can('Datastore.Allocate'));
+
+	async function getCloud(img: CloudImage) {
+		error = null;
+		try {
+			const res = await api<{ task_id: string }>('POST', `/api/cloud-images/${encodeURIComponent(img.name)}`);
+			await goto(`/tasks/${res.task_id}`);
+		} catch (err) {
+			error = errorText(err);
+		}
+	}
+
+	/** Un disco no se sube como ISO: pasa al otro formulario, ya elegido. */
+	function moveToImport() {
+		disk = file;
+		diskName = file ? diskNameFromFile(file.name) : '';
+		file = undefined;
+		uploadName = '';
+		document.getElementById('diskname')?.focus();
+	}
+
 	let url = $state('');
 	let dlName = $state('');
 	let nameEdited = $state(false);
@@ -30,7 +53,7 @@
 
 	async function load() {
 		try {
-			all = await api<ImageView[]>('GET', '/api/images');
+			[all, cloud] = await Promise.all([api<ImageView[]>('GET', '/api/images'), api<CloudImage[]>('GET', '/api/cloud-images')]);
 		} catch (e) {
 			error = errorText(e);
 		}
@@ -75,7 +98,7 @@
 	}
 
 	function urlChanged() {
-		if (!nameEdited) dlName = isoNameFromUrl(url);
+		if (!nameEdited) dlName = nameFromUrl(url);
 	}
 
 	async function download(e: SubmitEvent) {
@@ -152,17 +175,29 @@
 	</table>
 </div>
 
+{#if mayAdd && cloud.length}
+	<section class="card mt-4" aria-labelledby="cloud-h">
+		<h2 id="cloud-h">{t('img.cloudTitle')}</h2>
+		<p class="text-sm text-slate-600">{t('img.cloudText')}</p>
+		<ul class="mt-2 flex flex-wrap gap-2">
+			{#each cloud as c (c.name)}<li><button type="button" class="btn" disabled={c.present} title={c.url} onclick={() => getCloud(c)}>{c.title}{c.present ? ` · ${t('img.cloudHave')}` : ''}</button></li>{/each}
+		</ul>
+	</section>
+{/if}
+
 <div class="mt-4 grid gap-4 lg:grid-cols-2">
 	<form class="card flex flex-col gap-3" onsubmit={send}>
 		<h2>{t('img.uploadIso')}</h2>
 		<div>
 			<label for="file" class="mb-1 block text-sm font-medium">{t('img.file')}</label>
-			<input id="file" type="file" accept=".iso" class="input" onchange={pick} />
+			<input id="file" type="file" accept=".iso,.qcow2,.img,.raw,.vmdk,.ova,.vhdx,.vhd" class="input" onchange={pick} />
 		</div>
 		<div>
 			<label for="upname" class="mb-1 block text-sm font-medium">{t('img.nameInNidal')}</label>
 			<input id="upname" class="input" bind:value={uploadName} aria-invalid={!!uploadName && !isIsoName(uploadName)} />
-			{#if uploadName && !isIsoName(uploadName)}
+			{#if file && isDiskFile(file.name)}
+				<p class="mt-1 text-sm text-amber-800" role="status">{t('img.isDisk')} <button type="button" class="underline" onclick={moveToImport}>{t('img.toImport')}</button></p>
+			{:else if uploadName && !isIsoName(uploadName)}
 				<p class="mt-1 text-sm text-red-800">{t('img.isoNameHelp')}</p>
 			{/if}
 		</div>
@@ -185,6 +220,7 @@
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div>
 				<label for="disk" class="mb-1 block text-sm font-medium">{t('col.disk')}</label>
+				{#if disk}<p class="mb-1 text-sm">{t('img.chosen', { name: disk.name })}</p>{/if}
 				<input id="disk" type="file" accept=".ova,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" class="input w-full" onchange={pickDisk} />
 			</div>
 			<div>
@@ -210,12 +246,13 @@
 		</div>
 		<div>
 			<label for="dlname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
-			<input id="dlname" class="input" bind:value={dlName} oninput={() => (nameEdited = true)} aria-invalid={!!dlName && !isIsoName(dlName)} />
+			<input id="dlname" class="input" bind:value={dlName} oninput={() => (nameEdited = true)} aria-describedby="dl-help" aria-invalid={!!dlName && !isIsoName(dlName) && !isDiskImageName(dlName)} />
+			<p id="dl-help" class="mt-1 text-xs text-slate-600">{t('img.dlNameHelp')}</p>
 		</div>
 		<div>
 			<label for="sha" class="mb-1 block text-sm font-medium">{t('img.sha')}</label>
 			<input id="sha" class="input font-mono text-xs" bind:value={sha256} pattern={'[0-9a-fA-F]{64}'} />
 		</div>
-		<button class="btn btn-primary" disabled={!url || !isIsoName(dlName)}>{t('img.download')}</button>
+		<button class="btn btn-primary" disabled={!url || !(isIsoName(dlName) || isDiskImageName(dlName))}>{t('img.download')}</button>
 	</form>
 </div>

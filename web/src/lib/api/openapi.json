@@ -799,7 +799,7 @@
           {
             "name": "instance",
             "in": "path",
-            "description": "UUID o nombre de una VM: solo sus copias.",
+            "description": "UUID, número o nombre de una VM: solo sus copias.",
             "required": true,
             "schema": {
               "type": [
@@ -1201,6 +1201,73 @@
           },
           "403": {
             "description": "Falta User.Modify"
+          }
+        }
+      }
+    },
+    "/api/cloud-images": {
+      "get": {
+        "summary": "Imágenes cloud oficiales que se pueden descargar con `POST /api/cloud-images/{name}`.",
+        "operationId": "list_cloud_images",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CloudImage"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Audit"
+          }
+        }
+      }
+    },
+    "/api/cloud-images/{name}": {
+      "post": {
+        "summary": "Descarga la última versión de una de ellas y comprueba su suma.",
+        "operationId": "download_cloud_image",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "De `GET /api/cloud-images`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Tarea `image_download` en curso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Datastore.Allocate"
+          },
+          "404": {
+            "description": "No está en la lista"
+          },
+          "409": {
+            "description": "Ya existe"
           }
         }
       }
@@ -2108,7 +2175,7 @@
             "description": "La imagen o el almacén no existen"
           },
           "409": {
-            "description": "Nombre en uso, sin IPs libres o sin memoria en el nodo"
+            "description": "Nombre o número en uso, sin IPs libres o sin memoria en el nodo"
           }
         }
       }
@@ -2120,7 +2187,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2151,7 +2218,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2176,7 +2243,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2225,7 +2292,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2284,7 +2351,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2345,7 +2412,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre de la VM origen",
+            "description": "UUID, número o nombre de la VM origen",
             "required": true,
             "schema": {
               "type": "string"
@@ -2395,7 +2462,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2428,7 +2495,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2477,7 +2544,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2519,7 +2586,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2569,7 +2636,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2608,7 +2675,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2669,7 +2736,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2730,7 +2797,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2814,7 +2881,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2845,7 +2912,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2893,7 +2960,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2930,7 +2997,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -2997,7 +3064,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3045,7 +3112,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3092,7 +3159,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3139,7 +3206,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3178,7 +3245,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3239,7 +3306,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3273,7 +3340,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3329,7 +3396,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3365,7 +3432,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3398,7 +3465,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3432,7 +3499,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3482,7 +3549,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3517,7 +3584,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3576,7 +3643,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3610,7 +3677,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3659,7 +3726,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3707,7 +3774,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3743,7 +3810,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "UUID o nombre",
+            "description": "UUID, número o nombre",
             "required": true,
             "schema": {
               "type": "string"
@@ -3803,7 +3870,7 @@
         },
         "responses": {
           "202": {
-            "description": "Tarea `iso_download` en curso",
+            "description": "Tarea `iso_download` (o `image_download`, si es un disco) en curso",
             "content": {
               "application/json": {
                 "schema": {
@@ -4235,6 +4302,29 @@
         }
       }
     },
+    "/api/next-vm-number": {
+      "get": {
+        "summary": "Número que recibiría ahora una VM nueva. No lo reserva.",
+        "operationId": "next_vm_number",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextNumber"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta VM.Allocate"
+          }
+        }
+      }
+    },
     "/api/node": {
       "get": {
         "operationId": "get_node",
@@ -4434,6 +4524,49 @@
         }
       }
     },
+    "/api/nodes/{id}/disk-stores/{name}": {
+      "delete": {
+        "summary": "Quita un almacén en un disco creado por Nidal, vacío, y deja su disco listo para usarlo en otra cosa. Para dejar de\nusarlo sin tocar el disco está `DELETE /api/backup-stores/{name}`.",
+        "operationId": "remove_disk_store",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Almacén",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Guarda algo, no está montado, o el nodo no pudo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/disks": {
       "get": {
         "summary": "Discos físicos de un nodo: en qué se usan y su salud.",
@@ -4602,6 +4735,95 @@
         }
       }
     },
+    "/api/nodes/{id}/hosts": {
+      "get": {
+        "summary": "El fichero `/etc/hosts` de un nodo.",
+        "operationId": "get_hosts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostsFile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo leerlo"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia el fichero `/etc/hosts` de un nodo. No se pueden quitar las líneas que el equipo necesita.",
+        "operationId": "put_hosts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetHostsFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Como queda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostsFile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Una línea no vale, falta una necesaria, o el fichero cambió mientras tanto"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/log": {
       "get": {
         "summary": "Registro del equipo. Puede decir más de lo que ve quien solo mira: pide poder cambiar el nodo.",
@@ -4754,6 +4976,170 @@
         }
       }
     },
+    "/api/nodes/{id}/notes": {
+      "get": {
+        "summary": "Notas de un nodo.",
+        "operationId": "get_node_notes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia las notas de un nodo.",
+        "operationId": "put_node_notes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Notes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Demasiado largas"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/options": {
+      "get": {
+        "summary": "Opciones de un nodo.",
+        "operationId": "get_node_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeOptionsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia las opciones de un nodo, también si está apagado.",
+        "operationId": "put_node_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeOptions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Cambiadas"
+          },
+          "400": {
+            "description": "Espera o MAC no válidas"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/pci": {
       "get": {
         "summary": "Dispositivos PCI de un nodo, con su grupo IOMMU. Solo para verlos: aún no se pueden dar a una VM.",
@@ -4843,7 +5229,7 @@
     },
     "/api/nodes/{id}/services": {
       "get": {
-        "summary": "Servicios de Nidal en un nodo, sin los de cada VM.",
+        "summary": "Servicios de Nidal en un nodo, sin los de cada VM, y los del sistema de los que depende.",
         "operationId": "list_services",
         "parameters": [
           {
@@ -4883,7 +5269,7 @@
     },
     "/api/nodes/{id}/services/{name}/restart": {
       "post": {
-        "summary": "Reinicia un servicio de Nidal. Las VMs siguen encendidas.",
+        "summary": "Reinicia un servicio de Nidal, o uno del sistema de los que lo permiten. Las VMs siguen encendidas.",
         "operationId": "restart_service",
         "parameters": [
           {
@@ -4920,6 +5306,92 @@
           },
           "409": {
             "description": "No se puede reiniciar, o hay tareas en marcha que se cortarían"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/services/{name}/start": {
+      "post": {
+        "summary": "Enciende un servicio del sistema parado.",
+        "operationId": "start_service",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Unidad, como cron.service",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Hecho"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No es de los que se pueden parar, o el nodo no pudo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/services/{name}/stop": {
+      "post": {
+        "summary": "Para un servicio del sistema hasta que se encienda o se reinicie el equipo. Nunca Nidal, el SSH ni la red.",
+        "operationId": "stop_service",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Unidad, como cron.service",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Hecho"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No es de los que se pueden parar, o el nodo no pudo"
           }
         }
       }
@@ -5310,6 +5782,49 @@
         }
       }
     },
+    "/api/nodes/{id}/thin-pools/{name}": {
+      "delete": {
+        "summary": "Quita un pool de LVM-thin creado por Nidal, vacío, y deja su disco listo para usarlo en otra cosa.",
+        "operationId": "remove_thin_pool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "El de <name>/vms",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Quitado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "Guarda algún disco, no lo creó Nidal, o el nodo no pudo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/updates": {
       "get": {
         "summary": "Actualizaciones de Debian pendientes en un nodo.",
@@ -5392,6 +5907,55 @@
         }
       }
     },
+    "/api/nodes/{id}/updates/{package}/changelog": {
+      "get": {
+        "summary": "Qué cambia en un paquete desde la versión instalada. El nodo lo descarga de Debian.",
+        "operationId": "get_changelog",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "package",
+            "in": "path",
+            "description": "Paquete",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changelog"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No se pudo descargar"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/usb": {
       "get": {
         "summary": "Dispositivos USB enchufados en un nodo, sin los concentradores.",
@@ -5428,6 +5992,40 @@
           },
           "404": {
             "description": "No existe"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/wake": {
+      "post": {
+        "summary": "Enciende por la red un nodo apagado: el paquete lo mandan los que responden.",
+        "operationId": "wake_node",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Enviado. Nadie contesta a ese paquete: si se enciende, el nodo volverá a responder"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "No tiene MAC, ya responde, o ningún nodo pudo enviarlo"
           }
         }
       }
@@ -6315,6 +6913,91 @@
               ],
               "format": "int64"
             }
+          },
+          {
+            "name": "since",
+            "in": "path",
+            "description": "Empezadas desde este momento (segundos Unix).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "path",
+            "description": "Empezadas hasta este momento, incluido (segundos Unix).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "path",
+            "description": "`queued`, `running`, `succeeded` o `failed`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "Parte del nombre de quien la lanzó; `Nidal`, las que lanzó él solo.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "vm",
+            "in": "path",
+            "description": "UUID, número o nombre de una VM.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "description": "Id de un nodo: solo las de VMs que están ahora en él.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -7120,7 +7803,7 @@
               "string",
               "null"
             ],
-            "description": "UUID o nombre de la VM; sin ella, para todo el nodo."
+            "description": "UUID, número o nombre de la VM; sin ella, para todo el nodo."
           }
         }
       },
@@ -7502,6 +8185,15 @@
           "instance_name": {
             "type": "string"
           },
+          "instance_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Número que tenía la VM; sin él, la copia es anterior a la v0.63 y la VM ya no existía.",
+            "minimum": 0
+          },
           "job": {
             "type": [
               "string",
@@ -7713,6 +8405,18 @@
           }
         }
       },
+      "Changelog": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Vacío si su versión no trae ninguno."
+          }
+        }
+      },
       "CloneRequest": {
         "type": "object",
         "required": [
@@ -7733,6 +8437,31 @@
               "null"
             ],
             "description": "Nodo donde nace (`GET /api/nodes`); sin él, el de la origen. Otro nodo exige que los discos\nestén en un almacén compartido."
+          }
+        }
+      },
+      "CloudImage": {
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "url",
+          "present"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "También el nombre que tendrá la imagen."
+          },
+          "present": {
+            "type": "boolean",
+            "description": "¿Hay ya una imagen con ese nombre?"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
           }
         }
       },
@@ -7968,6 +8697,15 @@
               "null"
             ],
             "description": "Nodo donde crearla; sin él, el de más memoria libre que tenga la imagen."
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Número corto, uno libre desde 100; sin él, el siguiente al más alto que se ha usado.",
+            "minimum": 0
           },
           "rtc_local": {
             "type": "boolean",
@@ -8350,7 +9088,7 @@
               "string",
               "null"
             ],
-            "description": "Por defecto, el último segmento de la ruta de la URL."
+            "description": "Si acaba en `.iso` se espera una ISO; si no, un disco (qcow2, img, raw, VMDK, VHDX…), que se convierte a qcow2\ncomo al importarlo. Por defecto, el último segmento de la ruta de la URL, sin la extensión si es un disco."
           },
           "sha256": {
             "type": [
@@ -8976,6 +9714,17 @@
             "format": "int64",
             "minimum": 0
           },
+          "pressure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Pressure",
+                "description": "`null` si el kernel no la mide o el agente es anterior a la v0.63."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "swap_free": {
             "type": "integer",
             "format": "int64",
@@ -9133,6 +9882,13 @@
             ],
             "description": "Tiene `/dev/kvm`; sin él no puede encender VMs. `null`, un agente anterior a la v0.57.2."
           },
+          "nics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostNic"
+            },
+            "description": "Tarjetas físicas; ninguna en un agente anterior a la v0.63."
+          },
           "qemu_version": {
             "type": "string"
           },
@@ -9166,6 +9922,22 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "HostNic": {
+        "type": "object",
+        "description": "Tarjeta de red física de un nodo.",
+        "required": [
+          "name",
+          "mac"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -9310,6 +10082,17 @@
           }
         }
       },
+      "HostsFile": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "ImageFormat": {
         "type": "string",
         "enum": [
@@ -9359,6 +10142,7 @@
         "description": "Instancia tal como la devuelve la API.",
         "required": [
           "id",
+          "number",
           "name",
           "vcpus",
           "memory_mb",
@@ -9592,6 +10376,12 @@
           },
           "notes": {
             "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Número corto, único en todo el centro de datos; vale donde se pide el UUID o el nombre.",
+            "minimum": 0
           },
           "observed_state": {
             "$ref": "#/components/schemas/ObservedState"
@@ -10363,6 +11153,19 @@
           }
         }
       },
+      "NextNumber": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "NicModel": {
         "type": "string",
         "description": "Tarjeta de red emulada: virtio, Intel e1000 (con drivers en casi cualquier sistema), Intel\ne1000e o VMware vmxnet3 (el driver que traen las VMs importadas de ESXi).",
@@ -10499,6 +11302,47 @@
           }
         }
       },
+      "NodeOptions": {
+        "type": "object",
+        "required": [
+          "start_delay",
+          "wol_mac"
+        ],
+        "properties": {
+          "start_delay": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Segundos que espera al arrancar antes de encender la primera VM: de 0 a 300.",
+            "minimum": 0
+          },
+          "wol_mac": {
+            "type": "string",
+            "description": "Dirección MAC para encenderlo por la red desde otro nodo; vacía, no se puede."
+          }
+        }
+      },
+      "NodeOptionsView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NodeOptions"
+          },
+          {
+            "type": "object",
+            "required": [
+              "nics"
+            ],
+            "properties": {
+              "nics": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/HostNic"
+                },
+                "description": "Sus tarjetas físicas; ninguna si no responde."
+              }
+            }
+          }
+        ]
+      },
       "NodePoint": {
         "type": "object",
         "description": "Uso de un nodo, para sus gráficas.",
@@ -10585,6 +11429,7 @@
           {
             "type": "object",
             "required": [
+              "io_pct",
               "cpus",
               "uptime_secs"
             ],
@@ -10594,6 +11439,11 @@
                 "format": "int32",
                 "description": "0 si el agente del nodo es anterior a la v0.44.",
                 "minimum": 0
+              },
+              "io_pct": {
+                "type": "number",
+                "format": "double",
+                "description": "Parte del tiempo de CPU que se fue en esperar al disco, en %; 0 si no se sabe."
               },
               "uptime_secs": {
                 "type": "integer",
@@ -10946,6 +11796,39 @@
           "hostname": {
             "type": "string",
             "description": "Nombre del equipo (`info.hostname`), para no equivocarse de nodo."
+          }
+        }
+      },
+      "Pressure": {
+        "type": "object",
+        "description": "Qué parte de los últimos 10 segundos, en %, hubo algo parado por falta de un recurso (PSI de Linux). Con `_full`,\nestaba parado todo a la vez.",
+        "required": [
+          "cpu",
+          "io",
+          "io_full",
+          "memory",
+          "memory_full"
+        ],
+        "properties": {
+          "cpu": {
+            "type": "number",
+            "format": "double"
+          },
+          "io": {
+            "type": "number",
+            "format": "double"
+          },
+          "io_full": {
+            "type": "number",
+            "format": "double"
+          },
+          "memory": {
+            "type": "number",
+            "format": "double"
+          },
+          "memory_full": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -11355,6 +12238,14 @@
           "state": {
             "type": "string",
             "description": "El de systemd: `active`, `inactive`, `failed`..."
+          },
+          "stoppable": {
+            "type": "boolean",
+            "description": "Se puede parar y encender: sin él se sigue pudiendo entrar al equipo."
+          },
+          "system": {
+            "type": "boolean",
+            "description": "Es del sistema, no de Nidal."
           }
         }
       },
@@ -11377,6 +12268,22 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SetHostsFile": {
+        "type": "object",
+        "required": [
+          "before",
+          "text"
+        ],
+        "properties": {
+          "before": {
+            "type": "string",
+            "description": "Lo que había al empezar a editarlo: si ya no es eso, no se cambia."
+          },
+          "text": {
+            "type": "string"
           }
         }
       },
@@ -11788,7 +12695,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`iso_download`, `disk_clone` o `disk_import`."
+            "description": "Qué hace: `iso_download`, `vm_clone`, `backup`…"
           },
           "log": {
             "type": [
@@ -11829,6 +12736,15 @@
             ],
             "description": "Nombre de la VM o de la copia programada, si aún existe."
           },
+          "target_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Número de la VM, si es de una y aún existe.",
+            "minimum": 0
+          },
           "user": {
             "type": [
               "string",
@@ -11863,6 +12779,17 @@
             "description": "Bytes que quedan hasta que se llenen los datos o los metadatos, lo que llegue antes.",
             "minimum": 0
           },
+          "meta_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes para los metadatos, y los usados. Si se llenan, el pool deja de admitir cambios.",
+            "minimum": 0
+          },
+          "meta_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
           "name": {
             "type": "string",
             "description": "`grupo/pool`: lo que se pone en `store`."
@@ -11871,6 +12798,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Bytes.",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lo que sigue es 0 en un agente anterior a la v0.63. Bytes con datos.",
+            "minimum": 0
+          },
+          "volumes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Discos de VMs que hay en él.",
             "minimum": 0
           }
         }

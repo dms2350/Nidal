@@ -17,7 +17,7 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::api::notify;
+use crate::api::{instances::vm_label, notify};
 use crate::auth::now;
 use crate::error::ApiError;
 
@@ -169,6 +169,10 @@ async fn run(
         }
         Err(e) => {
             let msg = format!("{e:#}");
+            let target = match &notice.target_id {
+                Some(id) => vm_label(&pool, id).await,
+                None => "-".into(),
+            };
             push_log(&mut pending.log, &format!("error: {msg}"));
             sqlx::query!(
                 "UPDATE tasks SET status = 'failed', error = ?, log = ?, finished_at = ? WHERE id = ? AND status = 'running'",
@@ -185,8 +189,7 @@ async fn run(
                         "kind": notice.kind,
                         "target_id": notice.target_id,
                         "error": msg,
-                        "text": format!("Nidal: falló la tarea {} ({}): {msg}", notice.kind,
-                            notice.target_id.as_deref().unwrap_or("-")),
+                        "text": format!("Nidal: falló la tarea {} de {target}: {msg}", notice.kind),
                     });
                     tokio::spawn(notify::broadcast(pool.clone(), notice.webhook.clone(), body));
                 }

@@ -4,6 +4,7 @@
 	import { api, ApiError, errorText, type NetworkView } from '#lib/api/client.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import { named } from '#lib/stores/vms.svelte.ts';
 
 	let networks = $state<NetworkView[]>([]);
 	let loaded = $state(false);
@@ -78,7 +79,7 @@
 				<button type="button" class="btn btn-danger mt-2" aria-label={t('net.deleteLabel', { name: n.name })} onclick={() => remove(n)}>{t('common.delete')}</button>
 			{/if}
 		{/if}
-		<p class="mt-1 text-sm">VMs: {#each [...new Map(n.leases.map((l) => [l.vm, l.instance]))] as [id, vm], i (id)}{i ? ', ' : ''}<a class="link" href="/vms/{id}">{vm}</a>{:else}{t('net.noneVms')}{/each}</p>
+		<p class="mt-1 text-sm">VMs: {#each [...new Map(n.leases.map((l) => [l.vm, l.instance]))] as [id, vm], i (id)}{i ? ', ' : ''}<a class="link" href="/vms/{id}">{named(id, vm)}</a>{:else}{t('net.noneVms')}{/each}</p>
 	</section>
 {:else}
 	{#if loaded}<p class="text-slate-600">{t('net.none')}</p>{/if}

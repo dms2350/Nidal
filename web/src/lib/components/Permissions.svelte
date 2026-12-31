@@ -4,6 +4,8 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import { vmLabel } from '#lib/format.ts';
+	import { named } from '#lib/stores/vms.svelte.ts';
 
 	/** Con `vm`, los que valen para esa VM; sin ella, todos. */
 	let { vm }: { vm?: Instance } = $props();
@@ -85,7 +87,7 @@
 						<tr>
 							<td>{r.name}</td>
 							<td>{r.g.role}</td>
-							<td>{!r.g.vm_id ? t('users.wholeNode') : vm ? t('perm.thisVm') : `VM ${r.g.vm_name ?? r.g.vm_id}`}</td>
+							<td>{!r.g.vm_id ? t('users.wholeNode') : vm ? t('perm.thisVm') : `VM ${named(r.g.vm_id, r.g.vm_name ?? r.g.vm_id)}`}</td>
 							<td class="text-sm whitespace-normal">{allows(r.g.role)}</td>
 							<td class="text-right">
 								{#if vm ? r.g.vm_id : !own(r.base, r.g)}
@@ -118,7 +120,7 @@
 					<label for="perm-where" class="block text-sm">{t('users.where')}</label>
 					<select id="perm-where" class="input" bind:value={where}>
 						<option value="">{t('users.wholeNode')}</option>
-						{#each vms as v (v.id)}<option value={v.id}>VM {v.name}</option>{/each}
+						{#each vms as v (v.id)}<option value={v.id}>VM {vmLabel(v)}</option>{/each}
 					</select>
 				</div>
 			{/if}

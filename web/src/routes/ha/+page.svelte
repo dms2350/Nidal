@@ -4,7 +4,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import HaRules from '#lib/components/HaRules.svelte';
 	import StateBadge from '#lib/components/StateBadge.svelte';
-	import { formatTime } from '#lib/format.ts';
+	import { formatTime, vmLabel, taskTarget } from '#lib/format.ts';
 	import { canProtect, haStatus } from '#lib/ha.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -95,7 +95,7 @@
 			{#each guarded as v (v.id)}
 				{@const s = haStatus(v, nodes)}
 				<tr>
-					<td><a class="link" href="/vms/{v.id}">{v.name}</a></td>
+					<td><a class="link" href="/vms/{v.id}">{vmLabel(v)}</a></td>
 					<td>{v.node_name}</td>
 					<td><StateBadge state={v.observed_state} /></td>
 					<td class={['text-sm whitespace-normal', s === 'control' && 'text-amber-800', s === 'down' && 'text-red-700']}>{t(`ha.status.${s}`)}</td>
@@ -118,7 +118,7 @@
 				<label for="ha-vm" class="block text-sm">{t('ha.add')}</label>
 				<select id="ha-vm" class="input" bind:value={chosen} aria-describedby="ha-off">
 					<option value=""></option>
-					{#each free as v (v.id)}<option value={v.id} disabled={v.observed_state !== 'stopped'}>{v.name}</option>{/each}
+					{#each free as v (v.id)}<option value={v.id} disabled={v.observed_state !== 'stopped'}>{vmLabel(v)}</option>{/each}
 				</select>
 			</div>
 			<button class="btn" disabled={busy || !chosen}>{t('ha.protect')}</button>
@@ -136,7 +136,7 @@
 			<thead><tr><th>{t('task.start')}</th><th>VM</th><th>{t('col.state')}</th></tr></thead>
 			<tbody>
 				{#each recoveries as r (r.id)}
-					<tr><td><a class="link" href="/tasks/{r.id}">{formatTime(r.created_at)}</a></td><td>{r.target_name ?? r.target_id}</td><td class={['whitespace-normal', r.status === 'failed' && 'text-red-700']}>{r.error ?? t(`ha.task.${r.status === 'succeeded' ? 'done' : 'running'}`)}</td></tr>
+					<tr><td><a class="link" href="/tasks/{r.id}">{formatTime(r.created_at)}</a></td><td>{r.target_name ? taskTarget(r) : r.target_id}</td><td class={['whitespace-normal', r.status === 'failed' && 'text-red-700']}>{r.error ?? t(`ha.task.${r.status === 'succeeded' ? 'done' : 'running'}`)}</td></tr>
 				{/each}
 			</tbody>
 		</table>

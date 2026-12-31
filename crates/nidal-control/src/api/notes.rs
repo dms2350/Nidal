@@ -50,18 +50,23 @@ async fn put_notes(
     Json(req): Json<Notes>,
 ) -> Result<Json<Notes>, ApiError> {
     u.require(Priv::SysModify, None)?;
-    if req.notes.chars().count() > MAX_CHARS {
-        return Err(ApiError::Validation(vec![FieldError {
-            field: "notes",
-            message: format!("como mucho {MAX_CHARS} caracteres"),
-        }]));
-    }
+    check_notes(&req)?;
     sqlx::query("UPDATE projects SET notes = ? WHERE id = ?")
         .bind(&req.notes)
         .bind(DEFAULT_PROJECT_ID.to_string())
         .execute(&s.pool)
         .await?;
     Ok(Json(req))
+}
+
+pub(super) fn check_notes(req: &Notes) -> Result<(), ApiError> {
+    if req.notes.chars().count() > MAX_CHARS {
+        return Err(ApiError::Validation(vec![FieldError {
+            field: "notes",
+            message: format!("como mucho {MAX_CHARS} caracteres"),
+        }]));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

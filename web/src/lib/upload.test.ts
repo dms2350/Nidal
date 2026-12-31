@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { diskNameFromFile, isDiskImageName, isIsoName, isoNameFromUrl } from './upload';
+import { diskNameFromFile, isDiskImageName, isIsoName, nameFromUrl } from './upload';
 
-describe('isoNameFromUrl', () => {
+describe('nameFromUrl', () => {
 	it('toma el último segmento sin consulta ni fragmento', () => {
-		expect(isoNameFromUrl('https://dl-cdn.alpinelinux.org/x/alpine-virt-3.25.1-x86_64.iso?x=1#f')).toBe(
+		expect(nameFromUrl('https://dl-cdn.alpinelinux.org/x/alpine-virt-3.25.1-x86_64.iso?x=1#f')).toBe(
 			'alpine-virt-3.25.1-x86_64.iso'
 		);
-		expect(isoNameFromUrl('https://h/a%20b.iso')).toBe('a b.iso');
+		expect(nameFromUrl('https://h/a%20b.iso')).toBe('a b.iso');
 	});
 	it('devuelve vacío si no hay segmento o la URL no es válida', () => {
-		expect(isoNameFromUrl('https://h/')).toBe('');
-		expect(isoNameFromUrl('no es una url')).toBe('');
+		expect(nameFromUrl('https://h/')).toBe('');
+		expect(nameFromUrl('no es una url')).toBe('');
 	});
 });
 

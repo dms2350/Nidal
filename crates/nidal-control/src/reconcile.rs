@@ -118,8 +118,11 @@ pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
     .fetch_all(&s.pool)
     .await?;
     let mut known = HashSet::new();
-    // Por nodo, lo que suman las esperas de las VMs que van delante.
-    let mut waits: HashMap<String, u32> = HashMap::new();
+    // Por nodo, su espera al arrancar más las de las VMs que van delante.
+    let waits: Vec<(String, u32)> = sqlx::query_as("SELECT id, start_delay FROM nodes")
+        .fetch_all(&s.pool)
+        .await?;
+    let mut waits: HashMap<String, u32> = waits.into_iter().collect();
     let mut queues: HashMap<String, Vec<(Uuid, u32)>> = HashMap::new();
     let booted_at = Instant::now();
     for (id, desired, autostart, node_id, ha, store, waiting, delay) in rows {
@@ -929,6 +932,27 @@ mod tests {
         }
         let (_, ev) = app.call("GET", "/api/instances/manual/events", None).await;
         assert!(!ev.to_string().contains("guest_shutdown"), "{ev}");
+    }
+
+    #[tokio::test]
+    async fn a_node_waits_before_its_first_vm() {
+        let app = TestApp::new().await;
+        let id = create(&app, "a").await;
+        app.node.set_state(id, ObservedState::Stopped);
+        let options = json!({"start_delay": 1, "wol_mac": ""});
+        app.call("PUT", "/api/nodes/local/options", Some(options))
+            .await;
+        app.node.started.lock().unwrap().clear();
+        app.node.host_booted.store(true, SeqCst);
+        reconcile(&app.state, true).await.unwrap();
+        assert!(started(&app).is_empty(), "aún no le toca");
+        for _ in 0..100 {
+            if app.state.delayed.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(started(&app), ["a"]);
     }
 
     #[tokio::test]

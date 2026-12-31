@@ -6,11 +6,14 @@ export function isIsoName(name: string): boolean {
 	return name.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && name.endsWith('.iso');
 }
 
-/** Último segmento de la ruta de la URL, sin consulta ni fragmento: `…/a.iso?x=1` → `a.iso`. */
-export function isoNameFromUrl(url: string): string {
+/** ¿Es un disco, y no una ISO? */
+export const isDiskFile = (file: string) => /\.(vmdk|ova|vhdx|vhd|qcow2|img|raw)$/i.test(file);
+
+/** Nombre para lo que se descarga: el fichero si es una ISO, y sin su extensión si es un disco. `…/a.iso?x=1` → `a.iso`. */
+export function nameFromUrl(url: string): string {
 	try {
-		const last = new URL(url).pathname.split('/').filter(Boolean).pop() ?? '';
-		return decodeURIComponent(last);
+		const last = decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? '');
+		return isDiskFile(last) ? diskNameFromFile(last) : last;
 	} catch {
 		return '';
 	}

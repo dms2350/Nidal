@@ -366,6 +366,30 @@ impl NodeApi for RemoteNode {
     async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
         self.call(Call::RestartService(name.to_owned())).await
     }
+    async fn set_service(&self, name: &str, on: bool) -> anyhow::Result<()> {
+        let name = name.to_owned();
+        self.call(Call::SetService { name, on }).await
+    }
+    async fn hosts_file(&self) -> anyhow::Result<String> {
+        self.call(Call::HostsFile).await
+    }
+    async fn set_hosts_file(&self, before: &str, text: &str) -> anyhow::Result<()> {
+        let (before, text) = (before.to_owned(), text.to_owned());
+        self.call(Call::SetHostsFile { before, text }).await
+    }
+    async fn wake_host(&self, mac: &str) -> anyhow::Result<()> {
+        self.call(Call::WakeHost(mac.to_owned())).await
+    }
+    async fn changelog(&self, package: &str) -> anyhow::Result<String> {
+        self.call(Call::Changelog(package.to_owned())).await
+    }
+    async fn remove_thin_pool(&self, name: &str) -> anyhow::Result<()> {
+        self.call(Call::RemoveThinPool(name.to_owned())).await
+    }
+    async fn clear_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()> {
+        let name = name.to_owned();
+        self.call(Call::ClearDiskStore { name, uuid }).await
+    }
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
         self.call(Call::Power(action)).await
     }

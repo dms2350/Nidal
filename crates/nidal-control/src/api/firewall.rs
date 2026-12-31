@@ -291,7 +291,7 @@ async fn put_dc_firewall(
     Ok(Json(fw))
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}/firewall",params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(get, path = "/api/instances/{id}/firewall",params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Firewall),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -311,7 +311,7 @@ async fn get_firewall(
     Ok(Json(from_json(&raw)?))
 }
 
-#[utoipa::path(put, path = "/api/instances/{id}/firewall", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(put, path = "/api/instances/{id}/firewall", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = Firewall, responses(
     (status = 200, body = Firewall, description = "Guardado y aplicado"),
     (status = 400, description = "Regla no válida"),

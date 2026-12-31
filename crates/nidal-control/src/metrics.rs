@@ -110,6 +110,8 @@ pub struct NodePoint {
 pub struct NodeUsage {
     #[serde(flatten)]
     pub point: HostPoint,
+    /// Parte del tiempo de CPU que se fue en esperar al disco, en %; 0 si no se sabe.
+    pub io_pct: f64,
     /// 0 si el agente del nodo es anterior a la v0.44.
     pub cpus: u32,
     /// Segundos que lleva encendido el host; 0 si el agente del nodo es anterior a la v0.44.
@@ -388,11 +390,13 @@ pub async fn collect_once(s: &AppState) {
             let Some(point) = host_point(&prev, &cur, ts) else {
                 continue;
             };
-            if let Some(p) = node_point((t0, &prev), &cur, ts) {
+            let more = node_point((t0, &prev), &cur, ts);
+            if let Some(p) = more {
                 push(&mut series.points, p);
             }
             series.last = Some(NodeUsage {
                 point,
+                io_pct: more.map_or(0.0, |p| p.io_pct),
                 cpus: cur.cpus,
                 uptime_secs: cur.uptime_secs,
             });
@@ -845,6 +849,7 @@ mod tests {
             name: "vg0/vms".into(),
             size: 100,
             free: 60,
+            ..Default::default()
         }];
         let nas = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
         app.call("POST", "/api/backup-stores", Some(nas)).await;

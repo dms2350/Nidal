@@ -22,7 +22,7 @@ fn bad(msg: &str) -> StorageError {
 
 /// Fichero subido a la espera de convertirse. Contiene `.part-`: si un reinicio corta la
 /// importación, `cleanup_partials` lo borra.
-fn staged(data_dir: &Path, token: Uuid) -> PathBuf {
+pub(crate) fn staged(data_dir: &Path, token: Uuid) -> PathBuf {
     data_dir
         .join("images")
         .join(format!(".import.part-{token}"))
@@ -90,6 +90,11 @@ pub async fn import(
         })?;
     let fmt =
         check_info(&serde_json::from_slice(&info)?, &src.to_string_lossy()).map_err(|m| bad(&m))?;
+    if fmt == "raw"
+        && let Some(what) = not_a_disk(src).await?
+    {
+        return Err(bad(what));
+    }
     let part = Partial::new(data_dir, &format!("{name}.qcow2"));
     convert(
         &[
@@ -110,6 +115,28 @@ pub async fn import(
         }
         r => Ok(r?),
     }
+}
+
+/// Para `qemu-img`, lo que no conoce es un disco raw: lo que seguro que no lo es, y qué hacer.
+async fn not_a_disk(path: &Path) -> Result<Option<&'static str>, StorageError> {
+    const PACKED: [&[u8]; 5] = [
+        b"\x1f\x8b",
+        b"\xfd7zXZ\0",
+        b"\x28\xb5\x2f\xfd",
+        b"BZh",
+        b"PK\x03\x04",
+    ];
+    let mut head = vec![];
+    let file = tokio::fs::File::open(path).await?;
+    file.take(16).read_to_end(&mut head).await?;
+    let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+    Ok(if PACKED.iter().any(|p| head.starts_with(p)) {
+        Some("el disco está comprimido: descomprímelo antes")
+    } else if text.starts_with("<!doctype") || text.starts_with("<html") {
+        Some("es una página web, no un disco: comprueba la dirección")
+    } else {
+        None
+    })
 }
 
 /// Una OVA es un tar (cabecera `ustar` en el byte 257).
@@ -298,6 +325,17 @@ mod tests {
         let t = up("dos.ova").await;
         let err = import(&data, t, "dos", tx.clone()).await.unwrap_err();
         assert!(err.to_string().contains("disk.vmdk, datos.vmdk"), "{err}");
+        for (file, start) in [
+            ("disco.raw.xz", &b"\xfd7zXZ\0\0\0"[..]),
+            ("pagina.img", b"<!DOCTYPE html>"),
+        ] {
+            let mut bytes = start.to_vec();
+            bytes.resize(4096, 0);
+            std::fs::write(work.join(file), bytes).unwrap();
+            let t = up(file).await;
+            let err = import(&data, t, "x", tx.clone()).await.unwrap_err();
+            assert!(matches!(err, StorageError::Image(ImageError::BadDisk(_))));
+        }
         // Dos OVAs a la vez: cada una saca su disco a un fichero propio.
         let (a, b) = (up("vm.ova").await, up("vm.ova").await);
         let (a, b) = (Partial(staged(&data, a)), Partial(staged(&data, b)));

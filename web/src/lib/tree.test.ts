@@ -23,6 +23,11 @@ describe('vistas del árbol', () => {
 	const v = (name: string, observed_state: string, tags: string[] = []) => ({ name, observed_state, tags }) as Instance;
 	const vms = [v('c', 'stopped', ['prod']), v('b', 'running', ['db', 'prod']), v('a', 'stopped')];
 
+	it('ordena por número', () => {
+		const n = [100, 1000, 101].map((number) => ({ number }) as Instance);
+		expect(sortVms(n, 'number').map((x) => x.number)).toEqual([100, 101, 1000]);
+	});
+
 	it('ordena por nombre o por estado', () => {
 		expect(sortVms(vms, 'name').map((x) => x.name)).toEqual(['a', 'b', 'c']);
 		expect(sortVms(vms, 'state').map((x) => x.name)).toEqual(['b', 'a', 'c']);

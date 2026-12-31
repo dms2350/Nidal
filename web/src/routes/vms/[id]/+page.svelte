@@ -22,11 +22,12 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
 	import { canMove } from '#lib/ha.ts';
-	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatRam, formatTime, formatUptime, isSharedStore, parseTags } from '#lib/format.ts';
+	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatRam, formatTime, formatUptime, isSharedStore, parseTags, vmLabel } from '#lib/format.ts';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import CloudInit from '#lib/components/CloudInit.svelte';
 	import Tag from '#lib/components/Tag.svelte';
+	import SshHint from '#lib/components/SshHint.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -309,13 +310,13 @@
 	});
 </script>
 
-<svelte:head><title>{vm?.name ?? 'VM'} · Nidal</title></svelte:head>
+<svelte:head><title>{vm ? vmLabel(vm) : 'VM'} · Nidal</title></svelte:head>
 
 <p class="mb-2"><a class="link" href="/vms">← VMs</a></p>
 <ErrorBanner message={error ?? loadError} />
 {#if vm}
 	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
-		<h1>{vm.name}</h1>
+		<h1>{vmLabel(vm)}</h1>
 		<StateBadge state={vm.observed_state} />
 		{#if tagsDraft !== null}
 			<form class="flex flex-wrap items-center gap-2" onsubmit={saveTags}>
@@ -336,7 +337,7 @@
 		{#if can('VM.Allocate')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
 		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
 		{#if can('VM.Config', vm!.id)}
-			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vm!.name }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
+			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vmLabel(vm!) }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
 			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
 		{/if}
 	{/snippet}
@@ -365,6 +366,7 @@
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
 			<dt class="text-slate-600">{t('new.network')}</dt><dd>{vm.network}</dd>
 			<dt class="text-slate-600">IP</dt><dd>{formatIp(vm)}</dd>
+			<SshHint {vm} />
 			<dt class="text-slate-600">MAC</dt><dd class="font-mono">{vm.mac}</dd>
 			<dt class="text-slate-600">{t('col.image')}</dt><dd>{vm.image} ({vm.image_format === 'iso' ? 'ISO' : 'qcow2'})</dd>
 			<dt class="text-slate-600">vCPU</dt>

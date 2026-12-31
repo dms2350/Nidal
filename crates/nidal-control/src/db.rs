@@ -225,6 +225,56 @@ mod tests {
         assert_eq!(rows, [(7, "u".into(), None, "Administrator".into())]);
     }
 
+    /// Las VMs que ya había reciben su número por orden de creación, y sus copias el suyo.
+    #[tokio::test]
+    async fn existing_vms_get_a_number_by_age() {
+        let pool = memory_pool().await;
+        let mut old = sqlx::migrate!("../../migrations");
+        old.migrations.to_mut().retain(|m| m.version < 74);
+        old.run(&pool).await.unwrap();
+        for (id, at) in [("nueva", 9), ("vieja", 1), ("media-1", 5), ("media-2", 5)] {
+            let sql =
+                "INSERT INTO images (id, project_id, name, format, path, size_bytes, created_at)
+                         SELECT ?1, id, ?1, 'qcow2', ?1, 1, 0 FROM projects;";
+            sqlx::query(sql).bind(id).execute(&pool).await.unwrap();
+            let sql = "INSERT INTO instances (id, project_id, name, vcpus, memory_mb, firmware, image_id, disk_gb, cloud_user,
+                         ssh_keys, desired_state, observed_state, created_at)
+                         SELECT ?1, id, ?1, 1, 512, 'bios', ?1, 1, '', '[]', 'stopped', 'stopped', ?2 FROM projects";
+            sqlx::query(sql)
+                .bind(id)
+                .bind(at)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let sql = "INSERT INTO backups (id, project_id, instance_id, instance_name, created_at, size_bytes, file, vcpus, memory_mb, disk_gb)
+                     SELECT 'b', id, 'nueva', 'nueva', 0, 1, 'b', 1, 512, 1 FROM projects";
+        sqlx::query(sql).execute(&pool).await.unwrap();
+        migrate(&pool).await.unwrap();
+        let got: Vec<(i64, String)> =
+            sqlx::query_as("SELECT number, name FROM instances ORDER BY number")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let got: Vec<_> = got.iter().map(|(n, name)| (*n, name.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (100, "vieja"),
+                (101, "media-1"),
+                (102, "media-2"),
+                (103, "nueva")
+            ]
+        );
+        let rest: (i64, i64) = sqlx::query_as(
+            "SELECT last_number, (SELECT instance_number FROM backups) FROM projects",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rest, (103, 103));
+    }
+
     #[tokio::test]
     async fn default_project_and_network_exist() {
         let pool = memory_pool().await;

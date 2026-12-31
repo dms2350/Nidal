@@ -12,6 +12,7 @@ pub mod folders;
 pub mod groups;
 pub mod ha_rules;
 pub mod history;
+pub mod host;
 pub mod images;
 pub mod instances;
 pub mod join;
@@ -51,6 +52,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(tasks::routes())
         .merge(metrics::routes())
         .merge(node::routes())
+        .merge(host::routes())
         .merge(notes::routes())
         .merge(notify::routes())
         .merge(ssh::routes())
@@ -2145,6 +2147,7 @@ mod tests {
             name: "vg0/vms".into(),
             size: 100,
             free: 60,
+            ..Default::default()
         };
         let mut body = create_body(Some("web"));
         body["store"] = json!("vg0/vms");
@@ -2154,7 +2157,7 @@ mod tests {
         let (_, v) = app.call("GET", "/api/thin-pools", None).await;
         assert_eq!(
             v,
-            json!([{"node": "n2", "name": "vg0/vms", "size": 100, "free": 60}])
+            json!([{"node": "n2", "name": "vg0/vms", "size": 100, "free": 60, "used": 0, "meta_size": 0, "meta_used": 0, "volumes": 0}])
         );
         let (st, v) = create().await;
         assert_eq!(st, StatusCode::CREATED);
@@ -2250,6 +2253,7 @@ mod tests {
             name: "vg0/vms".into(),
             size: 100,
             free: 60,
+            ..Default::default()
         };
         *app.node.thin_pools.lock().unwrap() = vec![pool];
         *app.node.full_store.lock().unwrap() = Some("vg0/vms".into());

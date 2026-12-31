@@ -5,12 +5,12 @@ const KEY = 'nidal.tree';
 type Prefs = { view: TreeView; sort: TreeSort; closed: string[] };
 
 function load(): Prefs {
-	const def: Prefs = { view: 'server', sort: 'name', closed: [] };
+	const def: Prefs = { view: 'server', sort: 'number', closed: [] };
 	try {
 		const p = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '{}');
 		return {
 			view: ['folder', 'tag'].includes(p.view) ? p.view : def.view,
-			sort: p.sort === 'state' ? 'state' : def.sort,
+			sort: ['name', 'state'].includes(p.sort) ? p.sort : def.sort,
 			closed: Array.isArray(p.closed) ? p.closed.filter((c: unknown) => typeof c === 'string') : def.closed
 		};
 	} catch {

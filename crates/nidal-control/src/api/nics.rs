@@ -152,7 +152,7 @@ async fn sync_dhcp(s: &AppState) {
     }
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/nics", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/nics", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = AddNicRequest, responses(
     (status = 201, body = ExtraNicView, description = "Añadida; una VM encendida la ve enseguida"),
     (status = 401, description = "Sin credenciales"),
@@ -362,7 +362,7 @@ async fn add(s: &AppState, id: Uuid, req: &AddNicRequest) -> Result<ExtraNicView
 }
 
 #[utoipa::path(patch, path = "/api/instances/{id}/nics/{slot}", params(
-    ("id" = String, Path, description = "UUID o nombre"),
+    ("id" = String, Path, description = "UUID, número o nombre"),
     ("slot" = u8, Path, description = "0 a 7 (la 0 es la principal)"),
 ), request_body = ChangeNicRequest, responses(
     (status = 200, body = Instance, description = "Cambiada; al cambiar de red, una VM encendida puede notar el cable desconectado un momento"),
@@ -548,7 +548,7 @@ async fn change(
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}/nics/{slot}", params(
-    ("id" = String, Path, description = "UUID o nombre"),
+    ("id" = String, Path, description = "UUID, número o nombre"),
     ("slot" = u8, Path, description = "1 a 7; la principal (0) no se quita"),
 ), responses(
     (status = 204, description = "Quitada; con la VM encendida, cuando el invitado la suelta"),

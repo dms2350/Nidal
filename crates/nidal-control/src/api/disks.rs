@@ -134,7 +134,7 @@ pub(crate) fn node_error(live: bool) -> impl Fn(anyhow::Error) -> ApiError {
     }
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/disks", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/disks", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = AddDiskRequest, responses(
     (status = 201, body = DataDiskView, description = "Creado vacío; una VM encendida lo ve enseguida"),
     (status = 400, description = "Tamaño fuera de rango"),
@@ -216,7 +216,7 @@ pub(crate) async fn add(
 }
 
 #[utoipa::path(patch, path = "/api/instances/{id}/disks/{slot}", params(
-    ("id" = String, Path, description = "UUID o nombre"),
+    ("id" = String, Path, description = "UUID, número o nombre"),
     ("slot" = u8, Path, description = "0 a 3; el del sistema (0) se agranda con `disk_gb` de la VM"),
 ), request_body = ChangeDiskRequest, responses(
     (status = 200, body = DataDiskView, description = "Cambiado; el tamaño y los límites, con la VM encendida o apagada. La partición se amplía desde el invitado"),
@@ -365,7 +365,7 @@ async fn grow(s: &AppState, id: Uuid, slot: u8, size_gb: u32) -> Result<(), ApiE
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/disks/{slot}/give", params(
-    ("id" = String, Path, description = "UUID o nombre"),
+    ("id" = String, Path, description = "UUID, número o nombre"),
     ("slot" = u8, Path, description = "1 a 3; el disco del sistema (0) no se puede pasar"),
 ), request_body = GiveDiskRequest, responses(
     (status = 200, body = DataDiskView, description = "El disco, con sus datos, en el primer hueco libre de la otra VM"),
@@ -453,7 +453,7 @@ async fn give(s: &AppState, from: Uuid, slot: u8, to: Uuid) -> Result<DataDiskVi
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}/disks/{slot}", params(
-    ("id" = String, Path, description = "UUID o nombre"),
+    ("id" = String, Path, description = "UUID, número o nombre"),
     ("slot" = u8, Path, description = "1 a 3; el disco del sistema (0) no se quita"),
 ), responses(
     (status = 204, description = "Borrado con sus datos; con la VM encendida, cuando el invitado lo suelta"),

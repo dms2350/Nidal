@@ -19,6 +19,23 @@ const TRANSIENT: [&str; 4] = [
     "nidal-dhcp.service",
     "nidal-dhcp-*.service",
 ];
+/// Los del sistema de los que depende Nidal: si se pueden reiniciar y si se pueden parar. Ni el SSH, ni la red, ni la
+/// base de systemd: dejarían fuera al usuario. Los que no están en el equipo no salen.
+const SYSTEM: [(&str, bool, bool); 13] = [
+    ("ssh.service", false, false),
+    ("networking.service", false, false),
+    ("systemd-networkd.service", false, false),
+    ("NetworkManager.service", false, false),
+    ("systemd-resolved.service", true, false),
+    ("systemd-timesyncd.service", true, true),
+    ("chrony.service", true, true),
+    ("cron.service", true, true),
+    ("smartmontools.service", true, true),
+    ("rpcbind.service", true, true),
+    ("systemd-journald.service", false, false),
+    ("systemd-udevd.service", false, false),
+    ("dbus.service", false, false),
+];
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_LINES: &str = "500";
 /// En caracteres: una línea enorme no puede llenar la respuesta.
@@ -49,10 +66,18 @@ fn parse_show(out: &str) -> Vec<Service> {
             lines.find(|(k, _)| *k == key).map(|(_, v)| v.to_owned())
         };
         let name = get("Id")?;
-        (get("LoadState")? == "loaded").then_some(Service {
-            restartable: name == SERVER || name.starts_with("nidal-dhcp"),
+        let state = get("ActiveState")?;
+        let system = SYSTEM.iter().find(|s| s.0 == name);
+        // Una red que no es la que usa el equipo solo haría dudar.
+        let unused = state == "inactive" && system.is_some_and(|s| !s.1);
+        (get("LoadState")? == "loaded" && !unused).then_some(Service {
+            restartable: name == SERVER
+                || name.starts_with("nidal-dhcp")
+                || system.is_some_and(|s| s.1),
+            stoppable: system.is_some_and(|s| s.2),
+            system: system.is_some(),
             description: get("Description").unwrap_or_default(),
-            state: get("ActiveState")?,
+            state,
             since: get("StateChangeTimestamp").and_then(|t| t.strip_prefix('@')?.parse().ok()),
             name,
         })
@@ -86,6 +111,7 @@ pub async fn list() -> anyhow::Result<Vec<Service>> {
     let mut args = vec!["show", "--timestamp=unix", "-p", props];
     args.extend(INSTALLED);
     args.extend(now.iter().map(|(name, _)| name.as_str()));
+    args.extend(SYSTEM.map(|s| s.0));
     Ok(parse_show(&run("systemctl", &args).await?))
 }
 
@@ -104,6 +130,18 @@ pub async fn restart(name: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     systemctl_later(vec!["restart", SERVER]);
+    Ok(())
+}
+
+/// Enciende o para uno de los de `list` que se pueden parar.
+pub async fn set(name: &str, on: bool) -> anyhow::Result<()> {
+    let known = list().await?;
+    if !known.iter().any(|s| s.name == name && s.stoppable) {
+        bail!("{name} no es un servicio que se pueda parar");
+    }
+    let verb = if on { "start" } else { "stop" };
+    tracing::info!("systemctl {verb} {name} pedido desde la API");
+    run("systemctl", &[verb, name]).await?;
     Ok(())
 }
 
@@ -228,6 +266,40 @@ mod tests {
         assert_eq!(units[0].since, Some(1797922251));
         assert!(units[0].restartable && !units[1].restartable);
         assert_eq!(units[1].since, None);
+    }
+
+    #[test]
+    fn system_services_that_keep_the_user_in_cannot_be_stopped() {
+        let unit = |name: &str, state: &str| {
+            format!(
+                "Id={name}\nDescription=x\nLoadState=loaded\nActiveState={state}\nStateChangeTimestamp=\n"
+            )
+        };
+        let out = [
+            unit("ssh.service", "active"),
+            unit("cron.service", "inactive"),
+            unit("networking.service", "inactive"),
+            unit("systemd-resolved.service", "active"),
+        ]
+        .join("\n");
+        let got: Vec<_> = parse_show(&out)
+            .into_iter()
+            .map(|s| (s.name, s.restartable, s.stoppable, s.system))
+            .collect();
+        let is = |n: &str, r, s| (n.to_owned(), r, s, true);
+        assert_eq!(
+            got,
+            [
+                is("ssh.service", false, false),
+                is("cron.service", true, true),
+                is("systemd-resolved.service", true, false)
+            ],
+            "la red que no se usa no sale"
+        );
+        for (name, _, stop) in SYSTEM {
+            let vital = ["ssh", "network", "Network", "dbus", "udev", "journal"];
+            assert!(!(stop && vital.iter().any(|v| name.contains(v))), "{name}");
+        }
     }
 
     #[test]

@@ -127,7 +127,7 @@ fn next_runs(days: i64, at_minute: u32, from: i64, n: usize) -> Vec<i64> {
 
 #[derive(Deserialize, IntoParams)]
 struct BackupFilter {
-    /// UUID o nombre de una VM: solo sus copias.
+    /// UUID, número o nombre de una VM: solo sus copias.
     instance: Option<String>,
 }
 
@@ -139,6 +139,7 @@ fn parse_disks(json: &str) -> Result<Vec<DataDiskView>, ApiError> {
 #[derive(Default, sqlx::FromRow)]
 struct BackupExtra {
     id: String,
+    instance_number: Option<u32>,
     node_id: String,
     data_disks: String,
     base_id: Option<String>,
@@ -151,7 +152,7 @@ struct BackupExtra {
 async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupView>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     let mut extra: HashMap<String, BackupExtra> = sqlx::query_as(
-        "SELECT id, node_id, data_disks, base_id, verified_at, verify_error, notes, protected FROM backups WHERE project_id = ?",
+        "SELECT id, instance_number, node_id, data_disks, base_id, verified_at, verify_error, notes, protected FROM backups WHERE project_id = ?",
     )
     .bind(&project)
     .fetch_all(&s.pool)
@@ -190,6 +191,7 @@ async fn fetch_backups(s: &AppState, only: Option<String>) -> Result<Vec<BackupV
                 id: id(&r.id)?,
                 instance_id: r.instance_id.as_deref().map(id).transpose()?,
                 instance_name: r.instance_name,
+                instance_number: e.instance_number,
                 created_at: r.created_at,
                 size_bytes: r.size_bytes.max(0) as u64,
                 job: r.job,
@@ -443,9 +445,10 @@ pub async fn do_backup(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE backups SET store = ?, data_disks = ?, config = ?, base_id = ?, notes = ?, protected = ?,
-           node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?), 'local')
-         WHERE id = ?",
+        "UPDATE backups SET store = ?1, data_disks = ?2, config = ?3, base_id = ?4, notes = ?5, protected = ?6,
+           node_id = COALESCE((SELECT node_id FROM instances WHERE id = ?7), 'local'),
+           instance_number = (SELECT number FROM instances WHERE id = ?7)
+         WHERE id = ?8",
     )
     .bind(store)
     .bind(serde_json::to_string(&disks)?)
@@ -656,7 +659,7 @@ pub(crate) async fn check_store(s: &AppState, store: &str) -> Result<(), ApiErro
     }
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/backup", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = Option<BackupNowRequest>, responses(
     (status = 202, body = TaskRef, description = "Tarea `backup`: con la VM encendida, sin pararla"),
     (status = 400, description = "Notas demasiado largas"),
@@ -1165,6 +1168,7 @@ async fn backup_to_vm(
         .bind(&config)
         .execute(&mut *tx)
         .await?;
+        super::instances::give_number(&mut tx, &sid, None).await?;
         let system = (0, b.disk_gb, &vm.disk_options);
         let data = disks
             .iter()

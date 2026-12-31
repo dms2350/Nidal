@@ -21,6 +21,10 @@ export interface CreateForm {
 	source: 'cloud' | 'iso';
 	image: string;
 	name: string;
+	/** Número de la VM; vacío, el siguiente. */
+	number: number | null;
+	/** Con el que se entra por SSH a una imagen cloud; vacío, `nidal`. */
+	user: string;
 	vcpus: number;
 	/** En GB; la API la quiere en MiB. */
 	memoryGb: number;
@@ -91,6 +95,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 	return {
 		image: f.image,
 		name: f.name.trim() || null,
+		number: f.number,
 		vcpus: f.vcpus,
 		memory_mb: toMb(f.memoryGb),
 		disk_gb: f.diskGb ?? (iso ? DEFAULT_ISO_DISK_GB : null),
@@ -116,6 +121,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		...(iso
 			? { extra_iso: f.extraIso || null }
 			: {
+					user: f.user.trim() || null,
 					guest_agent: f.guestAgent,
 					ssh_keys: f.sshKeys
 						.split('\n')
@@ -174,6 +180,9 @@ export function excess(f: CreateForm, room: Room): ('vcpus' | 'memory' | 'disk')
 export const MAX_VCPUS = 64;
 export const [MIN_RAM_MB, MAX_RAM_MB] = [256, 262144];
 
+/** El usuario de una imagen cloud si no se elige otro. */
+export const DEFAULT_USER = 'nidal';
+
 /** Las mismas reglas que valida el servidor, para avisar antes de enviar. */
 export function validateForm(f: CreateForm): FieldError[] {
 	const errs: FieldError[] = [];
@@ -181,6 +190,7 @@ export function validateForm(f: CreateForm): FieldError[] {
 	if (!f.image) bad('image', t('val.image'));
 	if (f.name.trim() && !HOSTNAME.test(f.name.trim()))
 		bad('name', t('val.name'));
+	if (f.number !== null && !(Number.isInteger(f.number) && f.number >= 100 && f.number <= 999_999_999)) bad('number', t('val.number'));
 	if (!Number.isInteger(f.vcpus) || f.vcpus < 1 || f.vcpus > MAX_VCPUS) bad('vcpus', t('val.vcpus', { max: MAX_VCPUS }));
 	const mb = toMb(f.memoryGb);
 	if (!(mb >= MIN_RAM_MB && mb <= MAX_RAM_MB)) bad('memory_mb', t('val.memory'));

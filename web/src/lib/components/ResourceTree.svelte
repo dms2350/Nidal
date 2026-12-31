@@ -4,6 +4,7 @@
 	import type { BackupStore, Instance, NetworkView } from '#lib/api/client.ts';
 	import { byTag, sortVms, type TreeNode, type TreeSort, type TreeView } from '#lib/tree.ts';
 	import { context, type Icon as IconName } from '#lib/menu.ts';
+	import { vmLabel } from '#lib/format.ts';
 	import { storeHref } from '#lib/storage.ts';
 	import { saveTree, toggleBranch, treePrefs } from '#lib/stores/treeprefs.svelte.ts';
 	import Icon from './Icon.svelte';
@@ -53,7 +54,7 @@
 		<li class="flex">
 			<a href="/vms/{vm.id}" class={item} aria-current={sel('vm', vm.id)} oncontextmenu={(e) => openMenu(e, { vm })}>
 				{#if vm.template}<Icon name="notes" size={14} /><span class="sr-only">{t('vmd.template')}: </span>{:else}<span class="h-2 w-2 shrink-0 rounded-full {dot[vm.observed_state]}" aria-hidden="true"></span>{/if}
-				<span class="truncate">{vm.name}</span><span class="sr-only"> ({label(vm.observed_state)})</span>
+				<span class="truncate" title={vmLabel(vm)}>{vmLabel(vm)}</span><span class="sr-only"> ({label(vm.observed_state)})</span>
 			</a>
 		</li>
 	{/each}
@@ -107,6 +108,7 @@
 	<label class="min-w-0 flex-1">
 		<span class="sr-only">{t('tree.sort')}</span>
 		<select class="w-full rounded border border-slate-300 bg-white px-1 py-1 text-xs" value={treePrefs.sort} onchange={(e) => saveTree({ sort: e.currentTarget.value as TreeSort })}>
+			<option value="number">{t('tree.sortNumber')}</option>
 			<option value="name">{t('tree.sortName')}</option>
 			<option value="state">{t('tree.sortState')}</option>
 		</select>

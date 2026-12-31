@@ -7,7 +7,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel, type SharedFolder, type UsbDevice } from '#lib/api/client.ts';
-	import { CPU_MODELS, NIC_MODELS, formatIp, formatRam, toGb, toMb } from '#lib/format.ts';
+	import { CPU_MODELS, NIC_MODELS, formatIp, formatRam, toGb, toMb, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -440,7 +440,7 @@
 						<option value="" disabled>{t('hw.chooseVm')}</option>
 						{#each peers as v (v.id)}
 							{@const full = v.data_disks.length >= 3}
-							<option value={v.id} disabled={full || v.observed_state !== 'stopped'}>{v.name}{full ? ` (${t('hw.giveFull')})` : v.observed_state !== 'stopped' ? ` (${t('hw.giveOn')})` : ''}</option>
+							<option value={v.id} disabled={full || v.observed_state !== 'stopped'}>{vmLabel(v)}{full ? ` (${t('hw.giveFull')})` : v.observed_state !== 'stopped' ? ` (${t('hw.giveOn')})` : ''}</option>
 						{/each}
 					</select>
 				</label>

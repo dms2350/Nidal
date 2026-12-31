@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
-	import { formatTime, taskLabel, taskStatus } from '#lib/format.ts';
+	import { formatTime, taskLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let task = $state<TaskView>();
@@ -19,6 +19,16 @@
 			error = errorText(e);
 		}
 		if (!task || active) timer = setTimeout(load, 2000);
+	}
+
+	function download() {
+		if (!task) return;
+		const head = [taskLabel(task.kind), taskTarget(task), taskStatus(task.status), `${formatTime(task.started_at ?? task.created_at)} – ${formatTime(task.finished_at)}`, task.user ?? 'Nidal', task.error ?? ''];
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([`${head.filter(Boolean).join('\n')}\n\n${task.log}\n`], { type: 'text/plain' }));
+		a.download = `${task.kind}-${task.id.slice(0, 8)}.txt`;
+		a.click();
+		URL.revokeObjectURL(a.href);
 	}
 
 	async function cancel() {
@@ -40,7 +50,7 @@
 <p class="mb-2"><a class="link" href="/tasks">← {t('nav.tasks')}</a></p>
 <ErrorBanner message={error} />
 {#if task}
-	<h1 class="mb-3">{taskLabel(task.kind)}</h1>
+	<h1 class="mb-3">{taskLabel(task.kind)}{taskTarget(task) !== '–' ? `: ${taskTarget(task)}` : ''}</h1>
 	<div class="card flex flex-col gap-3">
 		<p>
 			{t('col.state')}: <strong>{taskStatus(task.status)}</strong>
@@ -49,7 +59,10 @@
 		<progress class="w-full" max="100" value={task.progress ?? undefined} aria-label={t('task.progressLabel')}></progress>
 		{#if task.error}<p role="alert" class="text-red-800">{t('common.error')}: {task.error}</p>{/if}
 		{#if active}<div><button type="button" class="btn btn-danger" onclick={cancel}>{t('common.cancel')}</button></div>{/if}
-		<h2>{t('task.log')}</h2>
+		<div class="flex items-center justify-between gap-2">
+			<h2>{t('task.log')}</h2>
+			<button type="button" class="btn btn-sm" disabled={!task.log} onclick={download}>{t('task.download')}</button>
+		</div>
 		<pre class="max-h-96 overflow-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{task.log || t('task.emptyLog')}</pre>
 	</div>
 {/if}

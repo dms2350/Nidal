@@ -14,6 +14,23 @@
 	/** Al subir, se vuelve a leer ya, sin esperar al temporizador. */
 	let round = $state(0);
 
+	/** Paquete cuyos cambios se ven; sin texto, se están descargando. */
+	let shown = $state.raw<{ name: string; text?: string; error?: string } | null>(null);
+	let dialog = $state<HTMLDialogElement>();
+
+	async function changes(name: string) {
+		shown = { name };
+		dialog?.showModal();
+		let got: typeof shown;
+		try {
+			got = { name, text: (await api<{ text: string }>('GET', `${path}/${encodeURIComponent(name)}/changelog`)).text };
+		} catch (e) {
+			got = { name, error: errorText(e) };
+		}
+		// Pudo abrir otro mientras tanto.
+		if (shown?.name === name) shown = got;
+	}
+
 	let running = $derived(updates?.state === 'running');
 
 	$effect(() => {
@@ -80,13 +97,13 @@
 	<p role="status" class="text-sm text-slate-600">
 		{running ? t('up.running') : updates.checked_at ? t('up.checked', { when: formatTime(updates.checked_at) }) : ''}
 	</p>
-	{#if updates.state === 'failed'}<p class="mt-2 text-sm text-red-800">{t('up.failed')} <a class="underline" href="/system?node={encodeURIComponent(node)}">{t('nav.system')}</a></p>{/if}
+	{#if updates.state === 'failed'}<p class="mt-2 text-sm text-red-800">{t('up.failed')} <a class="underline" href="/system/log?unit=nidal-apt.service&node={encodeURIComponent(node)}">{t('sys.log')}</a></p>{/if}
 	{#if updates.reboot_required}<p class="mt-2 text-sm text-amber-800">{t('up.reboot')} <a class="underline" href="/system?node={encodeURIComponent(node)}">{t('nav.system')}</a></p>{/if}
 {/if}
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('up.package')}</th><th>{t('up.current')}</th><th>{t('up.new')}</th><th>{t('sys.description')}</th></tr></thead>
+		<thead><tr><th>{t('up.package')}</th><th>{t('up.current')}</th><th>{t('up.new')}</th><th>{t('sys.description')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each updates?.packages ?? [] as p (p.name)}
 				<tr>
@@ -94,11 +111,24 @@
 					<td>{p.current ?? t('up.isNew')}</td>
 					<td>{p.new}</td>
 					<td class="whitespace-normal">{p.summary}</td>
+					<td><button type="button" class="btn btn-sm" aria-label={`${t('up.changes')}: ${p.name}`} onclick={() => changes(p.name)}>{t('up.changes')}</button></td>
 				</tr>
 			{:else}
-				<tr><td colspan="4" class="text-center text-slate-600">{updates ? t('up.none') : error ? '–' : t('layout.loading')}</td></tr>
+				<tr><td colspan="5" class="text-center text-slate-600">{updates ? t('up.none') : error ? '–' : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
 </div>
 <p class="mt-3 text-sm text-slate-600">{t('up.note')}</p>
+
+<dialog bind:this={dialog} class="m-auto w-full max-w-3xl rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="ch-h" onclose={() => (shown = null)}>
+	<h2 id="ch-h">{t('up.changes')}: <code>{shown?.name}</code></h2>
+	<ErrorBanner message={shown?.error ?? null} />
+	{#if shown?.text !== undefined}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (para desplazarlo con el teclado) -->
+		<pre class="mt-3 max-h-[60vh] overflow-auto text-xs whitespace-pre-wrap" tabindex="0">{shown.text || t('up.noChanges')}</pre>
+	{:else if !shown?.error}
+		<p class="mt-3 text-sm" role="status">{t('up.loadingChanges')}</p>
+	{/if}
+	<div class="mt-3 flex justify-end"><button type="button" class="btn" onclick={() => dialog?.close()}>{t('common.close')}</button></div>
+</dialog>

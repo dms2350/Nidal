@@ -19,7 +19,20 @@ describe('menú', () => {
 		// Cada uno gestiona sus propios tokens.
 		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.permissions')?.children?.map((i) => i.href)).toEqual(['/tokens']);
 		expect(visible(DC_MENU, () => false).find((i) => i.label === 'nav.storage')?.children?.map((i) => i.href)).toEqual(['/backups']);
-		expect(visible(nodeMenu('n1'), () => true)).toHaveLength(12);
+		// Un grupo que es también página se queda como enlace aunque no se vea nada dentro.
+		const some = visible(nodeMenu('n1'), (p) => p === 'Sys.Audit');
+		expect(some.find((i) => i.label === 'nav.disks')).toMatchObject({ href: '/disks?node=n1', children: undefined });
+		expect(some.find((i) => i.label === 'nav.system')?.children?.map((i) => i.label)).not.toContain('nav.ssh');
+	});
+
+	it('cada apartado del nodo tiene su dirección, y las de antes siguen', () => {
+		const flat = nodeMenu('n1').flatMap((i) => [i, ...(i.children ?? [])]).map((i) => i.href);
+		expect(new Set(flat).size).toBe(flat.length);
+		for (const old of ['vms', 'stores', 'images', 'storage', 'disks', 'folders', 'pci', 'network', 'system', 'updates', 'tasks']) expect(flat).toContain(`/${old}?node=n1`);
+		for (const href of flat) {
+			expect(context(u(href))).toEqual({ kind: 'node', id: 'n1' });
+			expect(flat.filter((h) => isCurrent(h, u(href)))).toEqual([href]);
+		}
 	});
 
 	it('marca el enlace activo', () => {

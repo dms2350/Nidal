@@ -4,6 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { bulk } from '#lib/stores/bulk.svelte.ts';
+	import { vmLabel } from '#lib/format.ts';
 
 	/** `chosen`: las marcadas que están a la vista; lo oculto por un filtro no se toca nunca. */
 	let { chosen, nodes, onrun }: { chosen: Instance[]; nodes: NodeEntry[]; onrun: () => void } = $props();
@@ -64,7 +65,7 @@
 		{/if}
 		{#if going.length}
 			<ul class="thin-scroll my-3 max-h-48 list-disc overflow-y-auto pl-5 text-sm">
-				{#each going as v (v.id)}<li>{v.name}</li>{/each}
+				{#each going as v (v.id)}<li>{vmLabel(v)}</li>{/each}
 			</ul>
 		{:else if action !== 'migrate' || target}
 			<p class="my-3 text-sm">{t('bulk.none')}</p>

@@ -1,6 +1,7 @@
 //! Discos físicos del nodo: qué hay (`lsblk`), en qué se usan y su salud (`smartctl`), y estrenar uno
 //! vacío como almacén.
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
-use crate::lvm;
+use crate::{backup, lvm};
 
 /// Un disco averiado puede no contestar nunca: que no deje sin ver los demás.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -188,10 +189,11 @@ pub async fn list() -> anyhow::Result<Vec<HostDisk>> {
     Ok(disks)
 }
 
+static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+
 /// Reserva el disco `path` para estrenarlo. Se vuelve a mirar aquí que está vacío: desde que se eligió
 /// en la web pueden haberlo usado, o ser ya otro disco.
 async fn claim(path: &str) -> anyhow::Result<MutexGuard<'static, ()>> {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
     let one = ONE_AT_A_TIME.lock().await;
     let disks = parse_lsblk(&lsblk(&[]).await?)?;
     match disks.iter().find(|d| d.path == path) {
@@ -208,6 +210,67 @@ pub async fn create_pool(path: &str, name: &str) -> anyhow::Result<()> {
     }
     let _one = claim(path).await?;
     pool_on(path, name).await
+}
+
+/// Los almacenes de Nidal van en un disco entero: en una partición, lo hizo otro.
+async fn whole_disk(path: &str) -> anyhow::Result<()> {
+    let disks = parse_lsblk(&lsblk(&[]).await?)?;
+    if !disks.iter().any(|d| d.path == path) {
+        bail!("{path} no es un disco entero: ese almacén no lo creó Nidal");
+    }
+    Ok(())
+}
+
+/// Quita el pool `<name>/vms`, vacío, y deja su disco como nuevo.
+pub async fn remove_pool(name: &str) -> anyhow::Result<()> {
+    // Va en una expresión de LVM.
+    if !is_hostname(name) {
+        bail!("nombre no válido: {name:?}");
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let disk = lvm::remove_pool(name, whole_disk).await?;
+    tracing::info!("quitado el pool {name}/vms de {disk}");
+    Ok(())
+}
+
+/// Quita el almacén `name`, vacío, y deja su disco como nuevo.
+pub async fn clear_store(data_dir: &Path, name: &str, uuid: Uuid) -> anyhow::Result<()> {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let disk = clear_mounted(data_dir, name, uuid, whole_disk).await?;
+    tracing::info!("quitado el almacén {name} de {disk}");
+    Ok(())
+}
+
+async fn clear_mounted(
+    data_dir: &Path,
+    name: &str,
+    uuid: Uuid,
+    check: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
+) -> anyhow::Result<String> {
+    let dir = backup::store_dir(data_dir, name).await?;
+    let mut entries = tokio::fs::read_dir(&dir).await?;
+    while let Some(e) = entries.next_entry().await? {
+        // La que crea `mkfs`.
+        if e.file_name() != "lost+found" {
+            let file = e.file_name();
+            bail!("el almacén {name} no está vacío: tiene {}", file.display());
+        }
+    }
+    let out = run("findmnt", &["-rno", "SOURCE,UUID", &dir.to_string_lossy()]).await?;
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut found = out.split_whitespace();
+    let disk = found.next().unwrap_or_default().to_owned();
+    if found.next() != Some(uuid.to_string().as_str()) {
+        bail!("en {} está montado otro disco", dir.display());
+    }
+    check(&disk).await?;
+    backup::unmount_store(data_dir, name).await?;
+    let out = run("wipefs", &["-q", "-a", &disk]).await?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("no se pudo vaciar {disk}: {}", stderr.trim());
+    }
+    Ok(disk)
 }
 
 /// Estrena el disco `path` con un sistema de ficheros, sin particiones.
@@ -442,7 +505,30 @@ mod tests {
         let mounted = crate::backup::mounted(&data).await.unwrap();
         assert!(mounted["copias"].is_some_and(|(total, _)| total > 50 << 20));
         assert!(crate::backup::store_dir(&data, "copias").await.is_ok());
-        crate::backup::unmount_store(&data, "copias").await.unwrap();
+        // Quitar un almacén: solo vacío, y su disco vuelve a servir.
+        let any = async |_: &str| anyhow::Ok(());
+        let file = data.join("backup-stores/copias/x.qcow2");
+        std::fs::write(&file, "x").unwrap();
+        let e = clear_mounted(&data, "copias", id, any).await.unwrap_err();
+        assert!(e.to_string().contains("x.qcow2"), "{e}");
+        std::fs::remove_file(&file).unwrap();
+        assert!(
+            clear_store(&data, "copias", id).await.is_err(),
+            "un loop no es un disco"
+        );
+        clear_mounted(&data, "copias", Uuid::new_v4(), any)
+            .await
+            .unwrap_err();
+        assert_eq!(signatures(&folder), "ext4");
+        clear_mounted(&data, "copias", id, any).await.unwrap();
+        assert_eq!(signatures(&folder), "");
+        sh(&format!("lvcreate -qy -V 8M -T {VG}/vms -n uno"));
+        let e = lvm::remove_pool(VG, any).await.unwrap_err().to_string();
+        assert!(e.contains("guarda 1 volúmenes"), "{e}");
+        sh(&format!("lvremove -qfy {VG}/uno"));
+        assert!(remove_pool(VG).await.is_err(), "un loop no es un disco");
+        lvm::remove_pool(VG, any).await.unwrap();
+        assert_eq!(signatures(&empty), "");
         let gone = crate::backup::mount_disk(&data, "copias", Uuid::new_v4()).await;
         assert!(gone.is_err(), "sin el disco no se monta nada");
         assert!(crate::backup::store_dir(&data, "copias").await.is_err());

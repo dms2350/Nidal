@@ -5,7 +5,7 @@
 	import { api, errorText, type Instance, type NodeEntry, type ObservedState } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { formatIp, formatPct, formatRam } from '#lib/format.ts';
+	import { formatIp, formatPct, formatRam, vmLabel } from '#lib/format.ts';
 	import Tag from '#lib/components/Tag.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import StateBadge, { dot, label } from '#lib/components/StateBadge.svelte';
@@ -22,7 +22,7 @@
 	let tag = $state('');
 	let tags = $derived([...new Set(here.flatMap((v) => v.tags))].sort());
 	let vms = $derived(
-		here.filter((v) => (!text || v.name.includes(text.trim().toLowerCase())) && (!status || v.observed_state === status) && (!tag || v.tags.includes(tag)))
+		here.filter((v) => (!text || vmLabel(v).includes(text.trim().toLowerCase())) && (!status || v.observed_state === status) && (!tag || v.tags.includes(tag)))
 	);
 	let marked = $state<Record<string, boolean>>({});
 	// Solo cuentan las que están a la vista: una marcada que un filtro oculta no recibe ninguna acción.
@@ -113,8 +113,8 @@
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
-						{#if bulkable}<td><input type="checkbox" aria-label={t('bulk.pick', { name: vm.name })} bind:checked={marked[vm.id]} /></td>{/if}
-						<td><a class="link" href="/vms/{vm.id}">{vm.name}</a>{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
+						{#if bulkable}<td><input type="checkbox" aria-label={t('bulk.pick', { name: vmLabel(vm) })} bind:checked={marked[vm.id]} /></td>{/if}
+						<td><a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a>{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
 						<td><StateBadge state={vm.observed_state} /></td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>
@@ -125,7 +125,7 @@
 							{#if metrics.vms[vm.id]?.length && vm.observed_state === 'running'}
 								{@const cpu = metrics.vms[vm.id].at(-1)!.cpu_pct}
 								<span class="block text-xs tabular-nums">{formatPct(cpu)}</span>
-								<UsageBar pct={cpu} label={t('vms.cpuOf', { name: vm.name })} />
+								<UsageBar pct={cpu} label={t('vms.cpuOf', { name: vmLabel(vm) })} />
 							{:else}<span class="text-slate-500">–</span>{/if}
 						</td>
 						<td><VmActions compact {vm} onchange={() => { error = null; load(); }} onerror={(m) => (error = m)} /></td>

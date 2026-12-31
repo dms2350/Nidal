@@ -14,6 +14,7 @@ pub mod firewall;
 pub mod folders;
 pub mod guests;
 pub mod hibernate;
+pub mod hosts;
 pub mod hotplug;
 pub mod import;
 pub mod lvm;
@@ -1222,6 +1223,34 @@ impl NodeApi for Agent {
 
     async fn restart_service(&self, name: &str) -> anyhow::Result<()> {
         services::restart(name).await
+    }
+
+    async fn set_service(&self, name: &str, on: bool) -> anyhow::Result<()> {
+        services::set(name, on).await
+    }
+
+    async fn hosts_file(&self) -> anyhow::Result<String> {
+        hosts::read().await
+    }
+
+    async fn set_hosts_file(&self, before: &str, text: &str) -> anyhow::Result<()> {
+        hosts::write(before, text).await
+    }
+
+    async fn wake_host(&self, mac: &str) -> anyhow::Result<()> {
+        hosts::wake(mac).await
+    }
+
+    async fn changelog(&self, package: &str) -> anyhow::Result<String> {
+        updates::changelog(&self.data_dir, package).await
+    }
+
+    async fn remove_thin_pool(&self, name: &str) -> anyhow::Result<()> {
+        disks::remove_pool(name).await
+    }
+
+    async fn clear_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()> {
+        disks::clear_store(&self.data_dir, name, uuid).await
     }
 
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {

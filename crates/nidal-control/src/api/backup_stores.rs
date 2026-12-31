@@ -698,33 +698,7 @@ async fn delete_store(
     if name == LOCAL {
         return Err(ApiError::Conflict("el almacén local no se borra".into()));
     }
-    let used: i64 = sqlx::query_scalar("SELECT count(*) FROM backups WHERE store = ?")
-        .bind(&name)
-        .fetch_one(&s.pool)
-        .await?;
-    if used > 0 {
-        return Err(ApiError::Conflict(format!(
-            "el almacén {name} tiene {used} copias: bórralas antes"
-        )));
-    }
-    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM backup_jobs WHERE store = ?")
-        .bind(&name)
-        .fetch_one(&s.pool)
-        .await?;
-    if jobs > 0 {
-        return Err(ApiError::Conflict(format!(
-            "{jobs} tareas programadas guardan sus copias en {name}: cámbialas antes"
-        )));
-    }
-    let vms: i64 = sqlx::query_scalar("SELECT count(*) FROM instances WHERE store = ?")
-        .bind(&name)
-        .fetch_one(&s.pool)
-        .await?;
-    if vms > 0 {
-        return Err(ApiError::Conflict(format!(
-            "{vms} VMs tienen sus discos en {name}: bórralas antes"
-        )));
-    }
+    ensure_unused(&s, &name).await?;
     let node = disk_node(&s, &name).await?;
     let gone = sqlx::query("DELETE FROM backup_stores WHERE name = ?")
         .bind(&name)
@@ -741,6 +715,38 @@ async fn delete_store(
     // Después de borrar la fila, para que el reconciliador no lo vuelva a montar.
     unmount_everywhere(&s, &name).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 409 si el almacén tiene copias, tareas que lo usan o discos de VMs.
+pub(super) async fn ensure_unused(s: &AppState, name: &str) -> Result<(), ApiError> {
+    let used: i64 = sqlx::query_scalar("SELECT count(*) FROM backups WHERE store = ?")
+        .bind(name)
+        .fetch_one(&s.pool)
+        .await?;
+    if used > 0 {
+        return Err(ApiError::Conflict(format!(
+            "el almacén {name} tiene {used} copias: bórralas antes"
+        )));
+    }
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM backup_jobs WHERE store = ?")
+        .bind(name)
+        .fetch_one(&s.pool)
+        .await?;
+    if jobs > 0 {
+        return Err(ApiError::Conflict(format!(
+            "{jobs} tareas programadas guardan sus copias en {name}: cámbialas antes"
+        )));
+    }
+    let vms: i64 = sqlx::query_scalar("SELECT count(*) FROM instances WHERE store = ?")
+        .bind(name)
+        .fetch_one(&s.pool)
+        .await?;
+    if vms > 0 {
+        return Err(ApiError::Conflict(format!(
+            "{vms} VMs tienen sus discos en {name}: bórralas antes"
+        )));
+    }
+    Ok(())
 }
 
 /// Da a cada nodo el proxy de salida, monta en él los almacenes NFS y le da los S3 (el agente no hace nada si ya los tiene), y le
@@ -903,6 +909,7 @@ mod tests {
             name: "vg0/vms".into(),
             size: 100,
             free: 60,
+            ..Default::default()
         }];
         let nas = json!({"name": "nas", "server": "nas.lan", "export": "/srv"});
         app.call("POST", "/api/backup-stores", Some(nas)).await;

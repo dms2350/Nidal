@@ -1,4 +1,4 @@
-//! Descarga de ISOs por URL sin SSRF: el agente corre como root, así que una URL no puede hacer
+//! Descarga de ISOs y discos por URL sin SSRF: el agente corre como root, así que una URL no puede hacer
 //! que el nodo consulte redes internas, metadatos de la nube ni el propio host.
 //!
 //! Defensa en capas: la URL se valida (esquema, credenciales, IP literal), el resolver de DNS
@@ -20,17 +20,18 @@ use hyper::http::{Request, header};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use nidal_common::{
-    DownloadSpec, ImageError, Progress, Proxy, VERSION, is_iso_name, is_public_ip,
+    DownloadSpec, ImageError, Progress, Proxy, VERSION, is_image_name, is_iso_name, is_public_ip,
     validate_download_url,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::{Attempt, Policy};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
+use crate::import;
 use crate::storage::{self, Partial, StorageError};
 
 const MAX_REDIRECTS: usize = 5;
@@ -48,7 +49,7 @@ pub enum DownloadError {
     Http(String),
     #[error("el servidor respondió {0}")]
     Status(u16),
-    #[error("el sha256 no coincide: esperado {expected}, obtenido {actual}")]
+    #[error("la suma de comprobación no coincide: esperado {expected}, obtenido {actual}")]
     HashMismatch { expected: String, actual: String },
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -277,16 +278,88 @@ fn parse_url(s: &str, allow_private: bool) -> Result<reqwest::Url, DownloadError
     }
 }
 
-/// Descarga `spec.url` a `images/<spec.name>`. Devuelve los bytes escritos. Si el futuro se
+async fn fetch(url: reqwest::Url, allow_private: bool) -> Result<reqwest::Response, DownloadError> {
+    let proxy = if allow_private {
+        nidal_common::proxy_for(url.as_str()).await
+    } else {
+        nidal_common::proxy()
+    };
+    let res = match proxy {
+        Some(proxy) => get_through(proxy, url).await?,
+        None => client(allow_private)?.get(url).send().await?,
+    };
+    if !res.status().is_success() {
+        return Err(DownloadError::Status(res.status().as_u16()));
+    }
+    Ok(res)
+}
+
+/// La suma de `file` en un `SHA256SUMS` o `SHA512SUMS`: `<suma>  <fichero>`, o con `*` delante del nombre.
+fn find_sum(sums: &str, file: &str) -> Option<String> {
+    let line = |l: &str| {
+        let (sum, name) = l.split_once(' ')?;
+        let hex = sum.bytes().all(|b| b.is_ascii_hexdigit());
+        let is_it = name.trim_start_matches([' ', '*']) == file;
+        (is_it && hex && [64, 128].contains(&sum.len())).then(|| sum.to_owned())
+    };
+    sums.lines().find_map(line)
+}
+
+/// La suma que tiene ahora en `sums` el fichero de `url`.
+async fn published_sum(
+    sums: &str,
+    url: &reqwest::Url,
+    allow_private: bool,
+) -> Result<String, DownloadError> {
+    const MAX: usize = 1 << 20;
+    let mut stream = fetch(parse_url(sums, allow_private)?, allow_private)
+        .await?
+        .bytes_stream();
+    let mut text = vec![];
+    while let Some(chunk) = stream.next().await {
+        text.extend_from_slice(&chunk?);
+        if text.len() > MAX {
+            return Err(DownloadError::Http(format!("{sums} es demasiado grande")));
+        }
+    }
+    let file = url.path().rsplit('/').next().unwrap_or_default();
+    find_sum(&String::from_utf8_lossy(&text), file)
+        .ok_or_else(|| DownloadError::Http(format!("{sums} no tiene la suma de {file}")))
+}
+
+/// Descarga `spec.url` y la publica como la imagen `spec.name`. Devuelve los bytes descargados. Si el futuro se
 /// cancela (*drop*) o falla, el parcial se borra.
 pub async fn download(
     data_dir: &std::path::Path,
     spec: &DownloadSpec,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, DownloadError> {
-    if !is_iso_name(&spec.name) {
+    match download_once(data_dir, spec, progress.clone()).await {
+        // Pudieron publicar otra versión entre leer su suma y bajar el fichero.
+        Err(DownloadError::HashMismatch { .. }) if spec.sums.is_some() => {
+            let again =
+                "la suma no coincide: se vuelve a intentar por si acaban de cambiar el fichero";
+            let _ = progress.send(Progress::Log(again.into())).await;
+            download_once(data_dir, spec, progress).await
+        }
+        r => r,
+    }
+}
+
+async fn download_once(
+    data_dir: &std::path::Path,
+    spec: &DownloadSpec,
+    progress: mpsc::Sender<Progress>,
+) -> Result<u64, DownloadError> {
+    let iso = is_iso_name(&spec.name);
+    if !iso && (!is_image_name(&spec.name) || spec.name.ends_with(".iso")) {
         return Err(ImageError::InvalidName.into());
     }
+    let file_name = if iso {
+        spec.name.clone()
+    } else {
+        format!("{}.qcow2", spec.name)
+    };
     let url = parse_url(&spec.url, spec.allow_private)?;
     if let Some(sha) = &spec.sha256
         && (sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -294,25 +367,18 @@ pub async fn download(
         return Err(DownloadError::Invalid("sha256 no válido".into()));
     }
     tokio::fs::create_dir_all(data_dir.join("images")).await?;
-    if tokio::fs::try_exists(data_dir.join("images").join(&spec.name)).await? {
+    if tokio::fs::try_exists(data_dir.join("images").join(&file_name)).await? {
         return Err(ImageError::AlreadyExists.into());
     }
 
+    let expected = match &spec.sums {
+        Some(sums) => Some(published_sum(sums, &url, spec.allow_private).await?),
+        None => spec.sha256.clone(),
+    };
     let _ = progress
         .send(Progress::Log(format!("descargando {url}")))
         .await;
-    let proxy = if spec.allow_private {
-        nidal_common::proxy_for(url.as_str()).await
-    } else {
-        nidal_common::proxy()
-    };
-    let res = match proxy {
-        Some(proxy) => get_through(proxy, url).await?,
-        None => client(spec.allow_private)?.get(url).send().await?,
-    };
-    if !res.status().is_success() {
-        return Err(DownloadError::Status(res.status().as_u16()));
-    }
+    let res = fetch(url, spec.allow_private).await?;
     let total = res.content_length();
     if total.is_some_and(|t| t > spec.max_bytes) {
         return Err(ImageError::TooLarge.into());
@@ -320,13 +386,22 @@ pub async fn download(
 
     storage::ensure_space(&data_dir.join("images"), total.unwrap_or(0)).await?;
 
-    let part = Partial::new(data_dir, &spec.name);
+    let token = uuid::Uuid::new_v4();
+    let part = if iso {
+        Partial::new(data_dir, &spec.name)
+    } else {
+        Partial(import::staged(data_dir, token))
+    };
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&part.0)
         .await?;
     let (mut got, mut hasher, mut last) = (0u64, Sha256::new(), Instant::now());
+    let mut long = expected
+        .as_ref()
+        .filter(|sum| sum.len() == 128)
+        .map(|_| Sha512::new());
     let mut stream = res.bytes_stream();
     while let Some(chunk) = timeout(READ_TIMEOUT, stream.next())
         .await
@@ -338,6 +413,9 @@ pub async fn download(
             return Err(ImageError::TooLarge.into());
         }
         hasher.update(&chunk);
+        if let Some(long) = &mut long {
+            long.update(&chunk);
+        }
         file.write_all(&chunk).await?;
         if last.elapsed() >= PROGRESS_EVERY {
             last = Instant::now();
@@ -351,8 +429,12 @@ pub async fn download(
     file.sync_all().await?;
     drop(file);
 
-    let actual = hex(&hasher.finalize());
-    if let Some(expected) = &spec.sha256 {
+    let sha256 = hex(&hasher.finalize());
+    if let Some(expected) = &expected {
+        let (kind, actual) = match long {
+            Some(long) => ("sha512", hex(&long.finalize())),
+            None => ("sha256", sha256.clone()),
+        };
         if !expected.eq_ignore_ascii_case(&actual) {
             return Err(DownloadError::HashMismatch {
                 expected: expected.to_ascii_lowercase(),
@@ -360,15 +442,24 @@ pub async fn download(
             });
         }
         let _ = progress
-            .send(Progress::Log("sha256 verificado".into()))
+            .send(Progress::Log(format!("{kind} verificado")))
             .await;
     }
-    storage::publish(data_dir, &part, &spec.name).await?;
     let _ = progress
         .send(Progress::Log(format!(
-            "{got} bytes guardados (sha256 {actual})"
+            "{got} bytes descargados (sha256 {sha256})"
         )))
         .await;
+    if iso {
+        storage::publish(data_dir, &part, &spec.name).await?;
+    } else {
+        let _ = progress
+            .send(Progress::Log("comprobando y convirtiendo el disco".into()))
+            .await;
+        // Desde aquí lo borra `import`.
+        std::mem::forget(part);
+        import::import(data_dir, token, &spec.name, progress).await?;
+    }
     Ok(got)
 }
 
@@ -396,6 +487,7 @@ mod tests {
             url,
             name: name.into(),
             sha256: None,
+            sums: None,
             max_bytes: 1 << 20,
             allow_private: true,
         }
@@ -509,6 +601,61 @@ mod tests {
         // sigue redirecciones (a la misma máquina, con allow_private)
         let s = spec(format!("http://{addr}/redir"), "y.iso");
         download(tmp.path(), &s, mpsc::channel(16).0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_disk_is_checked_with_the_published_sums_and_converted() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let tmp = tempfile::tempdir().unwrap();
+        let qcow2 = tmp.path().join("x.qcow2");
+        let made = std::process::Command::new("qemu-img")
+            .args(["create", "-q", "-f", "qcow2"])
+            .arg(&qcow2)
+            .arg("8M")
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("sin qemu-img: test omitido");
+            return;
+        }
+        let disk = std::fs::read(&qcow2).unwrap();
+        let sums = |sum: String| format!("{}  otro.img\n{sum} *x.img\n", "0".repeat(sum.len()));
+        let good = sums(hex(&Sha512::digest(&disk)));
+        let (old, new) = (sums("1".repeat(64)), sums(sha(&disk)));
+        // La primera vez dan todavía la suma de la versión anterior.
+        let reads = std::sync::Arc::new(AtomicU32::new(0));
+        let addr = serve(
+            Router::new()
+                .route("/x.img", get(move || async { disk }))
+                .route("/SHA512SUMS", get(move || async { good }))
+                .route("/OTRO", get(|| async { "nada" }))
+                .route(
+                    "/SHA256SUMS",
+                    get(move || async move {
+                        let first = reads.fetch_add(1, Ordering::SeqCst) == 0;
+                        if first { old } else { new }
+                    }),
+                ),
+        )
+        .await;
+        let ask = async |name: &str, sums: &str| {
+            let mut s = spec(format!("http://{addr}/x.img"), name);
+            s.sums = Some(format!("http://{addr}/{sums}"));
+            download(tmp.path(), &s, mpsc::channel(64).0).await
+        };
+        ask("debian-13", "SHA512SUMS").await.unwrap();
+        ask("ubuntu", "SHA256SUMS").await.unwrap();
+        let e = ask("otra", "OTRO").await.unwrap_err().to_string();
+        assert!(e.contains("no tiene la suma de x.img"), "{e}");
+        let e = ask("debian-13", "SHA512SUMS").await.unwrap_err();
+        assert!(e.to_string().contains("ya existe"), "{e}");
+        let mut found = images(tmp.path());
+        found.sort();
+        assert_eq!(found, ["debian-13.qcow2", "ubuntu.qcow2"], "sin restos");
+        // Sin permiso para redes privadas, tampoco se lee de ellas la suma.
+        let mut s = spec("https://1.1.1.1/x.img".into(), "y");
+        (s.sums, s.allow_private) = (Some(format!("http://{addr}/SHA512SUMS")), false);
+        let e = download(tmp.path(), &s, mpsc::channel(64).0).await;
+        assert!(e.unwrap_err().to_string().contains("bloqueada"));
     }
 
     #[tokio::test]

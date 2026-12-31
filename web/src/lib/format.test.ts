@@ -88,6 +88,7 @@ describe('formato en inglés', () => {
 it('el destino de una tarea no enseña códigos de cosas borradas', () => {
 	const id = '22350a22-a9c8-4a29-ba9a-ec3760ce66eb';
 	expect(taskTarget({ target_id: id, target_name: 'web-01' })).toBe('web-01');
+	expect(taskTarget({ target_id: id, target_name: 'web-01', target_number: 100 })).toBe('100 (web-01)');
 	expect(taskTarget({ target_id: 'debian-13', target_name: null })).toBe('debian-13');
 	expect(taskTarget({ target_id: id, target_name: null })).toBe('–');
 });

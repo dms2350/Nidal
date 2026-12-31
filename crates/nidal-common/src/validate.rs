@@ -31,6 +31,16 @@ pub fn is_hostname(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// `aa:bb:cc:dd:ee:ff`.
+pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
+    let byte = |p: &str| {
+        let hex = p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit());
+        hex.then(|| u8::from_str_radix(p, 16).ok()).flatten()
+    };
+    let bytes: Option<Vec<u8>> = s.split(':').map(byte).collect();
+    bytes?.try_into().ok()
+}
+
 /// Dominio en minúsculas, de una etiqueta (`lan`) o varias.
 pub fn is_domain(s: &str) -> bool {
     let label = |l: &str| {
@@ -397,6 +407,9 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
 
     if req.name.as_deref().is_some_and(|n| !is_hostname(n)) {
         err("name", NAME_HELP);
+    }
+    if req.number.is_some_and(|n| !crate::VM_NUMBERS.contains(&n)) {
+        err("number", "de 100 a 999999999");
     }
     if !is_image_name(&req.image) {
         err("image", "nombre de imagen no válido");
@@ -897,6 +910,7 @@ mod tests {
             rtc_local: false,
             secure_boot: false,
             guest_agent: None,
+            number: None,
             start: None,
             start_order: None,
             tags: vec![],

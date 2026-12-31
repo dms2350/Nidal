@@ -76,7 +76,7 @@ async fn not_found(s: &AppState, id: Uuid, name: &str) -> Result<(), ApiError> {
     }
 }
 
-#[utoipa::path(get, path = "/api/instances/{id}/snapshots", params(("id" = String, Path, description = "UUID o nombre")), responses(
+#[utoipa::path(get, path = "/api/instances/{id}/snapshots", params(("id" = String, Path, description = "UUID, número o nombre")), responses(
     (status = 200, body = Vec<InstanceSnapshot>, description = "De la más antigua a la más reciente"),
     (status = 401, description = "Sin credenciales"),
     (status = 404, description = "No existe"),
@@ -121,7 +121,7 @@ async fn save(s: &AppState, id: Uuid, snap: &InstanceSnapshot) -> Result<(), sql
     Ok(())
 }
 
-#[utoipa::path(post, path = "/api/instances/{id}/snapshots", params(("id" = String, Path, description = "UUID o nombre")),
+#[utoipa::path(post, path = "/api/instances/{id}/snapshots", params(("id" = String, Path, description = "UUID, número o nombre")),
     request_body = CreateSnapshotRequest, responses(
     (status = 201, body = InstanceSnapshot),
     (status = 202, body = TaskRef, description = "Con `ram`: tarea `vm_snapshot` en curso. La VM se para mientras se guarda su memoria y después sigue, también si falla"),
@@ -242,7 +242,7 @@ struct RevertQuery {
 }
 
 #[utoipa::path(post, path = "/api/instances/{id}/snapshots/{name}/revert",
-    params(("id" = String, Path, description = "UUID o nombre"), ("name" = String, Path, description = "Instantánea"), RevertQuery),
+    params(("id" = String, Path, description = "UUID, número o nombre"), ("name" = String, Path, description = "Instantánea"), RevertQuery),
     responses(
     (status = 204, description = "Los discos, las variables UEFI y el TPM vuelven al estado de la instantánea (si lleva la memoria, la VM queda hibernada: al encenderla sigue donde estaba); lo posterior se pierde. Lo que no lleve (las anteriores a la v0.32, solo los discos) no cambia. Uno de datos que no la tenga (se añadió después, o es anterior a la v0.18) no cambia"),
     (status = 401, description = "Sin credenciales"),
@@ -292,7 +292,7 @@ async fn revert_snapshot(
 }
 
 #[utoipa::path(patch, path = "/api/instances/{id}/snapshots/{name}",
-    params(("id" = String, Path, description = "UUID o nombre"), ("name" = String, Path, description = "Instantánea")),
+    params(("id" = String, Path, description = "UUID, número o nombre"), ("name" = String, Path, description = "Instantánea")),
     request_body = UpdateSnapshotRequest, responses(
     (status = 204, description = "Descripción cambiada"),
     (status = 400, description = "Descripción demasiado larga"),
@@ -320,7 +320,7 @@ async fn update_snapshot(
 }
 
 #[utoipa::path(delete, path = "/api/instances/{id}/snapshots/{name}",
-    params(("id" = String, Path, description = "UUID o nombre"), ("name" = String, Path, description = "Instantánea")),
+    params(("id" = String, Path, description = "UUID, número o nombre"), ("name" = String, Path, description = "Instantánea")),
     responses(
     (status = 204, description = "Borrada (el estado actual de los discos no cambia)"),
     (status = 401, description = "Sin credenciales"),

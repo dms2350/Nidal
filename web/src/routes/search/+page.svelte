@@ -24,7 +24,11 @@
 	let error = $state<string | null>(null);
 
 	const now = (id: string) => metrics.vms[id]?.at(-1);
-	let found = $derived(searchRows(nodes, vms, q, networks, stores));
+	// Desde el menú de un nodo: él, sus VMs y sus almacenes. Las redes no son de ninguno.
+	let onNode = $derived(page.url.searchParams.get('node'));
+	let found = $derived(
+		searchRows(nodes, vms, q, networks, stores).filter((r) => !onNode || (r.host?.id ?? r.vm?.node ?? r.store?.node) === onNode)
+	);
 	let rows = $derived(columnPrefs.sort ? sortRows(found, columnPrefs.sort, columnPrefs.desc, now) : found);
 	let shown = $derived<Column[]>(['name', ...COLUMNS.filter((c) => columnPrefs.columns.includes(c))]);
 
