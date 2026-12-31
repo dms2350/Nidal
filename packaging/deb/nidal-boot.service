@@ -1,0 +1,15 @@
+[Unit]
+Description=Nidal (deshace los cambios de red sin confirmar y pone el cortafuegos del equipo)
+Documentation=https://github.com/dms2350/Nidal
+DefaultDependencies=no
+# Antes de levantar la red: un cambio que dejó el equipo sin conexión no puede volver tras un reinicio.
+Wants=network-pre.target
+Before=network-pre.target systemd-networkd.service nidal-server.service shutdown.target
+After=local-fs.target systemd-remount-fs.service systemd-sysctl.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/nidal
+ExecStart=/usr/bin/nidal-server --guard boot

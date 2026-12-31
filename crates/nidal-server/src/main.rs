@@ -47,6 +47,20 @@ where
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, clap::ValueEnum)]
+enum Guard {
+    /// Aplicar, esperar y deshacer.
+    Run,
+    /// Al arrancar el equipo.
+    Boot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, clap::ValueEnum)]
+enum Recover {
+    Undo,
+    Dhcp,
+}
+
 #[derive(Debug, Parser)]
 #[command(version, about = "Servidor Nidal (control + agente)")]
 struct Config {
@@ -103,6 +117,13 @@ struct Config {
     /// Apaga las VMs del nodo, si el host se está apagando, y sale. Lo usa nidal-guests.service.
     #[arg(long)]
     stop_guests: bool,
+    /// Lo de los cambios de red y cortafuegos a prueba. Lo usan sus unidades de systemd.
+    #[arg(long, value_enum, hide = true)]
+    guard: Option<Guard>,
+    /// Recupera la red del equipo desde su pantalla y sale: vuelve a la de antes del último cambio hecho en la web o, con
+    /// `dhcp`, deja br0 con la primera tarjeta con cable. Quita el cortafuegos del equipo.
+    #[arg(long, value_enum, value_name = "CÓMO", num_args = 0..=1, default_missing_value = "undo")]
+    recover_network: Option<Recover>,
     /// Nodo secundario: solo expone las llamadas del agente por mTLS, sin web ni base de datos.
     #[arg(long, env = "NIDAL_AGENT_ONLY", requires = "client_ca")]
     agent_only: bool,
@@ -148,6 +169,17 @@ async fn main() -> anyhow::Result<()> {
     if cfg.stop_guests {
         return Agent::new(cfg.data_dir, cfg.run_dir).stop_guests().await;
     }
+    match cfg.guard {
+        Some(Guard::Run) => return nidal_agent::guard::guard(&cfg.data_dir).await,
+        Some(Guard::Boot) => return nidal_agent::guard::boot(&cfg.data_dir).await,
+        None => {}
+    }
+    if let Some(how) = cfg.recover_network {
+        let done = nidal_agent::guard::recover(&cfg.data_dir, how == Recover::Dhcp).await?;
+        println!("{done}");
+        return Ok(());
+    }
+    let _ = nidal_agent::hostfw::WEB_PORT.set(cfg.listen.port());
     if let Some(user) = &cfg.remove_2fa {
         let db_path = cfg.data_dir.join("nidal.db");
         anyhow::ensure!(db_path.exists(), "no existe {}", db_path.display());
@@ -296,7 +328,7 @@ async fn serve(listen: SocketAddr, tls: RustlsConfig, app: axum::Router) -> anyh
     info!("nidal-server escuchando en https://{listen}");
     axum_server::bind_rustls(listen, tls)
         .handle(handle)
-        .serve(app.into_make_service())
+        .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await?;
     Ok(())
 }
@@ -324,6 +356,16 @@ mod tests {
         assert_eq!(c.vm_dns.len(), 2);
         assert_eq!(c.max_iso_gb, 16);
         assert!(!c.allow_private_downloads && !c.print_openapi);
+        let how = |args: &[&str]| {
+            Config::try_parse_from([&["nidal-server"], args].concat()).map(|c| c.recover_network)
+        };
+        assert_eq!(how(&[]).unwrap(), None);
+        assert_eq!(how(&["--recover-network"]).unwrap(), Some(Recover::Undo));
+        assert_eq!(
+            how(&["--recover-network", "dhcp"]).unwrap(),
+            Some(Recover::Dhcp)
+        );
+        assert!(how(&["--recover-network", "x"]).is_err());
         let c = Config::try_parse_from([
             "nidal-server",
             "--tls-san",

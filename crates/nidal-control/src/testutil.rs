@@ -10,12 +10,12 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
-    HostDns, HostInfo, HostNic, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat,
-    ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi,
-    ObservedState, PciDevice, PowerAction, Progress, Proxy, REPLICA_PREFIX, ReplicaDisk,
-    ReplicaManifest, RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp,
-    SshChange, StaleRam, StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall,
-    WatchdogState,
+    HostDns, HostFirewall, HostInfo, HostNetwork, HostNic, HostSettings, HostSsh, HostUpdates,
+    ImageError, ImageFormat, ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery,
+    NetIface, NetPreview, NetworkSpec, NodeApi, ObservedState, PciDevice, PowerAction, Progress,
+    Proxy, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, RuntimeInfo, S3Store, Service,
+    SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan, Trial, TrialOp,
+    TrialStatus, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -659,6 +659,73 @@ impl NodeApi for FakeNode {
     async fn clear_disk_store(&self, name: &str, _uuid: Uuid) -> anyhow::Result<()> {
         self.record(&format!("clear_disk_store {name}"));
         anyhow::ensure!(!self.fail_mount.load(Ordering::SeqCst), "no está vacío");
+        Ok(())
+    }
+
+    async fn host_network(&self) -> anyhow::Result<HostNetwork> {
+        let br0 = NetIface {
+            name: "br0".into(),
+            kind: nidal_common::NetKind::Bridge,
+            addresses: vec!["192.168.1.10/24".into()],
+            ..Default::default()
+        };
+        let live = nidal_common::NetLive {
+            name: "br0".into(),
+            mac: "aa:bb:cc:dd:ee:01".into(),
+            up: true,
+            addresses: br0.addresses.clone(),
+            master: None,
+        };
+        Ok(HostNetwork {
+            read_only: None,
+            ifaces: vec![br0],
+            live: vec![live],
+        })
+    }
+
+    async fn preview_network(&self, new: &[NetIface]) -> anyhow::Result<NetPreview> {
+        anyhow::ensure!(
+            !new.is_empty(),
+            "el equipo se quedaría sin ninguna dirección"
+        );
+        Ok(NetPreview {
+            files: vec![],
+            cut_vms: 0,
+        })
+    }
+
+    async fn apply_network(&self, new: &[NetIface]) -> anyhow::Result<Trial> {
+        self.record(&format!("apply_network {}", new.len()));
+        Ok(Trial {
+            token: "clave".into(),
+            seconds: 60,
+        })
+    }
+
+    async fn host_firewall(&self) -> anyhow::Result<HostFirewall> {
+        Ok(HostFirewall::default())
+    }
+
+    async fn apply_host_firewall(&self, new: &HostFirewall) -> anyhow::Result<Trial> {
+        self.record(&format!("apply_host_firewall {}", new.web.join(",")));
+        Ok(Trial {
+            token: "clave".into(),
+            seconds: 60,
+        })
+    }
+
+    async fn access_log(&self) -> anyhow::Result<Vec<LogEntry>> {
+        Ok(vec![])
+    }
+
+    async fn trial_status(&self) -> anyhow::Result<Option<TrialStatus>> {
+        Ok(None)
+    }
+
+    async fn trial(&self, op: &TrialOp) -> anyhow::Result<()> {
+        self.record(&format!("trial {op:?}"));
+        let good = !matches!(op, TrialOp::Confirm(Some(t)) if t != "clave");
+        anyhow::ensure!(good, "esa clave no es la de este cambio");
         Ok(())
     }
 

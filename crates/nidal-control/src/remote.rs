@@ -10,11 +10,12 @@ use anyhow::Context;
 use futures_util::TryStreamExt;
 use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
-    ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
-    HostSettings, HostSsh, HostUpdates, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery,
-    InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState,
-    PciDevice, PowerAction, Progress, Proxy, RemoteError, RuntimeInfo, S3Store, Service,
-    SetHostSettings, SnapshotOp, SshChange, StopPlan, TASK_PATH, Task, TaskLine, UpdateAction,
+    ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk,
+    HostFirewall, HostInfo, HostNetwork, HostSettings, HostSsh, HostUpdates, IMAGE_PATH,
+    IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery, InstanceSpec, Limit, LiveResize, LogEntry,
+    LogQuery, NetIface, NetPreview, NetworkSpec, NodeApi, ObservedState, PciDevice, PowerAction,
+    Progress, Proxy, RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp,
+    SshChange, StopPlan, TASK_PATH, Task, TaskLine, Trial, TrialOp, TrialStatus, UpdateAction,
     UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
@@ -389,6 +390,30 @@ impl NodeApi for RemoteNode {
     async fn clear_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()> {
         let name = name.to_owned();
         self.call(Call::ClearDiskStore { name, uuid }).await
+    }
+    async fn host_network(&self) -> anyhow::Result<HostNetwork> {
+        self.call(Call::HostNetwork).await
+    }
+    async fn preview_network(&self, new: &[NetIface]) -> anyhow::Result<NetPreview> {
+        self.call(Call::PreviewNetwork(new.to_vec())).await
+    }
+    async fn apply_network(&self, new: &[NetIface]) -> anyhow::Result<Trial> {
+        self.call(Call::ApplyNetwork(new.to_vec())).await
+    }
+    async fn host_firewall(&self) -> anyhow::Result<HostFirewall> {
+        self.call(Call::HostFirewall).await
+    }
+    async fn apply_host_firewall(&self, new: &HostFirewall) -> anyhow::Result<Trial> {
+        self.call(Call::ApplyHostFirewall(new.clone())).await
+    }
+    async fn access_log(&self) -> anyhow::Result<Vec<LogEntry>> {
+        self.call(Call::AccessLog).await
+    }
+    async fn trial_status(&self) -> anyhow::Result<Option<TrialStatus>> {
+        self.call(Call::TrialStatus).await
+    }
+    async fn trial(&self, op: &TrialOp) -> anyhow::Result<()> {
+        self.call(Call::Trial(op.clone())).await
     }
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {
         self.call(Call::Power(action)).await

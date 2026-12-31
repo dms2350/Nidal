@@ -943,6 +943,148 @@ pub struct SshKey {
     pub nidal: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TrialKind {
+    Network,
+    Firewall,
+}
+
+/// Un cambio recién puesto a prueba.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Trial {
+    /// Para confirmarlo sin sesión, desde la dirección nueva.
+    pub token: String,
+    /// Los que hay para confirmarlo.
+    pub seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TrialStatus {
+    pub kind: TrialKind,
+    /// Segundos que quedan para confirmarlo; 0, se está deshaciendo o ya se deshizo.
+    pub left: u64,
+    /// Se deshizo solo.
+    pub undone: bool,
+    /// Por qué, si no fue por falta de confirmación.
+    pub why: Option<String>,
+}
+
+/// Qué se hace con el cambio a prueba.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrialOp {
+    /// Con la clave, solo si es la suya.
+    Confirm(Option<String>),
+    Undo,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NetKind {
+    /// Tarjeta física.
+    #[default]
+    Nic,
+    Bridge,
+    /// Unión de tarjetas.
+    Bond,
+    Vlan,
+}
+
+/// Una interfaz de red del equipo, como se quiere que esté.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NetIface {
+    pub name: String,
+    pub kind: NetKind,
+    /// Pide la dirección al router.
+    #[serde(default)]
+    pub dhcp: bool,
+    /// Fijas, con prefijo: `192.168.1.10/24`, `fd00::10/64`.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// Puertas de enlace, una por familia.
+    #[serde(default)]
+    pub gateways: Vec<String>,
+    #[serde(default)]
+    pub dns: Vec<String>,
+    /// Lo que une un puente o una unión de tarjetas.
+    #[serde(default)]
+    pub ports: Vec<String>,
+    /// De una unión: `active-backup`, `802.3ad`…
+    #[serde(default)]
+    pub bond_mode: Option<String>,
+    /// De una unión con reparto: `layer2`, `layer2+3` o `layer3+4`.
+    #[serde(default)]
+    pub hash_policy: Option<String>,
+    /// Etiqueta de una VLAN, de 1 a 4094, y sobre qué interfaz va.
+    #[serde(default)]
+    pub vlan: Option<u16>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// De 1280 a 65520; sin él, el de la tarjeta.
+    #[serde(default)]
+    pub mtu: Option<u32>,
+    #[serde(default)]
+    pub comment: String,
+}
+
+/// Cómo está ahora una interfaz.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NetLive {
+    pub name: String,
+    pub mac: String,
+    /// Encendida y con cable.
+    pub up: bool,
+    pub addresses: Vec<String>,
+    /// El puente o la unión de la que forma parte.
+    pub master: Option<String>,
+}
+
+/// La red de un equipo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostNetwork {
+    /// Por qué no se puede cambiar desde Nidal; `null`, se puede.
+    pub read_only: Option<String>,
+    pub ifaces: Vec<NetIface>,
+    pub live: Vec<NetLive>,
+}
+
+/// Un fichero que cambiaría.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FilePreview {
+    pub path: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+/// Qué haría un cambio de red.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NetPreview {
+    pub files: Vec<FilePreview>,
+    /// VMs que se quedarían sin red: están en un puente que desaparece.
+    pub cut_vms: u32,
+}
+
+/// Quién puede entrar en el equipo. En cada lista, direcciones o redes; vacía, cualquiera.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostFirewall {
+    pub enabled: bool,
+    /// A la web y la API; en otro nodo, el centro de datos.
+    #[serde(default)]
+    pub web: Vec<String>,
+    #[serde(default)]
+    pub ssh: Vec<String>,
+    /// A las migraciones en vivo que llegan.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Apuntar en el registro lo que se rechaza.
+    #[serde(default)]
+    pub log: bool,
+}
+
+/// Puertos en los que un nodo espera una migración en vivo.
+pub const MIGRATION_PORTS: std::ops::RangeInclusive<u16> = 49152..=49215;
+
 /// Comentario de la llave que crea Nidal: por él la reconoce.
 pub const NIDAL_SSH_KEY: &str = "llave-creada-por-nidal";
 

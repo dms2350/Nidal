@@ -13,6 +13,7 @@ pub mod groups;
 pub mod ha_rules;
 pub mod history;
 pub mod host;
+pub mod host_net;
 pub mod images;
 pub mod instances;
 pub mod join;
@@ -53,6 +54,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(metrics::routes())
         .merge(node::routes())
         .merge(host::routes())
+        .merge(host_net::routes())
         .merge(notes::routes())
         .merge(notify::routes())
         .merge(ssh::routes())
@@ -655,12 +657,13 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert!(spec["paths"]["/api/instances"].is_object());
 
-        // `/api/nodes/join` lo autoriza el token de un solo uso del cuerpo, y el aviso se enseña antes de entrar.
+        // `/api/nodes/join` y `/api/trial/confirm` los autoriza la clave de un solo uso del cuerpo, y el aviso se enseña antes de entrar.
         let public = [
             "/api/health",
             "/api/auth/login",
             "/api/login-notice",
             "/api/nodes/join",
+            "/api/trial/confirm",
         ];
         let mut checked = 0;
         for (path, item) in spec["paths"].as_object().unwrap() {

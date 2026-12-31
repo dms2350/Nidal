@@ -181,7 +181,7 @@ fn plain(text: &str) -> String {
     })
 }
 
-fn parse_entry(line: &str) -> Option<LogEntry> {
+pub(crate) fn parse_entry(line: &str) -> Option<LogEntry> {
     let v: Value = serde_json::from_str(line).ok()?;
     let text = |key: &str| v[key].as_str().map(str::to_owned);
     // Con bytes de control, journald da el mensaje como una lista de números.

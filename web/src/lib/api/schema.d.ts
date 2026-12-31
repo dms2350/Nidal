@@ -1599,6 +1599,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/host-firewall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Quién puede entrar en un equipo. */
+        get: operations["get_host_firewall"];
+        /** Cambia quién puede entrar en un equipo, a prueba: si no se confirma en un minuto, vuelve a lo de antes. */
+        put: operations["put_host_firewall"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/host-firewall/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Las últimas 200 conexiones que rechazó el cortafuegos del equipo. */
+        get: operations["get_access_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/host-network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** La red de un equipo: lo escrito y cómo está ahora. */
+        get: operations["get_host_network"];
+        /** Cambia la red de un equipo, a prueba: si no se confirma en un minuto, vuelve sola a lo de antes. */
+        put: operations["put_host_network"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/host-network/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Qué ficheros cambiarían, sin tocar nada. */
+        post: operations["preview_host_network"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/hosts": {
         parameters: {
             query?: never;
@@ -1905,6 +1975,57 @@ export interface paths {
         post?: never;
         /** Quita un pool de LVM-thin creado por Nidal, vacío, y deja su disco listo para usarlo en otra cosa. */
         delete: operations["remove_thin_pool"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/trial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** El cambio a prueba de un equipo, o el último si se deshizo solo; `null`, ninguno. */
+        get: operations["get_trial"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/trial/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Da por bueno el cambio a prueba. */
+        post: operations["confirm_trial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/trial/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deshace el cambio a prueba sin esperar. */
+        post: operations["undo_trial"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2318,6 +2439,26 @@ export interface paths {
         put: operations["update_token"];
         post?: never;
         delete: operations["revoke_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trial/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirma el cambio a prueba de este equipo con su clave, sin sesión: en la dirección nueva no la hay. La clave es de
+         *     un solo uso y no sirve para nada más.
+         */
+        post: operations["confirm_with_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3080,6 +3221,12 @@ export interface components {
              */
             slot: number;
         };
+        /** @description Un fichero que cambiaría. */
+        FilePreview: {
+            new?: string | null;
+            old?: string | null;
+            path: string;
+        };
         /**
          * @description Cortafuegos de una VM. Las reglas se miran en orden y gana la primera que coincide. Activo, de
          *     entrada pasa lo que responde a conexiones de la VM, lo que permitan las reglas y nada más; de
@@ -3283,6 +3430,21 @@ export interface components {
             /** @description Los elegidos, como mucho tres. Vacío: los que da la red. */
             servers: string[];
         };
+        /** @description Quién puede entrar en el equipo. En cada lista, direcciones o redes; vacía, cualquiera. */
+        HostFirewall: {
+            enabled: boolean;
+            /** @description Apuntar en el registro lo que se rechaza. */
+            log?: boolean;
+            /** @description A las migraciones en vivo que llegan. */
+            nodes?: string[];
+            ssh?: string[];
+            /** @description A la web y la API; en otro nodo, el centro de datos. */
+            web?: string[];
+        };
+        HostFirewallView: components["schemas"]["HostFirewall"] & {
+            /** @description Desde dónde se está entrando ahora a la web; `null` si no se sabe. */
+            you?: string | null;
+        };
         HostInfo: {
             agent_version: string;
             /** @description Modelo de la CPU; vacío si no se sabe o el agente es anterior a la v0.49. */
@@ -3306,6 +3468,13 @@ export interface components {
             /** @description Arrancó con UEFI; `false`, con BIOS; `null`, un agente anterior a la v0.49. */
             uefi?: boolean | null;
             watchdog?: components["schemas"]["WatchdogState"] | null;
+        };
+        /** @description La red de un equipo. */
+        HostNetwork: {
+            ifaces: components["schemas"]["NetIface"][];
+            live: components["schemas"]["NetLive"][];
+            /** @description Por qué no se puede cambiar desde Nidal; `null`, se puede. */
+            read_only?: string | null;
         };
         /** @description Tarjeta de red física de un nodo. */
         HostNic: {
@@ -3683,6 +3852,57 @@ export interface components {
              *     de volúmenes finos del nodo de la VM (`GET /api/thin-pools`).
              */
             store: string;
+        };
+        /** @description Una interfaz de red del equipo, como se quiere que esté. */
+        NetIface: {
+            /** @description Fijas, con prefijo: `192.168.1.10/24`, `fd00::10/64`. */
+            addresses?: string[];
+            /** @description De una unión: `active-backup`, `802.3ad`… */
+            bond_mode?: string | null;
+            comment?: string;
+            /** @description Pide la dirección al router. */
+            dhcp?: boolean;
+            dns?: string[];
+            /** @description Puertas de enlace, una por familia. */
+            gateways?: string[];
+            /** @description De una unión con reparto: `layer2`, `layer2+3` o `layer3+4`. */
+            hash_policy?: string | null;
+            kind: components["schemas"]["NetKind"];
+            /**
+             * Format: int32
+             * @description De 1280 a 65520; sin él, el de la tarjeta.
+             */
+            mtu?: number | null;
+            name: string;
+            parent?: string | null;
+            /** @description Lo que une un puente o una unión de tarjetas. */
+            ports?: string[];
+            /**
+             * Format: int32
+             * @description Etiqueta de una VLAN, de 1 a 4094, y sobre qué interfaz va.
+             */
+            vlan?: number | null;
+        };
+        /** @enum {string} */
+        NetKind: "nic" | "bridge" | "bond" | "vlan";
+        /** @description Cómo está ahora una interfaz. */
+        NetLive: {
+            addresses: string[];
+            mac: string;
+            /** @description El puente o la unión de la que forma parte. */
+            master?: string | null;
+            name: string;
+            /** @description Encendida y con cable. */
+            up: boolean;
+        };
+        /** @description Qué haría un cambio de red. */
+        NetPreview: {
+            /**
+             * Format: int32
+             * @description VMs que se quedarían sin red: están en un puente que desaparece.
+             */
+            cut_vms: number;
+            files: components["schemas"]["FilePreview"][];
         };
         /** @description Lo que se puede cambiar de una red. */
         NetworkDetails: {
@@ -4187,6 +4407,14 @@ export interface components {
             /** @description Es del sistema, no de Nidal. */
             system?: boolean;
         };
+        SetHostFirewall: components["schemas"]["HostFirewall"] & {
+            /** @description Seguir aunque la dirección desde la que se pide se quede fuera de la web: no se podrá confirmar desde ella. */
+            lock_me_out?: boolean;
+        };
+        SetHostNetwork: {
+            /** @description Todas las interfaces, como tienen que quedar. */
+            ifaces: components["schemas"]["NetIface"][];
+        };
         /** @description Lo que falte se queda como está. */
         SetHostSettings: {
             dns?: components["schemas"]["HostDns"] | null;
@@ -4451,6 +4679,33 @@ export interface components {
          * @enum {string}
          */
         Topic: "backups" | "tasks" | "nodes" | "space";
+        /** @description Un cambio recién puesto a prueba. */
+        Trial: {
+            /**
+             * Format: int64
+             * @description Los que hay para confirmarlo.
+             */
+            seconds: number;
+            /** @description Para confirmarlo sin sesión, desde la dirección nueva. */
+            token: string;
+        };
+        /** @enum {string} */
+        TrialKind: "network" | "firewall";
+        TrialStatus: {
+            kind: components["schemas"]["TrialKind"];
+            /**
+             * Format: int64
+             * @description Segundos que quedan para confirmarlo; 0, se está deshaciendo o ya se deshizo.
+             */
+            left: number;
+            /** @description Se deshizo solo. */
+            undone: boolean;
+            /** @description Por qué, si no fue por falta de confirmación. */
+            why?: string | null;
+        };
+        TrialToken: {
+            token: string;
+        };
         /** @description Doble factor del usuario. */
         TwoFactor: {
             /** Format: int64 */
@@ -10183,6 +10438,327 @@ export interface operations {
             };
         };
     };
+    get_host_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostFirewallView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_host_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHostFirewall"];
+            };
+        };
+        responses: {
+            /** @description Se aplica un segundo después de contestar */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trial"];
+                };
+            };
+            /** @description Una dirección no vale */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_access_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogEntry"][];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_host_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostNetwork"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_host_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHostNetwork"];
+            };
+        };
+        responses: {
+            /** @description Se aplica un segundo después de contestar */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trial"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview_host_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHostNetwork"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetPreview"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_hosts: {
         parameters: {
             query?: never;
@@ -11396,6 +11972,154 @@ export interface operations {
                 content?: never;
             };
             /** @description Guarda algún disco, no lo creó Nidal, o el nodo no pudo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialStatus"] | null;
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Confirmado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    undo_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id del nodo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Se está deshaciendo */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No existe */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description El nodo no pudo, y el motivo */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13092,6 +13816,35 @@ export interface operations {
             };
             /** @description No existe, o es de otro usuario y falta User.Modify */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_with_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialToken"];
+            };
+        };
+        responses: {
+            /** @description Confirmado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No es la clave, o el cambio ya se deshizo */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

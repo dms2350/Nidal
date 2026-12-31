@@ -12,8 +12,11 @@ pub mod disks;
 pub mod download;
 pub mod firewall;
 pub mod folders;
+pub mod guard;
 pub mod guests;
 pub mod hibernate;
+pub mod hostfw;
+pub mod hostnet;
 pub mod hosts;
 pub mod hotplug;
 pub mod import;
@@ -46,12 +49,13 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
-    HostCounters, HostDisk, HostInfo, HostSettings, HostSsh, HostUpdates, ImageFormat, ImageInfo,
-    InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS,
-    MigrationStatus, NetworkSpec, NicOptions, NodeApi, ObservedState, PciDevice, PowerAction,
-    Progress, Proxy, REPLICA_PREFIX, RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings,
-    ShutdownTimeout, SnapshotOp, SshChange, StopPlan, TPM_STATE, UpdateAction, UsbDevice,
-    VmCounters, VmFirewall, VmFolder, WatchdogState, disk_options_at, is_iso_name,
+    HostCounters, HostDisk, HostFirewall, HostInfo, HostNetwork, HostSettings, HostSsh,
+    HostUpdates, ImageFormat, ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery,
+    MAX_DATA_DISKS, MAX_EXTRA_NICS, MIGRATION_PORTS, MigrationStatus, NetIface, NetPreview,
+    NetworkSpec, NicOptions, NodeApi, ObservedState, PciDevice, PowerAction, Progress, Proxy,
+    REPLICA_PREFIX, RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings, ShutdownTimeout,
+    SnapshotOp, SshChange, StopPlan, TPM_STATE, Trial, TrialOp, TrialStatus, UpdateAction,
+    UsbDevice, VmCounters, VmFirewall, VmFolder, WatchdogState, disk_options_at, is_iso_name,
     is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
@@ -952,8 +956,13 @@ impl NodeApi for Agent {
         let r = async {
             self.do_start(spec, true, None).await?;
             let mut q = self.qmp(spec.id).await?;
-            q.execute("migrate-incoming", Some(json!({ "uri": "tcp:0.0.0.0:0" })))
-                .await?;
+            // El primero libre de unos pocos: así se pueden abrir en un cortafuegos.
+            let (from, to) = (MIGRATION_PORTS.start(), MIGRATION_PORTS.end());
+            let addr = json!({ "transport": "socket", "type": "inet", "host": "0.0.0.0",
+                "port": from.to_string(), "to": to });
+            let channels = json!({ "channels": [{ "channel-type": "main", "addr": addr }] });
+            q.execute("migrate-incoming", Some(channels)).await?;
+            net::ensure_host_migration_accept().await?;
             let info = q.execute("query-migrate", None).await?;
             qmp::incoming_port(&info).context("QEMU no dijo en qué puerto espera la migración")
         }
@@ -1251,6 +1260,41 @@ impl NodeApi for Agent {
 
     async fn clear_disk_store(&self, name: &str, uuid: Uuid) -> anyhow::Result<()> {
         disks::clear_store(&self.data_dir, name, uuid).await
+    }
+
+    async fn host_network(&self) -> anyhow::Result<HostNetwork> {
+        hostnet::read().await
+    }
+
+    async fn preview_network(&self, new: &[NetIface]) -> anyhow::Result<NetPreview> {
+        hostnet::preview(new).await
+    }
+
+    async fn apply_network(&self, new: &[NetIface]) -> anyhow::Result<Trial> {
+        hostnet::apply(&self.data_dir, new).await
+    }
+
+    async fn host_firewall(&self) -> anyhow::Result<HostFirewall> {
+        hostfw::read(&self.data_dir).await
+    }
+
+    async fn apply_host_firewall(&self, new: &HostFirewall) -> anyhow::Result<Trial> {
+        hostfw::apply(&self.data_dir, new).await
+    }
+
+    async fn access_log(&self) -> anyhow::Result<Vec<LogEntry>> {
+        hostfw::log().await
+    }
+
+    async fn trial_status(&self) -> anyhow::Result<Option<TrialStatus>> {
+        guard::status(&self.data_dir)
+    }
+
+    async fn trial(&self, op: &TrialOp) -> anyhow::Result<()> {
+        match op {
+            TrialOp::Confirm(token) => guard::confirm(&self.data_dir, token.as_deref()),
+            TrialOp::Undo => guard::cancel(&self.data_dir).await,
+        }
     }
 
     async fn power(&self, action: PowerAction) -> anyhow::Result<()> {

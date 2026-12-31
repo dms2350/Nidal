@@ -4735,6 +4735,280 @@
         }
       }
     },
+    "/api/nodes/{id}/host-firewall": {
+      "get": {
+        "summary": "Quién puede entrar en un equipo.",
+        "operationId": "get_host_firewall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFirewallView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia quién puede entrar en un equipo, a prueba: si no se confirma en un minuto, vuelve a lo de antes.",
+        "operationId": "put_host_firewall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetHostFirewall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Se aplica un segundo después de contestar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trial"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Una dirección no vale"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/host-firewall/log": {
+      "get": {
+        "summary": "Las últimas 200 conexiones que rechazó el cortafuegos del equipo.",
+        "operationId": "get_access_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/host-network": {
+      "get": {
+        "summary": "La red de un equipo: lo escrito y cómo está ahora.",
+        "operationId": "get_host_network",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostNetwork"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambia la red de un equipo, a prueba: si no se confirma en un minuto, vuelve sola a lo de antes.",
+        "operationId": "put_host_network",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetHostNetwork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Se aplica un segundo después de contestar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trial"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/host-network/preview": {
+      "post": {
+        "summary": "Qué ficheros cambiarían, sin tocar nada.",
+        "operationId": "preview_host_network",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetHostNetwork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      }
+    },
     "/api/nodes/{id}/hosts": {
       "get": {
         "summary": "El fichero `/etc/hosts` de un nodo.",
@@ -5821,6 +6095,121 @@
           },
           "409": {
             "description": "Guarda algún disco, no lo creó Nidal, o el nodo no pudo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/trial": {
+      "get": {
+        "summary": "El cambio a prueba de un equipo, o el último si se deshizo solo; `null`, ninguno.",
+        "operationId": "get_trial",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TrialStatus"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/trial/confirm": {
+      "post": {
+        "summary": "Da por bueno el cambio a prueba.",
+        "operationId": "confirm_trial",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Confirmado"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
+          }
+        }
+      }
+    },
+    "/api/nodes/{id}/trial/undo": {
+      "post": {
+        "summary": "Deshace el cambio a prueba sin esperar.",
+        "operationId": "undo_trial",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id del nodo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Se está deshaciendo"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          },
+          "404": {
+            "description": "No existe"
+          },
+          "409": {
+            "description": "El nodo no pudo, y el motivo"
           }
         }
       }
@@ -7253,6 +7642,30 @@
           },
           "404": {
             "description": "No existe, o es de otro usuario y falta User.Modify"
+          }
+        }
+      }
+    },
+    "/api/trial/confirm": {
+      "post": {
+        "summary": "Confirma el cambio a prueba de este equipo con su clave, sin sesión: en la dirección nueva no la hay. La clave es de\nun solo uso y no sirve para nada más.",
+        "operationId": "confirm_with_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Confirmado"
+          },
+          "409": {
+            "description": "No es la clave, o el cambio ya se deshizo"
           }
         }
       }
@@ -9231,6 +9644,30 @@
           }
         }
       },
+      "FilePreview": {
+        "type": "object",
+        "description": "Un fichero que cambiaría.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "new": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "old": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
       "Firewall": {
         "type": "object",
         "description": "Cortafuegos de una VM. Las reglas se miran en orden y gana la primera que coincide. Activo, de\nentrada pasa lo que responde a conexiones de la VM, lo que permitan las reglas y nada más; de\nsalida pasa todo menos lo que bloqueen las reglas.",
@@ -9847,6 +10284,61 @@
           }
         }
       },
+      "HostFirewall": {
+        "type": "object",
+        "description": "Quién puede entrar en el equipo. En cada lista, direcciones o redes; vacía, cualquiera.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "log": {
+            "type": "boolean",
+            "description": "Apuntar en el registro lo que se rechaza."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A las migraciones en vivo que llegan."
+          },
+          "ssh": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "web": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A la web y la API; en otro nodo, el centro de datos."
+          }
+        }
+      },
+      "HostFirewallView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HostFirewall"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "you": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Desde dónde se está entrando ahora a la web; `null` si no se sabe."
+              }
+            }
+          }
+        ]
+      },
       "HostInfo": {
         "type": "object",
         "required": [
@@ -9922,6 +10414,35 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "HostNetwork": {
+        "type": "object",
+        "description": "La red de un equipo.",
+        "required": [
+          "ifaces",
+          "live"
+        ],
+        "properties": {
+          "ifaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetIface"
+            }
+          },
+          "live": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetLive"
+            }
+          },
+          "read_only": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por qué no se puede cambiar desde Nidal; `null`, se puede."
           }
         }
       },
@@ -10950,6 +11471,160 @@
           "store": {
             "type": "string",
             "description": "`local` (la carpeta del nodo), el nombre de un almacén NFS (`GET /api/backup-stores`) o un pool\nde volúmenes finos del nodo de la VM (`GET /api/thin-pools`)."
+          }
+        }
+      },
+      "NetIface": {
+        "type": "object",
+        "description": "Una interfaz de red del equipo, como se quiere que esté.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fijas, con prefijo: `192.168.1.10/24`, `fd00::10/64`."
+          },
+          "bond_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "De una unión: `active-backup`, `802.3ad`…"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "dhcp": {
+            "type": "boolean",
+            "description": "Pide la dirección al router."
+          },
+          "dns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gateways": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Puertas de enlace, una por familia."
+          },
+          "hash_policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "De una unión con reparto: `layer2`, `layer2+3` o `layer3+4`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NetKind"
+          },
+          "mtu": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "De 1280 a 65520; sin él, el de la tarjeta.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lo que une un puente o una unión de tarjetas."
+          },
+          "vlan": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Etiqueta de una VLAN, de 1 a 4094, y sobre qué interfaz va.",
+            "minimum": 0
+          }
+        }
+      },
+      "NetKind": {
+        "type": "string",
+        "enum": [
+          "nic",
+          "bridge",
+          "bond",
+          "vlan"
+        ]
+      },
+      "NetLive": {
+        "type": "object",
+        "description": "Cómo está ahora una interfaz.",
+        "required": [
+          "name",
+          "mac",
+          "up",
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mac": {
+            "type": "string"
+          },
+          "master": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "El puente o la unión de la que forma parte."
+          },
+          "name": {
+            "type": "string"
+          },
+          "up": {
+            "type": "boolean",
+            "description": "Encendida y con cable."
+          }
+        }
+      },
+      "NetPreview": {
+        "type": "object",
+        "description": "Qué haría un cambio de red.",
+        "required": [
+          "files",
+          "cut_vms"
+        ],
+        "properties": {
+          "cut_vms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "VMs que se quedarían sin red: están en un puente que desaparece.",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilePreview"
+            }
           }
         }
       },
@@ -12249,6 +12924,37 @@
           }
         }
       },
+      "SetHostFirewall": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HostFirewall"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "lock_me_out": {
+                "type": "boolean",
+                "description": "Seguir aunque la dirección desde la que se pide se quede fuera de la web: no se podrá confirmar desde ella."
+              }
+            }
+          }
+        ]
+      },
+      "SetHostNetwork": {
+        "type": "object",
+        "required": [
+          "ifaces"
+        ],
+        "properties": {
+          "ifaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetIface"
+            },
+            "description": "Todas las interfaces, como tienen que quedar."
+          }
+        }
+      },
       "SetHostSettings": {
         "type": "object",
         "description": "Lo que falte se queda como está.",
@@ -12939,6 +13645,74 @@
           "nodes",
           "space"
         ]
+      },
+      "Trial": {
+        "type": "object",
+        "description": "Un cambio recién puesto a prueba.",
+        "required": [
+          "token",
+          "seconds"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Los que hay para confirmarlo.",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string",
+            "description": "Para confirmarlo sin sesión, desde la dirección nueva."
+          }
+        }
+      },
+      "TrialKind": {
+        "type": "string",
+        "enum": [
+          "network",
+          "firewall"
+        ]
+      },
+      "TrialStatus": {
+        "type": "object",
+        "required": [
+          "kind",
+          "left",
+          "undone"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TrialKind"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Segundos que quedan para confirmarlo; 0, se está deshaciendo o ya se deshizo.",
+            "minimum": 0
+          },
+          "undone": {
+            "type": "boolean",
+            "description": "Se deshizo solo."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Por qué, si no fue por falta de confirmación."
+          }
+        }
+      },
+      "TrialToken": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        }
       },
       "TwoFactor": {
         "type": "object",

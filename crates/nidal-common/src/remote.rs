@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, FolderError, ImageError,
-    InstanceSpec, Limit, LiveResize, LogQuery, NetworkSpec, NoKvm, PowerAction, Progress, Proxy,
-    S3Store, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan,
-    UpdateAction, VmFirewall,
+    BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, FolderError, HostFirewall,
+    ImageError, InstanceSpec, Limit, LiveResize, LogQuery, NetIface, NetworkSpec, NoKvm,
+    PowerAction, Progress, Proxy, S3Store, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange,
+    StaleRam, StopPlan, TrialOp, UpdateAction, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -279,6 +279,15 @@ pub enum Call {
         name: String,
         uuid: Uuid,
     },
+    /// Nuevas en la v0.64: un nodo anterior las rechaza.
+    HostNetwork,
+    PreviewNetwork(Vec<NetIface>),
+    ApplyNetwork(Vec<NetIface>),
+    HostFirewall,
+    ApplyHostFirewall(HostFirewall),
+    AccessLog,
+    TrialStatus,
+    Trial(TrialOp),
 }
 
 /// Métodos del `NodeApi` que informan de su avance.

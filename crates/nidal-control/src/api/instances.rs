@@ -2921,7 +2921,10 @@ async fn migration_ip(s: &AppState, src: &str, dest: &str) -> Result<std::net::I
 }
 
 /// IP de la URL de un nodo unido; `None` para el nodo local.
-async fn node_url_ip(s: &AppState, node: &str) -> Result<Option<std::net::IpAddr>, ApiError> {
+pub(super) async fn node_url_ip(
+    s: &AppState,
+    node: &str,
+) -> Result<Option<std::net::IpAddr>, ApiError> {
     let url: Option<String> = sqlx::query_scalar("SELECT url FROM nodes WHERE id = ?")
         .bind(node)
         .fetch_optional(&s.pool)

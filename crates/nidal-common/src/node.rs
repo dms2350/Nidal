@@ -8,11 +8,11 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, HostSettings,
-    HostSsh, HostUpdates, ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery,
-    NetworkSpec, ObservedState, PciDevice, PowerAction, Progress, Proxy, RuntimeInfo, Service,
-    SetHostSettings, SnapshotOp, SshChange, StopPlan, UpdateAction, UsbDevice, VmCounters,
-    VmFirewall,
+    ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostFirewall, HostInfo,
+    HostNetwork, HostSettings, HostSsh, HostUpdates, ImageInfo, InstanceSpec, Limit, LiveResize,
+    LogEntry, LogQuery, NetIface, NetPreview, NetworkSpec, ObservedState, PciDevice, PowerAction,
+    Progress, Proxy, RuntimeInfo, Service, SetHostSettings, SnapshotOp, SshChange, StopPlan, Trial,
+    TrialOp, TrialStatus, UpdateAction, UsbDevice, VmCounters, VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -300,6 +300,21 @@ pub trait NodeApi: Send + Sync {
     async fn set_hosts_file(&self, before: &str, text: &str) -> anyhow::Result<()>;
     /// Enciende por la red el equipo con esa dirección MAC.
     async fn wake_host(&self, mac: &str) -> anyhow::Result<()>;
+    /// La red del propio equipo.
+    async fn host_network(&self) -> anyhow::Result<HostNetwork>;
+    /// Qué cambiaría con esta red; el error dice por qué no vale.
+    async fn preview_network(&self, new: &[NetIface]) -> anyhow::Result<NetPreview>;
+    /// La pone a prueba (docs/fase64-plan.md): sin confirmarla, se deshace sola.
+    async fn apply_network(&self, new: &[NetIface]) -> anyhow::Result<Trial>;
+    /// Quién puede entrar en el propio equipo.
+    async fn host_firewall(&self) -> anyhow::Result<HostFirewall>;
+    /// Lo pone a prueba, como la red.
+    async fn apply_host_firewall(&self, new: &HostFirewall) -> anyhow::Result<Trial>;
+    /// Las últimas conexiones que rechazó.
+    async fn access_log(&self) -> anyhow::Result<Vec<LogEntry>>;
+    /// El cambio a prueba, o el último si se deshizo solo.
+    async fn trial_status(&self) -> anyhow::Result<Option<TrialStatus>>;
+    async fn trial(&self, op: &TrialOp) -> anyhow::Result<()>;
     /// Reinicia o apaga el equipo después de contestar; antes, systemd apaga las VMs en su orden.
     async fn power(&self, action: PowerAction) -> anyhow::Result<()>;
     /// Hora y DNS del equipo.

@@ -15,7 +15,9 @@
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
-	let onLogin = $derived(page.url.pathname === '/login');
+	/** Páginas que se ven sin sesión. */
+	const OPEN = ['/login', '/confirm'];
+	let onLogin = $derived(OPEN.includes(page.url.pathname));
 	// Los paneles y las tablas usan todo el ancho; los formularios, no: serían campos larguísimos.
 	let wide = $derived(/^\/(nodes(\/.*)?|vms|tasks|search|storage)?$/.test(page.url.pathname));
 
@@ -26,7 +28,7 @@
 
 	setUnauthorizedHandler(() => {
 		session.me = null;
-		if (location.pathname !== '/login') goto('/login');
+		if (!OPEN.includes(location.pathname)) goto('/login');
 	});
 	onMount(loadSession);
 

@@ -300,6 +300,22 @@ pub async fn ensure_host_dhcp_accept(bridge: &str) -> Result<(), NetError> {
     if !valid_ifname(bridge) {
         return Err(NetError::Invalid(bridge.to_owned()));
     }
+    let rule = format!("iifname \"{bridge}\" udp dport 67 accept");
+    ensure_host_accept(&rule).await
+}
+
+/// Lo mismo para las migraciones en vivo que llegan de otro nodo: sin ella no pasan entre dos equipos instalados con la
+/// ISO. Quién puede usarla se elige en el cortafuegos del equipo.
+pub async fn ensure_host_migration_accept() -> Result<(), NetError> {
+    let (from, to) = (
+        nidal_common::MIGRATION_PORTS.start(),
+        nidal_common::MIGRATION_PORTS.end(),
+    );
+    ensure_host_accept(&format!("tcp dport {from}-{to} accept")).await
+}
+
+/// `rule`, ya comprobada y escrita como la enseña nft, en el cortafuegos de la ISO.
+async fn ensure_host_accept(rule: &str) -> Result<(), NetError> {
     let Ok(list) = Command::new("nft")
         .args(["list", "chain", "inet", "nidal_host", "input"])
         .output()
@@ -311,13 +327,12 @@ pub async fn ensure_host_dhcp_accept(bridge: &str) -> Result<(), NetError> {
     if !list.status.success() {
         return Ok(());
     }
-    let rule = format!("iifname \"{bridge}\" udp dport 67 accept");
-    if String::from_utf8_lossy(&list.stdout).contains(&rule) {
+    if String::from_utf8_lossy(&list.stdout).contains(rule) {
         return Ok(());
     }
     let out = Command::new("nft")
         .args(["insert", "rule", "inet", "nidal_host", "input"])
-        .args(["iifname", bridge, "udp", "dport", "67", "accept"])
+        .arg(rule)
         .output()
         .await?;
     if !out.status.success() {
@@ -326,7 +341,7 @@ pub async fn ensure_host_dhcp_accept(bridge: &str) -> Result<(), NetError> {
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         });
     }
-    info!(bridge, "regla de DHCP añadida al cortafuegos del host");
+    info!("regla añadida al cortafuegos del host: {rule}");
     Ok(())
 }
 

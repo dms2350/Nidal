@@ -106,8 +106,10 @@ export function nodeMenu(id: string): Item[] {
 			icon: 'sliders',
 			need: 'Sys.Audit',
 			children: [
+				{ href: `/system/network${q}`, label: 'nav.hostNet', icon: 'net', need: 'Sys.Audit' },
+				{ href: `/system/firewall${q}`, label: 'nav.hostFw', icon: 'shield', need: 'Sys.Audit' },
 				{ href: `/certificate${q}`, label: 'nav.certificate', icon: 'lock', need: 'Sys.Audit' },
-				{ href: `/system/dns${q}`, label: 'nav.dnsTime', icon: 'net', need: 'Sys.Audit' },
+				{ href: `/system/dns${q}`, label: 'nav.dnsTime', icon: 'info', need: 'Sys.Audit' },
 				{ href: `/system/hosts${q}`, label: 'nav.hosts', icon: 'notes', need: 'Sys.Audit' },
 				{ href: `/system/ssh${q}`, label: 'nav.ssh', icon: 'console', need: 'User.Modify' },
 				{ href: `/system/options${q}`, label: 'nav.options', icon: 'sliders', need: 'Sys.Audit' },

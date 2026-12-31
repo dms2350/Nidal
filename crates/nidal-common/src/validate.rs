@@ -31,6 +31,38 @@ pub fn is_hostname(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// Una dirección o una red, `10.0.0.5`, `10.0.0.0/8` o `fd00::/8`: dirección y prefijo.
+pub fn parse_net(s: &str) -> Option<(std::net::IpAddr, u8)> {
+    let (ip, len) = s.split_once('/').map_or((s, None), |(ip, l)| (ip, Some(l)));
+    let ip: std::net::IpAddr = ip.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let len = match len {
+        Some(l) => l.parse().ok().filter(|l| *l <= max)?,
+        None => max,
+    };
+    Some((ip, len))
+}
+
+/// ¿Está `ip` en la red?
+pub fn net_contains((net, len): (std::net::IpAddr, u8), ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    match (net, ip.to_canonical()) {
+        (V4(a), V4(b)) => {
+            (u32::from(a) ^ u32::from(b))
+                .checked_shr(32 - u32::from(len))
+                .unwrap_or(0)
+                == 0
+        }
+        (V6(a), V6(b)) => {
+            (u128::from(a) ^ u128::from(b))
+                .checked_shr(128 - u32::from(len))
+                .unwrap_or(0)
+                == 0
+        }
+        _ => false,
+    }
+}
+
 /// `aa:bb:cc:dd:ee:ff`.
 pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
     let byte = |p: &str| {
@@ -780,6 +812,36 @@ pub fn validate_s3(s3: &S3Store) -> Vec<FieldError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_net_contains_its_addresses() {
+        let has = |net: &str, ip: &str| {
+            super::net_contains(super::parse_net(net).unwrap(), ip.parse().unwrap())
+        };
+        assert!(has("192.168.1.0/24", "192.168.1.200") && !has("192.168.1.0/24", "192.168.2.1"));
+        assert!(
+            has("0.0.0.0/0", "8.8.8.8")
+                && has("10.0.0.5", "10.0.0.5")
+                && !has("10.0.0.5", "10.0.0.6")
+        );
+        assert!(
+            has("fd00::/8", "fd12::1") && !has("fd00::/8", "fe80::1") && !has("0.0.0.0/0", "::1")
+        );
+        assert!(
+            has("10.0.0.0/8", "::ffff:10.1.2.3"),
+            "una IPv4 dentro de IPv6"
+        );
+        for bad in [
+            "",
+            "10.0.0.0/33",
+            "fd00::/129",
+            "a",
+            "10.0.0.1/",
+            "10.0.0.1/-1",
+        ] {
+            assert!(super::parse_net(bad).is_none(), "{bad}");
+        }
+    }
+
     use super::*;
     use crate::{AddDiskRequest, AddNicRequest};
 
