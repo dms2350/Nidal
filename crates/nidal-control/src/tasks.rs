@@ -299,6 +299,16 @@ pub async fn cancel(s: &AppState, id: Uuid) -> Result<bool, ApiError> {
     Ok(true)
 }
 
+/// VMs que estaba creando una tarea que cortó el reinicio: tienen fila, pero no todos sus datos.
+pub async fn unfinished_vms(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT i.id FROM tasks t JOIN instances i ON i.id = t.target_id
+         WHERE t.status IN ('queued', 'running') AND t.kind IN ('vm_clone', 'backup_to_vm')",
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Al arrancar, nada de lo que figura en curso sigue corriendo.
 pub async fn fail_interrupted(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
     let t = now();
@@ -315,7 +325,7 @@ pub async fn fail_interrupted(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::testutil::TestApp;
@@ -507,6 +517,46 @@ mod tests {
         .unwrap();
         let v = finished(&app, id).await;
         assert!(v["log"].as_str().unwrap().len() <= MAX_LOG_BYTES);
+    }
+
+    #[tokio::test]
+    async fn boot_drops_vms_that_were_being_created() {
+        let app = TestApp::new().await;
+        let create = async |name: &str| {
+            let body = json!({"name": name, "image": "debian-13", "vcpus": 1, "memory_mb": 512, "start": false});
+            let (_, v) = app.call("POST", "/api/instances", Some(body)).await;
+            v["id"].as_str().unwrap().to_owned()
+        };
+        let (cut, done, other) = (
+            create("cortada").await,
+            create("hecha").await,
+            create("otra").await,
+        );
+        let forever = |_| -> BoxFuture { Box::pin(std::future::pending()) };
+        let quick = |_| -> BoxFuture { Box::pin(async { Ok(()) }) };
+        spawn(&app.state, None, "vm_clone", Some(&cut), forever)
+            .await
+            .unwrap();
+        let id = spawn(&app.state, None, "backup_to_vm", Some(&done), quick)
+            .await
+            .unwrap();
+        finished(&app, id).await;
+        // Una restauración cortada no borra la VM.
+        spawn(&app.state, None, "restore", Some(&other), forever)
+            .await
+            .unwrap();
+        crate::reconcile::reconcile(&app.state, true).await.unwrap();
+        let names = async || -> Vec<String> {
+            let sql = "SELECT name FROM instances ORDER BY name";
+            sqlx::query_scalar(sql).fetch_all(&app.pool).await.unwrap()
+        };
+        for _ in 0..100 {
+            if names().await.len() == 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(names().await, ["hecha", "otra"]);
     }
 
     #[tokio::test]

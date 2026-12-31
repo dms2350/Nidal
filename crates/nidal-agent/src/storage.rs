@@ -776,8 +776,9 @@ pub async fn move_instance_dir(
             dir.clone(),
         ),
     };
+    // Un movimiento que acabó sin que el control se enterara: así lo apunta al repetirlo.
     if link.is_none() && shared.is_none() || link.as_deref() == Some(dst.as_path()) {
-        return Err(std::io::Error::other("los discos de la VM ya están en ese almacén").into());
+        return Ok(());
     }
     if shared.is_some() && tokio::fs::try_exists(&dst).await? {
         return Err(std::io::Error::other(format!("{} ya existe", dst.display())).into());
@@ -947,7 +948,7 @@ pub async fn move_to_pool(
 ) -> Result<(), StorageError> {
     let dir = instance_dir(data_dir, id);
     if lvm::pool_of(&dir).await?.as_deref() == pool {
-        return Err(std::io::Error::other("los discos de la VM ya están ahí").into());
+        return Ok(());
     }
     let r = async {
         let mut ready = vec![];
@@ -1213,12 +1214,23 @@ pub async fn delete_image(data_dir: &Path, name: &str) -> Result<(), StorageErro
 
 /// Borra los parciales que dejó un reinicio a mitad de una subida o descarga.
 pub async fn cleanup_partials(data_dir: &Path) -> Result<(), StorageError> {
-    for sub in ["images", "backups"] {
-        let mut dir = match tokio::fs::read_dir(data_dir.join(sub)).await {
+    private_dirs(data_dir).await?;
+    settle_moves(&data_dir.join("instances")).await?;
+    let mut dirs = vec![data_dir.join("images"), data_dir.join("backups")];
+    let mut vms = tokio::fs::read_dir(data_dir.join("instances")).await?;
+    while let Some(vm) = vms.next_entry().await? {
+        // Las que son un enlace están en un NFS, que puede no contestar.
+        if vm.file_type().await?.is_dir() {
+            dirs.push(vm.path());
+        }
+    }
+    for path in dirs {
+        let mut dir = match tokio::fs::read_dir(&path).await {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
         };
+        let mut cleaned = false;
         while let Some(entry) = dir.next_entry().await? {
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -1228,10 +1240,60 @@ pub async fn cleanup_partials(data_dir: &Path) -> Result<(), StorageError> {
                 } else {
                     tokio::fs::remove_file(entry.path()).await?;
                 }
+                cleaned = true;
             }
+        }
+        if cleaned && path.starts_with(data_dir.join("instances")) {
+            // Los temporales de una VM con sus discos en un pool son volúmenes.
+            lvm::tidy(&path).await;
         }
     }
     Ok(())
+}
+
+/// Los discos de las VMs y las imágenes, solo para root: `qemu-img` los crea legibles para todos, y
+/// `data_dir` se puede atravesar.
+async fn private_dirs(data_dir: &Path) -> Result<(), StorageError> {
+    use std::os::unix::fs::PermissionsExt;
+    for sub in ["images", "instances"] {
+        let dir = data_dir.join(sub);
+        tokio::fs::create_dir_all(&dir).await?;
+        let only_root = std::fs::Permissions::from_mode(0o700);
+        tokio::fs::set_permissions(&dir, only_root).await?;
+    }
+    Ok(())
+}
+
+/// Acaba los `move_instance_dir` que cortó un reinicio: `.<id>.old` es el origen, ya apartado. Si la VM no
+/// llegó a su sitio nuevo, vuelve al de antes; si llegó, sobra.
+async fn settle_moves(instances: &Path) -> Result<(), StorageError> {
+    let mut dir = tokio::fs::read_dir(instances).await?;
+    while let Some(entry) = dir.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let id = |suffix| name.strip_prefix('.')?.strip_suffix(suffix);
+        if let Some(id) = id(".old") {
+            let place = instances.join(id);
+            // Sin seguir el enlace: el NFS al que apunta aún no está montado.
+            if tokio::fs::symlink_metadata(&place).await.is_ok() {
+                remove_any(&entry.path()).await?;
+            } else {
+                tracing::warn!("la VM {id} vuelve a donde estaba: se cortó al mover sus discos");
+                tokio::fs::rename(entry.path(), &place).await?;
+            }
+        } else if id(".partial").is_some() {
+            remove_any(&entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Borra una carpeta entera o, de un enlace, solo el enlace.
+async fn remove_any(path: &Path) -> std::io::Result<()> {
+    if tokio::fs::symlink_metadata(path).await?.is_dir() {
+        tokio::fs::remove_dir_all(path).await
+    } else {
+        tokio::fs::remove_file(path).await
+    }
 }
 
 #[cfg(test)]
@@ -1579,10 +1641,8 @@ mod tests {
         tokio::fs::write(dir.join("disk0.qcow2"), b"x")
             .await
             .unwrap();
-        assert!(
-            move_instance_dir(data, id, None, None).await.is_err(),
-            "ya en local"
-        );
+        move_instance_dir(data, id, None, None).await.unwrap();
+        assert!(dir.is_dir(), "ya en local: no toca nada");
         for (shared, limit) in [(a.path(), None), (b.path(), Some(1 << 30))] {
             move_instance_dir(data, id, Some(shared), limit)
                 .await
@@ -1591,12 +1651,10 @@ mod tests {
             assert_eq!(tokio::fs::read_link(&dir).await.unwrap(), target);
             assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
         }
-        assert!(
-            move_instance_dir(data, id, Some(b.path()), None)
-                .await
-                .is_err(),
-            "ya en b"
-        );
+        move_instance_dir(data, id, Some(b.path()), None)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
         assert!(
             !a.path().join("vms").join(id.to_string()).exists(),
             "a vacío"
@@ -1610,6 +1668,33 @@ mod tests {
         );
         let left: Vec<_> = std::fs::read_dir(data.join("instances")).unwrap().collect();
         assert_eq!(left.len(), 1, "sin temporales");
+    }
+
+    #[tokio::test]
+    async fn a_restart_settles_what_was_cut() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let vms = tmp.path().join("instances");
+        let [moved, cut, linked] = [(); 3].map(|()| Uuid::new_v4().to_string());
+        let write = |dir: String, text: &str| {
+            std::fs::create_dir_all(vms.join(&dir)).unwrap();
+            std::fs::write(vms.join(&dir).join("disk0.qcow2"), text).unwrap();
+        };
+        // Acabó de moverse, se cortó entre los dos cambios de nombre, y otra que ahora es un enlace a un NFS.
+        write(moved.clone(), "nuevo");
+        write(format!(".{moved}.old"), "viejo");
+        write(format!(".{cut}.old"), "bueno");
+        write(format!(".{cut}.partial"), "copia");
+        write(format!(".{linked}.old"), "viejo");
+        std::os::unix::fs::symlink("/no/montado", vms.join(&linked)).unwrap();
+        std::fs::write(vms.join(&moved).join(".disk0.qcow2.part-1"), "resto").unwrap();
+        cleanup_partials(tmp.path()).await.unwrap();
+        let disk = |id: &str| std::fs::read_to_string(vms.join(id).join("disk0.qcow2")).unwrap();
+        assert_eq!((disk(&moved), disk(&cut)), ("nuevo".into(), "bueno".into()));
+        assert_eq!(files(&vms).len(), 3, "{:?}", files(&vms));
+        assert_eq!(files(&vms.join(&moved)), ["disk0.qcow2"]);
+        let mode = std::fs::metadata(&vms).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[tokio::test]

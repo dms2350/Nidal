@@ -553,6 +553,7 @@ pub(crate) async fn copy_to_temps(
     progress: &mpsc::Sender<Progress>,
 ) -> Result<Vec<(Temp, Option<String>)>, StorageError> {
     let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
+    release_leftovers(qmp).await.map_err(qerr)?;
     let blocks = qmp.execute("query-block", None).await.map_err(qerr)?;
     let mut temps = vec![];
     let mut targets = vec![];
@@ -701,6 +702,26 @@ async fn copy_live(
     }
 }
 
+/// Prefijos de los destinos que se dan a QEMU: de una copia, una réplica o un clon.
+const TARGETS: [&str; 3] = ["nidal-backup-", "nidal-replica-", "clone-"];
+
+/// Hace que QEMU suelte los destinos de una copia que se cortó al reiniciarse Nidal: seguiría escribiendo en
+/// un fichero ya borrado, y la copia siguiente fallaría. Con el turno de la VM, no hay ninguna en marcha.
+pub(crate) async fn release_leftovers(
+    qmp: &mut Qmp<UnixStream>,
+) -> Result<(), crate::qmp::QmpError> {
+    let args = json!({ "flat": true });
+    let nodes = qmp.execute("query-named-block-nodes", Some(args)).await?;
+    for node in nodes.as_array().into_iter().flatten() {
+        let name = node["node-name"].as_str().unwrap_or_default();
+        if TARGETS.iter().any(|t| name.starts_with(t)) {
+            tracing::warn!("QEMU suelta {name}, de una copia que se cortó");
+            release_target(qmp, name).await;
+        }
+    }
+    Ok(())
+}
+
 /// Hace que QEMU suelte el destino `target` de una copia, cancelándola si sigue en marcha (otra de
 /// la misma transacción falló). El trabajo se llama igual que el nodo.
 async fn release_target(qmp: &mut Qmp<UnixStream>, target: &str) {
@@ -775,7 +796,9 @@ fn job_state(job: &Value) -> JobState {
     JobState::Running(pct.min(99) as u8)
 }
 
-fn backup_path(dir: &Path, file: &str) -> Result<PathBuf, StorageError> {
+/// La copia `file` de `dir`, si está y se apoya solo en otras copias de la carpeta: quien pueda escribir en
+/// el almacén no debe poder leer los ficheros del nodo.
+async fn backup_path(dir: &Path, file: &str) -> Result<PathBuf, StorageError> {
     check_file(file)?;
     let p = dir.join(file);
     if !p.exists() {
@@ -785,7 +808,14 @@ fn backup_path(dir: &Path, file: &str) -> Result<PathBuf, StorageError> {
         )
         .into());
     }
-    Ok(p)
+    // Más de las que guarda una tarea: solo para no dar vueltas en una cadena que se muerde la cola.
+    const LONGEST: usize = 10_000;
+    let mut next = Some(file.to_owned());
+    for _ in 0..LONGEST {
+        let Some(name) = next else { return Ok(p) };
+        next = crate::s3::backing(&dir.join(name)).await?;
+    }
+    Err(ImageError::BadDisk(format!("{file}: la cadena de copias no acaba")).into())
 }
 
 /// Vuelve a los de la copia el disco del sistema y los de datos `data_disks` de una VM apagada
@@ -806,10 +836,10 @@ pub async fn restore(
         return Err(std::io::Error::other("disco de datos fuera de rango").into());
     }
     let slots = [&[0], data_disks].concat();
-    let sources = slots
-        .iter()
-        .map(|slot| backup_path(store, &backup_disk_file(file, *slot)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut sources = vec![];
+    for slot in &slots {
+        sources.push(backup_path(store, &backup_disk_file(file, *slot)).await?);
+    }
     let dir = instance_dir(data_dir, id);
     let mut ready = vec![];
     for (i, (slot, src)) in slots.iter().zip(&sources).enumerate() {
@@ -845,8 +875,9 @@ pub async fn restore(
             drop_snapshots(&dir.join(format!("disk{slot}.qcow2"))).await?;
         }
     }
+    // Seguidos: un corte entre medias dejaría discos de dos momentos.
     for (tmp, disk) in &ready {
-        tokio::fs::rename(&tmp.0, disk).await?;
+        std::fs::rename(&tmp.0, disk)?;
     }
     drop_all_snapshot_state(&dir).await?;
     lvm::tidy(&dir).await;
@@ -862,7 +893,7 @@ pub async fn to_image(
     limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
-    let src = backup_path(store, file)?;
+    let src = backup_path(store, file).await?;
     if !is_image_name(name) || name.ends_with(".iso") {
         return Err(ImageError::InvalidName.into());
     }
@@ -1087,6 +1118,28 @@ mod tests {
             String::from_utf8(out.stdout).unwrap()
         };
         io("write -P 5 0 1M", &data_disk(2));
+        // Una copia que se apoya en algo de fuera de su carpeta no se usa.
+        std::fs::write(tmp.path().join("secreto"), vec![9; 1 << 20]).unwrap();
+        for (n, (fmt, base)) in [("raw", "../secreto"), ("qcow2", "/etc/passwd")]
+            .iter()
+            .enumerate()
+        {
+            let name = format!("malo-{n}.qcow2");
+            let out = std::process::Command::new("qemu-img")
+                .args([
+                    "create", "-q", "-u", "-f", "qcow2", "-F", fmt, "-b", base, &name, "1M",
+                ])
+                .current_dir(store)
+                .status()
+                .unwrap();
+            assert!(out.success());
+            let r = restore(data, store, id, &name, &[], None, tx.clone()).await;
+            assert!(
+                matches!(r, Err(StorageError::Image(ImageError::BadDisk(_)))),
+                "{name}: {r:?}"
+            );
+            std::fs::remove_file(store.join(name)).unwrap();
+        }
         // Las variables UEFI y el TPM van en la copia y vuelven con ella; lo que no lleva, se queda.
         let state = |name: &str| instance_dir(data, id).join(name);
         std::fs::write(state("OVMF_VARS.fd"), b"entonces").unwrap();

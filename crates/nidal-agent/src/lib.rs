@@ -36,7 +36,7 @@ pub mod upgrade;
 pub mod usb;
 pub mod watchdog;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -83,6 +83,18 @@ pub struct Agent {
     watchdog: Mutex<Option<WatchdogState>>,
     /// Almacenes S3 y sus claves: se los da el control y no se escriben en el disco.
     s3: Mutex<HashMap<String, S3Store>>,
+    /// VMs a las que se les están cambiando los discos. Si el control se reinicia, un nodo sigue con lo que
+    /// estaba haciendo y el control ya no lo sabe.
+    working: Mutex<HashSet<Uuid>>,
+}
+
+/// Turno de una VM en `Agent::working`; al soltarlo queda libre.
+struct Working<'a>(&'a Agent, Uuid);
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.0.working.lock().unwrap().remove(&self.1);
+    }
 }
 
 impl Agent {
@@ -93,7 +105,16 @@ impl Agent {
             arp: arp::ArpTable::default(),
             watchdog: Mutex::new(None),
             s3: Mutex::default(),
+            working: Mutex::default(),
         }
+    }
+
+    /// Falla si ya hay algo cambiando los discos de la VM.
+    fn work_on(&self, id: Uuid) -> anyhow::Result<Working<'_>> {
+        if !self.working.lock().unwrap().insert(id) {
+            bail!("los discos de la VM se están copiando en este nodo: espera a que acabe");
+        }
+        Ok(Working(self, id))
     }
 
     /// Empieza a aprender las IP de las VMs en redes puente (`observed_ips`).
@@ -121,6 +142,13 @@ impl Agent {
     /// que dejó a medias. Se llama antes de `reconcile`.
     pub async fn cleanup_partials(&self) -> anyhow::Result<()> {
         qga::thaw_leftovers(&self.run_dir);
+        for id in systemd::list_active().await.unwrap_or_default() {
+            if let Ok(mut qmp) = self.qmp(id).await
+                && let Err(e) = backup::release_leftovers(&mut qmp).await
+            {
+                tracing::warn!(%id, "restos de una copia cortada: {e}");
+            }
+        }
         self.settle_hibernations().await?;
         replica::cleanup(&self.data_dir).await?;
         Ok(storage::cleanup_partials(&self.data_dir).await?)
@@ -377,6 +405,7 @@ impl Agent {
             return Err(nidal_common::NoKvm.into());
         }
         let id = spec.id;
+        let _working = self.work_on(id)?;
         let (idir, rdir) = (
             storage::instance_dir(&self.data_dir, id),
             self.vm_run_dir(id),
@@ -806,6 +835,7 @@ impl NodeApi for Agent {
     }
 
     async fn delete_instance(&self, id: Uuid) -> anyhow::Result<()> {
+        let _working = self.work_on(id)?;
         self.destroy(id).await?;
         Ok(storage::remove_instance_dir(&self.data_dir, id).await?)
     }
@@ -1395,6 +1425,7 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de mover sus discos");
         }
+        let _working = self.work_on(id)?;
         let dir = storage::instance_dir(&self.data_dir, id);
         let (shared, pool) = match store {
             Some(pool) if is_thin_pool(pool) => {
@@ -1433,6 +1464,7 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("la VM nueva debe estar apagada");
         }
+        let _working = self.work_on(id)?;
         let qga = self.qga_sock(src);
         let live = if systemd::is_active(src).await? {
             if linked {
@@ -1578,6 +1610,7 @@ impl NodeApi for Agent {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de restaurar una copia");
         }
+        let _working = self.work_on(id)?;
         let names = backup::files(file);
         let (dir, _spool, progress) = self
             .open_backup(store, names, true, limit, progress)
@@ -1837,7 +1870,9 @@ mod tests {
         assert!(!lvm::is_volume(&disk(id, 0)) && !disk(id, 0).is_symlink());
         assert_eq!(volumes(), "0");
         assert!(io(&disk(id, 0), "read -P 1 0 560M"));
-        assert!(agent.move_disks(id, None, None, progress()).await.is_err());
+        // Repetirlo no hace nada: el control pudo no enterarse.
+        agent.move_disks(id, None, None, progress()).await.unwrap();
+        assert!(io(&disk(id, 0), "read -P 1 0 560M"));
         let pool = Some("nidaltest/vms");
         agent.move_disks(id, pool, None, progress()).await.unwrap();
         assert_eq!(volumes(), "2");
@@ -2503,6 +2538,18 @@ mod tests {
             }
             n
         });
+        // Una que se corta a medias no impide la siguiente.
+        let cut = agent.backup(
+            id,
+            "local",
+            "cortada.qcow2",
+            None,
+            &[],
+            Some(1 << 16),
+            tx.clone(),
+        );
+        let cut = tokio::time::timeout(Duration::from_secs(2), cut).await;
+        assert!(cut.is_err(), "acabó antes de cortarla: {cut:?}");
         let size = agent
             .backup(id, "local", "en-marcha.qcow2", None, &[], None, tx)
             .await

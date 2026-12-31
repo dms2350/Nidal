@@ -2866,6 +2866,11 @@ async fn copy_vm(
     if src.observe(spec.id).await? != ObservedState::Stopped {
         anyhow::bail!("la instancia debe estar parada");
     }
+    if dest.observe(spec.id).await? != ObservedState::Stopped {
+        anyhow::bail!("la VM está encendida también en el nodo de destino");
+    }
+    // Lo que dejara allí una migración que se cortó.
+    dest.delete_instance(spec.id).await?;
     dest.create_instance(spec).await?;
     let mut files = vec!["disk0.qcow2".to_owned()];
     for d in disks {

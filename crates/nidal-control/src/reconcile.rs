@@ -21,9 +21,36 @@ use crate::error::ApiError;
 
 const PERIOD: Duration = Duration::from_secs(30);
 
+/// Borra una VM a medio crear, como hace su tarea cuando falla: apagada en la lista parecería buena. Insiste
+/// mientras su nodo no conteste o siga copiando.
+async fn drop_unfinished(s: AppState, id: String) {
+    let Ok(vm) = Uuid::parse_str(&id) else { return };
+    loop {
+        let _guard = s.locks.lock(vm).await;
+        let gone = async {
+            let node = s.node_of(vm).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            node.delete_instance(vm).await?;
+            sqlx::query("DELETE FROM instances WHERE id = ?")
+                .bind(&id)
+                .execute(&s.pool)
+                .await?;
+            anyhow::Ok(())
+        };
+        match gone.await {
+            Ok(()) => return warn!("borrada la VM {id}: se cortó mientras se creaba"),
+            Err(e) => warn!("la VM {id} se quedó a medio crear y aún no se puede borrar: {e:#}"),
+        }
+        drop(_guard);
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    }
+}
+
 /// Un ciclo completo. Un fallo en una instancia o imagen no corta el ciclo; un fallo de red sí.
 pub async fn reconcile(s: &AppState, boot: bool) -> Result<(), ApiError> {
     if boot {
+        for id in crate::tasks::unfinished_vms(&s.pool).await? {
+            tokio::spawn(drop_unfinished(s.clone(), id));
+        }
         let n = crate::tasks::fail_interrupted(&s.pool).await?;
         if n > 0 {
             warn!("{n} tareas interrumpidas por el reinicio");

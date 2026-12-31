@@ -281,9 +281,9 @@ pub async fn download(
     Ok(())
 }
 
-/// Copia en la que se apoya un qcow2 recién bajado. `ImageError::BadDisk` si no es un qcow2 o lee
-/// cualquier otro fichero: quien pueda escribir en el bucket no debe poder leer los del nodo.
-async fn backing(path: &Path) -> Result<Option<String>, StorageError> {
+/// Copia en la que se apoya la del fichero `path`. `ImageError::BadDisk` si no es un qcow2 o lee
+/// cualquier otro fichero: quien pueda escribir en el almacén no debe poder leer los del nodo.
+pub(crate) async fn backing(path: &Path) -> Result<Option<String>, StorageError> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let bad = |why: &str| StorageError::from(ImageError::BadDisk(format!("{name}: {why}")));
     let args = ["info", "-f", "qcow2", "--output=json"].map(<_ as AsRef<std::ffi::OsStr>>::as_ref);
