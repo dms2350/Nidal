@@ -46,12 +46,12 @@ use anyhow::{Context, bail};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, Firmware,
     HostCounters, HostDisk, HostInfo, HostSettings, HostSsh, HostUpdates, ImageFormat, ImageInfo,
-    InstanceSpec, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS, MigrationStatus,
-    NetworkSpec, NicOptions, NodeApi, ObservedState, PciDevice, PowerAction, Progress,
-    REPLICA_PREFIX, RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings, ShutdownTimeout,
-    SnapshotOp, SshChange, StopPlan, TPM_STATE, UpdateAction, UsbDevice, VmCounters, VmFirewall,
-    VmFolder, WatchdogState, disk_options_at, is_iso_name, is_snapshot_name, is_thin_pool,
-    is_vm_file, nic_tap_name, validate_s3,
+    InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, MAX_DATA_DISKS, MAX_EXTRA_NICS,
+    MigrationStatus, NetworkSpec, NicOptions, NodeApi, ObservedState, PciDevice, PowerAction,
+    Progress, Proxy, REPLICA_PREFIX, RuntimeInfo, S3Store, SECURE_VARS, Service, SetHostSettings,
+    ShutdownTimeout, SnapshotOp, SshChange, StopPlan, TPM_STATE, UpdateAction, UsbDevice,
+    VmCounters, VmFirewall, VmFolder, WatchdogState, disk_options_at, is_iso_name,
+    is_snapshot_name, is_thin_pool, is_vm_file, nic_tap_name, validate_s3,
 };
 use qemu::{FirmwareCfg, QemuConfig};
 use qmp::Qmp;
@@ -136,6 +136,7 @@ impl Agent {
     }
 
     /// Copia de la VM, encendida o apagada, en la carpeta `dir`.
+    #[allow(clippy::too_many_arguments)]
     async fn backup_to(
         &self,
         dir: &Path,
@@ -143,6 +144,7 @@ impl Agent {
         file: &str,
         chain: Option<&BackupChain>,
         skip: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         let mut slots = storage::vm_disks(&self.data_dir, id);
@@ -156,15 +158,17 @@ impl Agent {
                 &slots,
                 file,
                 chain,
+                limit,
                 progress,
             )
             .await
         } else {
-            backup::offline(&self.data_dir, dir, id, file, &slots, progress).await
+            backup::offline(&self.data_dir, dir, id, file, &slots, limit, progress).await
         };
         r.map_err(image_err)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn backup_to_s3(
         &self,
         s3: &S3Store,
@@ -172,6 +176,7 @@ impl Agent {
         file: &str,
         chain: Option<&BackupChain>,
         skip: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         let spool = s3::Spool::new(&self.data_dir)?;
@@ -181,12 +186,13 @@ impl Agent {
         }
         let made = backup::phase(&progress, 0, 50);
         let size = self
-            .backup_to(&spool.0, id, file, chain, skip, made)
+            .backup_to(&spool.0, id, file, chain, skip, limit, made)
             .await?;
         let _ = progress
             .send(Progress::Log("subiendo la copia".into()))
             .await;
-        s3::upload(s3, &spool.0, file, &backup::phase(&progress, 50, 100)).await?;
+        let up = backup::phase(&progress, 50, 100);
+        s3::upload(s3, &spool.0, file, limit, &up).await?;
         // Sin ellos, la siguiente es completa.
         if let Some(bases) = bases.filter(|_| self.vm_run_dir(id).exists())
             && let Err(e) = s3::keep_bases(&spool.0, &bases, file).await
@@ -203,6 +209,7 @@ impl Agent {
         store: &str,
         names: Vec<String>,
         chain: bool,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<OpenBackup> {
         let Some(s3) = self.s3_store(store) else {
@@ -214,7 +221,7 @@ impl Agent {
             .send(Progress::Log("bajando la copia".into()))
             .await;
         let down = backup::phase(&progress, 0, 50);
-        s3::download(&s3, &spool.0, names, chain, &down)
+        s3::download(&s3, &spool.0, names, chain, limit, &down)
             .await
             .map_err(image_err)?;
         let rest = backup::phase(&progress, 50, 100);
@@ -927,13 +934,20 @@ impl NodeApi for Agent {
     }
 
     /// Origen: envía la VM al destino que espera en `host:port`. Vuelve en cuanto empieza.
-    async fn migrate_to(&self, id: Uuid, host: IpAddr, port: u16) -> anyhow::Result<()> {
+    async fn migrate_to(
+        &self,
+        id: Uuid,
+        host: IpAddr,
+        port: u16,
+        limit: Limit,
+    ) -> anyhow::Result<()> {
         // `SocketAddr` pone los corchetes de IPv6; la IP ya validada no puede inyectar opciones.
         let uri = format!("tcp:{}", SocketAddr::new(host, port));
-        self.qmp(id)
-            .await?
-            .execute("migrate", Some(json!({ "uri": uri })))
-            .await?;
+        let mut q = self.qmp(id).await?;
+        // Siempre: puede quedar el de una migración anterior que falló.
+        let speed = json!({ "max-bandwidth": limit.unwrap_or(hibernate::DEFAULT_BANDWIDTH) });
+        q.execute("migrate-set-parameters", Some(speed)).await?;
+        q.execute("migrate", Some(json!({ "uri": uri }))).await?;
         Ok(())
     }
 
@@ -1205,7 +1219,7 @@ impl NodeApi for Agent {
     }
 
     async fn start_updates(&self, action: UpdateAction) -> anyhow::Result<()> {
-        updates::start(action).await
+        updates::start(&self.data_dir, action).await
     }
 
     async fn log(&self, query: &LogQuery) -> anyhow::Result<Vec<LogEntry>> {
@@ -1375,6 +1389,7 @@ impl NodeApi for Agent {
         &self,
         id: Uuid,
         store: Option<&str>,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         if systemd::is_active(id).await? {
@@ -1396,14 +1411,14 @@ impl NodeApi for Agent {
         // Entre un pool y un NFS se pasa por la carpeta local del nodo.
         let mut moved = false;
         if pool.is_none() && lvm::pool_of(&dir).await?.is_some() {
-            storage::move_to_pool(&self.data_dir, id, None, progress.clone()).await?;
+            storage::move_to_pool(&self.data_dir, id, None, limit, progress.clone()).await?;
             moved = true;
         }
         if shared.is_some() || dir.is_symlink() || pool.is_none() && !moved {
-            storage::move_instance_dir(&self.data_dir, id, shared.as_deref()).await?;
+            storage::move_instance_dir(&self.data_dir, id, shared.as_deref(), limit).await?;
         }
         if pool.is_some() {
-            storage::move_to_pool(&self.data_dir, id, pool, progress).await?;
+            storage::move_to_pool(&self.data_dir, id, pool, limit, progress).await?;
         }
         Ok(())
     }
@@ -1511,15 +1526,17 @@ impl NodeApi for Agent {
         file: &str,
         chain: Option<&BackupChain>,
         skip: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         if let Some(s3) = self.s3_store(store) {
             return self
-                .backup_to_s3(&s3, id, file, chain, skip, progress)
+                .backup_to_s3(&s3, id, file, chain, skip, limit, progress)
                 .await;
         }
         let dir = backup::store_dir(&self.data_dir, store).await?;
-        self.backup_to(&dir, id, file, chain, skip, progress).await
+        self.backup_to(&dir, id, file, chain, skip, limit, progress)
+            .await
     }
 
     async fn has_backup_base(
@@ -1555,14 +1572,17 @@ impl NodeApi for Agent {
         store: &str,
         file: &str,
         data_disks: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         if systemd::is_active(id).await? {
             bail!("apaga la VM antes de restaurar una copia");
         }
         let names = backup::files(file);
-        let (dir, _spool, progress) = self.open_backup(store, names, true, progress).await?;
-        backup::restore(&self.data_dir, &dir, id, file, data_disks, progress)
+        let (dir, _spool, progress) = self
+            .open_backup(store, names, true, limit, progress)
+            .await?;
+        backup::restore(&self.data_dir, &dir, id, file, data_disks, limit, progress)
             .await
             .map_err(image_err)
     }
@@ -1572,11 +1592,14 @@ impl NodeApi for Agent {
         store: &str,
         file: &str,
         name: &str,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         let names = vec![file.to_owned()];
-        let (dir, _spool, progress) = self.open_backup(store, names, true, progress).await?;
-        backup::to_image(&self.data_dir, &dir, file, name, progress)
+        let (dir, _spool, progress) = self
+            .open_backup(store, names, true, limit, progress)
+            .await?;
+        backup::to_image(&self.data_dir, &dir, file, name, limit, progress)
             .await
             .map_err(image_err)
     }
@@ -1589,7 +1612,9 @@ impl NodeApi for Agent {
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         let names = backup::files(file);
-        let (dir, _spool, progress) = self.open_backup(store, names, false, progress).await?;
+        let (dir, _spool, progress) = self
+            .open_backup(store, names, false, None, progress)
+            .await?;
         backup::verify(&dir, file, data_disks, progress)
             .await
             .map_err(image_err)
@@ -1609,6 +1634,10 @@ impl NodeApi for Agent {
         export: &str,
     ) -> anyhow::Result<()> {
         backup::mount_store(&self.data_dir, name, server, export).await
+    }
+    async fn set_proxy(&self, proxy: Option<&Proxy>) -> anyhow::Result<()> {
+        nidal_common::set_proxy(proxy.cloned());
+        updates::set_proxy(&self.data_dir, proxy).await
     }
     async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()> {
         backup::check_store_name(name)?;
@@ -1804,13 +1833,13 @@ mod tests {
         );
 
         // Al disco local y de vuelta, con su instantánea.
-        agent.move_disks(id, None, progress()).await.unwrap();
+        agent.move_disks(id, None, None, progress()).await.unwrap();
         assert!(!lvm::is_volume(&disk(id, 0)) && !disk(id, 0).is_symlink());
         assert_eq!(volumes(), "0");
         assert!(io(&disk(id, 0), "read -P 1 0 560M"));
-        assert!(agent.move_disks(id, None, progress()).await.is_err());
+        assert!(agent.move_disks(id, None, None, progress()).await.is_err());
         let pool = Some("nidaltest/vms");
-        agent.move_disks(id, pool, progress()).await.unwrap();
+        agent.move_disks(id, pool, None, progress()).await.unwrap();
         assert_eq!(volumes(), "2");
         snapshot(SnapshotOp::Delete, "antes").await.unwrap();
 
@@ -1850,12 +1879,12 @@ mod tests {
 
         // Copia y restauración.
         agent
-            .backup(id, "local", "c.qcow2", None, &[], progress())
+            .backup(id, "local", "c.qcow2", None, &[], None, progress())
             .await
             .unwrap();
         assert!(io(&disk(id, 0), "write -P 9 0 8M"));
         agent
-            .restore_backup(id, "local", "c.qcow2", &[1], progress())
+            .restore_backup(id, "local", "c.qcow2", &[1], None, progress())
             .await
             .unwrap();
         assert!(io(&disk(id, 0), "read -P 1 0 560M"));
@@ -1929,16 +1958,25 @@ mod tests {
         panic!("la VM no abrió el puerto 22 en 60 s");
     }
 
-    /// Migra la VM a un destino que solo guarda lo que recibe; el origen queda en pausa.
+    /// Migra la VM a un destino que solo guarda lo que recibe; el origen queda en pausa. A 64 MiB/s, que se
+    /// comprueban.
     async fn send_to_memory(agent: &Agent, id: Uuid) -> Vec<u8> {
         let dest = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = dest.local_addr().unwrap();
-        agent.migrate_to(id, addr.ip(), addr.port()).await.unwrap();
+        const LIMIT: usize = 64 << 20;
+        let start = std::time::Instant::now();
+        agent
+            .migrate_to(id, addr.ip(), addr.port(), Some(LIMIT as u64))
+            .await
+            .unwrap();
         let (mut from, _) = dest.accept().await.unwrap();
         let mut sent = vec![];
         tokio::io::AsyncReadExt::read_to_end(&mut from, &mut sent)
             .await
             .unwrap();
+        let took = start.elapsed().as_secs_f64();
+        let least = sent.len() as f64 / LIMIT as f64;
+        assert!(took > least * 0.8, "{took} s, y a ese límite son {least} s");
         for _ in 0..50 {
             if agent.migration_status(id).await.unwrap().status == "completed" {
                 return sent;
@@ -2466,7 +2504,7 @@ mod tests {
             n
         });
         let size = agent
-            .backup(id, "local", "en-marcha.qcow2", None, &[], tx)
+            .backup(id, "local", "en-marcha.qcow2", None, &[], None, tx)
             .await
             .unwrap();
         assert!(size > 0);
@@ -2518,7 +2556,9 @@ mod tests {
             async move {
                 let (tx, mut rx) = mpsc::channel(64);
                 tokio::spawn(async move { while rx.recv().await.is_some() {} });
-                agent.backup(id, "local", file, Some(&chain), &[], tx).await
+                agent
+                    .backup(id, "local", file, Some(&chain), &[], None, tx)
+                    .await
             }
         };
         let same = |file: &str| {
@@ -2622,12 +2662,12 @@ mod tests {
             let up = async |file: &str, base: Option<&str>| {
                 let chain = chain(base);
                 agent
-                    .backup(id, "nube", file, Some(&chain), &[], progress())
+                    .backup(id, "nube", file, Some(&chain), &[], None, progress())
                     .await
             };
             let image = async |file: &str, name: &str| {
                 agent
-                    .backup_to_image("nube", file, name, progress())
+                    .backup_to_image("nube", file, name, None, progress())
                     .await
                     .unwrap();
                 sh(&format!(
@@ -2666,7 +2706,7 @@ mod tests {
             std::fs::create_dir_all(&other_dir).unwrap();
             for file in ["s3.qcow2", "s4.qcow2"] {
                 agent
-                    .restore_backup(other, "nube", file, &[1], progress())
+                    .restore_backup(other, "nube", file, &[1], None, progress())
                     .await
                     .unwrap();
                 let same = format!(
@@ -2749,7 +2789,14 @@ mod tests {
         std::fs::remove_dir_all(&copy_dir).unwrap();
         assert!(
             agent
-                .restore_backup(id, "local", "en-marcha.qcow2", &[1], mpsc::channel(4).0)
+                .restore_backup(
+                    id,
+                    "local",
+                    "en-marcha.qcow2",
+                    &[1],
+                    None,
+                    mpsc::channel(4).0
+                )
                 .await
                 .is_err()
         );

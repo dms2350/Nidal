@@ -100,6 +100,7 @@ pub async fn import(
             src.as_os_str(),
             part.0.as_os_str(),
         ],
+        None,
         progress,
     )
     .await?;

@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use crate::{
     BackupChain, ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, FolderError, ImageError,
-    InstanceSpec, LiveResize, LogQuery, NetworkSpec, NoKvm, PowerAction, Progress, S3Store,
-    SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan, UpdateAction,
-    VmFirewall,
+    InstanceSpec, Limit, LiveResize, LogQuery, NetworkSpec, NoKvm, PowerAction, Progress, Proxy,
+    S3Store, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan,
+    UpdateAction, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -100,6 +100,9 @@ pub enum Call {
         id: Uuid,
         host: std::net::IpAddr,
         port: u16,
+        /// Como los demás `limit`, nuevo en la v0.60: un nodo anterior va sin límite.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Limit,
     },
     MigrationStatus(Uuid),
     Observe(Uuid),
@@ -248,6 +251,8 @@ pub enum Call {
         s3: S3Store,
     },
     UnmountBackupStore(String),
+    /// Nueva en la v0.60: un nodo anterior la rechaza.
+    SetProxy(Option<Proxy>),
     /// Nueva en la v0.50.0: un nodo anterior la rechaza.
     MountedStores,
     /// Nuevas en la v0.58.0: un nodo anterior las rechaza.
@@ -275,6 +280,8 @@ pub enum Task {
         /// Discos que no se copian.
         #[serde(default)]
         skip: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Limit,
     },
     /// Nueva en la v0.33: un nodo anterior la rechaza.
     BackupIncremental {
@@ -284,17 +291,23 @@ pub enum Task {
         chain: BackupChain,
         #[serde(default)]
         skip: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Limit,
     },
     RestoreDisks {
         id: Uuid,
         store: String,
         file: String,
         data_disks: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Limit,
     },
     BackupToImage {
         store: String,
         file: String,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Limit,
     },
     /// Nueva en la v0.34: un nodo anterior la rechaza.
     VerifyBackup {
@@ -330,6 +343,8 @@ pub enum Task {
     MoveDisks {
         id: Uuid,
         store: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Limit,
     },
     CloneVmFiles {
         src: Uuid,

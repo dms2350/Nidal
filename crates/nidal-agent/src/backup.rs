@@ -13,7 +13,7 @@ use std::time::Duration;
 use anyhow::{Context, bail, ensure};
 use futures_util::future::join_all;
 use nidal_common::{
-    BackupChain, ImageError, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file,
+    BackupChain, ImageError, Limit, MAX_DATA_DISKS, Progress, VM_STATE_FILES, backup_disk_file,
     backup_state_file, is_export, is_hostname, is_image_name, is_server,
 };
 use serde_json::{Value, json};
@@ -328,6 +328,7 @@ async fn compress(
     disks: &[(u8, &Path, Option<&str>)],
     mut ready: State,
     file: &str,
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
     let mut sums = String::new();
@@ -344,7 +345,7 @@ async fn compress(
         }
         args.extend([src.as_os_str(), tmp.0.as_os_str()]);
         let progress = part(&progress, i, disks.len());
-        convert(&args, phase(&progress, 0, 90)).await?;
+        convert(&args, limit, phase(&progress, 0, 90)).await?;
         let sum = sha256(&tmp.0, &phase(&progress, 90, 100)).await?;
         sums += &format!("{sum}  {name}\n");
         ready.push((tmp, dir.join(name)));
@@ -375,6 +376,7 @@ pub async fn offline(
     id: Uuid,
     file: &str,
     slots: &[u8],
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
     check_file(file)?;
@@ -387,7 +389,7 @@ pub async fn offline(
         .collect();
     let disks: Vec<_> = paths.iter().map(|(n, p)| (*n, p.as_path(), None)).collect();
     let state = save_state(&from, dir, file).await?;
-    compress(dir, &disks, state, file, progress).await
+    compress(dir, &disks, state, file, limit, progress).await
 }
 
 /// Copia de los discos `slots` de una VM encendida, sin pararla y todos del mismo instante; las
@@ -403,6 +405,7 @@ pub async fn live(
     slots: &[u8],
     file: &str,
     chain: Option<&BackupChain>,
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<u64, StorageError> {
     check_file(file)?;
@@ -418,6 +421,7 @@ pub async fn live(
             &devices,
             "nidal-backup",
             what,
+            limit,
             &phase(&progress, 0, 50),
         )
         .await?;
@@ -426,7 +430,8 @@ pub async fn live(
             .zip(&temps)
             .map(|(slot, (tmp, base))| (*slot, tmp.0.as_path(), base.as_deref()))
             .collect();
-        compress(dir, &disks, state, file, phase(&progress, 50, 100)).await
+        let progress = phase(&progress, 50, 100);
+        compress(dir, &disks, state, file, limit, progress).await
     }
     .await;
     if let Some(chain) = chain {
@@ -501,7 +506,17 @@ pub async fn clone_disks(
         .map(|f| f.trim_end_matches(".qcow2").to_owned())
         .collect();
     let prefix = format!("clone-{}", &id.simple().to_string()[..12]);
-    let temps = copy_to_temps(to, &mut qmp, qga, &devices, &prefix, What::Top, &progress).await?;
+    let temps = copy_to_temps(
+        to,
+        &mut qmp,
+        qga,
+        &devices,
+        &prefix,
+        What::Top,
+        None,
+        &progress,
+    )
+    .await?;
     for ((tmp, _), file) in temps.iter().zip(files) {
         tokio::fs::rename(&tmp.0, to.join(file)).await?;
     }
@@ -511,7 +526,7 @@ pub async fn clone_disks(
 /// Qué lleva cada copia de `copy_to_temps`.
 #[derive(Clone, Copy)]
 pub(crate) enum What<'a> {
-    /// El disco entero.
+    /// El disco entero. El temporal se apoya en la base de la VM: quien lo pide lo aplana.
     Full,
     /// Lo que la VM escribió, apoyado en la misma base que su origen.
     Top,
@@ -524,7 +539,9 @@ pub(crate) enum What<'a> {
 
 /// Copia a temporales de `dir` los discos `devices` de una VM encendida, todos en el mismo
 /// instante, y hace que QEMU los suelte pase lo que pase. Devuelve cada temporal con el fichero en
-/// el que se apoya (en `Since`, la réplica de la que parte). `prefix` distingue los nodos de QEMU de cada operación.
+/// el que se apoya (en `Since`, la réplica de la que parte). `prefix` distingue los nodos de QEMU de cada
+/// operación. `limit` es el de todos juntos.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn copy_to_temps(
     dir: &Path,
     qmp: &mut Qmp<UnixStream>,
@@ -532,6 +549,7 @@ pub(crate) async fn copy_to_temps(
     devices: &[String],
     prefix: &str,
     what: What<'_>,
+    limit: Limit,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<Vec<(Temp, Option<String>)>, StorageError> {
     let qerr = |e: crate::qmp::QmpError| StorageError::Io(std::io::Error::other(e.to_string()));
@@ -571,11 +589,23 @@ pub(crate) async fn copy_to_temps(
                     bitmaps(&blocks, device).any(|b| b == known)
                 }),
             };
-            if let Some(base) = base.as_ref().filter(|_| !matches!(what, What::Since(..))) {
-                args.extend(["-F", "qcow2", "-b", base].map(<_ as AsRef<std::ffi::OsStr>>::as_ref));
+            // Un disco entero que después se aplana se copia sin su base, apoyado en ella: QEMU se salta lo
+            // que la VM no ha escrito, que con `full` recorre y descuenta del límite como si fueran datos.
+            let whole = base.is_none() && matches!(what, What::Full | What::Chain(..));
+            let top = whole || matches!(what, What::Top);
+            let under = match what {
+                What::Since(..) => None,
+                _ if whole => ["full-backing-filename", "backing-filename"]
+                    .iter()
+                    .find_map(|k| image[*k].as_str()),
+                _ => base.as_deref(),
+            };
+            if let Some(under) = under {
+                args.extend(
+                    ["-F", "qcow2", "-b", under].map(<_ as AsRef<std::ffi::OsStr>>::as_ref),
+                );
             }
             // De una copia incremental no se sabe cuánto ocupará: solo se vigila.
-            let top = matches!(what, What::Top);
             if (top || base.is_none())
                 && let Some(src) = image["filename"].as_str()
             {
@@ -597,9 +627,13 @@ pub(crate) async fn copy_to_temps(
                 "job-id": target,
                 "device": device,
                 "target": target,
-                "sync": if matches!(what, What::Top) { "top" } else { "full" },
+                "sync": if top { "top" } else { "full" },
                 "auto-dismiss": false
             });
+            if let Some(limit) = limit {
+                // shortcut: a partes iguales; repartir lo que deja un disco que acaba antes si se nota.
+                copy["speed"] = (limit / devices.len() as u64).max(1).into();
+            }
             if let What::Chain(chain, file) | What::Since(chain, file) = what {
                 marks.push(json!({ "type": "block-dirty-bitmap-add", "data": {
                     "node": device, "name": bitmap(chain, file)
@@ -764,6 +798,7 @@ pub async fn restore(
     id: Uuid,
     file: &str,
     data_disks: &[u8],
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     check_file(file)?;
@@ -788,6 +823,7 @@ pub async fn restore(
                 src.as_os_str(),
                 tmp.0.as_os_str(),
             ],
+            limit,
             part(&progress, i, slots.len()),
         )
         .await?;
@@ -823,6 +859,7 @@ pub async fn to_image(
     store: &Path,
     file: &str,
     name: &str,
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let src = backup_path(store, file)?;
@@ -843,6 +880,7 @@ pub async fn to_image(
             src.as_os_str(),
             tmp.0.as_os_str(),
         ],
+        limit,
         progress,
     )
     .await?;
@@ -1009,6 +1047,7 @@ mod tests {
             id,
             "vm-1.qcow2",
             &vm_disks(data, id),
+            None,
             tx.clone(),
         )
         .await
@@ -1021,13 +1060,14 @@ mod tests {
                 id,
                 "vm-1.qcow2",
                 &vm_disks(data, id),
+                None,
                 tx.clone()
             )
             .await,
             Err(StorageError::Image(ImageError::AlreadyExists))
         ));
         std::fs::remove_file(&disk).unwrap();
-        restore(data, store, id, "vm-1.qcow2", &[], tx.clone())
+        restore(data, store, id, "vm-1.qcow2", &[], None, tx.clone())
             .await
             .unwrap();
         assert!(disk.exists());
@@ -1060,6 +1100,7 @@ mod tests {
                 id,
                 "vm-2.qcow2",
                 &vm_disks(data, id),
+                None,
                 tx.clone()
             )
             .await
@@ -1073,6 +1114,7 @@ mod tests {
             id,
             "vm-2.qcow2",
             &vm_disks(data, id),
+            None,
             tx.clone(),
         )
         .await
@@ -1129,14 +1171,14 @@ mod tests {
         let snap = nidal_common::SnapshotOp::Create;
         crate::storage::snapshot(data, id, snap, "s").await.unwrap();
         assert!(
-            restore(data, store, id, "vm-2.qcow2", &[2, 3], tx.clone())
+            restore(data, store, id, "vm-2.qcow2", &[2, 3], None, tx.clone())
                 .await
                 .is_err(),
             "falta el fichero del disco 3"
         );
         assert!(!data_disk(2).exists(), "no se tocó nada");
         assert_eq!(std::fs::read(state("OVMF_VARS.fd")).unwrap(), b"ahora");
-        restore(data, store, id, "vm-2.qcow2", &[2], tx.clone())
+        restore(data, store, id, "vm-2.qcow2", &[2], None, tx.clone())
             .await
             .unwrap();
         assert!(!io("read -P 5 0 1M", &data_disk(2)).contains("failed"));
@@ -1151,12 +1193,12 @@ mod tests {
         assert!(!state("snapshots").exists(), "se fueron con los discos");
         crate::storage::snapshot(data, id, snap, "s").await.unwrap();
         delete(store, "vm-2.qcow2").await.unwrap();
-        to_image(data, store, "vm-1.qcow2", "desde-copia", tx.clone())
+        to_image(data, store, "vm-1.qcow2", "desde-copia", None, tx.clone())
             .await
             .unwrap();
         assert!(data.join("images/desde-copia.qcow2").exists());
         assert!(
-            restore(data, store, id, "no-existe.qcow2", &[], tx)
+            restore(data, store, id, "no-existe.qcow2", &[], None, tx)
                 .await
                 .is_err()
         );

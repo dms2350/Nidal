@@ -27,6 +27,7 @@ use crate::api::disks::data_disks;
 use crate::api::history;
 use crate::api::instances::{load_spec, resolve_as, sync_dhcp_logged};
 use crate::api::nics::insert_nic;
+use crate::api::options::{self, Copies};
 use crate::api::quota;
 use crate::api::tasks::TaskRef;
 use crate::auth::{AuthUser, now};
@@ -413,8 +414,9 @@ pub async fn do_backup(
         }
         chain = Some(c);
     }
+    let limit = options::limit(&s.pool, Copies::Backup, job.and_then(|j| j.limit_mib)).await?;
     let r = node
-        .backup(id, store, &file, chain.as_ref(), &skip, progress)
+        .backup(id, store, &file, chain.as_ref(), &skip, limit, progress)
         .await;
     history::record_as(
         s,
@@ -1001,7 +1003,8 @@ async fn restore_backup(
                 let _guard = guard;
                 let r = async {
                     let slots: Vec<u8> = disks.iter().map(|d| d.slot).collect();
-                    node.restore_backup(vm, &b.store, &b.file, &slots, progress)
+                    let limit = options::limit(&state.pool, Copies::Restore, None).await?;
+                    node.restore_backup(vm, &b.store, &b.file, &slots, limit, progress)
                         .await?;
                     restored(&state, &sid, b.disk_gb, &disks).await
                 }
@@ -1223,7 +1226,8 @@ async fn backup_to_vm(
                         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                     node.create_instance(&spec).await?;
                     let slots: Vec<u8> = disks.iter().map(|d| d.slot).collect();
-                    node.restore_backup(vm_id, &b.store, &b.file, &slots, progress)
+                    let limit = options::limit(&state.pool, Copies::Restore, None).await?;
+                    node.restore_backup(vm_id, &b.store, &b.file, &slots, limit, progress)
                         .await
                 }
                 .await;
@@ -1318,7 +1322,8 @@ async fn backup_to_image(
         Some(&req.name),
         move |progress| {
             Box::pin(async move {
-                node.backup_to_image(&b.store, &file, &name, progress)
+                let limit = options::limit(&state.pool, Copies::Restore, None).await?;
+                node.backup_to_image(&b.store, &file, &name, limit, progress)
                     .await?;
                 reconcile::sync_images(&state)
                     .await
@@ -1369,6 +1374,9 @@ async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiErr
             bad(field, "365 como mucho");
         }
     }
+    if let Some(e) = options::limit_error("limit_mib", req.limit_mib) {
+        bad(e.field, &e.message);
+    }
     for vm in &req.instances {
         let sid = vm.to_string();
         let n = sqlx::query_scalar!("SELECT count(*) FROM instances WHERE id = ?", sid)
@@ -1389,8 +1397,9 @@ async fn validate_job(s: &AppState, req: &BackupJobRequest) -> Result<(), ApiErr
 async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>, ApiError> {
     let project = DEFAULT_PROJECT_ID.to_string();
     // Lo que no lee la consulta con macro.
-    let options: Vec<(String, bool, bool, u32, u32, u32)> = sqlx::query_as(
-        "SELECT id, incremental, verify, keep_daily, keep_weekly, keep_monthly FROM backup_jobs",
+    type Row = (String, bool, bool, u32, u32, u32, Option<u32>);
+    let options: Vec<Row> = sqlx::query_as(
+        "SELECT id, incremental, verify, keep_daily, keep_weekly, keep_monthly, limit_mib FROM backup_jobs",
     )
     .fetch_all(&s.pool)
     .await?;
@@ -1417,6 +1426,7 @@ async fn fetch_jobs(s: &AppState, only: Option<String>) -> Result<Vec<BackupJob>
                 keep_daily: options.map_or(0, |o| o.3),
                 keep_weekly: options.map_or(0, |o| o.4),
                 keep_monthly: options.map_or(0, |o| o.5),
+                limit_mib: options.and_then(|o| o.6),
                 id: Uuid::parse_str(&r.id).map_err(|e| ApiError::Internal(e.to_string()))?,
                 name: r.name,
                 days: mask_days(r.days),
@@ -1518,8 +1528,8 @@ async fn create_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     sqlx::query(
-        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, created_at, store, incremental, verify, keep_daily, keep_weekly, keep_monthly)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO backup_jobs (id, project_id, name, days, time, instances, keep_last, enabled, created_at, store, incremental, verify, keep_daily, keep_weekly, keep_monthly, limit_mib)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(sid)
     .bind(project)
@@ -1536,6 +1546,7 @@ async fn create_job(
     .bind(req.keep_daily)
     .bind(req.keep_weekly)
     .bind(req.keep_monthly)
+    .bind(req.limit_mib)
     .execute(&s.pool)
     .await
     .map_err(name_conflict)?;
@@ -1568,7 +1579,7 @@ async fn update_job(
     let instances =
         serde_json::to_string(&req.instances).map_err(|e| ApiError::Internal(e.to_string()))?;
     sqlx::query(
-        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ?, verify = ?, keep_daily = ?, keep_weekly = ?, keep_monthly = ? WHERE id = ?",
+        "UPDATE backup_jobs SET name = ?, days = ?, time = ?, instances = ?, keep_last = ?, enabled = ?, store = ?, incremental = ?, verify = ?, keep_daily = ?, keep_weekly = ?, keep_monthly = ?, limit_mib = ? WHERE id = ?",
     )
     .bind(name)
     .bind(days)
@@ -1582,6 +1593,7 @@ async fn update_job(
     .bind(req.keep_daily)
     .bind(req.keep_weekly)
     .bind(req.keep_monthly)
+    .bind(req.limit_mib)
     .bind(sid)
     .execute(&s.pool)
     .await

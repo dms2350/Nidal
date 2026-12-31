@@ -11,10 +11,11 @@ use axum::http::{Request, StatusCode};
 use nidal_common::{
     BackupChain, ConsoleKind, ConsoleStream, DhcpHost, DownloadSpec, HostCounters, HostDisk,
     HostDns, HostInfo, HostSettings, HostSsh, HostUpdates, ImageError, ImageFormat, ImageInfo,
-    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PciDevice,
-    PowerAction, Progress, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, RuntimeInfo, S3Store,
-    Service, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange, StaleRam, StopPlan,
-    UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall, WatchdogState,
+    InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState,
+    PciDevice, PowerAction, Progress, Proxy, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest,
+    RuntimeInfo, S3Store, Service, SetHostSettings, ShutdownTimeout, SnapshotOp, SshChange,
+    StaleRam, StopPlan, UpdateAction, UpdateState, UsbDevice, VmCounters, VmFirewall,
+    WatchdogState,
 };
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -130,6 +131,12 @@ impl FakeNode {
 
     fn record(&self, call: &str) {
         guard(&self.calls).push(call.to_owned());
+    }
+
+    fn note_limit(&self, limit: Limit) {
+        if let Some(limit) = limit {
+            self.record(&format!("límite {limit}"));
+        }
     }
 
     pub fn add_image(&self, name: &str, format: ImageFormat, size_bytes: u64) {
@@ -398,7 +405,14 @@ impl NodeApi for FakeNode {
         Ok(4444)
     }
 
-    async fn migrate_to(&self, _id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()> {
+    async fn migrate_to(
+        &self,
+        _id: Uuid,
+        host: std::net::IpAddr,
+        port: u16,
+        limit: Limit,
+    ) -> anyhow::Result<()> {
+        self.note_limit(limit);
         self.record(&format!("migrate_to {host}:{port}"));
         Ok(())
     }
@@ -793,8 +807,10 @@ impl NodeApi for FakeNode {
         &self,
         _id: Uuid,
         store: Option<&str>,
+        limit: Limit,
         _progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
+        self.note_limit(limit);
         self.record(&format!("move_disks a {}", store.unwrap_or("local")));
         let full = guard(&self.full_store).clone();
         anyhow::ensure!(store.is_none() || store != full.as_deref(), "no cabe");
@@ -996,8 +1012,10 @@ impl NodeApi for FakeNode {
         file: &str,
         chain: Option<&BackupChain>,
         skip: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
+        self.note_limit(limit);
         self.record(&format!("backup {}", in_store(store, file)));
         if !skip.is_empty() {
             self.record(&format!("backup sin {skip:?}"));
@@ -1024,8 +1042,10 @@ impl NodeApi for FakeNode {
         store: &str,
         file: &str,
         data_disks: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
+        self.note_limit(limit);
         self.record(&format!("restore {}", in_store(store, file)));
         self.record(&format!("restore discos {data_disks:?}"));
         if self.observe_state(id) != ObservedState::Stopped {
@@ -1039,8 +1059,10 @@ impl NodeApi for FakeNode {
         store: &str,
         file: &str,
         name: &str,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
+        self.note_limit(limit);
         self.record(&format!("backup_to_image {}", in_store(store, file)));
         self.long_job(&progress).await?;
         self.add_image(name, ImageFormat::Qcow2, 1024);
@@ -1077,6 +1099,13 @@ impl NodeApi for FakeNode {
     ) -> anyhow::Result<()> {
         self.record(&format!("mount_backup_store {name} {server}:{export}"));
         anyhow::ensure!(!self.fail_mount.load(Ordering::SeqCst), "fallo programado");
+        Ok(())
+    }
+
+    async fn set_proxy(&self, proxy: Option<&Proxy>) -> anyhow::Result<()> {
+        if let Some(proxy) = proxy {
+            self.record(&format!("set_proxy {proxy:?}"));
+        }
         Ok(())
     }
 

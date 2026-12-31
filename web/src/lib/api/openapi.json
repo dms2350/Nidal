@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.59.0"
+    "version": "0.60.0"
   },
   "paths": {
     "/api/about": {
@@ -5508,6 +5508,61 @@
         }
       }
     },
+    "/api/proxy": {
+      "get": {
+        "operationId": "get_proxy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Audit"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_proxy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Algún valor no es válido"
+          },
+          "401": {
+            "description": "Sin credenciales"
+          },
+          "403": {
+            "description": "Falta Sys.Modify"
+          }
+        }
+      }
+    },
     "/api/quota": {
       "get": {
         "operationId": "get_quota",
@@ -6830,6 +6885,15 @@
             "format": "int64",
             "description": "`null` si no se ha ejecutado nunca."
           },
+          "limit_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.",
+            "minimum": 0
+          },
           "name": {
             "type": "string"
           },
@@ -6903,6 +6967,15 @@
           "keep_weekly": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "limit_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.",
             "minimum": 0
           },
           "name": {
@@ -9467,6 +9540,58 @@
           }
         }
       },
+      "Limits": {
+        "type": "object",
+        "description": "Velocidad máxima de cada tarea, en MiB/s. Vacío en `general`, o 0 donde sea: sin límite. Vacío en los\ndemás: el general.",
+        "properties": {
+          "backup": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "general": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "migration": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Migraciones y réplicas.",
+            "default": null,
+            "minimum": 0
+          },
+          "move_disks": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "restore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          }
+        }
+      },
       "LogEntry": {
         "type": "object",
         "description": "Una línea del registro de un nodo.",
@@ -10244,6 +10369,16 @@
       "Options": {
         "type": "object",
         "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/Limits",
+            "default": {
+              "backup": null,
+              "general": null,
+              "migration": null,
+              "move_disks": null,
+              "restore": null
+            }
+          },
           "login_notice": {
             "type": "string",
             "description": "Texto que se ve en la página de entrada, antes de entrar; vacío, ninguno.",
@@ -10434,6 +10569,48 @@
           "Datastore.Allocate"
         ]
       },
+      "ProxyRequest": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "`http://servidor:puerto`; vacía, sin proxy."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sin ella sigue la que hay, si la dirección y el usuario son los mismos."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "ProxyView": {
+        "type": "object",
+        "required": [
+          "address",
+          "username",
+          "has_password"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "`http://servidor:puerto`; vacía, sin proxy."
+          },
+          "has_password": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "Quota": {
         "type": "object",
         "description": "Límites del centro de datos. Sin valor = sin límite.",
@@ -10554,6 +10731,15 @@
             "format": "int64",
             "description": "De cuándo son los discos de la réplica; sin ella, aún no hay ninguna entera."
           },
+          "limit_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.",
+            "minimum": 0
+          },
           "node_id": {
             "type": "string",
             "description": "Nodo que guarda la réplica."
@@ -10594,6 +10780,15 @@
             "type": "integer",
             "format": "int32",
             "description": "Cada cuántos minutos.",
+            "minimum": 0
+          },
+          "limit_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.",
             "minimum": 0
           }
         }

@@ -18,6 +18,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::instances::{boot, load_spec, refresh, sync_dhcp_logged};
+use crate::api::options::{self, Copies};
 use crate::api::tasks::TaskRef;
 use crate::api::{history, notify};
 use crate::auth::{AuthUser, now};
@@ -58,6 +59,8 @@ struct Replica {
     every_min: u32,
     enabled: bool,
     comment: String,
+    /// Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+    limit_mib: Option<u32>,
     /// De cuándo son los discos de la réplica; sin ella, aún no hay ninguna entera.
     last_ok_at: Option<i64>,
     took_ms: Option<i64>,
@@ -82,6 +85,9 @@ struct ReplicaRequest {
     enabled: bool,
     #[serde(default)]
     comment: String,
+    /// Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+    #[serde(default)]
+    limit_mib: Option<u32>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -117,6 +123,7 @@ fn check(req: &ReplicaRequest) -> Result<(), ApiError> {
             message,
         });
     }
+    errs.extend(options::limit_error("limit_mib", req.limit_mib));
     if errs.is_empty() {
         Ok(())
     } else {
@@ -153,7 +160,7 @@ async fn views(s: &AppState) -> Result<Vec<Replica>, ApiError> {
     let mut all: Vec<Replica> = sqlx::query_as(
         "SELECT r.instance_id, i.name AS instance_name, i.node_id AS source,
                 (SELECT name FROM nodes WHERE id = i.node_id) AS source_name, r.node_id, n.name AS node_name,
-                r.every_min, r.enabled, r.comment, r.last_ok_at, r.took_ms, r.bytes, r.error
+                r.every_min, r.enabled, r.comment, r.limit_mib, r.last_ok_at, r.took_ms, r.bytes, r.error
          FROM replicas r JOIN instances i ON i.id = r.instance_id JOIN nodes n ON n.id = r.node_id
          WHERE r.removed = 0 ORDER BY i.name",
     )
@@ -236,8 +243,8 @@ async fn create_replica(
     }
     // Si se quitó de ese nodo y su copia sigue allí, sirve de punto de partida.
     sqlx::query(
-        "INSERT OR REPLACE INTO replicas (instance_id, node_id, every_min, enabled, comment, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO replicas (instance_id, node_id, every_min, enabled, comment, created_at, limit_mib)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&sid)
     .bind(&req.node_id)
@@ -245,6 +252,7 @@ async fn create_replica(
     .bind(req.options.enabled)
     .bind(req.options.comment.trim())
     .bind(now())
+    .bind(req.options.limit_mib)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -268,11 +276,12 @@ async fn update_replica(
     u.require(Priv::SysModify, None)?;
     check(&req)?;
     sqlx::query(
-        "UPDATE replicas SET every_min = ?, enabled = ?, comment = ? WHERE instance_id = ? AND removed = 0",
+        "UPDATE replicas SET every_min = ?, enabled = ?, comment = ?, limit_mib = ? WHERE instance_id = ? AND removed = 0",
     )
     .bind(req.every_min)
     .bind(req.enabled)
     .bind(req.comment.trim())
+    .bind(req.limit_mib)
     .bind(vm.to_string())
     .execute(&s.pool)
     .await?;
@@ -447,12 +456,21 @@ async fn copy(
                 Err(e) => warn!(%vm, "réplica: no se puede comparar y viaja entera: {e:#}"),
             }
         }
+        let own: Option<Option<u32>> = sqlx::query_scalar(
+            "SELECT limit_mib FROM replicas WHERE instance_id = ? AND node_id = ?",
+        )
+        .bind(vm.to_string())
+        .bind(to)
+        .fetch_optional(&s.pool)
+        .await?;
+        let limit = options::limit(&s.pool, Copies::Migration, own.flatten()).await?;
         for file in manifest.files() {
             let log = Progress::Log(format!("mandando {file}"));
             let _ = progress.send(log).await;
             let file = format!("{REPLICA_PREFIX}{file}");
             let (size, data) = src.read_vm_file(vm, &file).await?;
-            dest.write_vm_file(vm, &file, data, size).await?;
+            dest.write_vm_file(vm, &file, options::paced(data, limit), size)
+                .await?;
         }
         // El último: dice que lo demás está.
         let size = json.len() as u64;

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.59.0"
+version = "0.60.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 
@@ -28,6 +28,7 @@ hmac = "0.13"
 sha1 = "0.11"
 data-encoding = "2"
 qrcodegen = "1.8"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "aws-lc-rs", "rustls-platform-verifier"] }
 reqwest = { version = "0.13", features = ["json", "stream", "query"] }
 rtnetlink = "0.24"
 serde = { version = "1", features = ["derive"] }

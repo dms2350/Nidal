@@ -2,10 +2,13 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type Instance, type Options } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import ProxySettings from '#lib/components/ProxySettings.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { options } from '#lib/options.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
+
+	const LIMITS = ['general', 'backup', 'restore', 'migration', 'move_disks'] as const;
 
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
@@ -17,6 +20,7 @@
 	let mac = $state('');
 	let colors = $state<Record<string, string>>({});
 	let tags = $state.raw<string[]>([]);
+	let limits = $state<Partial<Options["limits"] & {}>>({});
 
 	let editable = $derived(can('Sys.Modify'));
 
@@ -25,6 +29,7 @@
 		notice = o.login_notice ?? '';
 		mac = o.mac_prefix ?? '';
 		colors = { ...o.tag_colors };
+		limits = { ...o.limits };
 	}
 
 	onMount(async () => {
@@ -45,7 +50,7 @@
 		done = false;
 		fieldErr = {};
 		try {
-			show(await api<Options>('PUT', '/api/options', { login_notice: notice, mac_prefix: mac, tag_colors: colors }));
+			show(await api<Options>('PUT', '/api/options', { login_notice: notice, mac_prefix: mac, tag_colors: colors, limits }));
 			done = true;
 		} catch (e) {
 			if (e instanceof ApiError && e.fields.length) fieldErr = Object.fromEntries(e.fields.map((f) => [f.field, f.message]));
@@ -92,6 +97,19 @@
 			{/each}
 			{@render problem('tag_colors')}
 		</fieldset>
+		<fieldset aria-describedby="o-limits-help">
+			<legend class="text-sm font-medium">{t('opt.limits')}</legend>
+			<p id="o-limits-help" class="mt-1 text-xs text-slate-600">{t('opt.limitsHelp')}</p>
+			<div class="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
+				{#each LIMITS as k (k)}
+					<div>
+						<label for="o-limit-{k}" class="mb-1 block text-sm">{t(`opt.limit.${k}`)}</label>
+						<input id="o-limit-{k}" type="number" min="0" max="100000" class="input" readonly={!editable} placeholder={t(k === 'general' ? 'opt.noLimit' : 'opt.asGeneral')} bind:value={limits[k]} aria-invalid={!!fieldErr[`limits.${k}`]} />
+						{@render problem(`limits.${k}`)}
+					</div>
+				{/each}
+			</div>
+		</fieldset>
 		{#if editable}
 			<div class="flex items-center gap-3">
 				<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
@@ -99,6 +117,7 @@
 			</div>
 		{/if}
 	</form>
+	<ProxySettings />
 {:else if !error}
 	<p>{t('layout.loading')}</p>
 {/if}

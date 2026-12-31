@@ -218,8 +218,12 @@ async fn run_task(
             store,
             file,
             skip,
+            limit,
         } => {
-            return Ok(Some(node.backup(id, &store, &file, None, &skip, p).await?));
+            return Ok(Some(
+                node.backup(id, &store, &file, None, &skip, limit, p)
+                    .await?,
+            ));
         }
         Task::BackupIncremental {
             id,
@@ -227,9 +231,10 @@ async fn run_task(
             file,
             chain,
             skip,
+            limit,
         } => {
             return Ok(Some(
-                node.backup(id, &store, &file, Some(&chain), &skip, p)
+                node.backup(id, &store, &file, Some(&chain), &skip, limit, p)
                     .await?,
             ));
         }
@@ -239,13 +244,17 @@ async fn run_task(
             store,
             file,
             data_disks,
+            limit,
         } => {
-            node.restore_backup(id, &store, &file, &data_disks, p)
+            node.restore_backup(id, &store, &file, &data_disks, limit, p)
                 .await?
         }
-        Task::BackupToImage { store, file, name } => {
-            node.backup_to_image(&store, &file, &name, p).await?
-        }
+        Task::BackupToImage {
+            store,
+            file,
+            name,
+            limit,
+        } => node.backup_to_image(&store, &file, &name, limit, p).await?,
         Task::VerifyBackup {
             store,
             file,
@@ -263,7 +272,9 @@ async fn run_task(
         Task::ReplicaApply(id) => node.replica_apply(id, p).await?,
         Task::ReplicaAdopt(spec) => node.replica_adopt(&spec, p).await?,
         Task::CloneDisk { id, image } => node.clone_disk(id, &image, p).await?,
-        Task::MoveDisks { id, store } => node.move_disks(id, store.as_deref(), p).await?,
+        Task::MoveDisks { id, store, limit } => {
+            node.move_disks(id, store.as_deref(), limit, p).await?
+        }
         Task::CloneVmFiles { src, id, linked } => node.clone_vm_files(src, id, linked, p).await?,
     }
     Ok(None)
@@ -412,7 +423,12 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::ReleaseInstance(id) => v(node.release_instance(id).await?)?,
         Call::AdoptInstance(s) => v(node.adopt_instance(&s).await?)?,
         Call::StartIncoming(s) | Call::StartIncomingTpm(s) => v(node.start_incoming(&s).await?)?,
-        Call::MigrateTo { id, host, port } => v(node.migrate_to(id, host, port).await?)?,
+        Call::MigrateTo {
+            id,
+            host,
+            port,
+            limit,
+        } => v(node.migrate_to(id, host, port, limit).await?)?,
         Call::MigrationStatus(id) => v(node.migration_status(id).await?)?,
         Call::Observe(id) => v(node.observe(id).await?)?,
         Call::ListLive => v(node.list_live().await?)?,
@@ -475,6 +491,7 @@ async fn dispatch(node: &dyn NodeApi, c: Call) -> anyhow::Result<Value> {
         Call::ReplicaSent { id, keep } => v(node.replica_sent(id, keep).await?)?,
         Call::ReplicaMark(id) => v(node.replica_mark(id).await?)?,
         Call::ReplicaDelete(id) => v(node.replica_delete(id).await?)?,
+        Call::SetProxy(proxy) => v(node.set_proxy(proxy.as_ref()).await?)?,
         Call::UnmountBackupStore(name) => v(node.unmount_backup_store(&name).await?)?,
     })
 }
@@ -745,6 +762,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let node = Arc::new(Agent::new(dir.path().join("data"), dir.path().join("run")));
         let task = Task::BackupToImage {
+            limit: None,
             store: "local".into(),
             file: "no-existe.qcow2".into(),
             name: "x.qcow2".into(),

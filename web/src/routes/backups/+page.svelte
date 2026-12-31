@@ -35,6 +35,7 @@
 	let daily = $state(0);
 	let weekly = $state(0);
 	let monthly = $state(0);
+	let limit = $state<number | null>(null);
 	let enabled = $state(true);
 	let incremental = $state(false);
 	let verify = $state(false);
@@ -146,6 +147,7 @@
 		daily = j?.keep_daily ?? 0;
 		weekly = j?.keep_weekly ?? 0;
 		monthly = j?.keep_monthly ?? 0;
+		limit = j?.limit_mib ?? null;
 		enabled = j?.enabled ?? true;
 		incremental = j?.incremental ?? false;
 		verify = j?.verify ?? false;
@@ -157,7 +159,7 @@
 		e.preventDefault();
 		error = null;
 		fieldErr = {};
-		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, keep_daily: daily, keep_weekly: weekly, keep_monthly: monthly, enabled, store: jstore, incremental, verify };
+		const body = { name, days: [...days].sort(), time, instances: picked, keep_last: keep, keep_daily: daily, keep_weekly: weekly, keep_monthly: monthly, enabled, store: jstore, incremental, verify, limit_mib: limit };
 		try {
 			if (editId) await api('PUT', `/api/backup-jobs/${editId}`, body);
 			else await api('POST', '/api/backup-jobs', body);
@@ -323,6 +325,12 @@
 			</div>
 		</div>
 		<p class="text-sm text-slate-600">{t('bk.keepHelp')}</p>
+		<div class="max-w-sm">
+			<label for="jlimit" class="mb-1 block text-sm font-medium">{t('limit.task')}</label>
+			<input id="jlimit" type="number" min="0" max="100000" class="input" placeholder={t('limit.asCenter')} bind:value={limit} aria-describedby="jlimit-help" aria-invalid={!!fieldErr.limit_mib} />
+			<p id="jlimit-help" class="mt-1 text-xs text-slate-600">{t('limit.help')}</p>
+			{#if fieldErr.limit_mib}<p class="mt-1 text-sm text-red-400">{fieldErr.limit_mib}</p>{/if}
+		</div>
 		<fieldset>
 			<legend class="mb-1 text-sm font-medium">{t('bk.days')}</legend>
 			<div class="flex flex-wrap gap-3">

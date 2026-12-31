@@ -1522,6 +1522,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -2137,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-agent"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2145,12 +2146,14 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "hyper",
+ "hyper-rustls",
  "hyper-util",
  "insta",
  "libc",
  "nidal-common",
  "reqwest",
  "rtnetlink",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2165,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-cli"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2181,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-common"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2196,7 +2199,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-control"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2234,7 +2237,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-installer"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "insta",
@@ -2248,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "nidal-server"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "axum",

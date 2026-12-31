@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use nidal_common::{ImageError, Progress, S3Store};
+use nidal_common::{ImageError, Limit, Progress, S3Store};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -69,6 +69,13 @@ async fn rclone(
     if aws {
         // Los buckets de AWS con las ACL desactivadas, lo normal, no admiten otra.
         cmd.env("RCLONE_S3_ACL", "bucket-owner-full-control");
+    }
+    if let Some(p) = nidal_common::proxy_for(&t.endpoint).await
+        && let Ok(url) = p.url()
+    {
+        cmd.env("HTTPS_PROXY", &url)
+            .env("HTTP_PROXY", &url)
+            .env("NO_PROXY", "");
     }
     let mut child = cmd
         .spawn()
@@ -158,6 +165,11 @@ pub async fn check(s3: &S3Store) -> Result<(), StorageError> {
     }
 }
 
+/// Sin unidad, rclone lo toma por KiB.
+fn bwlimit(limit: Limit) -> String {
+    format!("--bwlimit={}B", limit.unwrap_or(0))
+}
+
 const ONLY: [&str; 2] = ["--files-from-raw", "-"];
 
 #[derive(Deserialize)]
@@ -183,6 +195,7 @@ pub async fn upload(
     s3: &S3Store,
     dir: &Path,
     file: &str,
+    limit: Limit,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     struct Undo(Option<(S3Store, String)>);
@@ -206,6 +219,7 @@ pub async fn upload(
         &remote(s3),
         ONLY[0],
         ONLY[1],
+        &bwlimit(limit),
     ];
     rclone(s3, &args, &names.join("\n"), Some(progress)).await?;
     undo.0 = None;
@@ -229,6 +243,7 @@ pub async fn download(
     dir: &Path,
     mut names: Vec<String>,
     chain: bool,
+    limit: Limit,
     progress: &mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     while !names.is_empty() {
@@ -239,6 +254,7 @@ pub async fn download(
             &dir.to_string_lossy(),
             ONLY[0],
             ONLY[1],
+            &bwlimit(limit),
         ];
         rclone(s3, &args, &names.join("\n"), Some(progress)).await?;
         let mut bases = vec![];

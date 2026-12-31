@@ -2,6 +2,8 @@
 
 mod model;
 mod node;
+mod pace;
+mod proxy;
 mod remote;
 mod validate;
 
@@ -11,6 +13,8 @@ pub use node::{
     ReplicaDisk, ReplicaManifest, S3Store, S3Target, SECURE_VARS, ShutdownTimeout, StaleRam,
     TPM_STATE, VM_STATE_FILES, backup_disk_file, backup_state_file, is_vm_file,
 };
+pub use pace::{Limit, Pace};
+pub use proxy::{Proxy, proxy, proxy_for, set_proxy};
 pub use remote::{
     CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleQuery, IMAGE_PATH, IMPORT_PATH,
     ISO_PATH, ImageQuery, RemoteError, TASK_PATH, Task, TaskLine, UploadQuery, VM_FILE_PATH,

@@ -216,9 +216,10 @@ async fn send(server: &Server, samples: &[Sample]) -> anyhow::Result<()> {
                 .map_err(|()| anyhow::anyhow!("dirección no válida"))?
                 .pop_if_empty()
                 .extend(["api", "v2", "write"]);
-            let res = reqwest::Client::builder()
-                // La clave no se va detrás de una redirección.
-                .redirect(reqwest::redirect::Policy::none())
+            let proxy = nidal_common::proxy_for(&server.address).await;
+            // La clave no se va detrás de una redirección.
+            let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+            let res = super::about::through(client, proxy)?
                 .build()?
                 .post(url)
                 .query(&[

@@ -12,7 +12,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::auth::AuthUser;
-use nidal_common::VERSION;
+use nidal_common::{Proxy, VERSION};
 
 use crate::AppState;
 use crate::error::ApiError;
@@ -58,6 +58,11 @@ impl UpdateCheck {
         *self.cache.lock().await = Some((Instant::now(), r));
     }
 
+    /// La próxima vez se vuelve a preguntar.
+    pub async fn forget(&self) {
+        *self.cache.lock().await = None;
+    }
+
     async fn latest(&self) -> Option<Release> {
         // El cerrojo se mantiene durante la consulta: peticiones simultáneas no la repiten.
         let mut cache = self.cache.lock().await;
@@ -82,12 +87,25 @@ impl UpdateCheck {
     }
 }
 
+/// `client`, con el proxy de salida si lo hay.
+pub(crate) fn through(
+    client: reqwest::ClientBuilder,
+    proxy: Option<Proxy>,
+) -> reqwest::Result<reqwest::ClientBuilder> {
+    let Some(p) = proxy else { return Ok(client) };
+    let mut out = reqwest::Proxy::all(&p.address)?;
+    if !p.username.is_empty() {
+        out = out.basic_auth(&p.username, &p.password);
+    }
+    Ok(client.proxy(out))
+}
+
 async fn fetch() -> anyhow::Result<Release> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
-        .user_agent(format!("nidal/{VERSION}"))
-        .build()?;
-    Ok(client
+        .user_agent(format!("nidal/{VERSION}"));
+    Ok(through(client, nidal_common::proxy())?
+        .build()?
         .get(LATEST_URL)
         .header("Accept", "application/vnd.github+json")
         .send()

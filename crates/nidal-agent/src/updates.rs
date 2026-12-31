@@ -5,9 +5,12 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use anyhow::bail;
-use nidal_common::{HostUpdates, PackageUpdate, UpdateAction, UpdateState};
+use nidal_common::{HostUpdates, PackageUpdate, Proxy, UpdateAction, UpdateState};
+use tokio::io::AsyncWriteExt;
 
+use crate::backup::Temp;
 use crate::services::{loaded, run};
+use crate::storage::ignore_missing;
 use crate::upgrade;
 
 const UNIT: &str = "nidal-apt";
@@ -74,6 +77,40 @@ pub async fn list() -> anyhow::Result<HostUpdates> {
     })
 }
 
+/// Ajustes de apt con el proxy de Nidal. Los de `/etc/apt` mandan sobre ellos.
+const APT_PROXY: &str = "apt-proxy.conf";
+
+/// Deja el proxy donde lo leen los apt que lanza Nidal, solo para root: en su unidad lo vería cualquiera.
+pub async fn set_proxy(data_dir: &Path, proxy: Option<&Proxy>) -> anyhow::Result<()> {
+    let path = data_dir.join(APT_PROXY);
+    let Some(proxy) = proxy else {
+        return Ok(ignore_missing(tokio::fs::remove_file(&path).await)?);
+    };
+    let url = proxy.url()?;
+    let conf = format!("Acquire::http::Proxy \"{url}\";\nAcquire::https::Proxy \"{url}\";\n");
+    if tokio::fs::read_to_string(&path).await.ok().as_ref() == Some(&conf) {
+        return Ok(());
+    }
+    let tmp = Temp::new(data_dir, APT_PROXY);
+    let mut new = tokio::fs::OpenOptions::new();
+    let mut f = new
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp.0)
+        .await?;
+    f.write_all(conf.as_bytes()).await?;
+    f.sync_all().await?;
+    Ok(tokio::fs::rename(&tmp.0, &path).await?)
+}
+
+/// Lo que hay que pasar a `systemd-run` para que apt use el proxy, si lo hay.
+pub fn apt_env(data_dir: &Path) -> Option<String> {
+    let path = data_dir.join(APT_PROXY);
+    path.exists()
+        .then(|| format!("--setenv=APT_CONFIG={}", path.display()))
+}
+
 /// ¿Hay un apt de Nidal en marcha, el de Debian o el del propio Nidal?
 pub async fn busy() -> anyhow::Result<bool> {
     let units = loaded(&[SERVICE, upgrade::SERVICE]).await?;
@@ -81,7 +118,7 @@ pub async fn busy() -> anyhow::Result<bool> {
 }
 
 /// Vuelve en cuanto apt arranca; cómo va, en `list` y en el registro.
-pub async fn start(action: UpdateAction) -> anyhow::Result<()> {
+pub async fn start(data_dir: &Path, action: UpdateAction) -> anyhow::Result<()> {
     if busy().await? {
         bail!("ya hay una actualización en curso");
     }
@@ -93,11 +130,10 @@ pub async fn start(action: UpdateAction) -> anyhow::Result<()> {
         "--quiet",
         "--description=Actualizaciones de Debian",
         "--setenv=DEBIAN_FRONTEND=noninteractive",
-        "--",
-        "apt-get",
-        "-y",
-        "-q",
     ];
+    let proxy = apt_env(data_dir);
+    args.extend(proxy.as_deref());
+    args.extend(["--", "apt-get", "-y", "-q"]);
     args.extend(upgrade::APT_OPTIONS);
     match action {
         // Sin esto, un repositorio que no responde solo sería un aviso.
@@ -122,6 +158,29 @@ mod tests {
         for s in ["active", "activating", "deactivating"] {
             assert_eq!(with(s), UpdateState::Running, "{s}");
         }
+    }
+
+    #[tokio::test]
+    async fn only_root_reads_the_proxy_of_apt() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(apt_env(tmp.path()), None);
+        let proxy = Proxy {
+            address: "http://proxy.lan:3128".into(),
+            username: "ana".into(),
+            password: "a\"b;@ñ".into(),
+        };
+        set_proxy(tmp.path(), Some(&proxy)).await.unwrap();
+        let path = tmp.path().join(APT_PROXY);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let conf = std::fs::read_to_string(&path).unwrap();
+        let url = "http://ana:a%22b%3B%40%C3%B1@proxy.lan:3128/";
+        assert!(conf.contains(&format!("https::Proxy \"{url}\";")), "{conf}");
+        let env = apt_env(tmp.path()).unwrap();
+        assert!(env.ends_with(APT_PROXY) && !env.contains("ana"), "{env}");
+        set_proxy(tmp.path(), None).await.unwrap();
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
     }
 
     #[test]

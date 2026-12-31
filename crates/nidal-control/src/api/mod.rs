@@ -21,6 +21,7 @@ pub mod node;
 pub mod notes;
 pub mod notify;
 pub mod options;
+pub mod proxy;
 pub mod quota;
 pub mod replicas;
 pub mod snapshots;
@@ -54,6 +55,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(quota::routes())
         .merge(console::routes())
         .merge(options::routes())
+        .merge(proxy::routes())
         .merge(join::routes())
         .merge(certificate::routes())
         .merge(metric_servers::routes())

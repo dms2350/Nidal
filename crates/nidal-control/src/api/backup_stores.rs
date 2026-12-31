@@ -743,10 +743,12 @@ async fn delete_store(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Monta en cada nodo los almacenes NFS y le da los S3 (el agente no hace nada si ya los tiene), y le
+/// Da a cada nodo el proxy de salida, monta en él los almacenes NFS y le da los S3 (el agente no hace nada si ya los tiene), y le
 /// quita los desactivados. Un fallo se registra y no corta: las copias a ese almacén fallarán con «no
 /// está montado». Devuelve los que no se pueden usar, también los desactivados: (nodo, almacén).
 pub async fn mount_all(s: &AppState) -> Result<HashSet<(String, String)>, ApiError> {
+    // Antes que los S3, que pueden necesitarlo.
+    super::proxy::give(s).await?;
     let mut failed = HashMap::new();
     let mut unmounted = HashSet::new();
     for StoreRow { name, .. } in rows(s).await? {

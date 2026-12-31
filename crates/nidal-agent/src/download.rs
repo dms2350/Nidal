@@ -5,24 +5,38 @@
 //! rechaza cualquier nombre que apunte a una dirección no pública (se conecta a lo comprobado,
 //! sin ventana para *DNS rebinding*), las redirecciones se vuelven a comprobar y se ignora el
 //! proxy del entorno.
+//!
+//! Con el proxy de las opciones, lo mismo: el nombre se resuelve y se comprueba aquí, y al proxy solo se le
+//! pide un túnel a esa IP. Si lo resolviera él, un nombre que apunte a la red interna serviría para entrar.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt;
+use hyper::Uri;
+use hyper::http::{Request, header};
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use nidal_common::{
-    DownloadSpec, ImageError, Progress, VERSION, is_iso_name, is_public_ip, validate_download_url,
+    DownloadSpec, ImageError, Progress, Proxy, VERSION, is_iso_name, is_public_ip,
+    validate_download_url,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::{Attempt, Policy};
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use crate::storage::{self, Partial, StorageError};
 
 const MAX_REDIRECTS: usize = 5;
 const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
@@ -45,15 +59,19 @@ pub enum DownloadError {
 /// `reqwest::Error` solo muestra "error sending request"; la causa (p. ej. el resolver) va en la cadena.
 impl From<reqwest::Error> for DownloadError {
     fn from(e: reqwest::Error) -> Self {
-        let mut msg = e.to_string();
-        let mut source = std::error::Error::source(&e);
-        while let Some(s) = source {
-            msg.push_str(": ");
-            msg.push_str(&s.to_string());
-            source = std::error::Error::source(s);
-        }
-        DownloadError::Http(msg)
+        DownloadError::Http(chain(&e))
     }
+}
+
+fn chain(e: &dyn std::error::Error) -> String {
+    let mut msg = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        msg.push_str(": ");
+        msg.push_str(&s.to_string());
+        source = s.source();
+    }
+    msg
 }
 
 impl From<ImageError> for DownloadError {
@@ -63,21 +81,24 @@ impl From<ImageError> for DownloadError {
 }
 
 /// Resuelve con el sistema y falla si alguna dirección no es pública.
+async fn public_addrs(host: &str, port: u16) -> Result<Vec<SocketAddr>, DownloadError> {
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await?.collect();
+    if let Some(bad) = addrs.iter().find(|a| !is_public_ip(a.ip())) {
+        return Err(DownloadError::Blocked(format!(
+            "{host} resuelve a {} (no es una dirección pública)",
+            bad.ip()
+        )));
+    }
+    Ok(addrs)
+}
+
 struct PublicOnly;
 
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let addrs: Vec<SocketAddr> =
-                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            if let Some(bad) = addrs.iter().find(|a| !is_public_ip(a.ip())) {
-                return Err(DownloadError::Blocked(format!(
-                    "{host} resuelve a {} (no es una dirección pública)",
-                    bad.ip()
-                ))
-                .into());
-            }
+            let addrs = public_addrs(&host, 0).await?;
             Ok(Box::new(addrs.into_iter()) as Addrs)
         })
     }
@@ -119,14 +140,118 @@ fn check_redirect(attempt: Attempt<'_>, allow_private: bool) -> reqwest::redirec
 fn client(allow_private: bool) -> Result<reqwest::Client, reqwest::Error> {
     let mut b = reqwest::Client::builder()
         .no_proxy()
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(60))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
         .user_agent(format!("nidal/{VERSION}"))
         .redirect(Policy::custom(move |a| check_redirect(a, allow_private)));
     if !allow_private {
         b = b.dns_resolver(PublicOnly);
     }
     b.build()
+}
+
+/// Conexión con `to`, ya comprobado, a través del proxy.
+async fn tunnel(proxy: &Proxy, to: SocketAddr) -> Result<TcpStream, DownloadError> {
+    let fail = |e: String| DownloadError::Http(format!("proxy {}: {e}", proxy.address));
+    let url = reqwest::Url::parse(&proxy.address).map_err(|e| fail(e.to_string()))?;
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    let port = url.port_or_known_default().unwrap_or(80);
+    let open = async {
+        let mut c = TcpStream::connect((host, port)).await?;
+        let mut ask = format!("CONNECT {to} HTTP/1.1\r\nHost: {to}\r\n");
+        if !proxy.username.is_empty() {
+            let who = STANDARD.encode(format!("{}:{}", proxy.username, proxy.password));
+            ask += &format!("Proxy-Authorization: Basic {who}\r\n");
+        }
+        c.write_all(format!("{ask}\r\n").as_bytes()).await?;
+        // De uno en uno: lo que venga detrás ya es del destino.
+        let mut head = vec![];
+        while !head.ends_with(b"\r\n\r\n") {
+            if head.len() == 8 << 10 {
+                return Err(std::io::Error::other("respuesta demasiado larga"));
+            }
+            head.push(c.read_u8().await?);
+        }
+        std::io::Result::Ok((c, head))
+    };
+    let (c, head) = match timeout(CONNECT_TIMEOUT, open).await {
+        Ok(r) => r.map_err(|e| fail(e.to_string()))?,
+        Err(_) => return Err(fail("no contesta".into())),
+    };
+    let head = String::from_utf8_lossy(&head);
+    let first = head.lines().next().unwrap_or_default();
+    match first.split(' ').nth(1).unwrap_or_default() {
+        s if s.len() == 3 && s.starts_with('2') => Ok(c),
+        "407" => Err(fail("no acepta el usuario o la contraseña".into())),
+        s => Err(fail(format!(
+            "no deja conectar con {to} (respuesta {})",
+            s.chars().take(3).collect::<String>()
+        ))),
+    }
+}
+
+/// `GET` a través del proxy, siguiendo redirecciones: cada salto se resuelve y se comprueba aquí.
+async fn get_through(
+    proxy: Proxy,
+    mut url: reqwest::Url,
+) -> Result<reqwest::Response, DownloadError> {
+    let connect = tower::service_fn(move |to: Uri| {
+        let proxy = proxy.clone();
+        async move {
+            let host = to.host().unwrap_or_default().trim_matches(['[', ']']);
+            let https = to.scheme_str() == Some("https");
+            let port = to.port_u16().unwrap_or(if https { 443 } else { 80 });
+            let mut addrs = public_addrs(host, port).await.map_err(|e| match e {
+                DownloadError::Io(e) => DownloadError::Http(format!(
+                    "este nodo no encuentra {host}, y con un proxy también tiene que comprobar su dirección: {e}"
+                )),
+                e => e,
+            })?;
+            // Muchos proxies no salen por IPv6.
+            addrs.sort_by_key(SocketAddr::is_ipv6);
+            let mut last = DownloadError::Http(format!("{host} no tiene ninguna dirección"));
+            for addr in addrs {
+                match tunnel(&proxy, addr).await {
+                    Ok(c) => return Ok(TokioIo::new(c)),
+                    Err(e) => last = e,
+                }
+            }
+            Err(last)
+        }
+    });
+    let https = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_provider_and_platform_verifier(rustls::crypto::aws_lc_rs::default_provider())
+        .map_err(|e| DownloadError::Http(e.to_string()))?
+        .https_or_http()
+        .enable_http1()
+        .wrap_connector(connect);
+    let client = Client::builder(TokioExecutor::new()).build::<_, reqwest::Body>(https);
+    let mut hops = 0;
+    loop {
+        url.set_fragment(None);
+        let req = Request::get(url.as_str())
+            .header(header::USER_AGENT, format!("nidal/{VERSION}"))
+            .body(reqwest::Body::default())
+            .map_err(|e| DownloadError::Invalid(e.to_string()))?;
+        let res = timeout(READ_TIMEOUT, client.request(req))
+            .await
+            .map_err(|_| DownloadError::Http(format!("{url} no contesta")))?
+            .map_err(|e| DownloadError::Http(chain(&e)))?;
+        let next = match res.status().as_u16() {
+            301 | 302 | 303 | 307 | 308 => res.headers().get(header::LOCATION),
+            _ => None,
+        };
+        let Some(next) = next else {
+            return Ok(res.map(reqwest::Body::wrap).into());
+        };
+        let next = next.to_str().ok().and_then(|n| url.join(n).ok());
+        url = next.ok_or_else(|| DownloadError::Invalid("redirección no válida".into()))?;
+        hops += 1;
+        redirect_verdict(hops, &url, false)?;
+        // No van a ninguna parte: los pone quien redirige.
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+    }
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -176,7 +301,15 @@ pub async fn download(
     let _ = progress
         .send(Progress::Log(format!("descargando {url}")))
         .await;
-    let res = client(spec.allow_private)?.get(url).send().await?;
+    let proxy = if spec.allow_private {
+        nidal_common::proxy_for(url.as_str()).await
+    } else {
+        nidal_common::proxy()
+    };
+    let res = match proxy {
+        Some(proxy) => get_through(proxy, url).await?,
+        None => client(spec.allow_private)?.get(url).send().await?,
+    };
     if !res.status().is_success() {
         return Err(DownloadError::Status(res.status().as_u16()));
     }
@@ -195,7 +328,10 @@ pub async fn download(
         .await?;
     let (mut got, mut hasher, mut last) = (0u64, Sha256::new(), Instant::now());
     let mut stream = res.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    while let Some(chunk) = timeout(READ_TIMEOUT, stream.next())
+        .await
+        .map_err(|_| DownloadError::Http("la descarga se ha parado".into()))?
+    {
         let chunk = chunk?;
         got += chunk.len() as u64;
         if got > spec.max_bytes {
@@ -438,6 +574,106 @@ mod tests {
         let r = tokio::time::timeout(Duration::from_millis(800), fut).await;
         assert!(r.is_err(), "debería seguir descargando");
         assert!(images(tmp.path()).is_empty(), "{:?}", images(tmp.path()));
+    }
+
+    /// Un proxy que apunta lo que le piden y lleva todos los túneles a `to`.
+    async fn fake_proxy(to: SocketAddr, answer: &'static str) -> (Proxy, mpsc::Receiver<String>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = Proxy {
+            address: format!("http://{}", l.local_addr().unwrap()),
+            username: "ana".into(),
+            password: "se:creto".into(),
+        };
+        let (tx, rx) = mpsc::channel(16);
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                let mut head = vec![];
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(c.read_u8().await.unwrap());
+                }
+                tx.send(String::from_utf8(head).unwrap()).await.unwrap();
+                c.write_all(format!("HTTP/1.1 {answer}\r\n\r\n").as_bytes())
+                    .await
+                    .unwrap();
+                if answer.starts_with('2') {
+                    let mut up = TcpStream::connect(to).await.unwrap();
+                    tokio::spawn(async move {
+                        let _ = tokio::io::copy_bidirectional(&mut c, &mut up).await;
+                    });
+                }
+            }
+        });
+        (proxy, rx)
+    }
+
+    #[tokio::test]
+    async fn the_proxy_only_gets_checked_public_addresses() {
+        let to = |url: &'static str| {
+            get(move || async move {
+                (
+                    StatusCode::FOUND,
+                    [(LOCATION, HeaderValue::from_static(url))],
+                )
+            })
+        };
+        let web = serve(
+            Router::new()
+                .route("/x.iso", get(|| async { "hola" }))
+                .route("/ok", to("/x.iso"))
+                .route("/ip", to("http://169.254.169.254/latest"))
+                .route("/nombre", to("http://localhost/x.iso"))
+                .route("/otro", to("ftp://1.1.1.1/x.iso"))
+                .route("/vueltas", to("/vueltas")),
+        )
+        .await;
+        let u = |s: &str| s.parse::<reqwest::Url>().unwrap();
+        let (proxy, mut asked) = fake_proxy(web, "200 OK").await;
+        let res = get_through(proxy.clone(), u("http://1.1.1.1/ok"))
+            .await
+            .unwrap();
+        assert_eq!(res.text().await.unwrap(), "hola");
+        let head = asked.recv().await.unwrap();
+        assert!(
+            head.starts_with("CONNECT 1.1.1.1:80 HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert!(head.contains("Basic YW5hOnNlOmNyZXRv\r\n"), "{head}");
+        while asked.try_recv().is_ok() {}
+
+        // Ni directamente ni tras una redirección: el proxy no recibe nada de esos destinos.
+        for url in [
+            "http://127.0.0.1/x",
+            "http://localhost/x",
+            "http://[::1]/x",
+            "https://10.0.0.1/x",
+        ] {
+            let e = get_through(proxy.clone(), u(url)).await.unwrap_err();
+            assert!(
+                e.to_string().contains("no es una dirección pública"),
+                "{url}: {e}"
+            );
+        }
+        assert!(asked.try_recv().is_err());
+        for path in ["ip", "nombre", "otro", "vueltas"] {
+            let url = u(&format!("http://1.1.1.1/{path}"));
+            get_through(proxy.clone(), url).await.unwrap_err();
+        }
+        while let Ok(head) = asked.try_recv() {
+            assert!(head.starts_with("CONNECT 1.1.1.1:80 "), "{head}");
+        }
+
+        // Un proxy que se niega: se dice, sin su contraseña.
+        for (answer, why) in [
+            ("403 Forbidden", "no deja conectar con 1.1.1.1:443"),
+            ("407 No", "contraseña"),
+        ] {
+            let (proxy, _asked) = fake_proxy(web, answer).await;
+            let e = get_through(proxy, u("https://1.1.1.1/"))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(why) && !e.contains("creto"), "{e}");
+        }
     }
 
     #[test]

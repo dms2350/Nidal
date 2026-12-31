@@ -22,6 +22,7 @@
 	let every = $state(15);
 	let enabled = $state(true);
 	let comment = $state('');
+	let limit = $state<number | null>(null);
 	let fieldErr = $state<Record<string, string>>({});
 
 	let free = $derived(vms.filter((v) => v.store === 'local' && !v.template && !replicas.some((r) => r.instance_id === v.id)));
@@ -48,6 +49,7 @@
 		every = x?.every_min ?? 15;
 		enabled = x?.enabled ?? true;
 		comment = x?.comment ?? '';
+		limit = x?.limit_mib ?? null;
 		fieldErr = {};
 		if (x) form?.scrollIntoView({ block: 'nearest' });
 	}
@@ -69,7 +71,7 @@
 	function save(e: SubmitEvent) {
 		e.preventDefault();
 		act(async () => {
-			const body = { every_min: every, enabled, comment };
+			const body = { every_min: every, enabled, comment, limit_mib: limit };
 			if (editing) await api('PUT', `/api/replicas/${editing.instance_id}`, body);
 			else await api('POST', '/api/replicas', { ...body, instance_id: vm, node_id: node });
 			edit(null);
@@ -150,6 +152,12 @@
 			<label for="revery" class="mb-1 block text-sm font-medium">{t('rep.everyMin')}</label>
 			<input id="revery" class="input" type="number" min="5" max="10080" required bind:value={every} aria-invalid={!!fieldErr.every_min} />
 			{@render problem('every_min')}
+		</div>
+		<div>
+			<label for="rlimit" class="mb-1 block text-sm font-medium">{t('limit.task')}</label>
+			<input id="rlimit" type="number" min="0" max="100000" class="input" placeholder={t('limit.asCenter')} bind:value={limit} aria-describedby="rlimit-help" aria-invalid={!!fieldErr.limit_mib} />
+			<p id="rlimit-help" class="mt-1 text-xs text-slate-600">{t('limit.help')}</p>
+			{@render problem('limit_mib')}
 		</div>
 		<div class="sm:col-span-3">
 			<label for="rcomment" class="mb-1 block text-sm font-medium">{t('nt.comment')}</label>

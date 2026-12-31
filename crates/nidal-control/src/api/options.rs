@@ -1,11 +1,14 @@
-//! Opciones generales: aviso al entrar, MAC de las tarjetas nuevas y colores de las etiquetas.
+//! Opciones generales: aviso al entrar, MAC de las tarjetas nuevas, colores de las etiquetas y límites de
+//! velocidad de las copias.
 
 use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::State;
-use nidal_common::{DEFAULT_PROJECT_ID, normalize_mac};
+use futures_util::StreamExt;
+use nidal_common::{DEFAULT_PROJECT_ID, FieldError, Limit, Pace, normalize_mac};
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncRead;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -18,11 +21,35 @@ use crate::perm::Priv;
 
 const MAX_NOTICE: usize = 2000;
 const MAX_COLORS: usize = 200;
+/// En MiB/s; el mismo tope que la base de datos.
+const MAX_LIMIT: u32 = 100_000;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_options, put_options))
         .routes(routes!(login_notice))
+}
+
+/// Velocidad máxima de cada tarea, en MiB/s. Vacío en `general`, o 0 donde sea: sin límite. Vacío en los
+/// demás: el general.
+#[derive(Clone, Copy, Default, Serialize, Deserialize, ToSchema)]
+#[serde(default)]
+pub struct Limits {
+    pub general: Option<u32>,
+    pub backup: Option<u32>,
+    pub restore: Option<u32>,
+    /// Migraciones y réplicas.
+    pub migration: Option<u32>,
+    pub move_disks: Option<u32>,
+}
+
+/// Qué se copia: cada cosa tiene su límite.
+#[derive(Clone, Copy)]
+pub enum Copies {
+    Backup,
+    Restore,
+    Migration,
+    Move,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -34,6 +61,7 @@ pub struct Options {
     pub mac_prefix: String,
     /// Color (`#rrggbb`) de las etiquetas que lo tienen.
     pub tag_colors: BTreeMap<String, String>,
+    pub limits: Limits,
 }
 
 impl Default for Options {
@@ -42,16 +70,65 @@ impl Default for Options {
             login_notice: String::new(),
             mac_prefix: "52:54:00".into(),
             tag_colors: BTreeMap::new(),
+            limits: Limits::default(),
         }
     }
 }
 
-async fn load(c: &mut sqlx::SqliteConnection) -> Result<Options, ApiError> {
+async fn read(c: &mut sqlx::SqliteConnection) -> anyhow::Result<Options> {
     let raw: String = sqlx::query_scalar("SELECT options FROM projects WHERE id = ?")
         .bind(DEFAULT_PROJECT_ID.to_string())
         .fetch_one(c)
         .await?;
-    serde_json::from_str(&raw).map_err(|e| ApiError::Internal(format!("opciones guardadas: {e}")))
+    Ok(serde_json::from_str(&raw)?)
+}
+
+async fn load(c: &mut sqlx::SqliteConnection) -> Result<Options, ApiError> {
+    let read = read(c).await;
+    read.map_err(|e| ApiError::Internal(format!("opciones guardadas: {e}")))
+}
+
+/// Límite de una copia de `what`; `own` es el de su tarea, si lo tiene.
+pub async fn limit(
+    pool: &sqlx::SqlitePool,
+    what: Copies,
+    own: Option<u32>,
+) -> anyhow::Result<Limit> {
+    let l = read(&mut *pool.acquire().await?).await?.limits;
+    let kind = match what {
+        Copies::Backup => l.backup,
+        Copies::Restore => l.restore,
+        Copies::Migration => l.migration,
+        Copies::Move => l.move_disks,
+    };
+    let mib = own.or(kind).or(l.general).filter(|l| *l > 0);
+    Ok(mib.map(|l| u64::from(l) << 20))
+}
+
+pub fn limit_error(field: &'static str, limit: Option<u32>) -> Option<FieldError> {
+    limit.filter(|l| *l > MAX_LIMIT).map(|_| FieldError {
+        field,
+        message: format!("como mucho {MAX_LIMIT} MiB/s"),
+    })
+}
+
+/// `data`, que se deja leer a `limit` como mucho.
+pub fn paced(
+    data: Box<dyn AsyncRead + Send + Unpin>,
+    limit: Limit,
+) -> Box<dyn AsyncRead + Send + Unpin> {
+    if limit.is_none() {
+        return data;
+    }
+    let chunks = tokio_util::io::ReaderStream::with_capacity(data, 64 << 10);
+    let slow = futures_util::stream::unfold((chunks, Pace::new(limit)), |(mut s, mut p)| async {
+        let chunk = s.next().await?;
+        if let Ok(c) = &chunk {
+            p.spend(c.len()).await;
+        }
+        Some((chunk, (s, p)))
+    });
+    Box::new(tokio_util::io::StreamReader::new(Box::pin(slow)))
 }
 
 /// MAC nueva que no tiene ninguna otra tarjeta, con el prefijo de las opciones.
@@ -94,7 +171,22 @@ fn check(o: Options) -> Result<Options, ApiError> {
     if o.tag_colors.len() > MAX_COLORS || !o.tag_colors.values().all(|c| color(c)) {
         return Err(validation("tag_colors", "colores como #1d4ed8"));
     }
+    let l = &o.limits;
+    let errs: Vec<_> = [
+        ("limits.general", l.general),
+        ("limits.backup", l.backup),
+        ("limits.restore", l.restore),
+        ("limits.migration", l.migration),
+        ("limits.move_disks", l.move_disks),
+    ]
+    .into_iter()
+    .filter_map(|(field, limit)| limit_error(field, limit))
+    .collect();
+    if !errs.is_empty() {
+        return Err(ApiError::Validation(errs));
+    }
     Ok(Options {
+        limits: o.limits,
         login_notice: notice,
         mac_prefix: mac[..8].to_owned(),
         tag_colors: o.tag_colors,
@@ -148,7 +240,44 @@ mod tests {
     use axum::http::StatusCode;
     use serde_json::json;
 
+    use super::Copies;
     use crate::testutil::{TEST_KEY, TestApp};
+
+    #[tokio::test]
+    async fn each_copy_has_its_limit() {
+        let app = TestApp::new().await;
+        let set = async |limits| {
+            let body = Some(json!({"limits": limits}));
+            assert_eq!(
+                app.call("PUT", "/api/options", body).await.0,
+                StatusCode::OK
+            );
+        };
+        let get = async |what, own| super::limit(&app.pool, what, own).await.unwrap();
+        assert_eq!(get(Copies::Backup, None).await, None);
+        assert_eq!(get(Copies::Backup, Some(3)).await, Some(3 << 20));
+        set(json!({"general": 10, "restore": 0, "migration": 5})).await;
+        assert_eq!(get(Copies::Backup, None).await, Some(10 << 20));
+        assert_eq!(get(Copies::Backup, Some(0)).await, None);
+        assert_eq!(get(Copies::Restore, None).await, None);
+        assert_eq!(get(Copies::Migration, None).await, Some(5 << 20));
+        assert_eq!(get(Copies::Move, None).await, Some(10 << 20));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paced_reader_takes_its_time() {
+        let data = || Box::new(std::io::Cursor::new(vec![1u8; 4 << 20]));
+        for (limit, secs) in [(None, 0), (Some(1 << 20), 4)] {
+            let start = tokio::time::Instant::now();
+            let mut out = vec![];
+            let mut r = super::paced(data(), limit);
+            tokio::io::AsyncReadExt::read_to_end(&mut r, &mut out)
+                .await
+                .unwrap();
+            assert_eq!(out.len(), 4 << 20);
+            assert_eq!(start.elapsed().as_secs(), secs);
+        }
+    }
 
     #[tokio::test]
     async fn options_are_checked_saved_and_used() {
@@ -162,6 +291,7 @@ mod tests {
             json!({"mac_prefix": "52:54:00:11"}),
             json!({"tag_colors": {"web": "red; x"}}),
             json!({"login_notice": "x".repeat(2001)}),
+            json!({"limits": {"backup": 100_001}}),
         ] {
             let (st, v) = app.call("PUT", "/api/options", Some(bad.clone())).await;
             assert_eq!(st, StatusCode::BAD_REQUEST, "{bad} {v}");

@@ -9,9 +9,10 @@ use uuid::Uuid;
 
 use crate::{
     ConsoleKind, DhcpHost, DownloadSpec, ExtraNic, HostCounters, HostDisk, HostInfo, HostSettings,
-    HostSsh, HostUpdates, ImageInfo, InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec,
-    ObservedState, PciDevice, PowerAction, Progress, RuntimeInfo, Service, SetHostSettings,
-    SnapshotOp, SshChange, StopPlan, UpdateAction, UsbDevice, VmCounters, VmFirewall,
+    HostSsh, HostUpdates, ImageInfo, InstanceSpec, Limit, LiveResize, LogEntry, LogQuery,
+    NetworkSpec, ObservedState, PciDevice, PowerAction, Progress, Proxy, RuntimeInfo, Service,
+    SetHostSettings, SnapshotOp, SshChange, StopPlan, UpdateAction, UsbDevice, VmCounters,
+    VmFirewall,
 };
 
 /// Copia incremental de una tarea programada (docs/fase33-plan.md).
@@ -216,7 +217,13 @@ pub trait NodeApi: Send + Sync {
     /// y devuelve el puerto TCP donde escucha.
     async fn start_incoming(&self, spec: &InstanceSpec) -> anyhow::Result<u16>;
     /// Origen: empieza a enviar la VM al destino que espera en `host:port`.
-    async fn migrate_to(&self, id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()>;
+    async fn migrate_to(
+        &self,
+        id: Uuid,
+        host: std::net::IpAddr,
+        port: u16,
+        limit: Limit,
+    ) -> anyhow::Result<()>;
     /// Progreso de la migración que sale de este nodo.
     async fn migration_status(&self, id: Uuid) -> anyhow::Result<crate::MigrationStatus>;
     async fn observe(&self, id: Uuid) -> anyhow::Result<ObservedState>;
@@ -345,6 +352,7 @@ pub trait NodeApi: Send + Sync {
     /// (`backup_disk_file`), con las variables UEFI y el TPM (`backup_state_file`); devuelve lo que
     /// ocupan. Con `chain` y la VM encendida, los discos con lo cambiado desde `chain.base` se apoyan
     /// en esa copia, y QEMU empieza a apuntar lo que cambia desde esta.
+    #[allow(clippy::too_many_arguments)]
     async fn backup(
         &self,
         id: Uuid,
@@ -352,6 +360,7 @@ pub trait NodeApi: Send + Sync {
         file: &str,
         chain: Option<&BackupChain>,
         skip: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64>;
     /// `true` si algún disco de la VM puede copiarse solo con lo cambiado desde `chain.base`.
@@ -370,6 +379,7 @@ pub trait NodeApi: Send + Sync {
         store: &str,
         file: &str,
         data_disks: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
     /// Convierte un fichero de una copia en la imagen qcow2 `name`.
@@ -378,6 +388,7 @@ pub trait NodeApi: Send + Sync {
         store: &str,
         file: &str,
         name: &str,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
     /// Comprueba que los discos de una copia (el del sistema y `data_disks`), sus variables UEFI y su
@@ -401,6 +412,8 @@ pub trait NodeApi: Send + Sync {
     /// Da al nodo el almacén S3 `name` y sus claves. Si es nuevo o ha cambiado, falla si no se puede
     /// escribir y borrar en él.
     async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()>;
+    /// Proxy con el que el nodo sale a internet; `None`, ninguno.
+    async fn set_proxy(&self, proxy: Option<&Proxy>) -> anyhow::Result<()>;
     /// Los que tiene montados o de los que tiene las claves (sin `local`), con lo que les cabe y lo que
     /// les queda, en bytes. Sin ello, un S3, que no lo dice, o un NFS que no contesta.
     async fn mounted_stores(&self) -> anyhow::Result<HashMap<String, Option<(u64, u64)>>>;
@@ -419,6 +432,7 @@ pub trait NodeApi: Send + Sync {
         &self,
         id: Uuid,
         store: Option<&str>,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()>;
     /// Copia los discos, las variables UEFI y el TPM de la VM `src` a la VM `id`, ya creada en este nodo. El

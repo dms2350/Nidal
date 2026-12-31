@@ -135,7 +135,7 @@ pub(crate) async fn export(
                         dst.as_ref(),
                     ];
                     let (from, to) = (i * 100 / slots.len(), (i + 1) * 100 / slots.len());
-                    convert(&args, phase(&progress, from as u8, to as u8)).await?;
+                    convert(&args, None, phase(&progress, from as u8, to as u8)).await?;
                     disks.push(ReplicaDisk { slot, full: true });
                 }
                 (mark, disks)
@@ -176,7 +176,7 @@ async fn export_live(
     let devices: Vec<_> = slots.iter().map(|slot| format!("disk{slot}")).collect();
     let what = What::Since(&chain, &mark);
     let prefix = "nidal-replica";
-    let copied = copy_to_temps(out, qmp, qga, &devices, prefix, what, progress).await;
+    let copied = copy_to_temps(out, qmp, qga, &devices, prefix, what, None, progress).await;
     if copied.is_err() {
         let _ = forget(qmp, base).await;
     }

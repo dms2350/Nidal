@@ -1191,6 +1191,8 @@ pub struct BackupJob {
     pub incremental: bool,
     /// Al acabar, comprueba sus copias nuevas y las que llevan casi una semana sin comprobar.
     pub verify: bool,
+    /// Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+    pub limit_mib: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -1216,6 +1218,9 @@ pub struct BackupJobRequest {
     pub incremental: bool,
     #[serde(default)]
     pub verify: bool,
+    /// Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+    #[serde(default)]
+    pub limit_mib: Option<u32>,
 }
 
 fn yes() -> bool {

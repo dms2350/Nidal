@@ -119,10 +119,17 @@ pub async fn start(data_dir: &Path, version: &str) -> anyhow::Result<()> {
         bail!("ya hay una actualización en curso");
     }
 
-    let client = reqwest::Client::builder()
+    let mut client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
-        .user_agent(format!("nidal/{}", nidal_common::VERSION))
-        .build()?;
+        .user_agent(format!("nidal/{}", nidal_common::VERSION));
+    if let Some(p) = nidal_common::proxy() {
+        let mut out = reqwest::Proxy::all(&p.address)?;
+        if !p.username.is_empty() {
+            out = out.basic_auth(&p.username, &p.password);
+        }
+        client = client.proxy(out);
+    }
+    let client = client.build()?;
     let base = format!("{DOWNLOAD_BASE}/v{version}");
     let sums = client
         .get(format!("{base}/SHA256SUMS"))
@@ -158,13 +165,9 @@ pub async fn start(data_dir: &Path, version: &str) -> anyhow::Result<()> {
             "--quiet",
             "--description=Actualización de Nidal",
             "--setenv=DEBIAN_FRONTEND=noninteractive",
-            "--",
-            "/bin/sh",
-            "-c",
-            script,
-            "sh",
-            path_arg,
         ])
+        .args(crate::updates::apt_env(data_dir))
+        .args(["--", "/bin/sh", "-c", script, "sh", path_arg])
         .args(APT_OPTIONS)
         .output()
         .await

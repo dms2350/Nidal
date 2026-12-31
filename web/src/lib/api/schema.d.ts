@@ -1784,6 +1784,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_proxy"];
+        put: operations["put_proxy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quota": {
         parameters: {
             query?: never;
@@ -2226,6 +2242,11 @@ export interface components {
              * @description `null` si no se ha ejecutado nunca.
              */
             last_run_at?: number | null;
+            /**
+             * Format: int32
+             * @description Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+             */
+            limit_mib?: number | null;
             name: string;
             /**
              * Format: int64
@@ -2252,6 +2273,11 @@ export interface components {
             keep_monthly?: number;
             /** Format: int32 */
             keep_weekly?: number;
+            /**
+             * Format: int32
+             * @description Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+             */
+            limit_mib?: number | null;
             name: string;
             /** @description Almacén de destino; sin él, `local`. */
             store?: string;
@@ -3181,6 +3207,38 @@ export interface components {
             /** @description ID de la VM. */
             vm: string;
         };
+        /**
+         * @description Velocidad máxima de cada tarea, en MiB/s. Vacío en `general`, o 0 donde sea: sin límite. Vacío en los
+         *     demás: el general.
+         */
+        Limits: {
+            /**
+             * Format: int32
+             * @default null
+             */
+            backup: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            general: number | null;
+            /**
+             * Format: int32
+             * @description Migraciones y réplicas.
+             * @default null
+             */
+            migration: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            move_disks: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            restore: number | null;
+        };
         /** @description Una línea del registro de un nodo. */
         LogEntry: {
             /**
@@ -3452,6 +3510,16 @@ export interface components {
         ObservedState: "running" | "stopped" | "paused" | "hibernated" | "error";
         Options: {
             /**
+             * @default {
+             *       "backup": null,
+             *       "general": null,
+             *       "migration": null,
+             *       "move_disks": null,
+             *       "restore": null
+             *     }
+             */
+            limits: components["schemas"]["Limits"];
+            /**
              * @description Texto que se ve en la página de entrada, antes de entrar; vacío, ninguno.
              * @default
              */
@@ -3535,6 +3603,19 @@ export interface components {
          * @enum {string}
          */
         Priv: "Sys.Audit" | "Sys.Modify" | "User.Modify" | "VM.Audit" | "VM.Console" | "VM.PowerMgmt" | "VM.Config" | "VM.Allocate" | "VM.Snapshot" | "VM.Backup" | "Datastore.Audit" | "Datastore.Allocate";
+        ProxyRequest: {
+            /** @description `http://servidor:puerto`; vacía, sin proxy. */
+            address: string;
+            /** @description Sin ella sigue la que hay, si la dirección y el usuario son los mismos. */
+            password?: string | null;
+            username?: string;
+        };
+        ProxyView: {
+            /** @description `http://servidor:puerto`; vacía, sin proxy. */
+            address: string;
+            has_password: boolean;
+            username: string;
+        };
         /** @description Límites del centro de datos. Sin valor = sin límite. */
         Quota: {
             /** Format: int64 */
@@ -3573,6 +3654,11 @@ export interface components {
              * @description De cuándo son los discos de la réplica; sin ella, aún no hay ninguna entera.
              */
             last_ok_at?: number | null;
+            /**
+             * Format: int32
+             * @description Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+             */
+            limit_mib?: number | null;
             /** @description Nodo que guarda la réplica. */
             node_id: string;
             node_name: string;
@@ -3592,6 +3678,11 @@ export interface components {
              * @description Cada cuántos minutos.
              */
             every_min?: number;
+            /**
+             * Format: int32
+             * @description Límite de velocidad en MiB/s; sin él, el del centro de datos; 0, sin límite.
+             */
+            limit_mib?: number | null;
         };
         RoleView: {
             /** @description Predefinido: no se cambia ni se borra. */
@@ -10479,6 +10570,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Options"];
+                };
+            };
+            /** @description Algún valor no es válido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Modify */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_proxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyView"];
+                };
+            };
+            /** @description Sin credenciales */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Falta Sys.Audit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_proxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyView"];
                 };
             };
             /** @description Algún valor no es válido */

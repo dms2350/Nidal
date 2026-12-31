@@ -12,10 +12,10 @@ use nidal_common::{
     BackupChain, CALL_PATH, CONSOLE_PATH, CONSOLE_UPGRADE, Call, ConsoleKind, ConsoleQuery,
     ConsoleStream, DhcpHost, DownloadSpec, ExtraNic, FwDirection, HostCounters, HostDisk, HostInfo,
     HostSettings, HostSsh, HostUpdates, IMAGE_PATH, IMPORT_PATH, ISO_PATH, ImageInfo, ImageQuery,
-    InstanceSpec, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState, PciDevice,
-    PowerAction, Progress, RemoteError, RuntimeInfo, S3Store, Service, SetHostSettings, SnapshotOp,
-    SshChange, StopPlan, TASK_PATH, Task, TaskLine, UpdateAction, UploadQuery, UsbDevice,
-    VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
+    InstanceSpec, Limit, LiveResize, LogEntry, LogQuery, NetworkSpec, NodeApi, ObservedState,
+    PciDevice, PowerAction, Progress, Proxy, RemoteError, RuntimeInfo, S3Store, Service,
+    SetHostSettings, SnapshotOp, SshChange, StopPlan, TASK_PATH, Task, TaskLine, UpdateAction,
+    UploadQuery, UsbDevice, VM_FILE_PATH, VM_FILE_SIZE, VmCounters, VmFileQuery, VmFirewall,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead};
@@ -231,8 +231,20 @@ impl NodeApi for RemoteNode {
         };
         self.call(call(spec.clone())).await
     }
-    async fn migrate_to(&self, id: Uuid, host: std::net::IpAddr, port: u16) -> anyhow::Result<()> {
-        self.call(Call::MigrateTo { id, host, port }).await
+    async fn migrate_to(
+        &self,
+        id: Uuid,
+        host: std::net::IpAddr,
+        port: u16,
+        limit: Limit,
+    ) -> anyhow::Result<()> {
+        let call = Call::MigrateTo {
+            id,
+            host,
+            port,
+            limit,
+        };
+        self.call(call).await
     }
     async fn migration_status(&self, id: Uuid) -> anyhow::Result<nidal_common::MigrationStatus> {
         self.call(Call::MigrationStatus(id)).await
@@ -452,6 +464,7 @@ impl NodeApi for RemoteNode {
         file: &str,
         chain: Option<&BackupChain>,
         skip: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<u64> {
         let (store, file, skip) = (store.to_owned(), file.to_owned(), skip.to_vec());
@@ -461,6 +474,7 @@ impl NodeApi for RemoteNode {
                 store,
                 file,
                 skip,
+                limit,
             },
             Some(chain) => Task::BackupIncremental {
                 id,
@@ -468,6 +482,7 @@ impl NodeApi for RemoteNode {
                 file,
                 chain,
                 skip,
+                limit,
             },
         };
         let bytes = self.task(t, progress).await?;
@@ -492,9 +507,11 @@ impl NodeApi for RemoteNode {
         store: &str,
         file: &str,
         data_disks: &[u8],
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         let t = Task::RestoreDisks {
+            limit,
             id,
             store: store.to_owned(),
             file: file.to_owned(),
@@ -508,9 +525,11 @@ impl NodeApi for RemoteNode {
         store: &str,
         file: &str,
         name: &str,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         let t = Task::BackupToImage {
+            limit,
             store: store.to_owned(),
             file: file.to_owned(),
             name: name.to_owned(),
@@ -552,6 +571,9 @@ impl NodeApi for RemoteNode {
             export: export.to_owned(),
         })
         .await
+    }
+    async fn set_proxy(&self, proxy: Option<&Proxy>) -> anyhow::Result<()> {
+        self.call(Call::SetProxy(proxy.cloned())).await
     }
     async fn set_s3_store(&self, name: &str, s3: &S3Store) -> anyhow::Result<()> {
         self.call(Call::SetS3Store {
@@ -646,10 +668,12 @@ impl NodeApi for RemoteNode {
         &self,
         id: Uuid,
         store: Option<&str>,
+        limit: Limit,
         progress: mpsc::Sender<Progress>,
     ) -> anyhow::Result<()> {
         let store = store.map(str::to_owned);
-        self.task(Task::MoveDisks { id, store }, progress).await?;
+        self.task(Task::MoveDisks { limit, id, store }, progress)
+            .await?;
         Ok(())
     }
 

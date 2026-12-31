@@ -186,6 +186,58 @@ run_task /api/images/debian-13/copy "$(jq -nc --arg n "$NODE" '{node: $n}')" 300
 api "$SERVER_URL/api/images" | jq -e --arg n "$NODE" 'any(.[]; .name == "debian-13" and (.nodes | index($n)))' >/dev/null \
   || fail "debian-13 no figura en $NODE"
 
+log "3a. v0.60: copiar, restaurar y migrar a la velocidad del límite"
+LENTO=32 # MiB/s: sin límite, estas tareas van bastante más deprisa
+curl_put() { api -X PUT -H 'Content-Type: application/json' -d "$2" "$SERVER_URL$1"; }
+curl_put /api/options "{\"limits\": {\"general\": $LENTO}}" | jq -e ".limits.general == $LENTO" >/dev/null || fail "no se guardó el límite"
+vm_lenta() { # vm_lenta <nombre> <encendida>
+  jpost /api/instances "$(jq -nc --arg n "$1" --argjson s "$2" --arg k "$(cat "$WORK/key.pub")" \
+    '{image: "debian-13", vcpus: 2, memory_mb: 1024, name: $n, node: "local", start: $s, guest_agent: false, ssh_keys: [$k]}')"
+}
+# Los datos de un disco, contando los de su imagen.
+datos() { qemu-img map -U --output=json "$WORK/instances/$1/disk0.qcow2" | jq '[.[] | select(.data) | .length] | add'; }
+mide() { # mide <qué> <bytes> <ruta> <cuerpo>: falla si va más deprisa que el límite
+  local ini ms min
+  ini="$(date +%s%N)"
+  run_task "$3" "$4" 300
+  ms=$((($(date +%s%N) - ini) / 1000000)) min=$(($2 * 1000 / (LENTO << 20)))
+  log "  $1: $(($2 >> 20)) MiB en $ms ms; al límite, $min"
+  [ "$ms" -ge $((min * 9 / 10)) ] || fail "$1 no respetó el límite"
+}
+# Tres VMs a la vez, cada una a su límite.
+fria() {
+  local id
+  id="$(vm_lenta e2e-fria false | jq -r .id)"
+  mide "copia apagada" "$(datos "$id")" "/api/instances/$id/backup" '{}'
+  mide "restaurar" "$(datos "$id")" "/api/backups/$(api "$SERVER_URL/api/backups" | jq -r --arg i "$id" '[.[] | select(.instance_id == $i)][0].id')/restore" '{}'
+}
+viaja() {
+  local id
+  id="$(vm_lenta e2e-viaja false | jq -r .id)"
+  mide "migrar" "$(datos "$id")" "/api/instances/$id/migrate" "$(jq -nc --arg n "$NODE" '{node: $n}')"
+  [ "$(api "$SERVER_URL/api/instances/$id" | jq -r .node)" = "$NODE" ] || fail "la VM no pasó a $NODE"
+}
+caliente() {
+  local vm id IP suyos
+  vm="$(vm_lenta e2e-caliente true)"
+  id="$(echo "$vm" | jq -r .id)" IP="$(echo "$vm" | jq -r .ip)"
+  wait_ssh 120 || fail "SSH no respondió en la VM de la copia en caliente"
+  ssh_vm 'sudo dd if=/dev/urandom of=/var/lleno bs=1M count=256 conv=fsync status=none'
+  # Dos pasadas: lo que escribió la VM y, al comprimir, todo.
+  mide "copia en caliente" $(($(datos "$id") + (256 << 20))) "/api/instances/$id/backup" '{}'
+}
+fria & P1=$!
+viaja & P2=$!
+caliente & P3=$!
+MAL=0
+for p in $P1 $P2 $P3; do wait "$p" || MAL=1; done
+[ "$MAL" = 0 ] || fail "algún límite no se respetó"
+curl_put /api/options '{}' >/dev/null
+for b in $(api "$SERVER_URL/api/backups" | jq -r '.[].id'); do api -X DELETE "$SERVER_URL/api/backups/$b" >/dev/null; done
+jpost /api/instances/e2e-caliente/stop '{"force": true}' >/dev/null
+for v in e2e-fria e2e-viaja e2e-caliente; do nidal vm delete "$v"; done
+[ -z "${SOLO_LIMITES:-}" ] || { log "OK (solo los límites)"; exit 0; }
+
 log "3b. v0.58: réplica de una VM del nodo en el control, y encenderla cuando el nodo cae"
 vm="$(jpost /api/instances "$(jq -nc --arg n "$NODE" --arg k "$(cat "$WORK/key.pub")" \
   '{image: "debian-13", vcpus: 1, memory_mb: 1024, name: "e2e-replica", node: $n, tpm: true, guest_agent: false, ssh_keys: [$k]}')")"

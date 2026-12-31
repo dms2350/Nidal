@@ -23,6 +23,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::history;
+use super::options::{self, Copies};
 use super::tasks::TaskRef;
 use crate::AppState;
 use crate::auth::{AuthUser, now};
@@ -2157,9 +2158,10 @@ async fn move_store(
                     && current != "local"
                     && store != "local";
                 let stops = stop.then_some("local").into_iter().chain([store.as_str()]);
+                let limit = options::limit(&state.pool, Copies::Move, None).await?;
                 for store in stops {
                     let to = (store != "local").then_some(store);
-                    node.move_disks(id, to, progress.clone()).await?;
+                    node.move_disks(id, to, limit, progress.clone()).await?;
                     sqlx::query("UPDATE instances SET store = ?, linked_to = NULL WHERE id = ?")
                         .bind(store)
                         .bind(id.to_string())
@@ -2546,9 +2548,10 @@ async fn migrate_instance(
             Box::pin(async move {
                 // Mientras copia, nadie arranca la VM.
                 let _guard = guard;
+                let limit = options::limit(&state.pool, Copies::Migration, None).await?;
                 if let Some(ip) = live {
                     let (src, dest) = (src.as_ref(), dest.as_ref());
-                    return migrate_live(&state, src, dest, &spec, ip, &to, &progress).await;
+                    return migrate_live(&state, src, dest, &spec, ip, &to, limit, &progress).await;
                 }
                 let moved = async {
                     if shared {
@@ -2560,7 +2563,8 @@ async fn migrate_instance(
                     } else if super::replicas::kept_in(&state, id, &to).await? {
                         return super::replicas::migrate(&state, &spec, &to, &progress).await;
                     } else {
-                        copy_vm(src.as_ref(), dest.as_ref(), &spec, &disks, &progress).await?;
+                        let nodes = (src.as_ref(), dest.as_ref());
+                        copy_vm(nodes, &spec, &disks, limit, &progress).await?;
                     }
                     // Los discos copiados viajan aplanados: ya no dependen de una plantilla.
                     sqlx::query(
@@ -2612,6 +2616,7 @@ async fn migrate_instance(
 /// Migración en vivo (docs/fase8-plan.md, D5): el destino adopta los discos compartidos y espera
 /// la RAM; el origen se la envía. Hasta que el destino la reanuda, si algo falla la VM sigue en el
 /// origen y el destino se limpia sin tocar los discos.
+#[allow(clippy::too_many_arguments)]
 async fn migrate_live(
     state: &AppState,
     src: &dyn nidal_common::NodeApi,
@@ -2619,16 +2624,20 @@ async fn migrate_live(
     spec: &InstanceSpec,
     ip: std::net::IpAddr,
     to: &str,
+    limit: nidal_common::Limit,
     progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
 ) -> anyhow::Result<()> {
     let id = spec.id;
+    // Con un límite bajo, solo mandar la RAM una vez puede llevar más de una hora.
+    let once = limit.map_or(0, |l| (u64::from(spec.memory_mb) << 20) / l);
+    let wait = MIGRATION_WAIT.max(Duration::from_secs(once * 3));
     let moved = async {
         dest.adopt_instance(spec).await?;
         let port = dest.start_incoming(spec).await?;
-        src.migrate_to(id, ip, port).await?;
-        follow_migration(src, id, progress).await?;
+        src.migrate_to(id, ip, port, limit).await?;
+        follow_migration(src, id, wait, progress).await?;
         // Aún sin reanudar: si no pudo cargarla, la VM vuelve a seguir en el origen.
-        follow_migration(dest, id, progress).await?;
+        follow_migration(dest, id, wait, progress).await?;
         sqlx::query("UPDATE instances SET node_id = ? WHERE id = ?")
             .bind(to)
             .bind(id.to_string())
@@ -2655,14 +2664,16 @@ async fn migrate_live(
     resumed.map_err(|e| e.context("la VM llegó al destino pero no se pudo reanudar"))
 }
 
+/// Una migración que no converge (RAM que cambia más deprisa que la red) no espera siempre.
+const MIGRATION_WAIT: Duration = Duration::from_secs(3600);
+
 /// Sigue `query-migrate` en un nodo, el origen o el destino, hasta que acaba, con el porcentaje de RAM enviada.
 async fn follow_migration(
     src: &dyn nidal_common::NodeApi,
     id: Uuid,
+    wait: Duration,
     progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
 ) -> anyhow::Result<()> {
-    // Una migración que no converge (RAM que cambia más deprisa que la red) no espera siempre.
-    const LIMIT: Duration = Duration::from_secs(3600);
     let follow = async {
         let mut last = None;
         loop {
@@ -2685,9 +2696,9 @@ async fn follow_migration(
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     };
-    tokio::time::timeout(LIMIT, follow)
+    tokio::time::timeout(wait, follow)
         .await
-        .map_err(|_| anyhow::anyhow!("la migración no acabó en una hora"))?
+        .map_err(|_| anyhow::anyhow!("la migración no acabó en {} minutos", wait.as_secs() / 60))?
 }
 
 /// IP del nodo `dest` a la que el nodo `src` puede enviar la VM.
@@ -2738,10 +2749,10 @@ async fn node_url_ip(s: &AppState, node: &str) -> Result<Option<std::net::IpAddr
 
 /// Crea la VM en `dest` y le copia de `src` los discos y, si los tiene, sus variables UEFI y su TPM.
 async fn copy_vm(
-    src: &dyn nidal_common::NodeApi,
-    dest: &dyn nidal_common::NodeApi,
+    (src, dest): (&dyn nidal_common::NodeApi, &dyn nidal_common::NodeApi),
     spec: &InstanceSpec,
     disks: &[nidal_common::DataDiskView],
+    limit: nidal_common::Limit,
     progress: &tokio::sync::mpsc::Sender<nidal_common::Progress>,
 ) -> anyhow::Result<()> {
     use nidal_common::Progress;
@@ -2768,6 +2779,7 @@ async fn copy_vm(
             .send(Progress::Log(format!("copiando {file}")))
             .await;
         let (size, data) = src.read_vm_file(spec.id, file).await?;
+        let data = options::paced(data, limit);
         dest.write_vm_file(spec.id, file, data, size).await?;
         let pct = (i + 1) * 100 / files.len();
         let _ = progress.send(Progress::Percent(pct as u8)).await;

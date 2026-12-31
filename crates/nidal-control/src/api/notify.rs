@@ -293,7 +293,8 @@ async fn send_mail(smtp: &Smtp, password: &str, text: &str) -> anyhow::Result<()
 }
 
 async fn send(t: &Target, body: &Value) -> anyhow::Result<()> {
-    let http = reqwest::Client::new();
+    let proxy = nidal_common::proxy_for(&t.config.url).await;
+    let http = super::about::through(reqwest::Client::builder(), proxy)?.build()?;
     let req = match t.kind {
         TargetKind::Webhook => http.post(&t.config.url).json(body),
         TargetKind::Gotify => {

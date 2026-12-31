@@ -29,7 +29,7 @@ const DEVICES_MB: u64 = 128;
 const LIMIT: Duration = Duration::from_secs(3600);
 /// El límite de QEMU por defecto (128 MiB/s) es para no llenar la red; aquí es un disco.
 const FAST: u64 = 1 << 40;
-const DEFAULT_BANDWIDTH: u64 = 128 << 20;
+pub(crate) const DEFAULT_BANDWIDTH: u64 = 128 << 20;
 
 /// Lo que hace falta para arrancar un QEMU igual que el que guardó la RAM.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

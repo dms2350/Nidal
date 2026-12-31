@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nidal_common::{
-    ImageError, ImageFormat, ImageInfo, MAX_DATA_DISKS, Progress, SECURE_VARS, SnapshotOp,
-    TPM_STATE, VM_STATE_FILES, is_image_name, is_iso_name,
+    ImageError, ImageFormat, ImageInfo, Limit, MAX_DATA_DISKS, Pace, Progress, SECURE_VARS,
+    SnapshotOp, TPM_STATE, VM_STATE_FILES, is_image_name, is_iso_name,
 };
 use serde::Deserialize;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -309,10 +309,11 @@ pub(crate) fn parse_convert_progress(line: &str) -> Option<u8> {
 }
 
 /// `qemu-img convert -p <args>` (los dos últimos, origen y destino), con el avance en `progress`.
-/// Se niega si el resultado no cabe, y se corta si el disco se va llenando. Cancelar la tarea
+/// A `limit` bytes del disco por segundo. Se niega si el resultado no cabe, y se corta si el disco se va llenando. Cancelar la tarea
 /// (soltar el futuro) mata a qemu-img.
 pub(crate) async fn convert(
     args: &[&std::ffi::OsStr],
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     use std::process::Stdio;
@@ -334,8 +335,10 @@ pub(crate) async fn convert(
         copied_size(Path::new(src), fmt, has("-B")).await
     };
     ensure_space(dir, need.unwrap_or(0)).await?;
+    let rate = limit.map(|l| format!("-r{l}"));
     let mut child = Command::new("qemu-img")
         .args(["convert", "-p"])
+        .args(rate)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -397,7 +400,7 @@ async fn is_linked(path: &Path) -> Result<bool, StorageError> {
 }
 
 /// Copia el disco `src` en `dst` sin disco base ni instantáneas.
-async fn flatten(src: &Path, dst: &Path) -> Result<(), StorageError> {
+async fn flatten(src: &Path, dst: &Path, limit: Limit) -> Result<(), StorageError> {
     // Sin receptor: los avances se descartan sin esperar.
     let (tx, _) = mpsc::channel(1);
     let args = [
@@ -406,7 +409,7 @@ async fn flatten(src: &Path, dst: &Path) -> Result<(), StorageError> {
         src.as_os_str(),
         dst.as_os_str(),
     ];
-    convert(&args, tx).await
+    convert(&args, limit, tx).await
 }
 
 /// Abre `instances/<id>/<file>` para copiarlo a otro nodo. `disk0.qcow2`, los discos apoyados en
@@ -433,7 +436,7 @@ pub async fn open_vm_file(
         || file.ends_with(".qcow2") && is_linked(&path).await?;
     let f = if flat {
         let tmp = dir.join(format!(".{file}.part-{}", Uuid::new_v4()));
-        let flat = flatten(&path, &tmp).await;
+        let flat = flatten(&path, &tmp, None).await;
         let f = tokio::fs::File::open(&tmp).await;
         let _ = tokio::fs::remove_file(&tmp).await;
         flat?;
@@ -513,6 +516,7 @@ pub async fn clone_disk(
             src.as_os_str(),
             part.0.as_os_str(),
         ],
+        None,
         progress,
     )
     .await?;
@@ -759,6 +763,7 @@ pub async fn move_instance_dir(
     data_dir: &Path,
     id: Uuid,
     shared: Option<&Path>,
+    limit: Limit,
 ) -> Result<(), StorageError> {
     let dir = instance_dir(data_dir, id);
     let link = tokio::fs::read_link(&dir).await.ok();
@@ -787,24 +792,13 @@ pub async fn move_instance_dir(
     let used = String::from_utf8_lossy(&du);
     let used = used.split_whitespace().next().and_then(|n| n.parse().ok());
     ensure_space(parent, used.unwrap_or(0)).await?;
-    // Sin conservar el dueño: un NFS con root_squash no deja cambiarlo.
-    let out = Command::new("cp")
-        .args(["-r", "--sparse=always", "--preserve=mode,timestamps"])
-        .arg(&src)
-        .arg(&tmp)
-        .output()
-        .await?;
-    if !out.status.success() {
+    if let Err(e) = copy_dir(&src, &tmp, limit).await {
         ignore_missing(tokio::fs::remove_dir_all(&tmp).await)?;
-        return Err(std::io::Error::other(format!(
-            "cp falló: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-        .into());
+        return Err(e);
     }
     let old = data_dir.join("instances").join(format!(".{id}.old"));
     let ready = async {
-        flatten_linked(&src, &tmp).await?;
+        flatten_linked(&src, &tmp, limit).await?;
         sync_tree(&tmp).await?;
         // La VM está en su sitio: es un resto de otra vez que no se pudo borrar.
         ignore_missing(tokio::fs::remove_dir_all(&old).await)?;
@@ -850,6 +844,74 @@ pub async fn move_instance_dir(
     Ok(())
 }
 
+/// Copia la carpeta `src`, con todo lo que tiene, en `dst`, que no existe. No conserva el dueño: un NFS
+/// con root_squash no deja cambiarlo.
+async fn copy_dir(src: &Path, dst: &Path, limit: Limit) -> Result<(), StorageError> {
+    if limit.is_some() {
+        return Ok(copy_paced(src, dst, &mut Pace::new(limit)).await?);
+    }
+    let out = Command::new("cp")
+        .args(["-r", "--sparse=always", "--preserve=mode,timestamps"])
+        .args([src, dst])
+        .output()
+        .await?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(std::io::Error::other(format!("cp falló: {}", why.trim())).into());
+    }
+    Ok(())
+}
+
+/// Lo mismo que ese `cp`, que no sabe ir despacio.
+async fn copy_paced(src: &Path, dst: &Path, pace: &mut Pace) -> std::io::Result<()> {
+    let meta = tokio::fs::symlink_metadata(src).await?;
+    if meta.is_dir() {
+        tokio::fs::create_dir(dst).await?;
+        let mut dir = tokio::fs::read_dir(src).await?;
+        while let Some(entry) = dir.next_entry().await? {
+            Box::pin(copy_paced(
+                &entry.path(),
+                &dst.join(entry.file_name()),
+                pace,
+            ))
+            .await?;
+        }
+        return tokio::fs::set_permissions(dst, meta.permissions()).await;
+    }
+    if !meta.is_file() {
+        let why = format!("{} no es un fichero", src.display());
+        return Err(std::io::Error::other(why));
+    }
+    let mut from = tokio::fs::File::open(src).await?;
+    let mut new = tokio::fs::OpenOptions::new();
+    let mut to = new
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dst)
+        .await?;
+    // Un bloque de ceros se deja como hueco: el tamaño de un clúster de qcow2.
+    let (mut buf, mut len) = (vec![0; 64 << 10], 0);
+    loop {
+        let n = from.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        if buf[..n].iter().all(|b| *b == 0) {
+            to.seek(std::io::SeekFrom::Current(n as i64)).await?;
+        } else {
+            to.write_all(&buf[..n]).await?;
+            pace.spend(n).await;
+        }
+    }
+    to.flush().await?;
+    to.set_len(len).await?;
+    let to = to.into_std().await;
+    to.set_permissions(meta.permissions())?;
+    to.set_times(std::fs::FileTimes::new().set_modified(meta.modified()?))
+}
+
 /// Espera a que esté en el disco todo lo escrito en el sistema de ficheros de `dir`.
 async fn sync_tree(dir: &Path) -> Result<(), StorageError> {
     let out = Command::new("sync").arg("-f").arg(dir).output().await?;
@@ -882,6 +944,7 @@ pub async fn move_to_pool(
     data_dir: &Path,
     id: Uuid,
     pool: Option<&str>,
+    limit: Limit,
     progress: mpsc::Sender<Progress>,
 ) -> Result<(), StorageError> {
     let dir = instance_dir(data_dir, id);
@@ -908,7 +971,7 @@ pub async fn move_to_pool(
             let place = if pool.is_some() { &tmp.0 } else { &dir };
             ensure_space(place, end).await?;
             if linked {
-                flatten(&src, &tmp.0).await?;
+                flatten(&src, &tmp.0, limit).await?;
             } else {
                 let file = serde_json::json!({ "driver": lvm::driver(&src), "filename": src });
                 let mut raw = serde_json::json!({ "driver": "raw", "file": file });
@@ -921,7 +984,7 @@ pub async fn move_to_pool(
                     args.push("-n".as_ref());
                 }
                 args.extend([raw.as_ref(), tmp.0.as_os_str()]);
-                convert(&args, progress.clone()).await?;
+                convert(&args, limit, progress.clone()).await?;
             }
             ready.push((tmp, src));
         }
@@ -936,7 +999,7 @@ pub async fn move_to_pool(
 }
 
 /// Sustituye en `dst`, copia de la carpeta de VM `src`, los discos enlazados por su versión plana.
-async fn flatten_linked(src: &Path, dst: &Path) -> Result<(), StorageError> {
+async fn flatten_linked(src: &Path, dst: &Path, limit: Limit) -> Result<(), StorageError> {
     let mut dir = tokio::fs::read_dir(src).await?;
     while let Some(entry) = dir.next_entry().await? {
         let (name, path) = (entry.file_name(), entry.path());
@@ -944,7 +1007,7 @@ async fn flatten_linked(src: &Path, dst: &Path) -> Result<(), StorageError> {
             .to_str()
             .is_some_and(|f| nidal_common::is_vm_file(f) && f.ends_with(".qcow2"));
         if disk && is_linked(&path).await? {
-            flatten(&path, &dst.join(name)).await?;
+            flatten(&path, &dst.join(name), limit).await?;
         }
     }
     Ok(())
@@ -1013,7 +1076,7 @@ pub async fn clone_vm_files(
                 ]);
             }
             args.extend([path.as_os_str(), tmp.as_os_str()]);
-            convert(&args, progress.clone()).await
+            convert(&args, None, progress.clone()).await
         }
         .await;
         if let Err(e) = copied {
@@ -1219,7 +1282,7 @@ mod tests {
             base.as_ref(),
         ];
         let (progress, _) = mpsc::channel(1);
-        convert(&args, progress).await.unwrap();
+        convert(&args, None, progress).await.unwrap();
         let top = tmp.path().join("top.qcow2");
         create_disk(&base, &top, 1).await.unwrap();
         // Con la base cuentan sus 8 MiB; sin ella, el disco está vacío.
@@ -1266,12 +1329,18 @@ mod tests {
             dst.as_ref(),
         ];
         let (progress, _) = mpsc::channel(1);
-        let e = convert(&plain, progress).await.unwrap_err().to_string();
+        let e = convert(&plain, None, progress)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.starts_with("no cabe"), "{e}");
         assert!(!dst.exists());
         let packed = [&[OsStr::new("-c")], &plain[..]].concat();
         let (progress, _) = mpsc::channel(1);
-        let e = convert(&packed, progress).await.unwrap_err().to_string();
+        let e = convert(&packed, None, progress)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.starts_with("operación cancelada"), "{e}");
     }
 
@@ -1396,7 +1465,7 @@ mod tests {
 
         // En otro almacén, sin la plantilla, el disco conserva los datos.
         let shared = tmp.path().join("nas");
-        move_instance_dir(tmp.path(), id, Some(&shared))
+        move_instance_dir(tmp.path(), id, Some(&shared), None)
             .await
             .unwrap();
         remove_instance_dir(tmp.path(), tpl).await.unwrap();
@@ -1513,24 +1582,28 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            move_instance_dir(data, id, None).await.is_err(),
+            move_instance_dir(data, id, None, None).await.is_err(),
             "ya en local"
         );
-        for shared in [a.path(), b.path()] {
-            move_instance_dir(data, id, Some(shared)).await.unwrap();
+        for (shared, limit) in [(a.path(), None), (b.path(), Some(1 << 30))] {
+            move_instance_dir(data, id, Some(shared), limit)
+                .await
+                .unwrap();
             let target = shared.join("vms").join(id.to_string());
             assert_eq!(tokio::fs::read_link(&dir).await.unwrap(), target);
             assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
         }
         assert!(
-            move_instance_dir(data, id, Some(b.path())).await.is_err(),
+            move_instance_dir(data, id, Some(b.path()), None)
+                .await
+                .is_err(),
             "ya en b"
         );
         assert!(
             !a.path().join("vms").join(id.to_string()).exists(),
             "a vacío"
         );
-        move_instance_dir(data, id, None).await.unwrap();
+        move_instance_dir(data, id, None, None).await.unwrap();
         assert!(!dir.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
         assert!(
@@ -1539,6 +1612,39 @@ mod tests {
         );
         let left: Vec<_> = std::fs::read_dir(data.join("instances")).unwrap().collect();
         assert_eq!(left.len(), 1, "sin temporales");
+    }
+
+    #[tokio::test]
+    async fn a_paced_copy_is_the_same_and_takes_its_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir_all(src.join("snapshots/uno")).unwrap();
+        // Datos, un hueco grande y un final que no llega a un bloque.
+        let mut disk = vec![7u8; 3 << 20];
+        disk.resize(40 << 20, 0);
+        disk.extend(b"fin");
+        disk.resize(disk.len() + 100, 0);
+        std::fs::write(src.join("disk0.qcow2"), &disk).unwrap();
+        std::fs::write(src.join("snapshots/uno/ram"), b"ram").unwrap();
+        std::fs::write(src.join("tpm.state"), b"").unwrap();
+        let private = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(src.join("tpm.state"), private).unwrap();
+        let start = std::time::Instant::now();
+        copy_dir(&src, &dst, Some(2 << 20)).await.unwrap();
+        let took = start.elapsed();
+        assert!((1400..6000).contains(&took.as_millis()), "{took:?}");
+        assert!(std::fs::read(dst.join("disk0.qcow2")).unwrap() == disk);
+        assert_eq!(
+            std::fs::read(dst.join("snapshots/uno/ram")).unwrap(),
+            b"ram"
+        );
+        let (old, new) = ["a/tpm.state", "b/tpm.state"]
+            .map(|f| std::fs::metadata(tmp.path().join(f)).unwrap())
+            .into();
+        assert_eq!((new.mode() & 0o777, new.mtime()), (0o600, old.mtime()));
+        let used = std::fs::metadata(dst.join("disk0.qcow2")).unwrap().blocks() * 512;
+        assert!(used < 8 << 20, "sin huecos: {used}");
     }
 
     #[tokio::test]
@@ -1552,13 +1658,19 @@ mod tests {
         let target = nas.path().join("vms").join(id.to_string());
         std::fs::create_dir(nas.path().join("vms")).unwrap();
         std::os::unix::fs::symlink("/no/existe", &target).unwrap();
-        assert!(move_instance_dir(data, id, Some(nas.path())).await.is_err());
+        assert!(
+            move_instance_dir(data, id, Some(nas.path()), None)
+                .await
+                .is_err()
+        );
         assert_eq!(std::fs::read(dir.join("disk0.qcow2")).unwrap(), b"x");
 
         // Un resto de otra vez no estorba.
         std::fs::remove_file(&target).unwrap();
         std::fs::create_dir(data.join("instances").join(format!(".{id}.old"))).unwrap();
-        move_instance_dir(data, id, Some(nas.path())).await.unwrap();
+        move_instance_dir(data, id, Some(nas.path()), None)
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(target.join("disk0.qcow2")).unwrap(), b"x");
         let left = std::fs::read_dir(data.join("instances")).unwrap().count();
         assert_eq!(left, 1, "sin temporales");
