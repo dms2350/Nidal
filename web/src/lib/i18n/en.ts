@@ -330,7 +330,7 @@ export default {
 	'dash.noPerm': 'Your user is not allowed to see the node status.',
 	'dash.goVms': 'Go to your machines',
 	'dash.health': 'Health',
-	'dash.healthOk': 'All good',
+	'dash.healthOk': 'OK',
 	'dash.healthWarning': 'There are warnings',
 	'dash.healthError': 'Some nodes do not respond',
 	'dash.nodesOnline': 'Nodes online',

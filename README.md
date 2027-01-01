@@ -8,7 +8,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
 
 *[Leer en español](README.es.md) · Website: [dms2350.github.io/Nidal](https://dms2350.github.io/Nidal/)*
 
-> **Status: experimental (v0.67.1).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
+> **Status: experimental (v0.68.0).** One or several nodes, with web UI, API and CLI, installable from its own ISO. Not meant for production yet.
 
 **Try it in about 10 minutes:** download the ISO from the [latest release](https://github.com/dms2350/Nidal/releases/latest), boot a spare machine or a VM with nested virtualization from it, answer a few questions and open `https://<ip>:8443`. Details in [Install from the ISO](#install-from-the-iso).
 
@@ -16,7 +16,7 @@ Lightweight virtualization platform written in Rust to run KVM virtual machines 
   <img src="docs/assets/screenshots/dashboard.jpg" alt="Nidal dashboard: top bar, resource tree with nodes, VMs, networks and stores, the datacenter menu, health, CPU, memory and disk, VM counts, a table of nodes and recent tasks" width="800">
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/vm-list.jpg" alt="Virtual machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
+  <img src="docs/assets/screenshots/vm-list.jpg" alt="Machine list with state, IP, vCPU, RAM, image and CPU usage" width="395">
   <img src="docs/assets/screenshots/vm-detail.jpg" alt="Virtual machine page with its power buttons, CPU and memory use, network, image and resources" width="395">
 </p>
 <p align="center">
@@ -92,7 +92,7 @@ mode = "dhcp"            # or "static" with address = "192.168.1.10/24", gateway
 Download the latest `nidal_*_amd64.deb` from the [releases](https://github.com/dms2350/Nidal/releases) or from the CI artifacts, then:
 
 ```bash
-sudo apt install ./nidal_0.67.1-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.68.0-1_amd64.deb      # pulls QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # initial admin password (shown once)
 ```
 
@@ -315,6 +315,7 @@ Architecture and roadmap (in Spanish): [docs/nidal_arquitectura_y_roadmap.md](do
 - **v0.66.0**: the data of containers, which are still in testing. They now have backups like those of the VMs and with the same code: by hand or scheduled, without stopping them, full or incremental, to the local folder, NFS, a disk or S3, with retention and verification; they are restored in place or as a new container, and never as a VM. Also snapshots (without memory) you can go back to, clones while running or linked to a template, and "Save as template", which turns a container of yours into a starting point for others. On its page you can add up to three more disks, each in the folder you choose, read only and left out of backups if you want, and shared folders of the node, which show up in `/mnt` with their users properly translated. Disks can be moved to another store, LVM-thin included. Scheduled backups of "all VMs" now include containers. Fixed along the way: moving a VM to LVM-thin could fail depending on the exact size of its disk file. Tested in virtual machines, also with cuts halfway; not on a real machine yet. Moving a container to another node comes in the next version.
 - **v0.67.0**: containers on several machines, still in testing. A container moves to another node from its page, or several at once: since it cannot travel while running, Nidal tells you, shuts it down, takes its disks and starts it there; if it cannot be moved, it starts again where it was. Replication to another node, which only sends what changed, and high availability work as with the VMs: if a node goes down, its containers start on the one that keeps their replica or on another that sees their disks. They also count in affinity rules, metrics and notifications. Docker works inside a container as it comes, with its limits and ports. On the command line, `nidal ct create`, `templates` and `download`; `nidal vm` works for both and gains `snapshot`, `backup`, `clone` and `migrate --online`. Tested with two nodes in virtual machines, with power and network cuts; not between real machines yet.
 - **v0.67.1**: fixes from the first try of containers on a real machine. A container with systemd (Debian and Ubuntu) restarted from inside, with `reboot` or `systemctl reboot`, came back without owning its files: neither SSH nor other services started, and only the “Restart” button in Nidal recovered it. The web console now asks for user and password on Debian and Ubuntu, not only on Alpine. The wizard and the page of the container say when the node has no swap, so the container has none either; yellow notices can be read in dark mode; and the messages that ask you to shut down a container no longer call it a VM. **A container already running when you update gets the restart fix once you shut it down and start it, or restart it, from Nidal.** Tested with the four templates in virtual machines; not on a real machine yet. Containers are still in testing.
+- **v0.68.0**: a new look for the web UI. Softer colours in both modes: bluish grey instead of black, and a light mode that leans to grey, with the bright turquoise only on the main button. The actions of each row and page are icons, with their name when you point at them or reach them with the keyboard; at most three are in view and the rest are in a three-dot menu, where whatever deletes is red and set apart. On a phone they are all in that menu, with their names, and stay in reach even if the table does not fit. The state of a machine is the dot before its name, with a different shape for each one, and you can still filter and sort by it. What goes well always says "OK"; what fails, its reason. There are fewer help paragraphs on the pages: the useful parts moved to the tooltips and to Help. And shared lists say "Machines", because they hold containers too. The API, the permissions and the confirmations do not change.
 - **v0.11.0**: storage migration. In the Hardware tab of a stopped VM, "Move disks" takes all its disks from the node local folder to an NFS store, back, or from one store to another (or `POST /api/instances/{id}/move-store` with `{"store": ...}`). A VM created with a local disk can then be live-migrated or made highly available. The disks are copied first and the source is only deleted once the copy is complete; an HA VM cannot go back to the local folder.
 - **Phase 3**: several projects.
 - **Phase 4**: multi-node (v0.4.0, v0.8.0, v0.9.0, v0.10.0 and v0.11.0).

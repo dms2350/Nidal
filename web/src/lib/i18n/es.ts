@@ -329,7 +329,7 @@ export default {
 	'dash.noPerm': 'Tu usuario no tiene permiso para ver el estado del nodo.',
 	'dash.goVms': 'Ve a tus máquinas',
 	'dash.health': 'Salud',
-	'dash.healthOk': 'Todo en orden',
+	'dash.healthOk': 'OK',
 	'dash.healthWarning': 'Hay avisos',
 	'dash.healthError': 'Hay nodos sin respuesta',
 	'dash.nodesOnline': 'Nodos en línea',

@@ -8,7 +8,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
 
 *[Read in English](README.md) · Web: [dms2350.github.io/Nidal/es](https://dms2350.github.io/Nidal/es/)*
 
-> **Estado: experimental (v0.67.1).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
+> **Estado: experimental (v0.68.0).** Uno o varios nodos, con interfaz web, API y CLI, instalable desde su propia ISO. Todavía no está pensado para producción.
 
 **Pruébalo en unos 10 minutos:** descarga la ISO de la [última versión](https://github.com/dms2350/Nidal/releases/latest), arranca con ella una máquina libre o una VM con virtualización anidada, responde unas pocas preguntas y abre `https://<ip>:8443`. Detalles en [Instalar desde la ISO](#instalar-desde-la-iso).
 
@@ -16,7 +16,7 @@ Plataforma de virtualización ligera escrita en Rust para gestionar máquinas vi
   <img src="docs/assets/screenshots/es/dashboard.jpg" alt="Panel de Nidal: barra superior, árbol con nodos, VMs, redes y almacenes, menú del centro de datos, salud, CPU, memoria y disco, número de VMs, tabla de nodos y últimas tareas" width="800">
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/es/vm-list.jpg" alt="Lista de máquinas virtuales con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
+  <img src="docs/assets/screenshots/es/vm-list.jpg" alt="Lista de máquinas con estado, IP, vCPU, RAM, imagen y uso de CPU" width="395">
   <img src="docs/assets/screenshots/es/vm-detail.jpg" alt="Ficha de una máquina virtual con sus botones de energía, uso de CPU y memoria, red, imagen y recursos" width="395">
 </p>
 <p align="center">
@@ -90,7 +90,7 @@ mode = "dhcp"            # o "static" con address = "192.168.1.10/24", gateway y
 Descarga el último `nidal_*_amd64.deb` de las [releases](https://github.com/dms2350/Nidal/releases) o de los artefactos del CI y:
 
 ```bash
-sudo apt install ./nidal_0.67.1-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
+sudo apt install ./nidal_0.68.0-1_amd64.deb      # trae QEMU, OVMF, xorriso, nftables...
 sudo journalctl -u nidal-server | grep -i contraseña   # contraseña inicial de admin (se muestra una vez)
 ```
 
@@ -303,6 +303,7 @@ Arquitectura y hoja de ruta: [docs/nidal_arquitectura_y_roadmap.md](docs/nidal_a
 - **v0.66.0**: los datos de los contenedores, que siguen en pruebas. Ya tienen copias de seguridad como las de las VMs y con el mismo código: a mano o programadas, sin apagarlos, completas o incrementales, a la carpeta local, NFS, un disco o S3, con retención y comprobación; se restauran encima o como un contenedor nuevo, y nunca como una VM. También instantáneas (sin memoria) con vuelta atrás, clones en marcha o enlazados a una plantilla, y «Guardar como plantilla», que deja un contenedor tuyo como punto de partida para otros. En su ficha se añaden hasta tres discos más, cada uno en la carpeta que elijas, con solo lectura y fuera de las copias si quieres, y carpetas compartidas del nodo, que salen en `/mnt` con los usuarios bien traducidos. Los discos se mueven a otro almacén, también a LVM-thin. Las copias programadas de «todas las VMs» incluyen ahora los contenedores. Arreglado de paso: mover una VM a LVM-thin podía fallar según el tamaño exacto de su fichero de disco. Probado en máquinas virtuales, también con cortes a medias; en un equipo real, todavía no. Mover un contenedor a otro nodo llega en la próxima versión.
 - **v0.67.0**: contenedores en varios equipos, que siguen en pruebas. Un contenedor se mueve a otro nodo desde su ficha o varios a la vez: como no puede viajar encendido, Nidal lo avisa, lo apaga, lleva sus discos y lo enciende allí; si no se puede mover, vuelve a encenderse donde estaba. La réplica a otro nodo, que manda solo lo que cambió, y la alta disponibilidad funcionan como con las VMs: si un nodo se cae, sus contenedores se encienden en el que guarda su réplica o en otro que vea sus discos. También cuentan en las reglas de afinidad, las métricas y los avisos. Dentro de un contenedor funciona Docker tal como viene, con sus límites y sus puertos. En la línea de órdenes, `nidal ct create`, `templates` y `download`; `nidal vm` sirve para los dos y gana `snapshot`, `backup`, `clone` y `migrate --online`. Probado con dos nodos en máquinas virtuales, con cortes de luz y de red; entre equipos reales, todavía no.
 - **v0.67.1**: arreglos de la primera prueba de los contenedores en un equipo real. Un contenedor con systemd (Debian y Ubuntu) que se reiniciaba desde dentro, con `reboot` o `systemctl reboot`, volvía sin ser dueño de sus ficheros: ni el SSH ni otros servicios arrancaban, y solo lo recuperaba el botón «Reiniciar» de Nidal. La consola web pide ya usuario y contraseña en Debian y Ubuntu, no solo en Alpine. El asistente y la ficha dicen cuándo el nodo no tiene intercambio, y por tanto el contenedor tampoco; los avisos amarillos se leen en modo oscuro; y los mensajes que piden apagar un contenedor ya no lo llaman VM. **Un contenedor que ya esté encendido al actualizar estrena el arreglo del reinicio cuando lo apagues y lo enciendas, o lo reinicies, desde Nidal.** Probado con las cuatro plantillas en máquinas virtuales; en un equipo real, todavía no. Los contenedores siguen en pruebas.
+- **v0.68.0**: la web, con otro aspecto. Colores más suaves en los dos modos: gris azulado en vez de negro y un claro que tira a gris, con el turquesa fuerte solo en el botón principal. Las acciones de cada fila y de cada ficha son iconos, con su nombre al señalarlos o al llegar con el teclado; como mucho hay tres a la vista y las demás están en un menú de tres puntos, donde lo que borra sale en rojo y aparte. En el móvil van todas en ese menú, con su nombre, y no se pierden aunque la tabla no quepa. El estado de una máquina es el punto que lleva delante del nombre, con una forma distinta para cada uno, y se sigue pudiendo filtrar y ordenar por él. Lo que sale bien pone siempre «OK»; lo que falla, su motivo. Hay menos párrafos de ayuda en las pantallas: lo útil ha pasado a los letreros y a la Ayuda. Y las listas comunes dicen «Máquinas», porque también llevan contenedores. No cambian la API, los permisos ni las confirmaciones.
 - **v0.11.0**: mover discos entre almacenamientos. En la pestaña Hardware de una VM apagada, «Mover discos» lleva todos sus discos de la carpeta local del nodo a un almacén NFS, de vuelta, o de un almacén a otro (o `POST /api/instances/{id}/move-store` con `{"store": ...}`). Así una VM creada con disco local puede pasar a migrarse en vivo o a tener alta disponibilidad. Los discos se copian primero y el origen solo se borra con la copia completa; una VM con HA no puede volver a la carpeta local.
 - **Fase 3**: varios proyectos.
 - **Fase 4**: multinodo (v0.4.0, v0.8.0, v0.9.0, v0.10.0 y v0.11.0).
