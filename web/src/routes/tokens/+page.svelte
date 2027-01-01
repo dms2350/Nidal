@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type TokenCreated, type TokenInfo, type UserView } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatTime, lastDay, lastDayEnd } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -90,7 +92,7 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <svelte:head><title>{t('nav.tokens')} · Nidal</title></svelte:head>
@@ -110,26 +112,28 @@
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('users.fullName')}</th><th>{t('users.user')}</th><th>{t('col.state')}</th><th>{t('users.expires')}</th><th>{t('tok.lastUsed')}</th><th>{t('tok.createdAt')}</th><th>{t('nt.comment')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>{t('users.fullName')}</th><th>{t('users.user')}</th><th>{t('users.expires')}</th><th>{t('tok.lastUsed')}</th><th>{t('tok.createdAt')}</th><th>{t('nt.comment')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each tokens as x (x.id)}
 				<tr class={[expired(x) && 'opacity-60']}>
-					<td>{x.name}</td>
+					<td><StateDot state={expired(x) ? 'stopped' : 'running'} text={t(expired(x) ? 'users.expired' : 'nt.on')} /> {x.name}</td>
 					<td>{x.username}</td>
-					<td>{t(expired(x) ? 'users.expired' : 'nt.on')}</td>
 					<td>{x.expires_at ? formatTime(x.expires_at - 1) : t('users.never')}</td>
 					<td>{x.last_used_at ? formatTime(x.last_used_at) : t('users.never')}</td>
 					<td>{formatTime(x.created_at)}</td>
 					<td class="text-sm whitespace-normal">{x.comment}</td>
 					<td>
-						<div class="flex gap-1">
-							<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: x.name })} onclick={() => edit(x)}>{t('common.edit')}</button>
-							<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('tok.revokeLabel', { name: x.name })} onclick={() => revoke(x)}>{t('tok.revoke')}</button>
-						</div>
+						<Actions
+							of={x.name}
+							items={[
+								{ icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name: x.name }), run: () => edit(x) },
+								{ icon: 'trash', label: t('tok.revoke'), name: t('tok.revokeLabel', { name: x.name }), danger: true, disabled: busy, run: () => revoke(x) }
+							]}
+						/>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="8" class="text-center text-slate-600">{error || loaded ? '–' : t('layout.loading')}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{error || loaded ? '–' : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

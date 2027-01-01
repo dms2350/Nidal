@@ -1,6 +1,7 @@
 <script lang="ts">
+	import Actions from './Actions.svelte';
 	import type { Instance, NodeEntry } from '#lib/api/client.ts';
-	import { applies, type BulkAction } from '#lib/bulk.ts';
+	import { applies, POWER_ICONS, type BulkAction } from '#lib/bulk.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { bulk } from '#lib/stores/bulk.svelte.ts';
@@ -36,13 +37,16 @@
 
 <div class="mt-3 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label={t('bulk.label')}>
 	<span class="text-slate-600">{t('bulk.selected', { n: chosen.length })}</span>
-	{#each POWER as a (a)}
-		{@const n = list(a).length}
-		<button type="button" class="btn btn-sm" disabled={!n} onclick={() => ask(a)}>{t(`vm.${a}`)} ({n})</button>
-	{/each}
-	{#if nodes.length > 1 && can('VM.Allocate')}
-		<button type="button" class="btn btn-sm" disabled={!chosen.length} onclick={() => ask('migrate')}>{t('tab.migrate')}…</button>
-	{/if}
+	<Actions
+		of={t('bulk.label')}
+		items={[
+			...POWER.map((a) => {
+				const n = list(a).length;
+				return { icon: POWER_ICONS[a], label: `${t(`vm.${a}`)} (${n})`, disabled: !n, run: () => ask(a) };
+			}),
+			nodes.length > 1 && can('VM.Allocate') && { icon: 'move', label: `${t('tab.migrate')}…`, disabled: !chosen.length, run: () => ask('migrate') }
+		]}
+	/>
 </div>
 
 <dialog bind:this={dialog} class="m-auto w-full max-w-md rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="bulk-h">

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type HaRule, type Instance, type NodeEntry } from '#lib/api/client.ts';
+	import Actions from './Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -92,7 +93,7 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <section class="card table-wrap mt-4" aria-labelledby="ha-rules">
@@ -100,7 +101,7 @@
 	<p class="mb-2 text-sm text-slate-600">{t('ha.rules.intro')}</p>
 	<ErrorBanner message={error ?? loadError} />
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>VMs</th><th>{t('nav.nodes')}</th><th>{t('ha.rule.strict')}</th><th>{t('col.state')}</th><th>{t('nt.comment')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('col.machines')}</th><th>{t('nav.nodes')}</th><th>{t('ha.rule.strict')}</th><th>{t('col.state')}</th><th>{t('nt.comment')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
 		<tbody>
 			{#each rules as x (x.id)}
 				<tr class={[!x.enabled && 'opacity-60']}>
@@ -109,14 +110,17 @@
 					<td class="whitespace-normal">{names(x.vms, vms) || '–'}</td>
 					<td class="whitespace-normal">{names(x.nodes, nodes) || '–'}</td>
 					<td>{t(x.strict ? 'common.yes' : 'common.no')}</td>
-					<td class={['whitespace-normal', x.enabled && !x.ok && 'text-amber-800']}>{t(!x.enabled ? 'ha.rule.off' : x.ok ? 'ha.rule.ok' : 'ha.rule.broken')}</td>
+					<td class={['whitespace-normal', x.enabled && !x.ok && 'text-amber-800']}>{t(!x.enabled ? 'ha.rule.off' : x.ok ? 'common.ok' : 'ha.rule.broken')}</td>
 					<td class="text-sm whitespace-normal">{x.comment}</td>
 					{#if can('Sys.Modify')}
 						<td>
-							<div class="flex gap-1">
-								<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: x.name })} onclick={() => edit(x)}>{t('common.edit')}</button>
-								<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('nt.removeLabel', { name: x.name })} onclick={() => remove(x)}>{t('st.remove')}</button>
-							</div>
+							<Actions
+								of={x.name}
+								items={[
+									{ icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name: x.name }), run: () => edit(x) },
+									{ icon: 'trash', label: t('st.remove'), name: t('nt.removeLabel', { name: x.name }), danger: true, disabled: busy, run: () => remove(x) }
+								]}
+							/>
 						</td>
 					{/if}
 				</tr>
@@ -145,7 +149,7 @@
 			{@render problem('comment')}
 		</div>
 		<fieldset class="sm:col-span-3">
-			<legend class="mb-1 text-sm font-medium">VMs</legend>
+			<legend class="mb-1 text-sm font-medium">{t('col.machines')}</legend>
 			<div class="flex max-h-40 flex-wrap gap-3 overflow-y-auto">
 				{#each vms.filter((v) => !v.template || inVms.includes(v.id)) as v (v.id)}<label class="flex items-center gap-1"><input type="checkbox" bind:group={inVms} value={v.id} /> {vmLabel(v)}</label>{/each}
 			</div>

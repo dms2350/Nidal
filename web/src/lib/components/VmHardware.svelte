@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
+	import Actions from './Actions.svelte';
 	import { api, errorText, type ImageView, type DiskOptions, type Instance, type NetworkView, type NicModel, type SharedFolder, type UsbDevice } from '#lib/api/client.ts';
 	import { CPU_MODELS, NIC_MODELS, formatIp, formatRam, toGb, toMb, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -280,6 +281,8 @@
 				return t('vmd.moveDisks');
 		}
 	}
+	/** Los USB y las carpetas son del nodo. */
+	const host = $derived(can('Sys.Modify') && can('Sys.Audit'));
 </script>
 
 {#snippet row(x: Target, value: string, locked?: string, pending?: { value: string; undo: () => Promise<unknown> } | null, remove?: { locked?: string; ask: string; run: () => Promise<unknown> }, give?: number)}
@@ -289,13 +292,18 @@
 			{value}
 			{#if pending}
 				<span class="text-amber-800">→ {pending.value} {t('vmd.onReboot')}</span>
-				<button type="button" class="btn btn-sm ml-1" disabled={busy || !!noResources} onclick={() => act(pending.undo)}>{t('hw.undo')}</button>
+				<span class="inline-block align-middle"><Actions of={title(x)} items={[{ icon: 'undo', label: t('hw.undo'), disabled: busy || !!noResources, run: () => act(pending.undo) }]} /></span>
 			{/if}
 		</td>
-		<td class="py-2 text-right whitespace-nowrap">
-			{#if remove}<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {title(x)}" title={remove.locked} disabled={busy || !!remove.locked} onclick={() => confirm(remove.ask) && act(remove.run)}>{t('users.remove')}</button>{/if}
-			{#if give}<button type="button" class="btn btn-sm" aria-label={t('hw.giveTitle', { slot: give })} title={noGive} disabled={busy || !!noGive} onclick={() => open({ kind: 'give', slot: give })}>{t('hw.give')}</button>{/if}
-			<button type="button" class="btn btn-sm" aria-label="{t('common.edit')}: {title(x)}" title={locked} disabled={busy || !!locked} onclick={() => open(x)}>{t('common.edit')}</button>
+		<td class="py-0.5 whitespace-nowrap">
+			<Actions
+				of={title(x)}
+				items={[
+					{ icon: 'edit', label: t('common.edit'), name: `${t('common.edit')}: ${title(x)}`, hint: locked, disabled: busy || !!locked, run: () => open(x) },
+					!!give && { icon: 'send', label: t('hw.give'), name: t('hw.giveTitle', { slot: give }), hint: noGive, disabled: busy || !!noGive, run: () => open({ kind: 'give', slot: give }) },
+					remove && { icon: 'trash', label: t('users.remove'), name: `${t('users.remove')}: ${title(x)}`, hint: remove.locked, danger: true, disabled: busy || !!remove.locked, run: () => confirm(remove.ask) && act(remove.run) }
+				]}
+			/>
 		</td>
 	</tr>
 {/snippet}
@@ -303,15 +311,16 @@
 <section class="card mt-4" aria-labelledby="hw-h">
 	<div class="flex flex-wrap items-center gap-2">
 		<h2 id="hw-h" class="mr-auto">{t('tab.hardware')}</h2>
-		<button type="button" class="btn btn-sm" title={noDisks} disabled={busy || !!noDisks || vm.data_disks.length >= 3} onclick={() => open({ kind: 'add-disk' })}>{t('action.disk_add')}</button>
-		<button type="button" class="btn btn-sm" title={noNics} disabled={busy || !!noNics || vm.extra_nics.length >= 7} onclick={() => open({ kind: 'add-nic' })}>{t('vmd.addNic')}</button>
-		{#if can('Sys.Modify') && can('Sys.Audit')}
-			<button type="button" class="btn btn-sm" title={vm.ha ? t('hw.usbNoHa') : noResources} disabled={busy || vm.ha || !!noResources || vm.usb.length >= 3} onclick={() => open({ kind: 'add-usb' })}>{t('hw.addUsb')}</button>
-			<button type="button" class="btn btn-sm" title={vm.ha ? t('hw.folderNoHa') : noFixed} disabled={busy || vm.ha || !!noFixed || vm.folders.length >= 4} onclick={() => open({ kind: 'add-folder' })}>{t('hw.addFolder')}</button>
-		{/if}
-		{#if moveTargets.length && can('Datastore.Allocate')}
-			<button type="button" class="btn btn-sm" title={off ? undefined : t('vmd.stopToMove')} disabled={busy || !off} onclick={() => open({ kind: 'move' })}>{t('vmd.moveDisks')}</button>
-		{/if}
+		<Actions
+			button={t('hw.add')}
+			items={[
+				{ icon: 'disk', label: t('action.disk_add'), hint: noDisks, disabled: busy || !!noDisks || vm.data_disks.length >= 3, run: () => open({ kind: 'add-disk' }) },
+				{ icon: 'net', label: t('vmd.addNic'), hint: noNics, disabled: busy || !!noNics || vm.extra_nics.length >= 7, run: () => open({ kind: 'add-nic' }) },
+				host && { icon: 'usb', label: t('hw.addUsb'), hint: vm.ha ? t('hw.usbNoHa') : noResources, disabled: busy || vm.ha || !!noResources || vm.usb.length >= 3, run: () => open({ kind: 'add-usb' }) },
+				host && { icon: 'folder', label: t('hw.addFolder'), hint: vm.ha ? t('hw.folderNoHa') : noFixed, disabled: busy || vm.ha || !!noFixed || vm.folders.length >= 4, run: () => open({ kind: 'add-folder' }) }
+			]}
+		/>
+		<Actions items={[!!moveTargets.length && can('Datastore.Allocate') && { icon: 'move', label: t('vmd.moveDisks'), hint: off ? undefined : t('vmd.stopToMove'), disabled: busy || !off, run: () => open({ kind: 'move' }) }]} />
 	</div>
 	{#if st === 'hibernated'}<p class="mt-2 text-sm text-slate-600">{t('hw.hibernated')}</p>{/if}
 	<div class="mt-2 overflow-x-auto">
@@ -339,8 +348,8 @@
 					<tr class="border-t border-slate-100">
 						<th scope="row" class="py-2 pr-4 text-left font-medium">USB</th>
 						<td class="w-full py-2 pr-4">{usbLabel(ref)}</td>
-						<td class="py-2 text-right whitespace-nowrap">
-							<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: USB {ref}" title={noResources} disabled={busy || !!noResources} onclick={() => confirm(t('hw.confirmRemoveUsb', { device: usbLabel(ref), vm: vm.name })) && act(() => api('PATCH', base, { usb: vm.usb.filter((d) => d !== ref) }))}>{t('users.remove')}</button>
+						<td class="py-0.5 whitespace-nowrap">
+							<Actions of={`USB ${ref}`} items={[{ icon: 'close', label: t('users.remove'), name: `${t('users.remove')}: USB ${ref}`, hint: noResources, disabled: busy || !!noResources, run: () => confirm(t('hw.confirmRemoveUsb', { device: usbLabel(ref), vm: vm.name })) && act(() => api('PATCH', base, { usb: vm.usb.filter((d) => d !== ref) })) }]} />
 						</td>
 					</tr>
 				{/each}
@@ -348,8 +357,8 @@
 					<tr class="border-t border-slate-100">
 						<th scope="row" class="py-2 pr-4 text-left font-medium">{t('hw.folder')}</th>
 						<td class="w-full py-2 pr-4">{f.name}{f.read_only ? ` · ${t('hw.readOnly')}` : ''}</td>
-						<td class="py-2 text-right whitespace-nowrap">
-							<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {t('hw.folder')} {f.name}" title={noFixed} disabled={busy || !!noFixed} onclick={() => confirm(t('hw.confirmRemoveFolder', { name: f.name, vm: vm.name })) && act(() => api('PATCH', base, { folders: vm.folders.filter((o) => o.name !== f.name) }))}>{t('users.remove')}</button>
+						<td class="py-0.5 whitespace-nowrap">
+							<Actions of={`${t('hw.folder')} ${f.name}`} items={[{ icon: 'close', label: t('users.remove'), name: `${t('users.remove')}: ${t('hw.folder')} ${f.name}`, hint: noFixed, disabled: busy || !!noFixed, run: () => confirm(t('hw.confirmRemoveFolder', { name: f.name, vm: vm.name })) && act(() => api('PATCH', base, { folders: vm.folders.filter((o) => o.name !== f.name) })) }]} />
 						</td>
 					</tr>
 				{/each}

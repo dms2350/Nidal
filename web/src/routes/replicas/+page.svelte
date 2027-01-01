@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type Instance, type NodeEntry, type Replica } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatBytes, formatMs, formatTime, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -98,7 +99,7 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <svelte:head><title>{t('nav.replicas')} · Nidal</title></svelte:head>
@@ -110,7 +111,7 @@
 
 <section class="card table-wrap mt-3" aria-label={t('nav.replicas')}>
 	<table>
-		<thead><tr><th>VM</th><th>{t('rep.from')}</th><th>{t('rep.to')}</th><th>{t('rep.every')}</th><th>{t('rep.last')}</th><th>{t('rep.sent')}</th><th>{t('col.state')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
+		<thead><tr><th>{t('col.machine')}</th><th>{t('rep.from')}</th><th>{t('rep.to')}</th><th>{t('rep.every')}</th><th>{t('rep.last')}</th><th>{t('rep.sent')}</th><th>{t('col.state')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
 		<tbody>
 			{#each listed as x (x.instance_id)}
 				<tr class={[!x.enabled && 'opacity-60']}>
@@ -120,15 +121,18 @@
 					<td>{t('rep.minutes', { n: x.every_min })}</td>
 					<td>{x.last_ok_at ? formatTime(x.last_ok_at) : t('rep.never')}</td>
 					<td>{x.bytes == null ? '–' : x.bytes === 0 ? t('rep.same') : `${formatBytes(x.bytes)} · ${formatMs(x.took_ms)}`}</td>
-					<td class={['whitespace-normal', x.error && !x.running && 'text-red-700']}>{x.running ? t('rep.running') : x.can_start ? t('rep.down') : (x.error ?? t(!x.enabled ? 'ha.rule.off' : x.last_ok_at ? 'rep.ok' : 'rep.waiting'))}</td>
+					<td class={['whitespace-normal', x.error && !x.running && 'text-red-700']}>{x.running ? t('rep.running') : x.can_start ? t('rep.down') : (x.error ?? t(!x.enabled ? 'ha.rule.off' : x.last_ok_at ? 'common.ok' : 'rep.waiting'))}</td>
 					{#if can('Sys.Modify')}
 						<td>
-							<div class="flex max-w-60 flex-wrap gap-1">
-								{#if x.can_start}<button type="button" class="btn btn-sm btn-primary" disabled={busy || x.running} aria-label={t('rep.startLabel', { name: named(x.instance_id, x.instance_name) })} onclick={() => start(x)}>{t('rep.start')}</button>{/if}
-								<button type="button" class="btn btn-sm" disabled={busy || x.running} aria-label={t('rep.runLabel', { name: named(x.instance_id, x.instance_name) })} onclick={() => act(() => api('POST', `/api/replicas/${x.instance_id}/run`))}>{t('rep.run')}</button>
-								<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: named(x.instance_id, x.instance_name) })} onclick={() => edit(x)}>{t('common.edit')}</button>
-								<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('nt.removeLabel', { name: named(x.instance_id, x.instance_name) })} onclick={() => remove(x)}>{t('st.remove')}</button>
-							</div>
+							<Actions
+								of={named(x.instance_id, x.instance_name)}
+								items={[
+									x.can_start && { icon: 'play', label: t('rep.start'), name: t('rep.startLabel', { name: named(x.instance_id, x.instance_name) }), disabled: busy || x.running, run: () => start(x) },
+									{ icon: 'copy', label: t('rep.run'), name: t('rep.runLabel', { name: named(x.instance_id, x.instance_name) }), disabled: busy || x.running, run: () => act(() => api('POST', `/api/replicas/${x.instance_id}/run`)) },
+									{ icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name: named(x.instance_id, x.instance_name) }), run: () => edit(x) },
+									{ icon: 'trash', label: t('st.remove'), name: t('nt.removeLabel', { name: named(x.instance_id, x.instance_name) }), danger: true, disabled: busy, run: () => remove(x) }
+								]}
+							/>
 						</td>
 					{/if}
 				</tr>
@@ -144,7 +148,7 @@
 		<h2 class="sm:col-span-3">{editing ? t('nt.editLabel', { name: named(editing.instance_id, editing.instance_name) }) : t('rep.add')}</h2>
 		{#if !editing}
 			<div>
-				<label for="rvm" class="mb-1 block text-sm font-medium">VM</label>
+				<label for="rvm" class="mb-1 block text-sm font-medium">{t('col.machine')}</label>
 				<select id="rvm" class="input" bind:value={vm} required aria-describedby="rvm-help">{#each free as v (v.id)}<option value={v.id}>{vmLabel(v)} · {v.node_name}</option>{/each}</select>
 				<p id="rvm-help" class="mt-1 text-xs text-slate-600">{t('rep.vmHelp')}</p>
 			</div>

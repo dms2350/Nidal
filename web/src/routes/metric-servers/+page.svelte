@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type MetricServer } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -101,7 +103,7 @@
 	<div>
 		<label for={id} class="mb-1 block text-sm font-medium">{label}</label>
 		<input {id} class="input" autocomplete="off" bind:value={get, set} aria-invalid={!!fieldErr[key]} {...extra} />
-		{#if fieldErr[key]}<p class="mt-1 text-sm text-red-400">{fieldErr[key]}</p>{/if}
+		{#if fieldErr[key]}<p class="mt-1 text-sm text-red-800">{fieldErr[key]}</p>{/if}
 	</div>
 {/snippet}
 
@@ -114,27 +116,29 @@
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('nt.address')}</th><th>{t('ms.dest')}</th><th>{t('col.state')}</th>{#if editable}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('nt.address')}</th><th>{t('ms.dest')}</th>{#if editable}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
 		<tbody>
 			{#each servers as x (x.id)}
 				<tr class={[!x.enabled && 'opacity-60']}>
-					<td>{x.name}</td>
+					<td class="whitespace-normal"><span class="whitespace-nowrap"><StateDot state={!x.enabled ? 'stopped' : x.error ? 'error' : 'running'} text={t(!x.enabled ? 'nt.off' : x.error ? 'ms.failing' : 'nt.on')} /> {x.name}</span>{#if x.enabled && x.error}<div class="text-xs text-red-800">{x.error}</div>{/if}</td>
 					<td>{KIND[x.kind]}</td>
 					<td><code class="text-xs">{x.address}</code></td>
 					<td>{x.kind === 'graphite' ? x.prefix : [x.org, x.bucket].filter(Boolean).join(' / ')}</td>
-					<td class="text-sm whitespace-normal">{#if !x.enabled}{t('nt.off')}{:else if x.error}<span class="text-red-800">{t('ms.failing')}: {x.error}</span>{:else}{t('nt.on')}{/if}</td>
 					{#if editable}
 						<td>
-							<div class="flex gap-1">
-								<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('nt.testLabel', { name: x.name })} onclick={() => test(x)}>{t('nt.test')}</button>
-								<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: x.name })} onclick={() => edit(x)}>{t('common.edit')}</button>
-								<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('nt.removeLabel', { name: x.name })} onclick={() => remove(x)}>{t('st.remove')}</button>
-							</div>
+							<Actions
+								of={x.name}
+								items={[
+									{ icon: 'send', label: t('nt.test'), name: t('nt.testLabel', { name: x.name }), disabled: busy, run: () => test(x) },
+									{ icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name: x.name }), run: () => edit(x) },
+									{ icon: 'trash', label: t('st.remove'), name: t('nt.removeLabel', { name: x.name }), danger: true, disabled: busy, run: () => remove(x) }
+								]}
+							/>
 						</td>
 					{/if}
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{error ? '–' : loaded ? t('ms.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="5" class="text-center text-slate-600">{error ? '–' : loaded ? t('ms.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

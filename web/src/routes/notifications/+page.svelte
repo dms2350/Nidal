@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type NotifyTarget } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -108,43 +110,42 @@
 	<div>
 		<label for="ntoken" class="mb-1 block text-sm font-medium">{t(label)}</label>
 		<input id="ntoken" class="input" type="password" autocomplete="off" bind:value={token} placeholder={editing ? t('nt.keep') : undefined} aria-invalid={!!fieldErr.token} />
-		{#if fieldErr.token}<p class="mt-1 text-sm text-red-400">{fieldErr.token}</p>{/if}
+		{#if fieldErr.token}<p class="mt-1 text-sm text-red-800">{fieldErr.token}</p>{/if}
 	</div>
 {/snippet}
 
 <svelte:head><title>{t('nav.notifications')} · Nidal</title></svelte:head>
 
-<h1 class="mb-1">{t('nav.notifications')}</h1>
-<p class="mb-4 text-sm text-slate-600">{t('nt.intro')}</p>
+<h1 class="mb-4">{t('nav.notifications')}</h1>
 <ErrorBanner message={error} />
 <p role="status" class="text-sm">{done}</p>
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('nt.address')}</th><th>{t('col.state')}</th><th>{t('nt.topics')}</th><th>{t('nt.comment')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('nt.address')}</th><th>{t('nt.topics')}</th><th>{t('nt.comment')}</th>{#if can('Sys.Modify')}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
 		<tbody>
 			{#each targets as x (x.id)}
 				<tr class={[!x.enabled && 'opacity-60']}>
-					<td>{x.name}</td>
+					<td><StateDot state={x.enabled ? 'running' : 'stopped'} text={t(x.enabled ? 'nt.on' : 'nt.off')} /> {x.name}</td>
 					<td>{KIND[x.kind]}</td>
 					<td><code class="text-xs">{x.address}</code></td>
-					<td>{t(x.enabled ? 'nt.on' : 'nt.off')}</td>
 					<td class="text-sm whitespace-normal">{x.topics.length === TOPICS.length ? t('nt.allTopics') : x.topics.map((k) => t(`nt.topic.${k}`)).join(', ')}</td>
 					<td class="text-sm whitespace-normal">{x.fixed ? t('nt.fixed') : x.comment}</td>
 					{#if can('Sys.Modify')}
 						<td>
-							<div class="flex gap-1">
-								<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('nt.testLabel', { name: x.name })} onclick={() => test(x)}>{t('nt.test')}</button>
-								{#if !x.fixed}
-									<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: x.name })} onclick={() => edit(x)}>{t('common.edit')}</button>
-									<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('nt.removeLabel', { name: x.name })} onclick={() => remove(x)}>{t('st.remove')}</button>
-								{/if}
-							</div>
+							<Actions
+								of={x.name}
+								items={[
+									{ icon: 'send', label: t('nt.test'), name: t('nt.testLabel', { name: x.name }), disabled: busy, run: () => test(x) },
+									!x.fixed && { icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name: x.name }), run: () => edit(x) },
+									!x.fixed && { icon: 'trash', label: t('st.remove'), name: t('nt.removeLabel', { name: x.name }), danger: true, disabled: busy, run: () => remove(x) }
+								]}
+							/>
 						</td>
 					{/if}
 				</tr>
 			{:else}
-				<tr><td colspan="7" class="text-center text-slate-600">{error ? '–' : loaded ? t('nt.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="6" class="text-center text-slate-600">{error ? '–' : loaded ? t('nt.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -161,52 +162,52 @@
 		<div>
 			<label for="nname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
 			<input id="nname" class="input" bind:value={name} maxlength="64" aria-invalid={!!fieldErr.name} />
-			{#if fieldErr.name}<p class="mt-1 text-sm text-red-400">{fieldErr.name}</p>{/if}
+			{#if fieldErr.name}<p class="mt-1 text-sm text-red-800">{fieldErr.name}</p>{/if}
 		</div>
 		<div>
 			<label for="ncomment" class="mb-1 block text-sm font-medium">{t('nt.comment')}</label>
 			<input id="ncomment" class="input" bind:value={comment} maxlength="200" aria-invalid={!!fieldErr.comment} />
-			{#if fieldErr.comment}<p class="mt-1 text-sm text-red-400">{fieldErr.comment}</p>{/if}
+			{#if fieldErr.comment}<p class="mt-1 text-sm text-red-800">{fieldErr.comment}</p>{/if}
 		</div>
 		{#if kind === 'smtp'}
 			<div>
 				<label for="nserver" class="mb-1 block text-sm font-medium">{t('nt.server')}</label>
 				<input id="nserver" class="input" autocomplete="off" bind:value={server} placeholder="smtp.ejemplo.com" aria-invalid={!!fieldErr.server} />
-				{#if fieldErr.server}<p class="mt-1 text-sm text-red-400">{fieldErr.server}</p>{/if}
+				{#if fieldErr.server}<p class="mt-1 text-sm text-red-800">{fieldErr.server}</p>{/if}
 			</div>
 			<div>
 				<label for="nenc" class="mb-1 block text-sm font-medium">{t('nt.encryption')}</label>
 				<select id="nenc" class="input" bind:value={encryption} onchange={() => (port = PORT[encryption])} aria-invalid={!!fieldErr.encryption}>
 					<option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="none">{t('nt.noEncryption')}</option>
 				</select>
-				{#if fieldErr.encryption}<p class="mt-1 text-sm text-red-400">{fieldErr.encryption}</p>{/if}
+				{#if fieldErr.encryption}<p class="mt-1 text-sm text-red-800">{fieldErr.encryption}</p>{/if}
 			</div>
 			<div>
 				<label for="nport" class="mb-1 block text-sm font-medium">{t('nt.port')}</label>
 				<input id="nport" class="input" autocomplete="off" bind:value={port} type="number" min="1" max="65535" required aria-invalid={!!fieldErr.port} />
-				{#if fieldErr.port}<p class="mt-1 text-sm text-red-400">{fieldErr.port}</p>{/if}
+				{#if fieldErr.port}<p class="mt-1 text-sm text-red-800">{fieldErr.port}</p>{/if}
 			</div>
 			<div>
 				<label for="nuser" class="mb-1 block text-sm font-medium">{t('nt.username')}</label>
 				<input id="nuser" class="input" autocomplete="off" bind:value={username} aria-invalid={!!fieldErr.username} />
-				{#if fieldErr.username}<p class="mt-1 text-sm text-red-400">{fieldErr.username}</p>{/if}
+				{#if fieldErr.username}<p class="mt-1 text-sm text-red-800">{fieldErr.username}</p>{/if}
 			</div>
 			{@render secret('nt.password')}
 			<div>
 				<label for="nfrom" class="mb-1 block text-sm font-medium">{t('nt.from')}</label>
 				<input id="nfrom" class="input" autocomplete="off" bind:value={from} placeholder="nidal@ejemplo.com" aria-invalid={!!fieldErr.from} />
-				{#if fieldErr.from}<p class="mt-1 text-sm text-red-400">{fieldErr.from}</p>{/if}
+				{#if fieldErr.from}<p class="mt-1 text-sm text-red-800">{fieldErr.from}</p>{/if}
 			</div>
 			<div class="sm:col-span-3">
 				<label for="nto" class="mb-1 block text-sm font-medium">{t('nt.to')}</label>
 				<input id="nto" class="input" autocomplete="off" bind:value={to} aria-invalid={!!fieldErr.to} />
-				{#if fieldErr.to}<p class="mt-1 text-sm text-red-400">{fieldErr.to}</p>{/if}
+				{#if fieldErr.to}<p class="mt-1 text-sm text-red-800">{fieldErr.to}</p>{/if}
 			</div>
 		{:else}
 		<div class="sm:col-span-2">
 			<label for="nurl" class="mb-1 block text-sm font-medium">{t(kind === 'gotify' ? 'nt.gotifyUrl' : 'nt.url')}</label>
 			<input id="nurl" class="input" autocomplete="off" bind:value={url} placeholder={editing ? t('nt.keep') : kind === 'gotify' ? 'https://gotify.lan' : 'https://hooks.lan/nidal'} aria-invalid={!!fieldErr.url} />
-			{#if fieldErr.url}<p class="mt-1 text-sm text-red-400">{fieldErr.url}</p>{/if}
+			{#if fieldErr.url}<p class="mt-1 text-sm text-red-800">{fieldErr.url}</p>{/if}
 		</div>
 		{#if kind === 'gotify'}{@render secret('nt.token')}{/if}
 		{/if}
@@ -215,7 +216,7 @@
 			<div class="flex flex-wrap gap-3">
 				{#each TOPICS as k (k)}<label class="flex items-center gap-1"><input type="checkbox" bind:group={topics} value={k} /> {t(`nt.topic.${k}`)}</label>{/each}
 			</div>
-			{#if fieldErr.topics}<p class="mt-1 text-sm text-red-400">{fieldErr.topics}</p>{/if}
+			{#if fieldErr.topics}<p class="mt-1 text-sm text-red-800">{fieldErr.topics}</p>{/if}
 		</fieldset>
 		<label class="flex items-center gap-2 sm:col-span-3"><input type="checkbox" bind:checked={enabled} /> {t('nt.on')}</label>
 		<div class="flex gap-2 sm:col-span-3">

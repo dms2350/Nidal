@@ -76,11 +76,11 @@
 			<label for="h-result" class="block text-sm">{t('vmd.result')}</label>
 			<select id="h-result" class="input" bind:value={filter.failed}>
 				<option value="">{t('hist.anyResult')}</option>
-				<option value="false">{t('vmd.ok')}</option>
+				<option value="false">{t('common.ok')}</option>
 				<option value="true">{t('hist.failed')}</option>
 			</select>
 		</div>
-		<button type="button" class="btn" disabled={!query} onclick={() => (filter = { ...NONE })}>{t('hist.clear')}</button>
+		<button type="button" class="btn btn-sm" disabled={!query} onclick={() => (filter = { ...NONE })}>{t('hist.clear')}</button>
 	</form>
 	{#if events.length}
 		<div class="mt-3 overflow-x-auto">
@@ -97,7 +97,7 @@
 								{#if e.task_id}<a class="link" href="/tasks/{e.task_id}" aria-label={t('hist.openTask', { action: actionLabel(e.action) })}>{actionLabel(e.action)}</a>{:else}{actionLabel(e.action)}{/if}
 							</td>
 							<td class="py-1 pr-4">{e.user ?? 'Nidal'}</td>
-							<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}{t('vmd.ok')}{/if}</td>
+							<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}{t('common.ok')}{/if}</td>
 						</tr>
 					{/each}
 				</tbody>

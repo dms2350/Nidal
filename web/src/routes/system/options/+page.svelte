@@ -55,7 +55,7 @@
 	}
 	const save = (e: SubmitEvent) => {
 		e.preventDefault();
-		act(() => api('PUT', `${base}/options`, { start_delay: delay, wol_mac: mac.trim() }), t('ns.saved'));
+		act(() => api('PUT', `${base}/options`, { start_delay: delay, wol_mac: mac.trim() }), t('common.ok'));
 	};
 </script>
 

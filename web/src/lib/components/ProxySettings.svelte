@@ -51,7 +51,7 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <ErrorBanner message={error} />
@@ -80,7 +80,7 @@
 			</div>
 			<div class="flex items-center gap-3 sm:col-span-2">
 				<button class="btn btn-primary" disabled={busy}>{t('proxy.save')}</button>
-				{#if done}<p role="status" class="text-sm text-green-800">{t(saved.address ? 'proxy.saved' : 'proxy.off')}</p>{/if}
+				{#if done}<p role="status" class="text-sm text-green-800">{t('common.ok')}</p>{/if}
 			</div>
 		{/if}
 	</form>

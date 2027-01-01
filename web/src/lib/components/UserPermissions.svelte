@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, errorText, type Instance, type Priv, type UserPermissions, type UserView } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 
@@ -18,7 +19,7 @@
 				if (id !== user.id) return;
 				rows = [
 					{ where: t('users.wholeNode'), privs: p.privileges },
-					...Object.entries(p.vm_privileges).map(([vm, privs]) => ({ where: `VM ${vms.find((v) => v.id === vm)?.name ?? vm}`, privs }))
+					...Object.entries(p.vm_privileges).map(([vm, privs]) => ({ where: vms.find((v) => v.id === vm)?.name ?? vm, privs }))
 				].filter((r) => r.privs.length);
 			})
 			.catch((e) => (error = errorText(e)));
@@ -28,7 +29,7 @@
 <section class="card mt-4" aria-label={t('users.permsOf', { name: user.username })}>
 	<div class="flex items-start justify-between gap-3">
 		<h2>{t('users.permsOf', { name: user.username })}</h2>
-		<button type="button" class="btn btn-sm" onclick={onclose}>{t('common.close')}</button>
+		<Actions items={[{ icon: 'close', label: t('common.close'), run: onclose }]} />
 	</div>
 	<p class="text-sm text-slate-600">{t('users.permsIntro')}</p>
 	<ErrorBanner message={error} />

@@ -67,7 +67,7 @@
 <section class="card mt-4" aria-labelledby="settings-h">
 	<h2 id="settings-h">{t('ns.title')}</h2>
 	<ErrorBanner message={error} />
-	<p role="status" class="text-sm text-green-800">{saved ? t('ns.saved') : ''}</p>
+	<p role="status" class="text-sm text-green-800">{saved ? t('common.ok') : ''}</p>
 	{#if now}
 		{@const edit = can('Sys.Modify')}
 		<div class="mt-2 grid gap-6 md:grid-cols-2">

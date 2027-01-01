@@ -60,7 +60,7 @@
 		<div class="mt-3 flex flex-wrap items-center gap-2">
 			<button class="btn btn-primary" disabled={busy || !loaded || text === before}>{t('common.save')}</button>
 			<button type="button" class="btn" disabled={busy} onclick={() => load(path)}>{t('hosts.reload')}</button>
-			<span role="status" class="text-sm text-green-800">{saved ? t('ns.saved') : ''}</span>
+			<span role="status" class="text-sm text-green-800">{saved ? t('common.ok') : ''}</span>
 		</div>
 	{/if}
 </form>

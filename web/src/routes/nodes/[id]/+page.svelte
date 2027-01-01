@@ -5,7 +5,7 @@
 	import { api, errorText, type ImageView, type Instance, type NodeEntry, type NodeView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import NodeCharts from '#lib/components/NodeCharts.svelte';
-	import StateBadge from '#lib/components/StateBadge.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct, formatQemu, formatRam, formatUptime, vmLabel } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -119,12 +119,11 @@
 	<h2 id="vms-h">{t('vms.title')}</h2>
 	{#if vms.length}
 		<table>
-			<thead><tr><th>{t('col.name')}</th><th>{t('col.state')}</th><th>vCPU</th><th>RAM</th></tr></thead>
+			<thead><tr><th>{t('col.name')}</th><th>vCPU</th><th>RAM</th></tr></thead>
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
-						<td><a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a></td>
-						<td><StateBadge state={vm.observed_state} /></td>
+						<td><StateDot state={vm.observed_state} /> <a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a></td>
 						<td>{vm.vcpus}</td>
 						<td>{formatRam(vm.memory_mb)}</td>
 					</tr>

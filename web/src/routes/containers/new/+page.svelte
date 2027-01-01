@@ -157,7 +157,7 @@
 <h1 class="mb-2">{t('ct.create')}</h1>
 <ol class="mb-4 flex flex-wrap gap-2 text-sm" aria-label={t('new.steps')}>
 	{#each STEPS as s, i (s)}
-		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-teal-300 font-medium text-[#0f172a]' : 'bg-slate-200'}">{i + 1}. {t(s)}</li>
+		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-sel font-medium text-on-sel' : 'bg-slate-200'}">{i + 1}. {t(s)}</li>
 	{/each}
 </ol>
 <ErrorBanner message={error} />

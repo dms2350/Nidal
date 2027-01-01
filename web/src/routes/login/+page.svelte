@@ -74,7 +74,7 @@
 			<!-- svelte-ignore a11y_autofocus -- aparece al pulsar «Entrar», y es lo único que falta -->
 			<input id="code" class="input" bind:value={code} autocomplete="one-time-code" autofocus required aria-describedby="code-help" aria-invalid={!!codeErr} />
 			<p id="code-help" class="mt-1 text-xs text-slate-600">{t('login.codeHelp')}</p>
-			{#if codeErr}<p role="alert" class="mt-1 text-sm text-red-400">{codeErr}</p>{/if}
+			{#if codeErr}<p role="alert" class="mt-1 text-sm text-red-800">{codeErr}</p>{/if}
 		</div>
 	{/if}
 	<button class="btn btn-primary" disabled={busy}>{busy ? t('login.busy') : t('login.submit')}</button>

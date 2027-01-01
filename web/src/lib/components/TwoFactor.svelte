@@ -58,7 +58,7 @@
 	<div>
 		<label for="tfa-pw" class="mb-1 block text-sm font-medium">{t('tfa.password')}</label>
 		<input id="tfa-pw" class="input w-full" type="password" autocomplete="current-password" required bind:value={password} aria-invalid={!!fieldErr.password} />
-		{#if fieldErr.password}<p class="mt-1 text-sm text-red-400">{fieldErr.password}</p>{/if}
+		{#if fieldErr.password}<p class="mt-1 text-sm text-red-800">{fieldErr.password}</p>{/if}
 	</div>
 {/snippet}
 
@@ -94,7 +94,7 @@
 			<div>
 				<label for="tfa-code" class="mb-1 block text-sm font-medium">{t('tfa.code')}</label>
 				<input id="tfa-code" class="input w-full" inputmode="numeric" autocomplete="one-time-code" required bind:value={code} aria-invalid={!!fieldErr.code} />
-				{#if fieldErr.code}<p class="mt-1 text-sm text-red-400">{fieldErr.code}</p>{/if}
+				{#if fieldErr.code}<p class="mt-1 text-sm text-red-800">{fieldErr.code}</p>{/if}
 			</div>
 			{@render passwordField()}
 			<div class="flex gap-2">

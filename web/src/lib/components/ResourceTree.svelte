@@ -9,7 +9,7 @@
 	import { saveTree, toggleBranch, treePrefs } from '#lib/stores/treeprefs.svelte.ts';
 	import Icon from './Icon.svelte';
 	import TreeMenu, { type MenuTarget } from './TreeMenu.svelte';
-	import { dot, label } from './StateBadge.svelte';
+	import StateDot from './StateDot.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
 	let { tree, networks, stores }: { tree: TreeNode[]; networks: NetworkView[]; stores: BackupStore[] } = $props();
@@ -17,7 +17,7 @@
 	let ctx = $derived(context(page.url));
 	let all = $derived(sortVms(tree.flatMap((n) => n.vms), treePrefs.sort));
 	let tagged = $derived(byTag(all));
-	const item = 'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
+	const item = 'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-sm hover:bg-slate-100 aria-[current=page]:bg-sel aria-[current=page]:font-medium aria-[current=page]:text-on-sel';
 	const branch = 'ml-3 border-l border-slate-200 pl-1';
 	// En la ficha de un almacén o de una red, lo elegido es eso, no el nodo desde el que se entró.
 	let onStore = $derived(/^\/(stores|network)\//.test(page.url.pathname));
@@ -53,8 +53,8 @@
 	{#each vms as vm (vm.id)}
 		<li class="flex">
 			<a href="/vms/{vm.id}" class={item} aria-current={sel('vm', vm.id)} oncontextmenu={(e) => openMenu(e, { vm })}>
-				{#if vm.container}<Icon name="box" size={14} /><span class="sr-only">{t('ct.container')}: </span>{/if}{#if vm.template}<Icon name="notes" size={14} /><span class="sr-only">{t('vmd.template')}: </span>{:else}<span class="h-2 w-2 shrink-0 rounded-full {dot[vm.observed_state]}" aria-hidden="true"></span>{/if}
-				<span class="truncate" title={vmLabel(vm)}>{vmLabel(vm)}</span><span class="sr-only"> ({label(vm.observed_state)})</span>
+				{#if vm.container}<Icon name="box" size={14} /><span class="sr-only">{t('ct.container')}: </span>{/if}{#if vm.template}<Icon name="notes" size={14} /><span class="sr-only">{t('vmd.template')}: </span>{:else}<StateDot state={vm.observed_state} />{/if}
+				<span class="truncate" title={vmLabel(vm)}>{vmLabel(vm)}</span>
 			</a>
 		</li>
 	{/each}

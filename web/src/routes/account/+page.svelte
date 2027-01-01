@@ -60,7 +60,7 @@
 			<p id="pw2-help" class="mt-1 text-sm {mismatch ? 'text-red-800' : 'text-slate-600'}">{mismatch ? t('account.mismatch') : t('account.min8')}</p>
 		</div>
 		<div><button class="btn btn-primary" disabled={busy || mismatch || !password}>{t('account.change')}</button></div>
-		{#if done}<p role="status" class="text-sm text-green-800">{t('account.changed')}</p>{/if}
+		{#if done}<p role="status" class="text-sm text-green-800">{t('common.ok')}</p>{/if}
 	</form>
 
 	<TwoFactor />

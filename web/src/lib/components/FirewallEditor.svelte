@@ -61,12 +61,12 @@
 				{/each}
 			</fieldset>
 		{/if}
-		{#each errs as m (m)}<p class="text-sm text-red-400">{m}</p>{/each}
+		{#each errs as m (m)}<p class="text-sm text-red-800">{m}</p>{/each}
 		<div class="mt-2 flex flex-wrap items-center gap-2">
 			<button class="btn btn-primary" disabled={busy || JSON.stringify(fw) === saved}>{t('vmd.saveApply')}</button>
 			{#if JSON.stringify(fw) !== saved}<span class="text-sm text-amber-400">{t('vmd.unsaved')}</span>{/if}
 		</div>
 	</form>
 {:else}
-	{#each errs as m (m)}<p class="text-sm text-red-400">{m}</p>{/each}
+	{#each errs as m (m)}<p class="text-sm text-red-800">{m}</p>{/each}
 {/if}

@@ -3,8 +3,9 @@
 	import { api, errorText, type Instance, type NodeEntry, type NodeView, type TaskView } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import HaRules from '#lib/components/HaRules.svelte';
-	import StateBadge from '#lib/components/StateBadge.svelte';
-	import { formatTime, vmLabel, taskTarget } from '#lib/format.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
+	import { formatTime, vmLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import { canProtect, haStatus } from '#lib/ha.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -75,8 +76,8 @@
 			{#each nodes as n (n.id)}
 				{@const w = watchdogs[n.id]}
 				<tr>
-					<td><a class="link" href="/nodes/{encodeURIComponent(n.id)}">{n.name}</a></td>
-					<td class={['whitespace-normal', !n.online && 'text-red-700']}>{n.id === 'local' ? t('ha.control') : n.online ? t('nodes.online') : `${t('nodes.downSince')} ${formatTime(n.down_since)}`}</td>
+					<td><StateDot state={n.online ? 'running' : 'error'} text={t(n.online ? 'nodes.online' : 'nodes.offline')} /> <a class="link" href="/nodes/{encodeURIComponent(n.id)}">{n.name}</a></td>
+					<td class={['whitespace-normal', !n.online && 'text-red-700']}>{n.id === 'local' ? t('ha.control') : n.online ? '–' : `${t('nodes.downSince')} ${formatTime(n.down_since)}`}</td>
 					<td class={['whitespace-normal', w === 'failed' && 'text-red-700']}>{n.online && w ? t(`node.watchdog.${w}`) : '–'}</td>
 					<td>{guarded.filter((v) => v.node === n.id).length}</td>
 				</tr>
@@ -90,19 +91,18 @@
 <section class="card table-wrap mt-4" aria-labelledby="ha-vms">
 	<h2 id="ha-vms">{t('ha.guarded')}</h2>
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('col.node')}</th><th>{t('col.state')}</th><th>{t('ha.ifDown')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('col.node')}</th><th>{t('ha.ifDown')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each guarded as v (v.id)}
 				{@const s = haStatus(v, nodes)}
 				<tr>
-					<td><a class="link" href="/vms/{v.id}">{vmLabel(v)}</a></td>
+					<td><StateDot state={v.observed_state} /> <a class="link" href="/vms/{v.id}">{vmLabel(v)}</a></td>
 					<td>{v.node_name}</td>
-					<td><StateBadge state={v.observed_state} /></td>
 					<td class={['text-sm whitespace-normal', s === 'control' && 'text-amber-800', s === 'down' && 'text-red-700']}>{t(`ha.status.${s}`)}</td>
-					<td>{#if can('VM.Config', v.id)}<button type="button" class="btn btn-sm" disabled={busy || v.observed_state !== 'stopped'} title={v.observed_state === 'stopped' ? undefined : t('ha.off')} aria-label={t('nt.removeLabel', { name: v.name })} onclick={() => set(v.id, false)}>{t('st.remove')}</button>{/if}</td>
+					<td><Actions of={vmLabel(v)} items={[can('VM.Config', v.id) && { icon: 'close', label: t('st.remove'), name: t('nt.removeLabel', { name: v.name }), hint: v.observed_state === 'stopped' ? undefined : t('ha.off'), disabled: busy || v.observed_state !== 'stopped', run: () => set(v.id, false) }]} /></td>
 				</tr>
 			{:else}
-				<tr><td colspan="5" class="text-center text-slate-600">{loadError ? '–' : t(loaded ? 'ha.none' : 'layout.loading')}</td></tr>
+				<tr><td colspan="4" class="text-center text-slate-600">{loadError ? '–' : t(loaded ? 'ha.none' : 'layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -133,10 +133,10 @@
 	<section class="card table-wrap mt-4" aria-labelledby="ha-rec">
 		<h2 id="ha-rec">{t('ha.recoveries')}</h2>
 		<table>
-			<thead><tr><th>{t('task.start')}</th><th>VM</th><th>{t('col.state')}</th></tr></thead>
+			<thead><tr><th>{t('task.start')}</th><th>{t('col.machine')}</th><th>{t('col.state')}</th></tr></thead>
 			<tbody>
 				{#each recoveries as r (r.id)}
-					<tr><td><a class="link" href="/tasks/{r.id}">{formatTime(r.created_at)}</a></td><td>{r.target_name ? taskTarget(r) : r.target_id}</td><td class={['whitespace-normal', r.status === 'failed' && 'text-red-700']}>{r.error ?? t(`ha.task.${r.status === 'succeeded' ? 'done' : 'running'}`)}</td></tr>
+					<tr><td><a class="link" href="/tasks/{r.id}">{formatTime(r.created_at)}</a></td><td>{r.target_name ? taskTarget(r) : r.target_id}</td><td class={['whitespace-normal', r.status === 'failed' && 'text-red-700']}>{r.error ?? taskStatus(r.status)}</td></tr>
 				{/each}
 			</tbody>
 		</table>

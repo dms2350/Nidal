@@ -74,8 +74,8 @@
 		<select id="t-status" class="input" bind:value={status}><option value="">{t('tasks.any')}</option>{#each ['running', 'succeeded', 'failed', 'queued'] as s (s)}<option value={s}>{taskStatus(s)}</option>{/each}</select>
 	</div>
 	<div><label for="t-user" class="block text-sm">{t('task.user')}</label><input id="t-user" class="input w-32" bind:value={user} autocomplete="off" /></div>
-	<div><label for="t-vm" class="block text-sm">VM</label><input id="t-vm" class="input w-32" bind:value={vm} placeholder={t('tasks.vmPh')} autocomplete="off" /></div>
-	{#if filtered}<button type="button" class="btn" onclick={() => (since = until = kind = status = user = vm = '')}>{t('tasks.clear')}</button>{/if}
+	<div><label for="t-vm" class="block text-sm">{t('col.machine')}</label><input id="t-vm" class="input w-32" bind:value={vm} placeholder={t('tasks.vmPh')} autocomplete="off" /></div>
+	{#if filtered}<button type="button" class="btn btn-sm" onclick={() => (since = until = kind = status = user = vm = '')}>{t('tasks.clear')}</button>{/if}
 </form>
 <div class="card table-wrap mt-3">
 	<table>
@@ -85,7 +85,7 @@
 				<tr>
 					<td><a class="link" href="/tasks/{task.id}">{taskLabel(task.kind)}</a></td>
 					<td>{taskTarget(task)}</td>
-					<td>{taskStatus(task.status)}{task.error ? ` (${task.error})` : ''}</td>
+					<td class={['whitespace-normal', task.status === 'failed' && 'text-red-700']}>{taskStatus(task.status)}{task.error ? ` (${task.error})` : ''}</td>
 					<td>{task.progress != null ? `${task.progress} %` : '–'}</td>
 					<td>{formatTime(task.started_at ?? task.created_at)}</td>
 					<td>{formatTime(task.finished_at)}</td>

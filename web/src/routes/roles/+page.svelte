@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, errorText, type Priv, type RoleView } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 
@@ -75,10 +76,13 @@
 					<tr><td>{r.role}</td><td class="text-sm">{r.role === 'Administrator' ? t('users.all') : r.privileges.join(', ')}</td>
 						<td class="text-right">
 							{#if !r.builtin}
-								<span class="flex justify-end gap-2">
-									<a class="btn btn-sm" href="#role-h" onclick={() => editRole(r)} aria-label={t('users.editRoleBtn', { role: r.role })}>{t('common.edit')}</a>
-									<button type="button" class="btn btn-sm btn-danger" disabled={busy} onclick={() => removeRole(r)} aria-label={t('users.deleteRoleBtn', { role: r.role })}>{t('common.delete')}</button>
-								</span>
+								<Actions
+									of={r.role}
+									items={[
+										{ icon: 'edit', label: t('common.edit'), name: t('users.editRoleBtn', { role: r.role }), href: '#role-h', run: () => editRole(r) },
+										{ icon: 'trash', label: t('common.delete'), name: t('users.deleteRoleBtn', { role: r.role }), danger: true, disabled: busy, run: () => removeRole(r) }
+									]}
+								/>
 							{/if}
 						</td>
 					</tr>

@@ -4,6 +4,7 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { pick } from '#lib/chart.ts';
 	import { formatBytes, formatPct, formatQemu } from '#lib/format.ts';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import NodesTable from '#lib/components/NodesTable.svelte';
@@ -38,11 +39,11 @@
 	});
 
 	const STATES = [
-		['running', 'dash.running', 'bg-green-500'],
-		['paused', 'dash.paused', 'bg-amber-500'],
-		['hibernated', 'dash.hibernated', 'bg-indigo-500'],
-		['stopped', 'dash.stopped', 'bg-slate-400'],
-		['error', 'dash.error', 'bg-red-500']
+		['running', 'dash.running'],
+		['paused', 'dash.paused'],
+		['hibernated', 'dash.hibernated'],
+		['stopped', 'dash.stopped'],
+		['error', 'dash.error']
 	] as const;
 	const HEALTH = {
 		ok: ['dash.healthOk', 'bg-green-100 text-green-900', '✓'],
@@ -104,8 +105,8 @@
 			<h2 class="stat-label">{t('vms.title')}</h2>
 			<p class="stat-value">{total}</p>
 			<ul class="flex flex-wrap gap-x-3 text-xs text-slate-600">
-				{#each STATES as [key, label, dot] (key)}
-					<li class="flex items-center gap-1.5"><span class="h-1.5 w-1.5 rounded-full {dot}" aria-hidden="true"></span>{t(label)}: <strong>{node.instances[key] ?? 0}</strong></li>
+				{#each STATES as [key, label] (key)}
+					<li class="flex items-center gap-1.5"><StateDot state={key} text={t(label)} /><strong>{node.instances[key] ?? 0}</strong></li>
 				{/each}
 			</ul>
 		</div>

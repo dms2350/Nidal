@@ -5,13 +5,12 @@
 	import Chart from '#lib/components/Chart.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import PeriodPicker from '#lib/components/PeriodPicker.svelte';
-	import StateBadge from '#lib/components/StateBadge.svelte';
-	import StoreState from '#lib/components/StoreState.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct, formatTime, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { storeHolds, storeKind } from '#lib/storage.ts';
+	import { storeHolds, storeKind, storeState } from '#lib/storage.ts';
 
 	let name = $derived(page.params.name ?? '');
 	let node = $derived(page.url.searchParams.get('node'));
@@ -97,9 +96,9 @@
 <svelte:head><title>{t('tree.store', { name })} · Nidal</title></svelte:head>
 
 <p class="mb-2"><a class="link" href="/stores">← {t('nav.stores')}</a></p>
-<div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1">
+<div class="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1">
+	{#if store}<StateDot {...storeState(store)} />{/if}
 	<h1>{t('tree.store', { name })}</h1>
-	{#if store}<StoreState {store} />{/if}
 </div>
 <ErrorBanner message={error} />
 
@@ -132,12 +131,11 @@
 			<h2 id="vms-h">{t('st.vmsHere')}</h2>
 			{#if vms.length}
 				<table>
-					<thead><tr><th>{t('col.name')}</th><th>{t('col.state')}</th><th>{t('col.node')}</th><th>{t('st.diskSize')}</th></tr></thead>
+					<thead><tr><th>{t('col.name')}</th><th>{t('col.node')}</th><th>{t('st.diskSize')}</th></tr></thead>
 					<tbody>
 						{#each vms as vm (vm.id)}
 							<tr>
-								<td><a class="link" href="/vms/{vm.id}?tab=hardware">{vmLabel(vm)}</a></td>
-								<td><StateBadge state={vm.observed_state} /></td>
+								<td><StateDot state={vm.observed_state} /> <a class="link" href="/vms/{vm.id}?tab=hardware">{vmLabel(vm)}</a></td>
 								<td>{vm.node_name}</td>
 								<td>{vm.disk_gb + vm.data_disks.reduce((n, d) => n + d.size_gb, 0)} GB</td>
 							</tr>
@@ -153,7 +151,7 @@
 			<h2 id="bk-h">{t('nav.backups')}</h2>
 			{#if backups.length}
 				<table>
-					<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.origin')}</th></tr></thead>
+					<thead><tr><th>{t('col.machine')}</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.origin')}</th></tr></thead>
 					<tbody>
 						{#each backups as b (b.id)}
 							<tr>

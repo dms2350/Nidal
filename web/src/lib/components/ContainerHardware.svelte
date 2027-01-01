@@ -6,6 +6,7 @@
 	import { toGb, toMb } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Actions from './Actions.svelte';
 	import ContainerFields from '#lib/components/ContainerFields.svelte';
 
 	/** Recursos, red y opciones de un contenedor. */
@@ -131,7 +132,7 @@
 		<p class="text-sm text-slate-600">{t('ct.liveHelp')}</p>
 		<div class="flex items-center gap-3">
 			<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
-			{#if saved === 'res'}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
+			{#if saved === 'res'}<span class="text-sm text-emerald-800" role="status">{t('common.ok')}</span>{/if}
 		</div>
 	</form>
 </section>
@@ -148,13 +149,13 @@
 				<label class="flex items-center gap-2">GB <input type="number" class="input w-20" min={d.size_gb} max="2048" value={d.size_gb} disabled={busy || !off} onchange={(e) => grow(d.slot, e.currentTarget.valueAsNumber)} /></label>
 				<label class="flex items-center gap-2"><input type="checkbox" checked={d.options?.backup} disabled={busy} onchange={(e) => setDisk(d.slot, { ...d.options, backup: e.currentTarget.checked })} /> {t('ct.inBackups')}</label>
 				<label class="flex items-center gap-2"><input type="checkbox" checked={d.options?.read_only} disabled={busy || !off} onchange={(e) => setDisk(d.slot, { ...d.options, read_only: e.currentTarget.checked })} /> {t('ct.readOnly')}</label>
-				<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {t('ct.disk', { slot: d.slot })}" disabled={busy || !off} onclick={() => confirm(t('ct.confirmRemoveDisk', { slot: d.slot, name: vm.name })) && act(() => api('DELETE', `${url()}/disks/${d.slot}`))}>{t('users.remove')}</button>
+				<Actions of={t('ct.disk', { slot: d.slot })} items={[{ icon: 'trash', label: t('users.remove'), name: `${t('users.remove')}: ${t('ct.disk', { slot: d.slot })}`, hint: off ? undefined : t('ct.disksOff'), danger: true, disabled: busy || !off, run: () => confirm(t('ct.confirmRemoveDisk', { slot: d.slot, name: vm.name })) && act(() => api('DELETE', `${url()}/disks/${d.slot}`)) }]} />
 			</li>
 		{/each}
 		{#each vm.folders as x (x.name)}
 			<li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
 				<span class="mr-auto">{t('ct.folderAt', { name: x.name })}{x.read_only ? ` · ${t('hw.readOnly')}` : ''}</span>
-				<button type="button" class="btn btn-sm" aria-label="{t('users.remove')}: {x.name}" disabled={busy || !off} onclick={() => setFolders(vm.folders.filter((o) => o.name !== x.name))}>{t('users.remove')}</button>
+				<Actions of={x.name} items={[{ icon: 'close', label: t('users.remove'), name: `${t('users.remove')}: ${x.name}`, hint: off ? undefined : t('ct.disksOff'), disabled: busy || !off, run: () => setFolders(vm.folders.filter((o) => o.name !== x.name)) }]} />
 			</li>
 		{/each}
 	</ul>
@@ -199,7 +200,7 @@
 		<p class="text-sm text-slate-600">{t('ct.restartHelp')}</p>
 		<div class="flex items-center gap-3">
 			<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
-			{#if saved === 'net'}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
+			{#if saved === 'net'}<span class="text-sm text-emerald-800" role="status">{t('common.ok')}</span>{/if}
 		</div>
 	</form>
 </section>

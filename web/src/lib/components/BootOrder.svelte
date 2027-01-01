@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import Actions from './Actions.svelte';
 	import type { Instance } from '#lib/api/client.ts';
 	import { bootOrder } from '#lib/boot.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -38,7 +39,7 @@
 			{#each order as device, i (device)}
 				<li class="flex items-center gap-2">
 					<span class="w-5 text-right text-slate-600">{i + 1}</span>
-					<button type="button" class="btn btn-sm" disabled={!off || i === 0} onclick={() => up(i)} aria-label={t('boot.up', { device: label(device) })}>↑</button>
+					<Actions of={label(device)} items={[{ icon: 'up', label: t('actions.up'), name: t('boot.up', { device: label(device) }), disabled: !off || i === 0, run: () => up(i) }]} />
 					{label(device)}
 				</li>
 			{/each}
@@ -46,7 +47,7 @@
 		<p class="text-xs text-slate-600">{t(off ? 'boot.help' : 'hw.needsOff')}</p>
 		<div class="flex items-center gap-3">
 			<button class="btn btn-primary" disabled={!off || busy}>{t('common.save')}</button>
-			{#if saved}<span class="text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
+			{#if saved}<span class="text-emerald-800" role="status">{t('common.ok')}</span>{/if}
 		</div>
 	</form>
 </section>

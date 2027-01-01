@@ -1,66 +1,125 @@
 @import 'tailwindcss';
 
-/* Acento de la marca: verde azulado del logo (#2DD4BF) y óxido del nido (#C2581D). */
+/* Lo seleccionado en el árbol, los menús y las pestañas: un tono suave; el turquesa fuerte es solo del botón principal. */
+@theme inline {
+	--color-sel: var(--sel);
+	--color-on-sel: var(--on-sel);
+}
+
+/* Acento de la marca: verde azulado del logo (#2DD4BF) y óxido del nido (#C2581D). Tonos suaves, sin blanco ni negro puros: se
+   reasigna la paleta de Tailwind en los dos modos, para que las clases ya escritas (bg-white, text-slate-600, bg-red-50…) los usen
+   sin duplicarlas con `dark:`. */
 :root {
 	color-scheme: light;
 	--accent: #2dd4bf;
 	--accent-strong: #14b8a6;
 	--on-accent: #0f172a;
-	--bg: #f8fafc;
-	--fg: #0f172a;
-	--card: #ffffff;
-	--border: #e2e8f0;
-	--field-border: #94a3b8;
-	--muted: #475569;
-	--hover: #f1f5f9;
-	--danger: #b91c1c;
-	--link: #0369a1;
+	--bg: #e6eaef;
+	--fg: #26323f;
+	--card: #f4f6f8;
+	--border: #d3dae2;
+	--field-border: #7f8d9c;
+	--muted: #536172;
+	--hover: #e7ebf0;
+	--danger: #a8322f;
+	--link: #1f6489;
+	--sel: #d0e7e3;
+	--on-sel: #0b6157;
+	--tip-bg: #26323f;
+	--tip-fg: #f4f6f8;
+	--color-white: #f4f6f8;
+	--color-slate-50: #e6eaef;
+	--color-slate-100: #e7ebf0;
+	--color-slate-200: #d3dae2;
+	--color-slate-300: #b3bec9;
+	--color-slate-400: #6f7d8c;
+	--color-slate-500: #5a6878;
+	--color-slate-600: #536172;
+	--color-slate-700: #3d4a58;
+	--color-slate-800: #303c49;
+	--color-slate-900: #26323f;
+	--color-red-50: #f4e4e4;
+	--color-red-100: #f2dad9;
+	--color-red-500: #cf4a45;
+	--color-red-700: #a8322f;
+	--color-red-800: #a02f2c;
+	--color-red-900: #812523;
+	--color-green-100: #d5e7da;
+	--color-green-500: #27854c;
+	--color-green-800: #256b41;
+	--color-green-900: #1f5a37;
+	--color-emerald-800: #256b41;
+	--color-amber-100: #f1e5c9;
+	--color-amber-500: #a46d0d;
+	--color-amber-800: #80510c;
+	--color-amber-900: #6d450a;
+	--color-indigo-500: #6a6fc4;
+	--color-sky-50: #e1ecf3;
+	--color-sky-200: #bcd3e1;
+	--color-sky-800: #1f6489;
+	--color-teal-400: #4cb5a7;
+	--color-teal-500: #248a7e;
 }
 
-/* Modo oscuro (data-theme lo pone app.html antes de pintar, según la elección guardada o el sistema): se reasigna la paleta de Tailwind (invertida) para que las clases ya escritas
-   (bg-white, text-slate-600, bg-red-50…) sigan teniendo contraste sin duplicarlas con `dark:`. */
+/* Modo oscuro: data-theme lo pone app.html antes de pintar, según la elección guardada o el sistema. */
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #020617;
-	--fg: #f1f5f9;
-	--card: #0f172a;
-	--border: #1e293b;
-	--field-border: #475569;
-	--muted: #cbd5e1;
-	--hover: #1e293b;
-	--danger: #fca5a5;
-	--link: #7dd3fc;
-	--color-white: #0f172a;
-	--color-slate-50: #020617;
-	--color-slate-100: #1e293b;
-	--color-slate-200: #1e293b;
-	--color-slate-300: #475569;
-	--color-slate-400: #64748b;
-	--color-slate-500: #94a3b8;
-	--color-slate-600: #cbd5e1;
-	--color-slate-700: #e2e8f0;
-	--color-slate-800: #f1f5f9;
-	--color-slate-900: #f8fafc;
-	--color-red-50: #450a0a;
-	--color-red-100: #7f1d1d;
-	--color-red-300: #b91c1c;
-	--color-red-800: #fecaca;
-	--color-red-900: #fee2e2;
-	--color-green-100: #14532d;
-	--color-green-900: #bbf7d0;
-	--color-amber-100: #78350f;
-	--color-amber-800: #fcd34d;
-	--color-amber-900: #fde68a;
-	--color-sky-50: #082f49;
-	--color-sky-200: #075985;
-	--color-sky-800: #7dd3fc;
+	--bg: #171b21;
+	--fg: #d5dbe3;
+	--card: #1f242c;
+	--border: #2e353f;
+	--field-border: #667180;
+	--muted: #a3adba;
+	--hover: #282e37;
+	--danger: #e8a09c;
+	--link: #8fc1de;
+	--sel: #213b3a;
+	--on-sel: #8ed3c8;
+	--tip-bg: #d5dbe3;
+	--tip-fg: #1f242c;
+	--color-white: #1f242c;
+	--color-slate-50: #171b21;
+	--color-slate-100: #282e37;
+	--color-slate-200: #2e353f;
+	--color-slate-300: #4a5462;
+	--color-slate-400: #788494;
+	--color-slate-500: #98a3b1;
+	--color-slate-600: #a3adba;
+	--color-slate-700: #c3cad4;
+	--color-slate-800: #ccd3dc;
+	--color-slate-900: #d5dbe3;
+	--color-red-50: #33252a;
+	--color-red-100: #44292d;
+	--color-red-500: #d9716c;
+	--color-red-700: #e8a09c;
+	--color-red-800: #eaaba7;
+	--color-red-900: #f0c2bf;
+	--color-green-100: #233a2e;
+	--color-green-500: #58b981;
+	--color-green-800: #93d1ab;
+	--color-green-900: #aedcc0;
+	--color-emerald-800: #93d1ab;
+	--color-amber-100: #3d3322;
+	--color-amber-500: #d6a044;
+	--color-amber-800: #e0bd7c;
+	--color-amber-900: #e8cf9f;
+	--color-indigo-500: #989de0;
+	--color-sky-50: #202d38;
+	--color-sky-200: #33495a;
+	--color-sky-800: #8fc1de;
+	--color-teal-400: #4cb5a7;
+	--color-teal-500: #3faea0;
 }
 
 @layer base {
 	/* Foco siempre visible para quien navega con teclado. */
 	:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-		outline: 2px solid var(--accent-strong);
+		outline: 2px solid var(--on-sel);
 		outline-offset: 2px;
+	}
+	/* Casillas y barras de avance, con el acento suave. */
+	:root {
+		accent-color: var(--color-teal-500);
 	}
 	body {
 		background: var(--bg);
@@ -114,6 +173,120 @@
 	.btn-danger {
 		border-color: var(--danger);
 		color: var(--danger);
+	}
+	/* Acción con solo su icono (Actions.svelte): sin borde hasta que se señala. */
+	/* La del navegador es de un verde chillón, y cada uno la pinta a su manera. */
+	progress {
+		appearance: none;
+		height: 0.5rem;
+		border: 0;
+		border-radius: 999px;
+		overflow: hidden;
+		background: var(--border);
+	}
+	progress::-webkit-progress-bar {
+		background: var(--border);
+	}
+	progress::-webkit-progress-value {
+		background: var(--color-teal-400);
+	}
+	progress::-moz-progress-bar {
+		background: var(--color-teal-400);
+	}
+	progress:indeterminate {
+		background: repeating-linear-gradient(90deg, var(--color-teal-400) 0 2rem, var(--border) 2rem 4rem);
+	}
+	.icon-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 2rem;
+		min-height: 2rem;
+		border-radius: 0.375rem;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.icon-btn:hover,
+	.icon-btn[aria-expanded='true'] {
+		background: var(--hover);
+		color: var(--fg);
+	}
+	tr:hover .icon-btn:hover {
+		background: var(--border);
+	}
+	td > .actions {
+		justify-content: flex-end;
+	}
+	/* Si la tabla no cabe se desliza, pero sus acciones siguen a la vista. */
+	td:not([colspan]):has(> .actions > *) {
+		position: sticky;
+		right: 0;
+		background: var(--card);
+	}
+	/* Hasta el borde de la tarjeta: si no, por su margen asoma lo de debajo. */
+	.card.table-wrap td:not([colspan]):has(> .actions > *) {
+		right: -1rem;
+	}
+	.table-wrap tbody tr:hover td:not([colspan]):has(> .actions > *) {
+		background: var(--hover);
+	}
+	.danger,
+	.icon-btn.danger:hover {
+		color: var(--danger);
+	}
+	:is(.icon-btn, .menu-item):is(:disabled, [aria-disabled='true']) {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+	.menu {
+		position: fixed;
+		inset: auto;
+		margin: 0;
+		min-width: 12rem;
+		max-width: 20rem;
+		max-height: calc(100vh - 1rem);
+		overflow-y: auto;
+		border-radius: 0.375rem;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--fg);
+		padding: 0.25rem;
+		font-size: 0.875rem;
+		/* Dentro de una tabla heredaría que no se parta y las mayúsculas. */
+		white-space: normal;
+		text-align: left;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+	}
+	.menu-item {
+		display: flex;
+		width: 100%;
+		align-items: center;
+		gap: 0.625rem;
+		border-radius: 0.25rem;
+		padding: 0.4rem 0.625rem;
+		text-align: left;
+		cursor: pointer;
+	}
+	.menu-item:hover,
+	.menu-item:focus {
+		background: var(--hover);
+	}
+	.menu-line {
+		margin: 0.25rem 0;
+		border-top: 1px solid var(--border);
+	}
+	.tip {
+		position: fixed;
+		inset: auto;
+		margin: 0;
+		max-width: 20rem;
+		border: 0;
+		border-radius: 0.25rem;
+		background: var(--tip-bg);
+		color: var(--tip-fg);
+		padding: 0.25rem 0.5rem;
+		font-size: 0.75rem;
+		pointer-events: none;
 	}
 	.input {
 		width: 100%;

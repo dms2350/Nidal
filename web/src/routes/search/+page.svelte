@@ -4,7 +4,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { api, errorText, type Instance, type NetworkView, type NodeEntry, type StoreStatus } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
-	import StateBadge from '#lib/components/StateBadge.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct, formatUptime } from '#lib/format.ts';
@@ -56,6 +56,9 @@
 		else saveColumns({ sort: null, desc: false });
 	}
 
+	/** El estado es el punto de la primera columna: su orden también sale en ella. */
+	const order = (c: Column) => (columnPrefs.sort === c || (c === 'name' && columnPrefs.sort === 'state') ? (columnPrefs.desc ? 'descending' : 'ascending') : undefined);
+
 	function show(c: Column, on: boolean) {
 		saveColumns({ columns: COLUMNS.filter((x) => (x === c ? on : columnPrefs.columns.includes(x))) });
 	}
@@ -63,7 +66,7 @@
 	function text(r: SearchRow, c: Column): string {
 		const v = cell(r, c, now(r.id));
 		if (v === undefined) return '';
-		if (c === 'kind') return t(`search.kind.${r.kind}`);
+		if (c === 'kind') return r.vm?.container ? t('ct.container') : t(`search.kind.${r.kind}`);
 		if (c === 'ip') return r.vm?.ip ?? '';
 		if (c === 'uptime') return formatUptime(Number(v));
 		if (c === 'ram' || c === 'size') return formatBytes(Number(v));
@@ -71,6 +74,10 @@
 		return String(v);
 	}
 </script>
+
+{#snippet sorter(c: Column)}
+	<button type="button" class="cursor-pointer uppercase hover:underline" onclick={() => sortBy(c)}>{t(`search.col.${c}` as Key)}{#if columnPrefs.sort === c}<span aria-hidden="true">{columnPrefs.desc ? ' ▼' : ' ▲'}</span>{/if}</button>
+{/snippet}
 
 <svelte:head><title>{t('nav.search')} · Nidal</title></svelte:head>
 
@@ -96,10 +103,7 @@
 	<table>
 		<thead>
 			<tr>
-				{#each shown as c (c)}
-					{@const on = columnPrefs.sort === c}
-					<th aria-sort={on ? (columnPrefs.desc ? 'descending' : 'ascending') : undefined}><button type="button" class="cursor-pointer uppercase hover:underline" onclick={() => sortBy(c)}>{t(`search.col.${c}` as Key)}{#if on}<span aria-hidden="true">{columnPrefs.desc ? ' ▼' : ' ▲'}</span>{/if}</button></th>
-				{/each}
+				{#each shown as c (c)}<th aria-sort={order(c)}>{@render sorter(c)}{#if c === 'name'}<span class="font-normal"> · </span>{@render sorter('state')}{/if}</th>{/each}
 			</tr>
 		</thead>
 		<tbody>
@@ -108,8 +112,7 @@
 					{#each shown as c (c)}
 						{@const v = cell(r, c, now(r.id))}
 						<td>
-							{#if c === 'name'}<a class="link" href={r.href}>{r.name}</a>
-							{:else if c === 'state'}{#if r.vm}<StateBadge state={r.vm.observed_state} />{:else if r.host}{t(r.host.online ? 'nodes.online' : 'nodes.offline')}{/if}
+							{#if c === 'name'}{#if r.vm}<StateDot state={r.vm.observed_state} />{' '}{:else if r.host}<StateDot state={r.host.online ? 'running' : 'error'} text={t(r.host.online ? 'nodes.online' : 'nodes.offline')} />{' '}{/if}<a class="link" href={r.href}>{r.name}</a>
 							{:else if c === 'tags'}{#each r.vm?.tags ?? [] as tag (tag)}<span class="mr-1"><Tag {tag} /></span>{/each}
 							{:else if (c === 'cpu' || c === 'mem' || c === 'disk') && typeof v === 'number'}
 								<div class="flex min-w-28 items-center gap-2"><UsageBar pct={v} label={`${t(`search.col.${c}`)}: ${r.name}`} /><span class="w-12 shrink-0 text-right text-xs">{formatPct(v)}</span></div>

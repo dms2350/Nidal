@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
 	import { formatTime, taskLabel, taskStatus, taskTarget } from '#lib/format.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	let task = $state<TaskView>();
@@ -56,13 +57,13 @@
 			{t('col.state')}: <strong>{taskStatus(task.status)}</strong>
 			· {t('task.start')} {formatTime(task.started_at ?? task.created_at)} · {t('task.end')} {formatTime(task.finished_at)}
 		</p>
-		<progress class="w-full" max="100" value={task.progress ?? undefined} aria-label={t('task.progressLabel')}></progress>
+		{#if active}<progress class="w-full" max="100" value={task.progress ?? undefined} aria-label={t('task.progressLabel')}></progress>{/if}
 		{#if task.error}<p role="alert" class="text-red-800">{t('common.error')}: {task.error}</p>{/if}
 		{#if active}<div><button type="button" class="btn btn-danger" onclick={cancel}>{t('common.cancel')}</button></div>{/if}
 		<div class="flex items-center justify-between gap-2">
 			<h2>{t('task.log')}</h2>
-			<button type="button" class="btn btn-sm" onclick={download}>{t('task.download')}</button>
+			<Actions items={[{ icon: 'download', label: t('task.download'), run: download }]} />
 		</div>
-		<pre class="max-h-96 overflow-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{task.log || t('task.emptyLog')}</pre>
+		<pre class="max-h-96 overflow-auto rounded bg-slate-100 p-3 text-xs">{task.log || t('task.emptyLog')}</pre>
 	</div>
 {/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, errorText, type GroupView, type Instance, type RoleView, type UserView } from '#lib/api/client.ts';
+	import Actions from './Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t, type Key } from '#lib/i18n/index.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -87,12 +88,10 @@
 						<tr>
 							<td>{r.name}</td>
 							<td>{r.g.role}</td>
-							<td>{!r.g.vm_id ? t('users.wholeNode') : vm ? t('perm.thisVm') : `VM ${named(r.g.vm_id, r.g.vm_name ?? r.g.vm_id)}`}</td>
+							<td>{!r.g.vm_id ? t('users.wholeNode') : vm ? t('perm.thisVm') : named(r.g.vm_id, r.g.vm_name ?? r.g.vm_id)}</td>
 							<td class="text-sm whitespace-normal">{allows(r.g.role)}</td>
 							<td class="text-right">
-								{#if vm ? r.g.vm_id : !own(r.base, r.g)}
-									<button type="button" class="btn btn-sm" disabled={busy} onclick={() => act(() => api('DELETE', `${r.base}/grants/${r.g.id}`))} aria-label={t('users.removeRole', { role: r.g.role, name: r.name })}>{t('users.remove')}</button>
-								{/if}
+								<Actions of={r.name} items={[(vm ? !!r.g.vm_id : !own(r.base, r.g)) && { icon: 'close', label: t('users.remove'), name: t('users.removeRole', { role: r.g.role, name: r.name }), disabled: busy, run: () => act(() => api('DELETE', `${r.base}/grants/${r.g.id}`)) }]} />
 							</td>
 						</tr>
 					{:else}
@@ -120,7 +119,7 @@
 					<label for="perm-where" class="block text-sm">{t('users.where')}</label>
 					<select id="perm-where" class="input" bind:value={where}>
 						<option value="">{t('users.wholeNode')}</option>
-						{#each vms as v (v.id)}<option value={v.id}>VM {vmLabel(v)}</option>{/each}
+						{#each vms as v (v.id)}<option value={v.id}>{vmLabel(v)}</option>{/each}
 					</select>
 				</div>
 			{/if}

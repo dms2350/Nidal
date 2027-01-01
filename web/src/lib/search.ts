@@ -34,10 +34,10 @@ export function searchRows(nodes: NodeEntry[], vms: Instance[], q: string, netwo
 	return rows.filter((r) => words.every((w) => text(r).includes(w)));
 }
 
-/** Columnas de la página de búsqueda, en orden; el nombre siempre se ve. */
-export const COLUMNS = ['kind', 'node', 'state', 'cpu', 'mem', 'disk', 'uptime', 'tags', 'ip', 'vcpus', 'ram', 'size', 'ha', 'autostart', 'vms'] as const;
-export type Column = (typeof COLUMNS)[number] | 'name';
-export const DEFAULT_COLUMNS: Column[] = ['kind', 'node', 'state', 'cpu', 'mem', 'disk', 'uptime', 'tags'];
+/** Columnas de la página de búsqueda, en orden; el nombre, con su punto de estado, siempre se ve. Por estado solo se ordena. */
+export const COLUMNS = ['kind', 'node', 'cpu', 'mem', 'disk', 'uptime', 'tags', 'ip', 'vcpus', 'ram', 'size', 'ha', 'autostart', 'vms'] as const;
+export type Column = (typeof COLUMNS)[number] | 'name' | 'state';
+export const DEFAULT_COLUMNS: Column[] = ['kind', 'node', 'cpu', 'mem', 'disk', 'uptime', 'tags'];
 
 const pct = (used?: number | null, total?: number | null) => (total && used != null ? (used / total) * 100 : undefined);
 const diskGb = (v: Instance) => v.disk_gb + v.data_disks.reduce((s, d) => s + d.size_gb, 0);

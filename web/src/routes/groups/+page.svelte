@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, errorText, type GroupView, type UserView } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
@@ -62,16 +63,16 @@
 <ErrorBanner message={error} />
 {#each groups as g (g.id)}
 	<section class="card mt-3" aria-labelledby="g-{g.id}">
-		<div class="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 			<h2 id="g-{g.id}">{g.name}</h2>
 			<span class="text-sm text-slate-600">{t('users.role')}: {[...new Set(g.grants.map((x) => x.role))].join(', ') || '–'}</span>
-			<button type="button" class="btn btn-sm btn-danger ml-auto" disabled={busy} onclick={() => removeGroup(g)} aria-label={t('users.deleteGroupBtn', { name: g.name })}>{t('common.delete')}</button>
+			<div class="ml-auto"><Actions of={g.name} items={[{ icon: 'trash', label: t('common.delete'), name: t('users.deleteGroupBtn', { name: g.name }), danger: true, disabled: busy, run: () => removeGroup(g) }]} /></div>
 		</div>
 		<ul class="mt-2 flex flex-wrap gap-3 text-sm">
 			{#each users.filter((u) => g.members.includes(u.id)) as u (u.id)}
-				<li class="flex items-center gap-2">
+				<li class="flex items-center">
 					{u.username}
-					<button type="button" class="btn btn-sm" disabled={busy} onclick={() => act(() => api('DELETE', `/api/groups/${g.id}/members/${u.id}`))} aria-label={t('users.removeMember', { name: u.username, group: g.name })}>{t('users.remove')}</button>
+					<Actions of={u.username} items={[{ icon: 'close', label: t('users.remove'), name: t('users.removeMember', { name: u.username, group: g.name }), disabled: busy, run: () => act(() => api('DELETE', `/api/groups/${g.id}/members/${u.id}`)) }]} />
 				</li>
 			{:else}
 				<li>{t('users.noMembers')}</li>

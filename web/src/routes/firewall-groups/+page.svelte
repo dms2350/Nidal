@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type FirewallGroup, type FirewallList, type FirewallRule } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import RulesTable from '#lib/components/RulesTable.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -105,7 +106,7 @@
 {/snippet}
 
 {#snippet buttons(cancel: () => void)}
-	{#if formErr}<p role="alert" class="text-sm text-red-400">{formErr}</p>{/if}
+	{#if formErr}<p role="alert" class="text-sm text-red-800">{formErr}</p>{/if}
 	<div class="flex gap-2">
 		<button class="btn btn-primary" disabled={busy}>{t('vmd.saveApply')}</button>
 		<button type="button" class="btn" onclick={cancel}>{t('common.cancel')}</button>
@@ -114,10 +115,13 @@
 
 {#snippet actions(name: string, edit: () => void, path: string)}
 	{#if editable}
-		<div class="flex justify-end gap-1">
-			<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name })} onclick={edit}>{t('common.edit')}</button>
-			<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('fwg.deleteLabel', { name })} onclick={() => remove(path, name)}>{t('common.delete')}</button>
-		</div>
+		<Actions
+			of={name}
+			items={[
+				{ icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name }), run: edit },
+				{ icon: 'trash', label: t('common.delete'), name: t('fwg.deleteLabel', { name }), danger: true, disabled: busy, run: () => remove(path, name) }
+			]}
+		/>
 	{/if}
 {/snippet}
 

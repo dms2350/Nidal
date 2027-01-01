@@ -2,6 +2,8 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { api, errorText, type Service } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import NodePower from '#lib/components/NodePower.svelte';
 	import { formatTime } from '#lib/format.ts';
@@ -78,7 +80,8 @@
 		restarting = null;
 	}
 
-	const STATE: Record<string, string> = { active: 'bg-green-100 text-green-900', failed: 'bg-red-100 text-red-900' };
+	/** `activating` y los demás de paso, como en pausa. */
+	const dotOf = (s: string) => (s === 'active' ? 'running' : s === 'failed' ? 'error' : s === 'inactive' ? 'stopped' : 'paused');
 	const stateText = (s: string) => (s === 'active' ? t('sys.active') : s === 'failed' ? t('sys.failed') : s === 'inactive' ? t('sys.inactive') : s);
 </script>
 
@@ -94,26 +97,30 @@
 <section class="card table-wrap mt-3" aria-labelledby={id}>
 	<h2 {id}>{title}</h2>
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('sys.description')}</th><th>{t('col.state')}</th><th>{t('sys.since')}</th><th></th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('sys.description')}</th><th>{t('sys.since')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each list as s (s.name)}
 				<tr>
-					<td><code>{s.name}</code></td>
+					<td><StateDot state={dotOf(s.state)} text={stateText(s.state)} /> <code>{s.name}</code>{#if restarting === s.name || dotOf(s.state) === 'error' || dotOf(s.state) === 'paused'}<div class={['text-xs', s.state === 'failed' ? 'text-red-800' : 'text-slate-600']}>{restarting === s.name ? t('sys.restarting') : stateText(s.state)}</div>{/if}</td>
 					<td class="whitespace-normal">{s.description}</td>
-					<td><span class="rounded-full px-2 py-0.5 text-xs font-medium {STATE[s.state] ?? 'bg-slate-100 text-slate-700'}">{restarting === s.name ? t('sys.restarting') : stateText(s.state)}</span></td>
 					<td>{formatTime(s.since)}</td>
 					<td>
 						{#if can('Sys.Modify')}
-							<div class="flex flex-wrap gap-2">
-								<a class="btn btn-sm" aria-label={`${t('sys.viewLog')}: ${s.name}`} href="/system/log?node={encodeURIComponent(node)}&unit={encodeURIComponent(s.name)}">{t('sys.viewLog')}</a>
-								{#if s.stoppable && s.state !== 'active'}<button class="btn btn-sm" disabled={restarting !== null} aria-label={`${t('sys.start')}: ${s.name}`} onclick={() => set(s, 'start')}>{t('sys.start')}</button>{:else if s.restartable}<button class="btn btn-sm" disabled={restarting !== null} aria-label={`${t('sys.restart')}: ${s.name}`} onclick={() => restart(s)}>{t('sys.restart')}</button>{/if}
-								{#if s.stoppable && s.state === 'active'}<button class="btn btn-sm" disabled={restarting !== null} aria-label={`${t('sys.stop')}: ${s.name}`} onclick={() => set(s, 'stop')}>{t('sys.stop')}</button>{/if}
-							</div>
+							<Actions
+								of={s.name}
+								items={[
+									{ icon: 'notes', label: t('sys.viewLog'), name: `${t('sys.viewLog')}: ${s.name}`, href: `/system/log?node=${encodeURIComponent(node)}&unit=${encodeURIComponent(s.name)}` },
+									s.stoppable && s.state !== 'active'
+										? { icon: 'play', label: t('sys.start'), name: `${t('sys.start')}: ${s.name}`, disabled: restarting !== null, run: () => set(s, 'start') }
+										: s.restartable && { icon: 'reboot', label: t('sys.restart'), name: `${t('sys.restart')}: ${s.name}`, disabled: restarting !== null, run: () => restart(s) },
+									s.stoppable && s.state === 'active' && { icon: 'power', label: t('sys.stop'), name: `${t('sys.stop')}: ${s.name}`, disabled: restarting !== null, run: () => set(s, 'stop') }
+								]}
+							/>
 						{/if}
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="5" class="text-center text-slate-600">{t(loaded ? 'sys.noServices' : 'layout.loading')}</td></tr>
+				<tr><td colspan="4" class="text-center text-slate-600">{t(loaded ? 'sys.noServices' : 'layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

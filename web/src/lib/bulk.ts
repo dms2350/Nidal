@@ -1,7 +1,19 @@
 import type { Instance } from '#lib/api/client.ts';
 import { isSharedStore } from '#lib/format.ts';
+import type { Icon } from '#lib/menu.ts';
 
 export type BulkAction = 'start' | 'stop' | 'pause' | 'resume' | 'reboot' | 'reset' | 'hibernate' | 'migrate';
+
+/** El mismo icono en la ficha, las listas, el menú del árbol y las acciones en masa. */
+export const POWER_ICONS = {
+	start: 'play',
+	resume: 'play',
+	stop: 'power',
+	reboot: 'reboot',
+	pause: 'pause',
+	hibernate: 'moon',
+	reset: 'reset'
+} as const satisfies Record<Exclude<BulkAction, 'migrate'>, Icon>;
 
 /** ¿Tiene sentido la acción con la VM como está? Migrar necesita el nodo de destino. */
 export function applies(action: BulkAction, vm: Instance, target?: string): boolean {

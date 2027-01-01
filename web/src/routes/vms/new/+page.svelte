@@ -18,6 +18,7 @@
 	import { CPU_MODELS, formatBytes, formatRam, isSharedStore, NIC_MODELS, parseTags } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { buildRequest, DEFAULT_ISO_DISK_GB, DEFAULT_USER, excess, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, MAX_VCPUS, osDefaults, sizesFor, suggestSize, validateForm, type CreateForm, type Os, type Room } from '#lib/create.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
 	const STEPS = ['new.source', 'bk.resources', 'new.access', 'new.review'] as const;
@@ -206,7 +207,7 @@
 <h1 class="mb-2">{t('new.title')}</h1>
 <ol class="mb-4 flex flex-wrap gap-2 text-sm" aria-label={t('new.steps')}>
 	{#each STEPS as s, i (s)}
-		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-teal-300 font-medium text-[#0f172a]' : 'bg-slate-200'}">{i + 1}. {t(s)}</li>
+		<li aria-current={i === step ? 'step' : undefined} class="rounded px-3 py-1 {i === step ? 'bg-sel font-medium text-on-sel' : 'bg-slate-200'}">{i + 1}. {t(s)}</li>
 	{/each}
 </ol>
 <ErrorBanner message={error} />
@@ -358,7 +359,7 @@
 			{#each form.dataDisks as _, i (i)}
 				<div class="flex items-center gap-2">
 					<input type="number" class="input" bind:value={form.dataDisks[i]} min="1" max="2048" aria-label={t('new.dataDisk', { n: i + 1 })} />
-					<button type="button" class="btn btn-sm" aria-label={t('new.removeDisk', { n: i + 1 })} onclick={() => form.dataDisks.splice(i, 1)}>✕</button>
+					<Actions items={[{ icon: 'close', label: t('users.remove'), name: t('new.removeDisk', { n: i + 1 }), run: () => form.dataDisks.splice(i, 1) }]} />
 				</div>
 			{/each}
 			{#if problem('data_disks')}<p class="text-sm text-red-800">{problem('data_disks')}</p>{/if}
@@ -376,7 +377,7 @@
 					<select class="input" bind:value={nic.model} aria-label={t('new.extraNicModel', { n: i + 2 })}>
 						{#each Object.entries(NIC_MODELS) as [id, name] (id)}<option value={id}>{name}</option>{/each}
 					</select>
-					<button type="button" class="btn btn-sm" aria-label={t('new.removeNic', { n: i + 2 })} onclick={() => form.extraNics.splice(i, 1)}>✕</button>
+					<Actions items={[{ icon: 'close', label: t('users.remove'), name: t('new.removeNic', { n: i + 2 }), run: () => form.extraNics.splice(i, 1) }]} />
 				</div>
 			{/each}
 			{#if serverFields.extra_nics}<p class="text-sm text-red-800">{serverFields.extra_nics}</p>{/if}

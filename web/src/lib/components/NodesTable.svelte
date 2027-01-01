@@ -2,6 +2,7 @@
 	import type { NodeEntry } from '#lib/api/client.ts';
 	import { formatBytes, formatPct, formatTime, formatUptime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import StateDot from './StateDot.svelte';
 	import UsageBar from './UsageBar.svelte';
 
 	let { nodes, showId = false }: { nodes: NodeEntry[]; showId?: boolean } = $props();
@@ -14,35 +15,29 @@
 	</div>
 {/snippet}
 
-<table>
+<table class="[&_th]:whitespace-normal">
 	<thead>
 		<tr>
 			<th>{t('col.name')}</th>
 			{#if showId}<th>Id</th>{/if}
-			<th>{t('nodes.address')}</th><th>{t('col.state')}</th><th>CPU</th><th>{t('dash.memory')}</th><th>{t('dash.disk')}</th><th>{t('nodes.uptime')}</th><th>VMs</th>
+			<th>{t('nodes.address')}</th><th>CPU</th><th>{t('dash.memory')}</th><th>{t('dash.disk')}</th><th>{t('nodes.uptime')}</th><th>{t('col.machines')}</th>
 		</tr>
 	</thead>
 	<tbody>
 		{#each nodes as n (n.id)}
 			{@const u = n.usage}
 			<tr>
-				<td><a class="link" href="/nodes/{encodeURIComponent(n.id)}">{n.name}</a></td>
+				<td>
+					<StateDot state={n.online ? 'running' : 'error'} text={t(n.online ? 'nodes.online' : 'nodes.offline')} /> <a class="link" href="/nodes/{encodeURIComponent(n.id)}">{n.name}</a>
+					<div class="w-max max-w-44 text-xs whitespace-normal">
+						{#if !n.online}<p class="text-red-800">{t('nodes.downSince')} {formatTime(n.down_since)}</p>{/if}
+						{#if n.no_kvm}<p class="text-red-800">{t('nodes.noKvm')}</p>{/if}
+						{#if n.low_disk}<p class="text-amber-800">{t('nodes.lowDisk')}</p>{/if}
+						{#if n.low_memory}<p class="text-amber-800">{t('nodes.lowMemory')}</p>{/if}
+					</div>
+				</td>
 				{#if showId}<td><code>{n.id}</code></td>{/if}
 				<td>{n.url ?? t('nodes.thisHost')}</td>
-				<td>
-					{#if n.online}
-						<span class="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-900"
-							><span class="h-1.5 w-1.5 rounded-full bg-green-500" aria-hidden="true"></span>{t('nodes.online')}</span
-						>
-					{:else}
-						<span class="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900"
-							><span class="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true"></span>{t('nodes.downSince')} {formatTime(n.down_since)}</span
-						>
-					{/if}
-					{#if n.no_kvm}<span class="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900">{t('nodes.noKvm')}</span>{/if}
-					{#if n.low_disk}<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{t('nodes.lowDisk')}</span>{/if}
-					{#if n.low_memory}<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{t('nodes.lowMemory')}</span>{/if}
-				</td>
 				{#if u}
 					{@const of = (used: number, total: number) => `${formatBytes(used)} / ${formatBytes(total)}`}
 					<td>{@render bar(u.cpu_pct, `${t('dash.cpuUse')}: ${n.name}`, u.cpus ? `${u.cpus} CPU` : '')}</td>

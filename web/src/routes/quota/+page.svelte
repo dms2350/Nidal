@@ -68,22 +68,22 @@
 							{@const max = view.quota[r.k]}
 							<tr>
 								<th scope="row" class="py-1 pr-4 text-left font-normal">{t(r.label)}</th>
-								<td class="py-1 pr-4 tabular-nums" class:text-red-400={max != null && view.used[r.k] > max}>{round(shown(r.k, view.used[r.k]))}{max != null ? ` / ${round(shown(r.k, max))}` : ''}</td>
+								<td class="py-1 pr-4 tabular-nums" class:text-red-800={max != null && view.used[r.k] > max}>{round(shown(r.k, view.used[r.k]))}{max != null ? ` / ${round(shown(r.k, max))}` : ''}</td>
 								<td class="py-1 pr-4"><input class="input w-32" type="number" min={r.k === 'memory_mb' ? '0.25' : '1'} step={r.k === 'memory_mb' ? 'any' : '1'} bind:value={form[r.k]} placeholder={t('quota.none')} disabled={!can('Sys.Modify')} aria-label={t('quota.limitOf', { what: t(r.label) })} /></td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			{#each errs as m (m)}<p class="text-sm text-red-400">{m}</p>{/each}
+			{#each errs as m (m)}<p class="text-sm text-red-800">{m}</p>{/each}
 			{#if can('Sys.Modify')}
 				<div class="mt-2 flex items-center gap-2">
 					<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
-					{#if ok}<span class="text-sm text-slate-600" role="status">{t('quota.saved')}</span>{/if}
+					{#if ok}<span class="text-sm text-slate-600" role="status">{t('common.ok')}</span>{/if}
 				</div>
 			{/if}
 		</form>
 	{:else}
-		{#each errs as m (m)}<p class="text-sm text-red-400">{m}</p>{/each}
+		{#each errs as m (m)}<p class="text-sm text-red-800">{m}</p>{/each}
 	{/if}
 </section>

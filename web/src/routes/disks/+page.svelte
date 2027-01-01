@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { api, ApiError, errorText, type HostDisk } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct, formatUptime } from '#lib/format.ts';
@@ -80,14 +82,14 @@
 
 <div class="mb-4 flex flex-wrap items-center gap-4">
 	<h1>{t('nav.hostDisks')}</h1>
-	<button class="btn" disabled={loading} onclick={() => load(node)}>{t('hd.reload')}</button>
+	<Actions items={[{ icon: 'reboot', label: t('hd.reload'), disabled: loading, run: () => load(node) }]} />
 </div>
 <ErrorBanner message={error} />
 {#if created}<p role="status" class="mt-3 text-sm">{t('hd.created')} <a class="link" href={storeHref(created.name, created.node)}>{created.name}</a></p>{/if}
 
 {#snippet badge(ok: boolean | null | undefined)}
 	{#if ok == null}<span class="text-slate-600">{t('hd.unknown')}</span>
-	{:else}<span class="rounded-full px-2 py-0.5 text-xs font-medium {ok ? 'bg-green-100 text-green-900' : 'bg-red-100 text-red-900'}">{t(ok ? 'hd.good' : 'hd.failing')}</span>{/if}
+	{:else}<span class="inline-flex items-center gap-1.5"><StateDot state={ok ? 'running' : 'error'} text={t(ok ? 'common.ok' : 'hd.failing')} /><span aria-hidden="true">{t(ok ? 'common.ok' : 'hd.failing')}</span></span>{/if}
 {/snippet}
 
 <div class="card table-wrap mt-3">
@@ -103,7 +105,7 @@
 						{#if d.serial}<div class="min-w-44 max-w-56 text-xs break-all whitespace-normal text-slate-600">{t('hd.serial', { n: d.serial })}</div>{/if}
 					</td>
 					<td>{formatBytes(d.size)}<div class="text-xs text-slate-600">{kind(d)}</div></td>
-					<td class="max-w-56 break-words whitespace-normal">{use(d)}{#if d.table}<div class="text-xs text-slate-600">{d.table === 'dos' ? 'MBR' : d.table.toUpperCase()}</div>{/if}{#if d.empty && canCreate}<button class="btn btn-sm mt-1 block" aria-label={`${t('hd.createStore')}: ${d.path}`} onclick={() => ask(d.path)}>{t('hd.createStore')}</button>{/if}</td>
+					<td class="max-w-56 break-words whitespace-normal">{use(d)}{#if d.table}<div class="text-xs text-slate-600">{d.table === 'dos' ? 'MBR' : d.table.toUpperCase()}</div>{/if}</td>
 					<td>{@render badge(h?.passed)}</td>
 					<td>
 						{#if h?.wear_pct != null}
@@ -113,9 +115,13 @@
 					<td>{h?.temperature != null ? `${h.temperature} °C` : '–'}</td>
 					<td>{h?.hours != null ? formatUptime(h.hours * 3600) : '–'}</td>
 					<td>
-						{#if h?.values.length}
-							<button class="btn" aria-expanded={open === d.path} aria-label={`${t('hd.details')}: ${d.path}`} onclick={() => (open = open === d.path ? null : d.path)}>{t('hd.details')}</button>
-						{/if}
+						<Actions
+							of={d.path}
+							items={[
+								!!h?.values.length && { icon: 'eye', label: t('hd.details'), name: `${t('hd.details')}: ${d.path}`, expanded: open === d.path, run: () => (open = open === d.path ? null : d.path) },
+								d.empty && canCreate && { icon: 'plus', label: t('hd.createStore'), name: `${t('hd.createStore')}: ${d.path}`, run: () => ask(d.path) }
+							]}
+						/>
 					</td>
 				</tr>
 			{:else}

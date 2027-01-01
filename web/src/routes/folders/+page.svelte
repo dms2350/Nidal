@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { api, ApiError, errorText, type SharedFolder } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -60,7 +61,7 @@
 		{#if id === 'name'}<input id="f-name" class="input" bind:value={name} maxlength="32" placeholder="fotos" required autocomplete="off" aria-invalid={!!fieldErr.name} aria-describedby="f-name-help" />
 		{:else if id === 'path'}<input id="f-path" class="input" bind:value={path} placeholder="/srv/fotos" required autocomplete="off" aria-invalid={!!fieldErr.path} aria-describedby="f-path-help" />
 		{:else}<input id="f-comment" class="input" bind:value={comment} maxlength="200" aria-invalid={!!fieldErr.comment} />{/if}
-		{#if fieldErr[id]}<p class="mt-1 text-sm text-red-400">{fieldErr[id]}</p>{/if}
+		{#if fieldErr[id]}<p class="mt-1 text-sm text-red-800">{fieldErr[id]}</p>{/if}
 		{#if help}<p id="f-{id}-help" class="mt-1 text-xs text-slate-600">{help}</p>{/if}
 	</div>
 {/snippet}
@@ -82,7 +83,7 @@
 					<td class="whitespace-normal">{f.comment}</td>
 					<td class="whitespace-normal">{f.vms.map(byName).join(', ') || '–'}</td>
 					{#if can('Sys.Modify')}
-						<td><button type="button" class="btn btn-sm btn-danger" disabled={busy || !!f.vms.length} title={f.vms.length ? t('fo.used') : undefined} aria-label={t('nt.removeLabel', { name: f.name })} onclick={() => confirm(t('fo.confirm', { name: f.name })) && act(() => api('DELETE', `${base}/${encodeURIComponent(f.name)}`))}>{t('st.remove')}</button></td>
+						<td><Actions of={f.name} items={[{ icon: 'trash', label: t('st.remove'), name: t('nt.removeLabel', { name: f.name }), hint: f.vms.length ? t('fo.used') : undefined, danger: true, disabled: busy || !!f.vms.length, run: () => confirm(t('fo.confirm', { name: f.name })) && act(() => api('DELETE', `${base}/${encodeURIComponent(f.name)}`)) }]} /></td>
 					{/if}
 				</tr>
 			{:else}

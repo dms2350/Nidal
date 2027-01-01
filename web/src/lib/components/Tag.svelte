@@ -5,4 +5,4 @@
 	let { tag, color = options.value.tag_colors?.[tag] }: { tag: string; color?: string } = $props();
 </script>
 
-<span class={['rounded px-1.5 py-0.5 text-xs', !color && 'bg-slate-100 text-slate-700']} style={color && `background:${color};color:${textOn(color)}`}>{tag}</span>
+<span class={['rounded px-1.5 py-0.5 text-xs', !color && 'bg-slate-200 text-slate-700']} style={color && `background:${color};color:${textOn(color)}`}>{tag}</span>

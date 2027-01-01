@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Actions from './Actions.svelte';
 	import { api, errorText, type Instance, type NodeView } from '#lib/api/client.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
@@ -47,10 +48,12 @@
 {#if asked}
 	<p role="status" class="text-sm text-slate-600">{t(asked === 'reboot' ? 'pw.rebooting' : 'pw.stopping')}</p>
 {:else}
-	<div class="flex flex-wrap gap-2">
-		<button type="button" class="btn" disabled={busy} onclick={() => ask('reboot')}>{t('pw.reboot')}</button>
-		<button type="button" class="btn btn-danger" disabled={busy} onclick={() => ask('shutdown')}>{t('pw.shutdown')}</button>
-	</div>
+	<Actions
+		items={[
+			{ icon: 'reboot', label: t('pw.reboot'), disabled: busy, run: () => ask('reboot') },
+			{ icon: 'power', label: t('pw.shutdown'), danger: true, disabled: busy, run: () => ask('shutdown') }
+		]}
+	/>
 {/if}
 
 <dialog bind:this={dialog} class="m-auto w-full max-w-md rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="power-h">

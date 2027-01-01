@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
+	import type { MaybeAction } from '#lib/actions.ts';
 	import { page } from '$app/state';
 	import { vmTabs } from '#lib/menu.ts';
 	import { onMount } from 'svelte';
@@ -24,6 +25,7 @@
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
 	import { canMove } from '#lib/ha.ts';
 	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatRam, formatTime, formatUptime, isSharedStore, parseTags, vmLabel } from '#lib/format.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
 	import CloudInit from '#lib/components/CloudInit.svelte';
@@ -31,11 +33,10 @@
 	import SshHint from '#lib/components/SshHint.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import FirewallEditor from '#lib/components/FirewallEditor.svelte';
-	import Icon from '#lib/components/Icon.svelte';
 	import PeriodPicker from '#lib/components/PeriodPicker.svelte';
 	import SerialConsole from '#lib/components/SerialConsole.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import StateBadge from '#lib/components/StateBadge.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
 	import ContainerHardware from '#lib/components/ContainerHardware.svelte';
 	import VmHardware from '#lib/components/VmHardware.svelte';
@@ -300,6 +301,32 @@
 		}
 	}
 
+	/** Detrás de las de energía, en el menú de la cabecera. */
+	let more = $derived.by((): MaybeAction[] => {
+		if (!vm) return [];
+		const off = vm.observed_state === 'stopped';
+		const config = can('VM.Config', vm.id);
+		return [
+			can('VM.Allocate') && { icon: 'copy', label: t('vmd.clone'), href: `/vms/${vm.id}?tab=opciones#clone-h` },
+			tabs.some(([id]) => id === 'migrar') && { icon: 'move', label: t('tab.migrate'), href: `/vms/${vm.id}?tab=migrar` },
+			config && { icon: 'tag', label: t('vmd.editTags'), run: () => (tagsDraft = vm!.tags.join(', ')) },
+			config && {
+				icon: 'notes',
+				label: t(vm.template ? 'vmd.fromTemplate' : 'vmd.toTemplate'),
+				hint: !off || vm.ha ? t('vmd.templateNeeds') : undefined,
+				disabled: !off || vm.ha,
+				run: () => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vmLabel(vm!) }))) && patch({ template: !vm!.template })
+			},
+			config && {
+				icon: 'heart',
+				label: t(vm.ha ? 'vmd.haOff' : 'vmd.haOn'),
+				hint: off && canMove(vm) ? undefined : t('vmd.haNeeds'),
+				disabled: !off || vm.template || !canMove(vm),
+				run: () => patch({ ha: !vm!.ha })
+			}
+		];
+	});
+
 	onMount(() => {
 		load();
 		api<NodeEntry[]>('GET', '/api/nodes').then((n) => (nodes = n), () => {});
@@ -319,12 +346,11 @@
 
 <svelte:head><title>{vm ? vmLabel(vm) : 'VM'} · Nidal</title></svelte:head>
 
-<p class="mb-2"><a class="link" href="/vms">← VMs</a></p>
+<p class="mb-2"><a class="link" href="/vms">← {t('nav.vms')}</a></p>
 <ErrorBanner message={error ?? loadError} />
 {#if vm}
-	<div class="mt-2 mb-4 flex flex-wrap items-center gap-3">
-		<h1>{vmLabel(vm)}</h1>
-		<StateBadge state={vm.observed_state} />
+	<div class="mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+		<div class="flex items-center gap-2"><StateDot state={vm.observed_state} /><h1>{vmLabel(vm)}</h1></div>
 		{#if tagsDraft !== null}
 			<form class="flex flex-wrap items-center gap-2" onsubmit={saveTags}>
 				<!-- svelte-ignore a11y_autofocus -->
@@ -334,27 +360,15 @@
 			</form>
 		{:else}
 			{#each vm.tags as tag (tag)}<Tag {tag} />{/each}
-			{#if can('VM.Config', vm.id)}
-				<button type="button" class="btn btn-sm inline-flex items-center" aria-label={t('vmd.editTags')} title={t('vmd.editTags')} onclick={() => (tagsDraft = vm!.tags.join(', '))}><Icon name="tag" size={14} />{#if !vm.tags.length}<span class="ml-1">{t('vmd.addTags')}</span>{/if}</button>
-			{/if}
 		{/if}
+		<div class="sm:ml-auto"><VmActions {vm} {more} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} /></div>
 	</div>
 	{#if vm.container}<p class="-mt-2 mb-3 text-sm text-slate-600">{t('ct.container')} ({t('ct.testing')})</p>{/if}
-	{#snippet more()}
-		{@const off = vm!.observed_state === 'stopped'}
-		{#if can('VM.Allocate')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=opciones#clone-h">{t('vmd.clone')}</a>{/if}
-		{#if tabs.some(([id]) => id === 'migrar')}<a class="btn btn-sm text-center" href="/vms/{vm!.id}?tab=migrar">{t('tab.migrate')}</a>{/if}
-		{#if can('VM.Config', vm!.id)}
-			<button type="button" class="btn btn-sm" disabled={!off || vm!.ha} title={!off || vm!.ha ? t('vmd.templateNeeds') : undefined} onclick={() => (vm!.template || confirm(t('vmd.confirmTemplate', { vm: vmLabel(vm!) }))) && patch({ template: !vm!.template })}>{t(vm!.template ? 'vmd.fromTemplate' : 'vmd.toTemplate')}</button>
-			<button type="button" class="btn btn-sm" disabled={!off || vm!.template || !canMove(vm!)} title={off && canMove(vm!) ? undefined : t('vmd.haNeeds')} onclick={() => patch({ ha: !vm!.ha })}>{t(vm!.ha ? 'vmd.haOff' : 'vmd.haOn')}</button>
-		{/if}
-	{/snippet}
-	<VmActions {vm} more={(can('VM.Allocate') || can('VM.Allocate', vm.id) || can('VM.Config', vm.id)) ? more : undefined} onchange={() => { error = null; load(); }} ondeleted={() => goto('/vms')} onerror={(m) => (error = m)} />
 
 	<div class="mt-4">
 		<nav aria-label={t('vmd.sections')} class="mb-2 flex flex-wrap gap-1 lg:hidden">
 			{#each tabs as [id, name] (id)}
-				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]">{t(name)}</a>
+				<a href="/vms/{vm.id}?tab={id}" aria-current={tab === id ? 'page' : undefined} class="rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-sel aria-[current=page]:font-medium aria-[current=page]:text-on-sel">{t(name)}</a>
 			{/each}
 		</nav>
 		<div class="min-w-0 flex-1 [&>section:first-child]:mt-0 [&>fieldset:first-child>section:first-child]:mt-0">
@@ -465,7 +479,7 @@
 				<p id="tpl-help" class="-mt-2 text-xs text-slate-600">{t('vmd.templateHelp')}</p>
 				<div class="flex items-center gap-3">
 					<button class="btn btn-primary">{t('common.save')}</button>
-					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('vmd.saved')}</span>{/if}
+					{#if savedSettings}<span class="text-sm text-emerald-800" role="status">{t('common.ok')}</span>{/if}
 				</div>
 			</form>
 		</section>
@@ -499,7 +513,7 @@
 	<section class="card mt-4" aria-labelledby="notes-h">
 		<div class="flex items-center justify-between gap-2">
 			<h2 id="notes-h">{t('nav.notes')}</h2>
-			{#if notesDraft === null && can('VM.Config', vm.id)}<button type="button" class="btn btn-sm" onclick={() => (notesDraft = vm!.notes)}>{t('common.edit')}</button>{/if}
+			<Actions of={t('nav.notes')} items={[notesDraft === null && can('VM.Config', vm.id) && { icon: 'edit', label: t('common.edit'), run: () => (notesDraft = vm!.notes) }]} />
 		</div>
 		{#if notesDraft !== null}
 			<form class="mt-2 grid gap-2" onsubmit={saveNotes}>
@@ -542,7 +556,7 @@
 			{t(vm.container ? 'ct.snapIntro' : 'vmd.snapIntro')}
 		</p>
 		{#if snapshots.length}
-			<div class="mt-2 overflow-x-auto">
+			<div class="relative mt-2 overflow-x-auto">
 				<table class="w-full text-left text-sm">
 					<thead class="text-slate-600">
 						<tr><th class="py-1 pr-4 font-normal">{t('col.name')}</th><th class="py-1 pr-4 font-normal">{t('vmd.created')}</th><th class="py-1 pr-4 font-normal">{t('vmd.description')}</th><th class="py-1 font-normal"><span class="sr-only">{t('col.actions')}</span></th></tr>
@@ -563,13 +577,16 @@
 										{sn.description}
 									{/if}
 								</td>
-								<td class="py-1 whitespace-nowrap">
-									<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : undefined} onclick={() => revertSnapshot(sn.name, sn.ram)}>{t('vmd.revert')}</button>
-									{#if sn.ram}
-										<button type="button" class="btn" disabled={snapBusy || vm.observed_state !== 'stopped'} title={vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : t('vmd.revertDisksHelp')} onclick={() => revertSnapshot(sn.name, false)}>{t('vmd.revertDisks')}</button>
-									{/if}
-									<button type="button" class="btn" disabled={snapBusy} aria-label={t('vmd.editSnap', { name: sn.name })} onclick={() => (snapEdit = { name: sn.name, description: sn.description })}>{t('common.edit')}</button>
-									<button type="button" class="btn" disabled={snapBusy} onclick={() => deleteSnapshot(sn.name)}>{t('common.delete')}</button>
+								<td class="whitespace-nowrap">
+									<Actions
+										of={sn.name}
+										items={[
+											{ icon: 'restore', label: t('vmd.revert'), hint: vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : undefined, disabled: snapBusy || vm.observed_state !== 'stopped', run: () => revertSnapshot(sn.name, sn.ram) },
+											!!sn.ram && { icon: 'disk', label: t('vmd.revertDisks'), hint: vm.observed_state !== 'stopped' ? t('vmd.stopToRevert') : t('vmd.revertDisksHelp'), disabled: snapBusy || vm.observed_state !== 'stopped', run: () => revertSnapshot(sn.name, false) },
+											{ icon: 'edit', label: t('common.edit'), name: t('vmd.editSnap', { name: sn.name }), disabled: snapBusy, run: () => (snapEdit = { name: sn.name, description: sn.description }) },
+											{ icon: 'trash', label: t('common.delete'), danger: true, disabled: snapBusy, run: () => deleteSnapshot(sn.name) }
+										]}
+									/>
 								</td>
 							</tr>
 						{/each}
@@ -610,16 +627,15 @@
 	{#if tab === 'copias'}
 	<section class="card mt-4" aria-labelledby="bk-h">
 		<h2 id="bk-h">{t('bk.title')}</h2>
-		<p class="mb-2 text-sm text-slate-600">{t('vmd.bkIntro')}</p>
 		{#if backups.length}
-			<table class="mb-2 w-full text-sm">
+			<div class="overflow-x-auto"><table class="mb-2 w-full text-sm">
 				<thead><tr class="text-left text-slate-600"><th class="py-1 pr-4 font-normal">{t('bk.date')}</th><th class="py-1 pr-4 font-normal">{t('col.size')}</th><th class="py-1 pr-4 font-normal">{t('bk.origin')}</th><th class="py-1 font-normal">{t('bk.notes')}</th></tr></thead>
 				<tbody>
 					{#each backups.slice(0, 5) as b (b.id)}
 						<tr><td class="py-1 pr-4 whitespace-nowrap">{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}</td><td class="py-1 pr-4">{formatBytes(b.size_bytes)}</td><td class="py-1 pr-4">{b.job ?? t('bk.manual')}</td><td class="py-1 break-words">{b.notes}</td></tr>
 					{/each}
 				</tbody>
-			</table>
+			</table></div>
 		{/if}
 		<div class="flex flex-wrap items-center gap-3">
 			{#if backupStores.length > 1}

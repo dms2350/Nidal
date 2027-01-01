@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Actions from './Actions.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import type { FirewallList, FirewallRule } from '#lib/api/client.ts';
 	import { newRule, SERVICES, serviceRules } from '#lib/firewall.ts';
@@ -49,10 +50,15 @@
 					<tr>
 						<td colspan="4" class="pt-0"><input class="input" placeholder={t('vmd.comment')} bind:value={r.comment} aria-label={t('vmd.ruleComment', { n: i + 1 })} /></td>
 						<td colspan="2" class="pt-0 whitespace-nowrap">
-							<button type="button" class="btn" disabled={i === 0} onclick={() => moveRule(i, -1)} aria-label={t('vmd.ruleUp', { n: i + 1 })}>↑</button>
-							<button type="button" class="btn" disabled={i === rules.length - 1} onclick={() => moveRule(i, 1)} aria-label={t('vmd.ruleDown', { n: i + 1 })}>↓</button>
-							<button type="button" class="btn" onclick={() => rules.splice(i + 1, 0, { ...r })} aria-label={t('vmd.ruleCopy', { n: i + 1 })}>{t('vmd.copy')}</button>
-							<button type="button" class="btn btn-danger" onclick={() => rules.splice(i, 1)} aria-label={t('vmd.ruleRemove', { n: i + 1 })}>{t('users.remove')}</button>
+							<Actions
+								of={String(i + 1)}
+								items={[
+									{ icon: 'up', label: t('actions.up'), name: t('vmd.ruleUp', { n: i + 1 }), disabled: i === 0, run: () => moveRule(i, -1) },
+									{ icon: 'down', label: t('actions.down'), name: t('vmd.ruleDown', { n: i + 1 }), disabled: i === rules.length - 1, run: () => moveRule(i, 1) },
+									{ icon: 'copy', label: t('vmd.copy'), name: t('vmd.ruleCopy', { n: i + 1 }), run: () => rules.splice(i + 1, 0, { ...r }) },
+									{ icon: 'trash', label: t('users.remove'), name: t('vmd.ruleRemove', { n: i + 1 }), danger: true, run: () => rules.splice(i, 1) }
+								]}
+							/>
 						</td>
 					</tr>
 				{/each}

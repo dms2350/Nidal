@@ -124,7 +124,7 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <ErrorBanner message={error} />

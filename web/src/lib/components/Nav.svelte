@@ -67,7 +67,7 @@
 		return vmTabs(nodes.length > 1 && can('VM.Allocate', id), can('User.Modify')).map(([tab, label, icon]) => ({ href: `/vms/${id}?tab=${tab}`, label, icon }));
 	});
 
-	const link = 'flex items-center gap-2 rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-teal-300 aria-[current=page]:font-medium aria-[current=page]:text-[#0f172a]';
+	const link = 'flex items-center gap-2 rounded px-3 py-1.5 text-sm hover:bg-slate-100 aria-[current=page]:bg-sel aria-[current=page]:font-medium aria-[current=page]:text-on-sel';
 	/** Grupos que el usuario ha abierto o cerrado; los demás se abren si se está dentro. */
 	let toggled = $state<Record<string, boolean>>({});
 	const isOpen = (i: Item) => toggled[i.href] ?? [i, ...(i.children ?? [])].some((c) => isCurrent(c.href, page.url));

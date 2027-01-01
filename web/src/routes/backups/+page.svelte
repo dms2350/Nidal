@@ -6,7 +6,10 @@
 	import { uncovered } from '#lib/backups.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { formatBytes, formatRam, formatTime, vmLabel } from '#lib/format.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import { tip } from '#lib/tip.ts';
 	import { named } from '#lib/stores/vms.svelte.ts';
 
 	const DAYS = ['day.0', 'day.1', 'day.2', 'day.3', 'day.4', 'day.5', 'day.6'] as const;
@@ -71,6 +74,7 @@
 
 	/** El número que tenía al hacer la copia, y el nombre de entonces. */
 	const label = (b: BackupView) => vmLabel({ number: b.instance_number, name: b.instance_name });
+	const isContainer = (b: BackupView) => !!vms.find((v) => v.id === b.instance_id)?.container;
 	const vmName = (id: string) => named(id, id.slice(0, 8));
 
 	async function task(method: string, path: string, body?: unknown) {
@@ -192,45 +196,46 @@
 
 <svelte:head><title>{t('bk.title')} · Nidal</title></svelte:head>
 
-<h1 class="mb-1">{t('bk.title')}</h1>
-<p class="mb-4 text-sm text-slate-600">{t('bk.intro1')} <code>/var/lib/nidal/backups</code>. {t('bk.intro2')}{#if stores.length}{' '}{t('bk.seeStores')} <a class="link" href="/stores">{t('nav.stores')}</a>.{/if}</p>
+<h1 class="mb-4">{t('bk.title')}</h1>
 <ErrorBanner message={error} />
 
 <section class="card table-wrap mt-3" aria-labelledby="bk-h">
 	<h2 id="bk-h" class="mb-2">{t('nav.backups')}</h2>
 	<table>
-		<thead><tr><th>VM</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th>{t('bk.verified')}</th></tr></thead>
+		<thead><tr><th>{t('col.machine')}</th><th>{t('bk.date')}</th><th>{t('col.size')}</th><th>{t('bk.resources')}</th><th>{t('bk.origin')}</th><th>{t('bk.store')}</th><th>{t('bk.verified')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each backups as b (b.id)}
-				<!-- Las acciones, en una segunda línea: en la misma quedarían fuera de la vista. -->
-				<tr class="[&>td]:border-b-0">
+				<tr class={[b.notes && '[&>td]:border-b-0']}>
 					<td>{#if b.instance_id}<a class="link" href="/vms/{b.instance_id}">{label(b)}</a>{:else}{label(b)} <span class="text-xs text-slate-600">({t('bk.deletedVm')})</span>{/if}</td>
-					<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="text-xs text-slate-600" title={t('bk.protectedTitle')}>({t('bk.protected')})</span>{/if}</td>
+					<td>{formatTime(b.created_at)}{#if b.protected}{' '}<span class="inline-block align-middle text-slate-600" {@attach tip(`${t('bk.protected')}: ${t('bk.protectedTitle')}`)}><Icon name="lock" size={14} /><span class="sr-only">({t('bk.protected')})</span></span>{/if}</td>
 					<td>{formatBytes(b.size_bytes)}{#if b.base}{' '}<span class="text-xs text-slate-600" title={t('bk.incrementalTitle')}>({t('bk.incrementalMark')})</span>{/if}</td>
 					<td class="text-sm">{b.vcpus} vCPU · {formatRam(b.memory_mb)} · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
-					<td class="text-sm whitespace-normal">{#if b.verify_error}<span class="text-red-400">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}✓ {formatTime(b.verified_at)}{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
-				</tr>
-				<tr>
-					<td colspan="7" class="pt-0">
-						{#if b.notes}<p class="mb-2 text-sm break-words whitespace-pre-wrap">{b.notes}</p>{/if}
-						<button type="button" class="btn" disabled={busy || !b.instance_id} title={b.instance_id ? undefined : t('bk.vmGone')} onclick={() => restore(b)}>{t('bk.restore')}</button>
-						{#if can('VM.Allocate')}<button type="button" class="btn" disabled={busy} onclick={() => openNew(b)}>{t('bk.toVm')}</button>{/if}
-						<button type="button" class="btn" disabled={busy} onclick={() => toImage(b)}>{t('bk.toImage')}</button>
-						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backups/${b.id}/verify`)}>{t('bk.verify')}</button>
-						<button type="button" class="btn" onclick={() => editNotes(b)}>{t('bk.notes')}</button>
-						{#if can('Datastore.Allocate')}<button type="button" class="btn" onclick={() => patch(b, { protected: !b.protected })}>{t(b.protected ? 'bk.unprotect' : 'bk.protect')}</button>{/if}
-						<button type="button" class="btn btn-danger" disabled={b.protected} title={b.protected ? t('bk.protectedTitle') : undefined} onclick={() => removeBackup(b)} aria-label={t('bk.deleteLabel', { name: label(b), time: formatTime(b.created_at) })}>{t('common.delete')}</button>
+					<td class="text-sm whitespace-normal">{#if b.verify_error}<span class="text-red-800">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}<span {@attach tip(formatTime(b.verified_at))}>{t('common.ok')}<span class="sr-only"> · {formatTime(b.verified_at)}</span></span>{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
+					<td>
+						<Actions
+							of={label(b)}
+							items={[
+								{ icon: 'restore', label: t('bk.restore'), hint: b.instance_id ? t('bk.restoreHint') : t('bk.vmGone'), disabled: busy || !b.instance_id, run: () => restore(b) },
+								can('VM.Allocate') && { icon: 'plus', label: t(isContainer(b) ? 'ct.toNew' : 'bk.toVm'), hint: t('bk.toVmHint'), disabled: busy, run: () => openNew(b) },
+								{ icon: 'check', label: t('bk.verify'), hint: t('bk.verifyHint'), disabled: busy, run: () => task('POST', `/api/backups/${b.id}/verify`) },
+								{ icon: 'image', label: t('bk.toImage'), hint: t('bk.toImageHint'), disabled: busy, run: () => toImage(b) },
+								{ icon: 'notes', label: t('bk.notes'), run: () => editNotes(b) },
+								can('Datastore.Allocate') && { icon: b.protected ? 'unlock' : 'lock', label: t(b.protected ? 'bk.unprotect' : 'bk.protect'), run: () => patch(b, { protected: !b.protected }) },
+								{ icon: 'trash', label: t('common.delete'), name: t('bk.deleteLabel', { name: label(b), time: formatTime(b.created_at) }), hint: b.protected ? t('bk.protectedTitle') : undefined, danger: true, disabled: b.protected, run: () => removeBackup(b) }
+							]}
+						/>
 					</td>
 				</tr>
+				{#if b.notes}<tr><td colspan="8" class="pt-0 text-slate-600 whitespace-normal"><p class="break-words whitespace-pre-wrap">{b.notes}</p></td></tr>{/if}
 			{:else}
-				<tr><td colspan="7" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
+				<tr><td colspan="8" class="text-center text-slate-600">{loaded ? t('bk.none') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
 	{#if fresh}
-		<form class="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-700 pt-4" onsubmit={createVm}>
+		<form class="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-200 pt-4" onsubmit={createVm}>
 			<h3 class="w-full font-medium">{t('bk.toVmTitle', { name: label(fresh), time: formatTime(fresh.created_at) })}</h3>
 			<div>
 				<label for="new-name" class="mb-1 block text-sm">{t('col.name')}</label>
@@ -258,33 +263,35 @@
 			<p class="w-full text-sm text-slate-600">{t('bk.toVmHelp')}</p>
 		</form>
 	{/if}
-	<p class="mt-2 text-xs text-slate-600">{t('bk.help')}</p>
 </section>
 
 {#if can('Sys.Audit')}
 <section class="card table-wrap mt-4" aria-labelledby="jobs-h">
 	<h2 id="jobs-h" class="mb-2">{t('taskKind.backup_job')}</h2>
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>VMs</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th><th>{t('bk.next')}</th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.when')}</th><th>{t('col.machines')}</th><th>{t('bk.keeps')}</th><th>{t('bk.last')}</th><th>{t('bk.next')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each jobs as j (j.id)}
-				<tr class={['[&>td]:border-b-0', !j.enabled && 'opacity-60']}>
+				<tr class={[!j.enabled && 'opacity-60']}>
 					<td>{j.name}{#if !j.enabled}{' '}<span class="text-xs">({t('bk.paused')})</span>{/if}{#if j.store !== 'local'}{' '}<span class="text-xs text-slate-600">→ {j.store}</span>{/if}</td>
 					<td>{t('bk.schedule', { days: j.days.map((d) => t(DAYS[d])).join(' '), time: j.time })}</td>
-					<td class="text-sm">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
-					<td>{[t('bk.perVm', { n: j.keep_last }), j.keep_daily && t('bk.nDaily', { n: j.keep_daily }), j.keep_weekly && t('bk.nWeekly', { n: j.keep_weekly }), j.keep_monthly && t('bk.nMonthly', { n: j.keep_monthly })].filter(Boolean).join(' + ')}{#if j.incremental}{' '}<span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify}{' '}<span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
+					<td class="text-sm whitespace-normal">{j.instances.length ? j.instances.map(vmName).join(', ') : t('bk.allVms')}</td>
+					<td class="whitespace-normal">{[t('bk.perVm', { n: j.keep_last }), j.keep_daily && t('bk.nDaily', { n: j.keep_daily }), j.keep_weekly && t('bk.nWeekly', { n: j.keep_weekly }), j.keep_monthly && t('bk.nMonthly', { n: j.keep_monthly })].filter(Boolean).join(' + ')}{#if j.incremental}{' '}<span class="text-xs text-slate-600">({t('bk.incrementalMark')})</span>{/if}{#if j.verify}{' '}<span class="text-xs text-slate-600">({t('bk.verifyMark')})</span>{/if}</td>
 					<td>{j.last_run_at ? formatTime(j.last_run_at) : '–'}</td>
 					<td>{formatTime(j.next_run_at)}</td>
-				</tr>
-				<tr>
-					<td colspan="6" class="pt-0">
-						<button type="button" class="btn" disabled={busy} onclick={() => task('POST', `/api/backup-jobs/${j.id}/run`)}>{t('bk.runNow')}</button>
-						<button type="button" class="btn" onclick={() => edit(j)}>{t('common.edit')}</button>
-						<button type="button" class="btn btn-danger" onclick={() => removeJob(j)} aria-label={t('bk.deleteJobLabel', { name: j.name })}>{t('common.delete')}</button>
+					<td>
+						<Actions
+							of={j.name}
+							items={[
+								{ icon: 'play', label: t('bk.runNow'), disabled: busy, run: () => task('POST', `/api/backup-jobs/${j.id}/run`) },
+								{ icon: 'edit', label: t('common.edit'), run: () => edit(j) },
+								{ icon: 'trash', label: t('common.delete'), name: t('bk.deleteJobLabel', { name: j.name }), danger: true, run: () => removeJob(j) }
+							]}
+						/>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
+				<tr><td colspan="7" class="text-center text-slate-600">{loaded ? t('bk.noJobs') : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -293,38 +300,38 @@
 		<p class="mt-3 text-sm whitespace-normal"><strong>{t('bk.uncovered')}</strong>{' '}{#each missing as v, i (v.id)}{i ? ', ' : ''}<a class="link" href="/vms/{v.id}">{vmLabel(v)}</a>{/each}</p>
 	{/if}
 
-	<form class="mt-4 flex flex-col gap-3 border-t border-slate-700 pt-4" onsubmit={saveJob}>
+	<form class="mt-4 flex flex-col gap-3 border-t border-slate-200 pt-4" onsubmit={saveJob}>
 		<h3 class="font-medium">{editId ? t('bk.editJob', { name }) : t('bk.newJob')}</h3>
 		<div class="grid gap-3 sm:grid-cols-3">
 			<div>
 				<label for="jname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
 				<input id="jname" class="input" bind:value={name} placeholder={t('bk.namePh')} aria-invalid={!!fieldErr.name} />
-				{#if fieldErr.name}<p class="mt-1 text-sm text-red-400">{fieldErr.name}</p>{/if}
+				{#if fieldErr.name}<p class="mt-1 text-sm text-red-800">{fieldErr.name}</p>{/if}
 			</div>
 			<div>
 				<label for="jtime" class="mb-1 block text-sm font-medium">{t('bk.time')}</label>
 				<input id="jtime" type="time" class="input" bind:value={time} aria-invalid={!!fieldErr.time} />
-				{#if fieldErr.time}<p class="mt-1 text-sm text-red-400">{fieldErr.time}</p>{/if}
+				{#if fieldErr.time}<p class="mt-1 text-sm text-red-800">{fieldErr.time}</p>{/if}
 			</div>
 			<div>
 				<label for="jkeep" class="mb-1 block text-sm font-medium">{t('bk.keepLabel')}</label>
 				<input id="jkeep" type="number" min="1" max="365" class="input" bind:value={keep} aria-invalid={!!fieldErr.keep_last} />
-				{#if fieldErr.keep_last}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_last}</p>{/if}
+				{#if fieldErr.keep_last}<p class="mt-1 text-sm text-red-800">{fieldErr.keep_last}</p>{/if}
 			</div>
 			<div>
 				<label for="jdaily" class="mb-1 block text-sm font-medium">{t('bk.keepDaily')}</label>
 				<input id="jdaily" type="number" min="0" max="365" required class="input" bind:value={daily} aria-invalid={!!fieldErr.keep_daily} />
-				{#if fieldErr.keep_daily}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_daily}</p>{/if}
+				{#if fieldErr.keep_daily}<p class="mt-1 text-sm text-red-800">{fieldErr.keep_daily}</p>{/if}
 			</div>
 			<div>
 				<label for="jweekly" class="mb-1 block text-sm font-medium">{t('bk.keepWeekly')}</label>
 				<input id="jweekly" type="number" min="0" max="365" required class="input" bind:value={weekly} aria-invalid={!!fieldErr.keep_weekly} />
-				{#if fieldErr.keep_weekly}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_weekly}</p>{/if}
+				{#if fieldErr.keep_weekly}<p class="mt-1 text-sm text-red-800">{fieldErr.keep_weekly}</p>{/if}
 			</div>
 			<div>
 				<label for="jmonthly" class="mb-1 block text-sm font-medium">{t('bk.keepMonthly')}</label>
 				<input id="jmonthly" type="number" min="0" max="365" required class="input" bind:value={monthly} aria-invalid={!!fieldErr.keep_monthly} />
-				{#if fieldErr.keep_monthly}<p class="mt-1 text-sm text-red-400">{fieldErr.keep_monthly}</p>{/if}
+				{#if fieldErr.keep_monthly}<p class="mt-1 text-sm text-red-800">{fieldErr.keep_monthly}</p>{/if}
 			</div>
 		</div>
 		<p class="text-sm text-slate-600">{t('bk.keepHelp')}</p>
@@ -332,7 +339,7 @@
 			<label for="jlimit" class="mb-1 block text-sm font-medium">{t('limit.task')}</label>
 			<input id="jlimit" type="number" min="0" max="100000" class="input" placeholder={t('limit.asCenter')} bind:value={limit} aria-describedby="jlimit-help" aria-invalid={!!fieldErr.limit_mib} />
 			<p id="jlimit-help" class="mt-1 text-xs text-slate-600">{t('limit.help')}</p>
-			{#if fieldErr.limit_mib}<p class="mt-1 text-sm text-red-400">{fieldErr.limit_mib}</p>{/if}
+			{#if fieldErr.limit_mib}<p class="mt-1 text-sm text-red-800">{fieldErr.limit_mib}</p>{/if}
 		</div>
 		<fieldset>
 			<legend class="mb-1 text-sm font-medium">{t('bk.days')}</legend>
@@ -341,7 +348,7 @@
 					<label class="flex items-center gap-1"><input type="checkbox" checked={days.includes(i)} onchange={() => (days = toggle(days, i))} /> {t(d)}</label>
 				{/each}
 			</div>
-			{#if fieldErr.days}<p class="mt-1 text-sm text-red-400">{fieldErr.days}</p>{/if}
+			{#if fieldErr.days}<p class="mt-1 text-sm text-red-800">{fieldErr.days}</p>{/if}
 		</fieldset>
 		{#if runs.length}
 			<details class="text-sm">
@@ -350,7 +357,7 @@
 			</details>
 		{/if}
 		<fieldset>
-			<legend class="mb-1 text-sm font-medium">VMs <span class="font-normal text-slate-600">({t('bk.vmsHelp')})</span></legend>
+			<legend class="mb-1 text-sm font-medium">{t('col.machines')} <span class="font-normal text-slate-600">({t('bk.vmsHelp')})</span></legend>
 			<div class="flex flex-wrap gap-3">
 				{#each vms as v (v.id)}
 					<label class="flex items-center gap-1"><input type="checkbox" bind:group={picked} value={v.id} /> {vmLabel(v)}</label>
@@ -358,7 +365,7 @@
 					<span class="text-sm text-slate-600">{t('bk.noVms')}</span>
 				{/each}
 			</div>
-			{#if fieldErr.instances}<p class="mt-1 text-sm text-red-400">{fieldErr.instances}</p>{/if}
+			{#if fieldErr.instances}<p class="mt-1 text-sm text-red-800">{fieldErr.instances}</p>{/if}
 		</fieldset>
 		{#if stores.length > 1}
 			<div class="max-w-xs">

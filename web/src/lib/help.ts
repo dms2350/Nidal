@@ -22,8 +22,10 @@ export const HELP = {
 	},
 	vms: {
 		es: {
-			title: 'Máquinas virtuales',
+			title: 'Máquinas',
 			body: [
+				'El punto delante del nombre dice cómo está: lleno, en marcha; hueco, parada; dos barras, en pausa; una luna, hibernada; un aspa, con error. Al señalarlo, lo pone con palabras.',
+				'Las acciones son iconos: su nombre sale al señalarlos o al llegar a ellos con el tabulador. Las que no caben están en los tres puntos.',
 				'Marca varias para arrancarlas, apagarlas, reiniciarlas, pausarlas, reanudarlas o migrarlas a la vez. Solo cuentan las marcadas que están a la vista.',
 				'«Apagar» se lo pide al sistema de la VM, que tiene 30 segundos (se cambian en Opciones). «Forzar apagado» corta la corriente: lo que no se haya guardado se pierde.',
 				'«Reiniciar» apaga la VM y la enciende otra vez, y así aplica los cambios de CPU y memoria que esperaban. «Forzar reinicio» es el botón de reset: ni avisa al sistema ni aplica cambios.',
@@ -33,8 +35,10 @@ export const HELP = {
 			]
 		},
 		en: {
-			title: 'Virtual machines',
+			title: 'Machines',
 			body: [
+				'The dot before the name tells its state: filled, running; hollow, stopped; two bars, paused; a moon, hibernated; a cross, in error. Point at it to read it in words.',
+				'Actions are icons: their name shows when you point at them or reach them with the Tab key. The ones that do not fit are under the three dots.',
 				'Select several to start, shut down, reboot, pause, resume or migrate them at once. Only the selected ones in view count.',
 				'"Shut down" asks the system inside the VM, which has 30 seconds (change it in Options). "Force stop" cuts the power: unsaved work is lost.',
 				'"Reboot" shuts the VM down and starts it again, which applies the CPU and memory changes that were waiting. "Force reset" is the reset button: it neither warns the system nor applies changes.',
@@ -113,8 +117,8 @@ export const HELP = {
 		en: { title: 'Stores', body: ['Where everything is kept: the folder of each node, its LVM-thin pools and its disks for backups, and the NFS and S3 stores, which belong to all nodes.', 'An NFS or S3 store that some node cannot use says which one and why. Nidal tries again by itself every half minute.', 'Removing a store does not delete what is in it, and it cannot be done while it holds VM disks, backups or scheduled jobs.', 'Disabling a store unmounts it from all nodes and deletes nothing: to power off the NAS, or to change its address.'] }
 	},
 	backups: {
-		es: { title: 'Copias', body: ['Se hacen con la VM encendida y guardan todos sus discos. Con el QEMU Guest Agent dentro de la VM salen más limpias: congela un instante sus sistemas de ficheros.', 'Una copia en el mismo host no te salva si se rompe el host: usa un almacén NFS o S3. Y comprueba las copias de vez en cuando.', 'Una copia se puede restaurar sobre su VM, apagada, o como una VM nueva.'] },
-		en: { title: 'Backups', body: ['They are made with the VM running and include all its disks. With the QEMU Guest Agent inside the VM they are cleaner: it freezes the filesystems for a moment.', 'A backup on the same host does not help if the host breaks: use an NFS or S3 store. And verify your backups now and then.', 'A backup can be restored over its VM, powered off, or as a new VM.'] }
+		es: { title: 'Copias', body: ['Se hacen con la VM encendida y guardan todos sus discos. Con el QEMU Guest Agent dentro de la VM salen más limpias: congela un instante sus sistemas de ficheros.', 'Una copia en el mismo host no te salva si se rompe el host: usa un almacén NFS o S3. Y comprueba las copias de vez en cuando.', 'Las del almacén «local» están en /var/lib/nidal/backups de cada nodo.', 'Una copia se puede restaurar sobre su máquina, apagada, o como una nueva, que no toca la original y sirve aunque se haya borrado. «A imagen» crea una imagen con uno de sus discos.', '«Comprobar» lee la copia entera, y las anteriores de las que parte, para saber si se puede restaurar.'] },
+		en: { title: 'Backups', body: ['They are made with the VM running and include all its disks. With the QEMU Guest Agent inside the VM they are cleaner: it freezes the filesystems for a moment.', 'A backup on the same host does not help if the host breaks: use an NFS or S3 store. And verify your backups now and then.', 'Those in the "local" store are in /var/lib/nidal/backups on each node.', 'A backup can be restored over its machine, powered off, or as a new one, which leaves the original alone and works even if it was deleted. "To image" makes an image from one of its disks.', '"Verify" reads the whole backup, and the earlier ones it builds on, to know whether it can be restored.'] }
 	},
 	ha: {
 		es: { title: 'Alta disponibilidad', body: ['Protege una VM de que se rompa su nodo: si deja de responder 2 minutos, Nidal la enciende en otro. La VM arranca de nuevo, como tras un corte de luz.', 'Hacen falta dos nodos y los discos en un almacén compartido, o una réplica de la VM en otro nodo: entonces se pierde lo escrito desde la última. El nodo de control es el que recupera a los demás: si cae él, no se recupera nada.', 'Un nodo aislado apaga sus VMs protegidas al minuto, para que no estén en marcha en dos sitios. Con un watchdog también funciona si se cuelga el equipo.', 'Las reglas de afinidad dicen a qué nodos puede ir una VM al recuperarla, y cuáles van juntas o separadas: por ejemplo, dos servidores que se sustituyen, en nodos distintos.'] },

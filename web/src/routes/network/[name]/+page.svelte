@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type NetworkView } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -69,7 +70,7 @@
 
 <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 	<h1>{t('net.label', { name })}</h1>
-	{#if editable && net && name !== 'default' && name !== 'lan'}<button type="button" class="btn btn-danger" onclick={remove}>{t('common.delete')}</button>{/if}
+	<Actions of={name} items={[editable && !!net && name !== 'default' && name !== 'lan' && { icon: 'trash', label: t('common.delete'), danger: true, run: remove }]} />
 </div>
 <ErrorBanner message={error} />
 
@@ -118,7 +119,7 @@
 			<div class="sm:col-span-3">
 				<label for="n-comment" class="mb-1 block text-sm font-medium">{t('nt.comment')}</label>
 				<input id="n-comment" class="input" maxlength="200" bind:value={comment} />
-				{#if fieldErr.comment}<p class="mt-1 text-sm text-red-400">{fieldErr.comment}</p>{/if}
+				{#if fieldErr.comment}<p class="mt-1 text-sm text-red-800">{fieldErr.comment}</p>{/if}
 			</div>
 			{#if nat}
 				<div>
@@ -131,12 +132,12 @@
 				</div>
 				<div class="sm:col-span-3">
 					<p id="n-range-help" class="text-xs text-slate-600">{t('net.rangeHelp')}</p>
-					{#if fieldErr.range_start}<p class="mt-1 text-sm text-red-400">{fieldErr.range_start}</p>{/if}
+					{#if fieldErr.range_start}<p class="mt-1 text-sm text-red-800">{fieldErr.range_start}</p>{/if}
 				</div>
 			{/if}
 			<div class="flex items-center gap-3 sm:col-span-3">
 				<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
-				{#if done}<p role="status" class="text-sm text-green-800">{t('net.saved')}</p>{/if}
+				{#if done}<p role="status" class="text-sm text-green-800">{t('common.ok')}</p>{/if}
 			</div>
 		</form>
 	{/if}

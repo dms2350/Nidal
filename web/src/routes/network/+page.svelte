@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type NetworkView } from '#lib/api/client.ts';
 	import { can } from '#lib/session.svelte.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { named } from '#lib/stores/vms.svelte.ts';
 
@@ -60,26 +61,20 @@
 <ErrorBanner message={error} />
 {#each networks as n (n.name)}
 	<section class="card mt-3" aria-label={t('net.label', { name: n.name })}>
-		<h2><a class="link" href="/network/{n.name}">{n.name}</a> · {n.kind !== 'bridge' ? t('net.natKind') : n.vlan ? `VLAN ${n.vlan}` : t('net.bridgeKind')}</h2>
+		<div class="flex items-center justify-between gap-2"><h2><a class="link" href="/network/{n.name}">{n.name}</a> · {n.kind !== 'bridge' ? t('net.natKind') : n.vlan ? `VLAN ${n.vlan}` : t('net.bridgeKind')}</h2><Actions of={n.name} items={[(n.kind === 'bridge' ? !!n.vlan : n.name !== 'default') && can('Sys.Modify') && { icon: 'trash', label: t('common.delete'), name: t('net.deleteLabel', { name: n.name }), danger: true, run: () => remove(n) }]} /></div>
 		{#if n.comment}<p class="text-sm">{n.comment}</p>{/if}
 		{#if n.kind === 'bridge'}
 			<p class="text-sm">
 				{t('net.bridgeHost')} <code>{n.bridge}</code>. {n.vlan ? t('net.vlanText') : t('net.bridgeText')}
 				{#if !n.available}<strong class="text-red-800">{t('net.bridgeMissing', { bridge: n.bridge })}</strong>{/if}
 			</p>
-			{#if n.vlan && can('Sys.Modify')}
-				<button type="button" class="btn btn-danger mt-2" aria-label={t('net.deleteLabel', { name: n.name })} onclick={() => remove(n)}>{t('common.delete')}</button>
-			{/if}
 		{:else}
 			<p class="text-sm">
 				Bridge <code>{n.bridge}</code> · {n.cidr} · gateway {n.gateway} · DNS {n.dns.join(', ')} · {t('net.usage', { used: n.used, free: n.free })}
 				{t('net.natText')}
 			</p>
-			{#if n.name !== 'default' && can('Sys.Modify')}
-				<button type="button" class="btn btn-danger mt-2" aria-label={t('net.deleteLabel', { name: n.name })} onclick={() => remove(n)}>{t('common.delete')}</button>
-			{/if}
 		{/if}
-		<p class="mt-1 text-sm">VMs: {#each [...new Map(n.leases.map((l) => [l.vm, l.instance]))] as [id, vm], i (id)}{i ? ', ' : ''}<a class="link" href="/vms/{id}">{named(id, vm)}</a>{:else}{t('net.noneVms')}{/each}</p>
+		<p class="mt-1 text-sm">{t('col.machines')}: {#each [...new Map(n.leases.map((l) => [l.vm, l.instance]))] as [id, vm], i (id)}{i ? ', ' : ''}<a class="link" href="/vms/{id}">{named(id, vm)}</a>{:else}{t('net.noneVms')}{/each}</p>
 	</section>
 {:else}
 	{#if loaded}<p class="text-slate-600">{t('net.none')}</p>{/if}

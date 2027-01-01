@@ -3,12 +3,13 @@
 	import { page } from '$app/state';
 	import { api, ApiError, errorText, type BackupStore, type NodeEntry, type StoreStatus } from '#lib/api/client.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
-	import StoreState from '#lib/components/StoreState.svelte';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { storeHolds, storeHref, storeKind } from '#lib/storage.ts';
+	import { storeHolds, storeHref, storeKind, storeState } from '#lib/storage.ts';
 
 	let node = $derived(page.url.searchParams.get('node'));
 	let all = $state.raw<StoreStatus[]>([]);
@@ -126,17 +127,14 @@
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('col.node')}</th><th>{t('col.state')}</th><th>{t('st.space')}</th><th>VMs</th><th>{t('nav.backups')}</th></tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('bk.kind')}</th><th>{t('col.node')}</th><th>{t('st.space')}</th><th>{t('col.machines')}</th><th>{t('nav.backups')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each stores as s (`${s.node}/${s.name}`)}
 				{@const actions = s.kind !== 'local' && s.kind !== 'lvm' && can('Datastore.Allocate')}
-				<tr class={[(actions || s.problems.length) && '[&>td]:border-b-0']}>
-					<td><a class="link" href={storeHref(s.name, s.node ?? node)}>{s.name}</a>{#if s.target}<code class="block text-xs">{s.target}</code>{/if}</td>
+				<tr class={[s.problems.length && '[&>td]:border-b-0', !s.enabled && 'opacity-60']}>
+					<td><StateDot {...storeState(s)} /> <a class="link" href={storeHref(s.name, s.node ?? node)}>{s.name}</a>{#if s.target}<code class="block text-xs">{s.target}</code>{/if}</td>
 					<td>{t(storeKind[s.kind])}<span class="block text-xs text-slate-600">{t(storeHolds[s.kind])}</span></td>
 					<td>{s.node ? nodeName(s.node) : t('st.allNodes')}</td>
-					<td>
-						<StoreState store={s} />
-					</td>
 					<td>
 						{#if s.total && s.free != null}
 							{@const pct = ((s.total - s.free) / s.total) * 100}
@@ -146,18 +144,23 @@
 					</td>
 					<td>{s.kind === 's3' || s.kind === 'disk' ? '–' : s.vms}</td>
 					<td>{#if s.kind === 'lvm'}–{:else}{s.backups}{#if s.backups}{' '}<span class="text-xs text-slate-600">({formatBytes(s.backup_bytes)})</span>{/if}{/if}</td>
+					<td>
+						{#if actions}
+							<Actions
+								of={s.name}
+								items={[
+									s.kind !== 'disk' && { icon: 'edit', label: t('common.edit'), name: t('st.editLabel', { name: s.name }), run: () => edit(s) },
+									{ icon: s.enabled ? 'ban' : 'power', label: t(s.enabled ? 'st.disable' : 'st.enable'), name: t(s.enabled ? 'st.disableLabel' : 'st.enableLabel', { name: s.name }), disabled: busy, run: () => toggle(s) },
+									{ icon: 'trash', label: t('st.remove'), name: t('st.removeLabel', { name: s.name }), danger: true, run: () => remove(s) }
+								]}
+							/>
+						{/if}
+					</td>
 				</tr>
-				{#if actions || s.problems.length}
+				{#if s.problems.length}
 					<tr>
 						<td colspan="7" class="pt-0 whitespace-normal">
 							{#each s.problems as p (p.node)}<p class="mb-2 text-sm text-red-800">{#if !s.node}{nodeName(p.node)}:{' '}{/if}{p.message}</p>{/each}
-							{#if actions}
-								<div class="flex gap-1">
-									{#if s.kind !== 'disk'}<button type="button" class="btn btn-sm" aria-label={t('st.editLabel', { name: s.name })} onclick={() => edit(s)}>{t('common.edit')}</button>{/if}
-									<button type="button" class="btn btn-sm" disabled={busy} aria-label={t(s.enabled ? 'st.disableLabel' : 'st.enableLabel', { name: s.name })} onclick={() => toggle(s)}>{t(s.enabled ? 'st.disable' : 'st.enable')}</button>
-									<button type="button" class="btn btn-sm btn-danger" aria-label={t('st.removeLabel', { name: s.name })} onclick={() => remove(s)}>{t('st.remove')}</button>
-								</div>
-							{/if}
 						</td>
 					</tr>
 				{/if}
@@ -181,7 +184,7 @@
 			<div>
 				<label for="sname" class="mb-1 block text-sm font-medium">{t('col.name')}</label>
 				<input id="sname" class="input" bind:value={name} placeholder="nas" aria-invalid={!!fieldErr.name} />
-				{#if fieldErr.name}<p class="mt-1 text-sm text-red-400">{fieldErr.name}</p>{/if}
+				{#if fieldErr.name}<p class="mt-1 text-sm text-red-800">{fieldErr.name}</p>{/if}
 			</div>
 		{/if}
 		{#if type === 's3'}
@@ -192,17 +195,17 @@
 				</div>
 			{/each}
 			<!-- Debajo y a lo ancho: el motivo que da el servicio puede ser largo. -->
-			{#each S3_FIELDS.filter((f) => fieldErr[f]) as f (f)}<p class="text-sm text-red-400 sm:col-span-4">{t(S3_LABEL[f])}: {fieldErr[f]}</p>{/each}
+			{#each S3_FIELDS.filter((f) => fieldErr[f]) as f (f)}<p class="text-sm text-red-800 sm:col-span-4">{t(S3_LABEL[f])}: {fieldErr[f]}</p>{/each}
 		{:else}
 			<div>
 				<label for="sserver" class="mb-1 block text-sm font-medium">{t('bk.server')}</label>
 				<input id="sserver" class="input" bind:value={server} placeholder="192.168.1.5" aria-invalid={!!fieldErr.server} />
-				{#if fieldErr.server}<p class="mt-1 text-sm text-red-400">{fieldErr.server}</p>{/if}
+				{#if fieldErr.server}<p class="mt-1 text-sm text-red-800">{fieldErr.server}</p>{/if}
 			</div>
 			<div>
 				<label for="sexport" class="mb-1 block text-sm font-medium">{t('bk.export')}</label>
 				<input id="sexport" class="input" bind:value={exported} placeholder="/srv/nidal" aria-invalid={!!fieldErr.export} />
-				{#if fieldErr.export}<p class="mt-1 text-sm text-red-400">{fieldErr.export}</p>{/if}
+				{#if fieldErr.export}<p class="mt-1 text-sm text-red-800">{fieldErr.export}</p>{/if}
 			</div>
 		{/if}
 		<div class="flex gap-2">

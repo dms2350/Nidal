@@ -47,7 +47,7 @@
 
 	function save(e: SubmitEvent) {
 		e.preventDefault();
-		act(() => api('PUT', '/api/certificate', { cert, key }), t('cert.saved'));
+		act(() => api('PUT', '/api/certificate', { cert, key }), t('common.ok'));
 	}
 
 	function remove() {
@@ -107,7 +107,7 @@
 			<p class="text-sm text-slate-600">{t('cert.help')}</p>
 			{@render pem('c-cert', t('cert.cert'), () => cert, (v) => (cert = v))}
 			{@render pem('c-key', t('cert.key'), () => key, (v) => (key = v))}
-			{#if certErr}<p role="alert" class="text-sm text-red-400">{certErr}</p>{/if}
+			{#if certErr}<p role="alert" class="text-sm text-red-800">{certErr}</p>{/if}
 			<div class="flex gap-2">
 				<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
 				{#if view.custom}<button type="button" class="btn btn-danger" disabled={busy} onclick={remove}>{t('cert.remove')}</button>{/if}

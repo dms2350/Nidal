@@ -7,6 +7,8 @@
 	import { formatBytes } from '#lib/format.ts';
 	import { diskNameFromFile, isDiskFile, isDiskImageName, isIsoName, nameFromUrl } from '#lib/upload.ts';
 	import { upload } from '#lib/stores/upload.svelte.ts';
+	import type { Action } from '#lib/actions.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -190,15 +192,15 @@
 					<td>{formatBytes(img.size_bytes)}</td>
 					<td>{img.in_use ? t('common.yes') : t('common.no')}</td>
 					{#if nodes.length > 1}<td>{img.nodes.map(nodeName).join(', ')}</td>{/if}
-					<td><div class="flex gap-2">
-						{#if nodes.some((n) => !img.nodes.includes(n.id))}
-							<select class="input" aria-label={t('img.copyLabel', { name: img.name })} onchange={(e) => copyTo(img, e.currentTarget.value)}>
-								<option value="" selected disabled>{t('img.copyTo')}</option>
-								{#each nodes.filter((n) => !img.nodes.includes(n.id)) as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
-							</select>
-						{/if}
-						<button type="button" class="btn btn-danger" onclick={() => remove(img)} aria-label={t('vm.deleteTitle', { name: img.name })}>{t('common.delete')}</button>
-					</div></td>
+					<td>
+						<Actions
+							of={img.name}
+							items={[
+								...nodes.filter((n) => !img.nodes.includes(n.id)).map((n): Action => ({ icon: 'copy', label: t('img.copyToNode', { node: n.name }), name: `${t('img.copyToNode', { node: n.name })}: ${img.name}`, run: () => copyTo(img, n.id) })),
+								{ icon: 'trash', label: t('common.delete'), name: t('vm.deleteTitle', { name: img.name }), danger: true, run: () => remove(img) }
+							]}
+						/>
+					</td>
 				</tr>
 			{:else}
 				<tr><td colspan={nodes.length > 1 ? 6 : 5} class="text-center text-slate-600">{loaded ? t('img.none') : t('layout.loading')}</td></tr>

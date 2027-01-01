@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type Instance, type Options } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import ProxySettings from '#lib/components/ProxySettings.svelte';
 	import Tag from '#lib/components/Tag.svelte';
@@ -61,7 +62,7 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <svelte:head><title>{t('nav.options')} · Nidal</title></svelte:head>
@@ -90,7 +91,7 @@
 				<div class="mt-2 flex items-center gap-3">
 					<input type="color" class="h-8 w-12" disabled={!editable} aria-label={t('opt.colorOf', { tag })} bind:value={() => colors[tag] ?? '#e2e8f0', (c) => (colors[tag] = c)} />
 					<Tag {tag} color={colors[tag]} />
-					{#if editable && colors[tag]}<button type="button" class="btn btn-sm" aria-label={t('opt.noColorOf', { tag })} onclick={() => delete colors[tag]}>{t('opt.noColor')}</button>{/if}
+					<Actions of={tag} items={[editable && !!colors[tag] && { icon: 'close', label: t('opt.noColor'), name: t('opt.noColorOf', { tag }), run: () => delete colors[tag] }]} />
 				</div>
 			{:else}
 				<p class="text-sm text-slate-600">{t('opt.noTags')}</p>
@@ -113,7 +114,7 @@
 		{#if editable}
 			<div class="flex items-center gap-3">
 				<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>
-				{#if done}<p role="status" class="text-sm text-green-800">{t('opt.saved')}</p>{/if}
+				{#if done}<p role="status" class="text-sm text-green-800">{t('common.ok')}</p>{/if}
 			</div>
 		{/if}
 	</form>

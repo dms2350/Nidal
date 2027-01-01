@@ -2,6 +2,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { api, errorText, type JoinToken, type NodeEntry } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import JoinOther from '#lib/components/JoinOther.svelte';
 	import NodesTable from '#lib/components/NodesTable.svelte';
@@ -83,7 +84,7 @@
 nidal-server --agent-only --client-ca /var/lib/nidal/tls/control-ca.pem</code
 				></pre>
 		</details>
-		<button type="button" class="btn btn-sm mt-2" onclick={load}>{t('nodes.refresh')}</button>
+		<div class="mt-2"><Actions items={[{ icon: 'reboot', label: t('nodes.refresh'), run: load }]} /></div>
 	</section>
 {/if}
 

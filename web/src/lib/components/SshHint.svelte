@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Actions from './Actions.svelte';
 	import { api, type CloudInit, type Instance } from '#lib/api/client.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
@@ -25,7 +26,7 @@
 	<dd>
 		{#if vm.ip}
 			<code class="break-all select-all">{command}</code>
-			<button type="button" class="btn btn-sm ml-1" onclick={copy}>{t(copied ? 'vmd.copied' : 'vmd.copyCmd')}</button>
+			<span class="inline-block align-middle"><Actions items={[{ icon: copied ? 'check' : 'copy', label: t(copied ? 'vmd.copied' : 'vmd.copyCmd'), run: copy }]} /></span>
 		{:else}{t('vmd.enterUser', { user })}{/if}
 	</dd>
 {/if}

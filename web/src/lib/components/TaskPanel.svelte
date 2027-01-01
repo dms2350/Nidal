@@ -75,7 +75,7 @@
 			aria-valuemin={MIN}
 			aria-valuemax={MAX}
 			tabindex="0"
-			class="absolute inset-x-0 -top-1 h-2 cursor-row-resize touch-none hover:bg-teal-300"
+			class="absolute inset-x-0 -top-1 h-2 cursor-row-resize touch-none hover:bg-sel"
 			onpointerdown={drag}
 			onkeydown={keys}
 		></div>
@@ -114,7 +114,7 @@
 						{/each}
 					</tbody>
 				{:else}
-					<thead class="sticky top-0 bg-white"><tr><th>{t('panel.time')}</th><th>{t('col.node')}</th><th>VM</th><th>{t('panel.action')}</th><th>{t('task.user')}</th><th>{t('panel.result')}</th></tr></thead>
+					<thead class="sticky top-0 bg-white"><tr><th>{t('panel.time')}</th><th>{t('col.node')}</th><th>{t('col.machine')}</th><th>{t('panel.action')}</th><th>{t('task.user')}</th><th>{t('panel.result')}</th></tr></thead>
 					<tbody>
 						{#each events as e (e.id)}
 							<tr>
@@ -123,7 +123,7 @@
 								<td><a class="link" href="/vms/{e.instance_id}?tab=historial">{named(e.instance_id, e.instance_name)}</a></td>
 								<td>{actionLabel(e.action)}</td>
 								<td>{e.user ?? 'Nidal'}</td>
-								<td class={e.error ? 'text-red-700' : 'text-slate-600'}>{e.error ?? t('panel.ok')}</td>
+								<td class={e.error ? 'text-red-700' : 'text-slate-600'}>{e.error ?? t('common.ok')}</td>
 							</tr>
 						{:else}
 							<tr><td colspan="6" class="text-slate-600">{t('panel.noEvents')}</td></tr>

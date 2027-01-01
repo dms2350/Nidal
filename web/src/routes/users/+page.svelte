@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type GroupView, type UserView } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UserPermissions from '#lib/components/UserPermissions.svelte';
 	import { formatTime, lastDay, lastDayEnd } from '#lib/format.ts';
@@ -104,41 +106,42 @@
 </script>
 
 {#snippet problem(field: string)}
-	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-400">{fieldErr[field]}</p>{/if}
+	{#if fieldErr[field]}<p class="mt-1 text-sm text-red-800">{fieldErr[field]}</p>{/if}
 {/snippet}
 
 <svelte:head><title>{t('nav.users')} · Nidal</title></svelte:head>
 
-<h1 class="mb-1">{t('nav.users')}</h1>
-<p class="mb-3 max-w-3xl text-sm text-slate-600">{t('users.usersIntro')} <a class="link" href="/permissions">{t('nav.grants')}</a></p>
+<h1 class="mb-3">{t('nav.users')}</h1>
 <ErrorBanner message={error} />
 
 <div class="card table-wrap mt-3">
 	<table>
-		<thead><tr><th>{t('users.user')}</th><th>{t('users.fullName')}</th><th>{t('col.state')}</th><th>{t('users.expires')}</th><th>{t('tfa.title')}</th><th>{t('users.groups')}</th><th>{t('users.roles')}</th><th>{t('nt.comment')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
+		<thead><tr><th>{t('users.user')}</th><th>{t('users.fullName')}</th><th>{t('users.expires')}</th><th>{t('tfa.title')}</th><th>{t('users.groups')}</th><th>{t('users.roles')}</th><th>{t('nt.comment')}</th><th><span class="sr-only">{t('col.actions')}</span></th></tr></thead>
 		<tbody>
 			{#each users as u (u.id)}
 				<tr class={[(!u.enabled || expired(u)) && 'opacity-60']}>
-					<td>{u.username}</td>
+					<td><StateDot state={!u.enabled || expired(u) ? 'stopped' : 'running'} text={t(!u.enabled ? 'nt.off' : expired(u) ? 'users.expired' : 'nt.on')} /> {u.username}</td>
 					<td class="whitespace-normal">{u.full_name}{#if u.email}<div class="text-xs text-slate-600">{u.email}</div>{/if}</td>
-					<td>{t(!u.enabled ? 'nt.off' : expired(u) ? 'users.expired' : 'nt.on')}</td>
 					<td>{u.expires_at ? formatTime(u.expires_at - 1) : t('users.never')}</td>
 					<td>{t(u.two_factor ? 'common.yes' : 'common.no')}</td>
 					<td class="text-sm whitespace-normal">{groupsOf(u).map((g) => g.name).join(', ') || '–'}</td>
 					<td class="text-sm whitespace-normal">{rolesOf(u).join(', ') || t('users.noRoles')}</td>
 					<td class="text-sm whitespace-normal">{u.comment}</td>
 					<td>
-						<div class="flex gap-1">
-							<button type="button" class="btn btn-sm" aria-label={t('nt.editLabel', { name: u.username })} onclick={() => edit(u)}>{t('common.edit')}</button>
-							<button type="button" class="btn btn-sm" aria-label={t('users.permsLabel', { name: u.username })} onclick={() => (showing = u)}>{t('users.perms')}</button>
-							<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('users.pwLabel', { name: u.username })} onclick={() => resetPassword(u)}>{t('login.password')}</button>
-							{#if u.two_factor && u.id !== session.me?.id}<button type="button" class="btn btn-sm" disabled={busy} aria-label={t('tfa.removeLabel', { name: u.username })} onclick={() => removeTotp(u)}>{t('tfa.remove')}</button>{/if}
-							{#if u.id !== session.me?.id}<button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('users.deleteLabel', { name: u.username })} onclick={() => remove(u)}>{t('common.delete')}</button>{/if}
-						</div>
+						<Actions
+							of={u.username}
+							items={[
+								{ icon: 'edit', label: t('common.edit'), name: t('nt.editLabel', { name: u.username }), run: () => edit(u) },
+								{ icon: 'eye', label: t('users.perms'), name: t('users.permsLabel', { name: u.username }), run: () => (showing = u) },
+								{ icon: 'key', label: t('login.password'), name: t('users.pwLabel', { name: u.username }), disabled: busy, run: () => resetPassword(u) },
+								u.two_factor && u.id !== session.me?.id && { icon: 'unlock', label: t('tfa.remove'), name: t('tfa.removeLabel', { name: u.username }), disabled: busy, run: () => removeTotp(u) },
+								u.id !== session.me?.id && { icon: 'trash', label: t('common.delete'), name: t('users.deleteLabel', { name: u.username }), danger: true, disabled: busy, run: () => remove(u) }
+							]}
+						/>
 					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="9" class="text-center text-slate-600">{error || loaded ? '–' : t('layout.loading')}</td></tr>
+				<tr><td colspan="8" class="text-center text-slate-600">{error || loaded ? '–' : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

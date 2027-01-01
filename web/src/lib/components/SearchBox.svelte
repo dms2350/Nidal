@@ -3,7 +3,7 @@
 	import type { SearchRow } from '#lib/search.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Icon from './Icon.svelte';
-	import { dot, label } from './StateBadge.svelte';
+	import StateDot from './StateDot.svelte';
 
 	let { find }: { find: (q: string) => SearchRow[] } = $props();
 
@@ -64,9 +64,8 @@
 				{#each rows.slice(0, MAX) as r (r.kind + r.id)}
 					<li>
 						<a href={r.href} class="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100 focus:bg-slate-100" onclick={close}>
-							<Icon name={ICON[r.kind]} size={14} /><span class="truncate">{r.name}</span>
-							{#if r.vm}<span class="h-2 w-2 shrink-0 rounded-full {dot[r.vm.observed_state]}" title={label(r.vm.observed_state)}></span>{/if}
-							<span class="ml-auto shrink-0 text-xs text-slate-500">{t(`search.kind.${r.kind}`)}{r.vm && r.node ? ` · ${r.node}` : ''}</span>
+							<Icon name={r.vm?.container ? 'box' : ICON[r.kind]} size={14} />{#if r.vm}<StateDot state={r.vm.observed_state} />{/if}<span class="truncate">{r.name}</span>
+							<span class="ml-auto shrink-0 text-xs text-slate-500">{r.vm?.container ? t('ct.container') : t(`search.kind.${r.kind}`)}{r.vm && r.node ? ` · ${r.node}` : ''}</span>
 						</a>
 					</li>
 				{:else}

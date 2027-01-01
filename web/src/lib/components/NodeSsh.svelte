@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, ApiError, errorText, type HostSsh, type NewSshKey } from '#lib/api/client.ts';
+	import Actions from './Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 
@@ -45,7 +46,7 @@
 		if (password && !confirm(t('ssh.confirmPassword'))) return;
 		act(async () => {
 			now = await api<HostSsh>('PUT', path, { password });
-			done = t('ns.saved');
+			done = t('common.ok');
 		});
 	}
 
@@ -106,7 +107,7 @@
 							<td class="whitespace-normal">{k.nidal ? t('ssh.byNidal') : k.comment || '–'}</td>
 							<td>{k.kind}</td>
 							<td><code class="text-xs">{k.fingerprint}</code></td>
-							<td><button type="button" class="btn btn-sm btn-danger" disabled={busy} aria-label={t('nt.removeLabel', { name: k.nidal ? t('ssh.byNidal') : k.comment || k.fingerprint })} onclick={() => remove(k)}>{t('st.remove')}</button></td>
+							<td><Actions of={k.nidal ? t('ssh.byNidal') : k.comment || k.fingerprint} items={[{ icon: 'trash', label: t('st.remove'), name: t('nt.removeLabel', { name: k.nidal ? t('ssh.byNidal') : k.comment || k.fingerprint }), danger: true, disabled: busy, run: () => remove(k) }]} /></td>
 						</tr>
 					{:else}
 						<tr><td colspan="4" class="text-center text-slate-600">{t('ssh.noKeys')}</td></tr>
@@ -121,12 +122,12 @@
 				<div>
 					<label for="ssh-phrase" class="block text-sm">{t('ssh.phrase')}</label>
 					<input id="ssh-phrase" class="input" type="password" autocomplete="new-password" bind:value={phrase} aria-invalid={!!fieldErr.passphrase} />
-					{#if fieldErr.passphrase}<p class="mt-1 text-sm text-red-400">{fieldErr.passphrase}</p>{/if}
+					{#if fieldErr.passphrase}<p class="mt-1 text-sm text-red-800">{fieldErr.passphrase}</p>{/if}
 				</div>
 				<div>
 					<label for="ssh-again" class="block text-sm">{t('ssh.again')}</label>
 					<input id="ssh-again" class="input" type="password" autocomplete="new-password" bind:value={again} aria-invalid={!!fieldErr.again} />
-					{#if fieldErr.again}<p class="mt-1 text-sm text-red-400">{fieldErr.again}</p>{/if}
+					{#if fieldErr.again}<p class="mt-1 text-sm text-red-800">{fieldErr.again}</p>{/if}
 				</div>
 				<div><button class="btn" disabled={busy}>{t('ssh.create')}</button></div>
 				{#if made}
@@ -142,7 +143,7 @@
 				<div>
 					<label for="ssh-key" class="block text-sm">{t('ssh.public')}</label>
 					<textarea id="ssh-key" class="input font-mono text-xs" rows="4" spellcheck="false" bind:value={key} placeholder="ssh-ed25519 AAAA…" aria-invalid={!!fieldErr.key}></textarea>
-					{#if fieldErr.key}<p class="mt-1 text-sm text-red-400">{fieldErr.key}</p>{/if}
+					{#if fieldErr.key}<p class="mt-1 text-sm text-red-800">{fieldErr.key}</p>{/if}
 				</div>
 				<div><button class="btn" disabled={busy || !key.trim()}>{t('ssh.add')}</button></div>
 			</form>

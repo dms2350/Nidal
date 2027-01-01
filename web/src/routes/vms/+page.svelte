@@ -2,17 +2,18 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { api, errorText, type Instance, type NodeEntry, type ObservedState } from '#lib/api/client.ts';
+	import { api, errorText, type Instance, type NodeEntry } from '#lib/api/client.ts';
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatIp, formatPct, formatRam, vmLabel } from '#lib/format.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
-	import StateBadge, { dot, label } from '#lib/components/StateBadge.svelte';
+	import StateDot, { label, STATES } from '#lib/components/StateDot.svelte';
 	import BulkBar from '#lib/components/BulkBar.svelte';
 	import VmActions from '#lib/components/VmActions.svelte';
 	import { can } from '#lib/session.svelte.ts';
+	import { tip } from '#lib/tip.ts';
 
 	let all = $state<Instance[]>([]);
 	// Desde el menú de un nodo (`?node=`) solo sus VMs.
@@ -60,7 +61,7 @@
 	});
 </script>
 
-<svelte:head><title>VMs · Nidal</title></svelte:head>
+<svelte:head><title>{t('vms.title')} · Nidal</title></svelte:head>
 
 <div class="mb-4 flex items-center justify-between gap-2">
 	<h1>{t('vms.title')}</h1>
@@ -79,7 +80,7 @@
 			{t('col.state')}
 			<select class="input mt-1" bind:value={status}>
 				<option value="">{t('vms.any')}</option>
-				{#each Object.keys(dot) as s (s)}<option value={s}>{label(s as ObservedState)}</option>{/each}
+				{#each STATES as s (s)}<option value={s}>{label(s)}</option>{/each}
 			</select>
 		</label>
 		{#if tags.length}
@@ -108,15 +109,14 @@
 							/></th
 						>
 					{/if}
-					<th>{t('col.name')}</th><th>{t('col.state')}</th><th>IP</th><th>vCPU</th><th>RAM</th><th>{t('col.image')}</th>{#if multi}<th>{t('col.node')}</th>{/if}<th>CPU</th><th>{t('col.actions')}</th>
+					<th>{t('col.name')}</th><th>IP</th><th>vCPU</th><th>RAM</th><th>{t('col.image')}</th>{#if multi}<th>{t('col.node')}</th>{/if}<th>CPU</th><th><span class="sr-only">{t('col.actions')}</span></th>
 				</tr>
 			</thead>
 			<tbody>
 				{#each vms as vm (vm.id)}
 					<tr>
 						{#if bulkable}<td><input type="checkbox" aria-label={t('bulk.pick', { name: vmLabel(vm) })} bind:checked={marked[vm.id]} /></td>{/if}
-						<td><a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a>{#if vm.container}<span class="ml-1 inline-block align-middle" title={t('ct.container')}><Icon name="box" size={14} /><span class="sr-only">{t('ct.container')}</span></span>{/if}{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
-						<td><StateBadge state={vm.observed_state} /></td>
+						<td><StateDot state={vm.observed_state} /> <a class="link" href="/vms/{vm.id}">{vmLabel(vm)}</a>{#if vm.container}<span class="ml-1 inline-block align-middle" {@attach tip(t('ct.container'))}><Icon name="box" size={14} /><span class="sr-only">{t('ct.container')}</span></span>{/if}{#each vm.tags as tag (tag)}<span class="ml-1"><Tag {tag} /></span>{/each}</td>
 						<td>{formatIp(vm)}</td>
 						<td>{vm.vcpus}</td>
 						<td>{formatRam(vm.memory_mb)}</td>
@@ -129,10 +129,10 @@
 								<UsageBar pct={cpu} label={t('vms.cpuOf', { name: vmLabel(vm) })} />
 							{:else}<span class="text-slate-500">–</span>{/if}
 						</td>
-						<td><VmActions compact {vm} onchange={() => { error = null; load(); }} onerror={(m) => (error = m)} /></td>
+						<td><VmActions {vm} onchange={() => { error = null; load(); }} onerror={(m) => (error = m)} /></td>
 					</tr>
 				{:else}
-					<tr><td colspan="10" class="text-slate-600">{t('vms.noMatch')}</td></tr>
+					<tr><td colspan="9" class="text-slate-600">{t('vms.noMatch')}</td></tr>
 				{/each}
 			</tbody>
 		</table>

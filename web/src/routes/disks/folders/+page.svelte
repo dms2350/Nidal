@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { api, errorText, type StoreStatus } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct } from '#lib/format.ts';
@@ -74,7 +75,7 @@
 						{:else}–{/if}
 					</td>
 					<td>{s.backups}</td>
-					{#if canRemove}<td>{#if s.kind === 'disk'}<button type="button" class="btn btn-sm btn-danger" disabled={s.backups > 0} title={s.backups > 0 ? t('rs.notEmpty') : undefined} aria-label={`${t('rs.remove')}: ${s.name}`} onclick={() => ask(s.name)}>{t('rs.remove')}</button>{/if}</td>{/if}
+					{#if canRemove}<td><Actions of={s.name} items={[s.kind === 'disk' && { icon: 'trash', label: t('rs.remove'), name: `${t('rs.remove')}: ${s.name}`, hint: s.backups > 0 ? t('rs.notEmpty') : undefined, danger: true, disabled: s.backups > 0, run: () => ask(s.name) }]} /></td>{/if}
 				</tr>
 			{:else}
 				<tr><td colspan="5" class="text-center text-slate-600">{error ? '–' : t('layout.loading')}</td></tr>

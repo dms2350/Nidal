@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Actions from '#lib/components/Actions.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { wsUrl } from '#lib/api/ws.ts';
@@ -95,8 +96,12 @@
 			<option value="" disabled>{t('con.keys')}</option>
 			{#each Object.keys(COMBOS) as name (name)}<option value={name}>{name}</option>{/each}
 		</select>
-		<button type="button" class="btn" onclick={() => screen?.requestFullscreen()}>{t('con.fullscreen')}</button>
-		<button type="button" class="btn" onclick={() => { retries = 0; connect(); }}>{t('con.reconnect')}</button>
+		<Actions
+			items={[
+				{ icon: 'expand', label: t('con.fullscreen'), run: () => screen?.requestFullscreen() },
+				{ icon: 'reboot', label: t('con.reconnect'), run: () => { retries = 0; connect(); } }
+			]}
+		/>
 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={viewOnly} onchange={() => rfb && (rfb.viewOnly = viewOnly)} /> {t('con.viewOnly')}</label>
 	</div>
 	<details class="text-sm">

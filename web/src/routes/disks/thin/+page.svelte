@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { api, errorText, type NodeThinPool } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct } from '#lib/format.ts';
@@ -75,7 +76,7 @@
 					<td>{@render use(p.used ?? 0, p.size, `${t('thin.data')}: ${p.name}`)}</td>
 					<td>{@render use(p.meta_used ?? 0, p.meta_size ?? 0, `${t('thin.meta')}: ${p.name}`)}</td>
 					<td>{p.volumes}</td>
-					{#if canRemove}<td>{#if p.name.endsWith('/vms')}<button type="button" class="btn btn-sm btn-danger" disabled={!!p.volumes} title={p.volumes ? t('rs.notEmpty') : undefined} aria-label={`${t('rs.remove')}: ${p.name}`} onclick={() => ask(p.name)}>{t('rs.remove')}</button>{/if}</td>{/if}
+					{#if canRemove}<td><Actions of={p.name} items={[p.name.endsWith('/vms') && { icon: 'trash', label: t('rs.remove'), name: `${t('rs.remove')}: ${p.name}`, hint: !!p.volumes ? t('rs.notEmpty') : undefined, danger: true, disabled: !!p.volumes, run: () => ask(p.name) }]} /></td>{/if}
 				</tr>
 			{:else}
 				<tr><td colspan="5" class="text-center text-slate-600">{error ? '–' : t(pools ? 'thin.none' : 'layout.loading')}</td></tr>

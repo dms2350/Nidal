@@ -2,6 +2,8 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { api, errorText, type HostNetwork, type NetPreview, type Trial } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
+	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import TrialPanel from '#lib/components/TrialPanel.svelte';
 	import { BOND_MODES, freeName, full, HASHES, newHosts, usesHash, without, words, type Iface, type NetKind } from '#lib/hostnet.ts';
@@ -113,7 +115,7 @@
 	}
 	const detail = (i: Iface) =>
 		i.kind === 'vlan' ? t('hn.vlanOn', { tag: i.vlan ?? '?', parent: i.parent ?? '?' }) : i.kind === 'bond' ? `${i.ports.join(', ')} · ${i.bond_mode}` : i.kind === 'bridge' ? i.ports.join(', ') || t('hn.noPorts') : (live(i.name)?.mac ?? '');
-	const stateKey = (i: Iface) => (draft.find((d) => d.name === i.name) && !before.find((b) => JSON.stringify(b) === JSON.stringify(i)) ? 'hn.changed' : live(i.name)?.up ? 'hn.up' : 'hn.down');
+	const changed = (i: Iface) => draft.find((d) => d.name === i.name) && !before.find((b) => JSON.stringify(b) === JSON.stringify(i));
 </script>
 
 <svelte:head><title>{t('nav.hostNet')} · Nidal</title></svelte:head>
@@ -126,32 +128,39 @@
 
 <section class="card table-wrap mt-3" aria-label={t('nav.hostNet')}>
 	{#if edit}
-		<div class="mb-2 flex flex-wrap gap-2">
-			<button type="button" class="btn btn-sm" onclick={() => open(null, 'bridge')}>{t('hn.addBridge')}</button>
-			<button type="button" class="btn btn-sm" onclick={() => open(null, 'bond')}>{t('hn.addBond')}</button>
-			<button type="button" class="btn btn-sm" onclick={() => open(null, 'vlan')}>{t('hn.addVlan')}</button>
+		<div class="mb-2">
+			<Actions
+				button={t('hn.add')}
+				items={[
+					{ icon: 'net', label: t('hn.addBridge'), run: () => open(null, 'bridge') },
+					{ icon: 'copy', label: t('hn.addBond'), run: () => open(null, 'bond') },
+					{ icon: 'tag', label: t('hn.addVlan'), run: () => open(null, 'vlan') }
+				]}
+			/>
 		</div>
 	{/if}
 	<table>
-		<thead><tr><th>{t('col.name')}</th><th>{t('task.kind')}</th><th>{t('col.state')}</th><th>{t('hn.address')}</th><th>{t('hn.gateway')}</th><th>{t('hn.detail')}</th>{#if edit}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
+		<thead><tr><th>{t('col.name')}</th><th>{t('task.kind')}</th><th>{t('hn.address')}</th><th>{t('hn.gateway')}</th><th>{t('hn.detail')}</th>{#if edit}<th><span class="sr-only">{t('col.actions')}</span></th>{/if}</tr></thead>
 		<tbody>
 			{#each draft as i (i.name)}
 				<tr>
-					<td><code>{i.name}</code>{#if i.comment}<div class="text-xs whitespace-normal text-slate-600">{i.comment}</div>{/if}</td>
+					<td><StateDot state={live(i.name)?.up ? 'running' : 'stopped'} text={t(live(i.name)?.up ? 'hn.up' : 'hn.down')} /> <code>{i.name}</code>{#if changed(i)}{' '}<span class="text-xs text-amber-800">({t('hn.changed')})</span>{/if}{#if i.comment}<div class="text-xs whitespace-normal text-slate-600">{i.comment}</div>{/if}</td>
 					<td>{t(`hn.kind.${i.kind}`)}</td>
-					<td>{t(stateKey(i))}</td>
 					<td>{#if i.dhcp}DHCP{#if live(i.name)?.addresses.length}<div class="text-xs text-slate-600">{live(i.name)?.addresses.join(', ')}</div>{/if}{/if}{#each i.addresses as a (a)}<div>{a}</div>{/each}{#if !i.dhcp && !i.addresses.length}–{/if}</td>
 					<td>{i.gateways.join(', ') || '–'}</td>
 					<td class="whitespace-normal">{detail(i)}{i.mtu ? ` · MTU ${i.mtu}` : ''}</td>
 					{#if edit}
-						<td><div class="flex gap-2">
-							<button type="button" class="btn btn-sm" aria-label={`${t('common.edit')}: ${i.name}`} onclick={() => open(i)}>{t('common.edit')}</button>
-							{#if i.kind !== 'nic'}<button type="button" class="btn btn-sm btn-danger" aria-label={`${t('st.remove')}: ${i.name}`} onclick={() => keep(without(draft, i.name))}>{t('st.remove')}</button>{/if}
-						</div></td>
+						<td><Actions
+							of={i.name}
+							items={[
+								{ icon: 'edit', label: t('common.edit'), name: `${t('common.edit')}: ${i.name}`, run: () => open(i) },
+								i.kind !== 'nic' && { icon: 'trash', label: t('st.remove'), name: `${t('st.remove')}: ${i.name}`, danger: true, run: () => keep(without(draft, i.name)) }
+							]}
+						/></td>
 					{/if}
 				</tr>
 			{:else}
-				<tr><td colspan="7" class="text-center text-slate-600">{error ? '–' : t('layout.loading')}</td></tr>
+				<tr><td colspan="6" class="text-center text-slate-600">{error ? '–' : t('layout.loading')}</td></tr>
 			{/each}
 		</tbody>
 	</table>

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { api, errorText, type HostUpdates } from '#lib/api/client.ts';
+	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -111,7 +112,7 @@
 					<td>{p.current ?? t('up.isNew')}</td>
 					<td>{p.new}</td>
 					<td class="whitespace-normal">{p.summary}</td>
-					<td><button type="button" class="btn btn-sm" aria-label={`${t('up.changes')}: ${p.name}`} onclick={() => changes(p.name)}>{t('up.changes')}</button></td>
+					<td><Actions of={p.name} items={[{ icon: 'eye', label: t('up.changes'), name: `${t('up.changes')}: ${p.name}`, run: () => changes(p.name) }]} /></td>
 				</tr>
 			{:else}
 				<tr><td colspan="5" class="text-center text-slate-600">{updates ? t('up.none') : error ? '–' : t('layout.loading')}</td></tr>
