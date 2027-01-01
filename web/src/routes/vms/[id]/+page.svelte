@@ -14,6 +14,7 @@
 		type BackupView,
 		type InstanceSnapshot,
 		type NetworkView,
+		type NodeCapacity,
 		type NodeEntry,
 		type Point,
 		type Priv,
@@ -74,6 +75,9 @@
 		const p = TAB_PRIVS[tab];
 		return p && vm && !can(p, vm.id) ? p : null;
 	});
+	let capacity = $state.raw<NodeCapacity[]>([]);
+	/** El nodo del contenedor no tiene intercambio, así que dentro tampoco. */
+	let noSwap = $derived(capacity.find((n) => n.node === vm?.node)?.swap_mb === 0);
 	let runtime = $state<RuntimeInfo>();
 	let now = $state(Date.now() / 1000);
 	// Copia editable: no la pisa la recarga de cada 5 s.
@@ -303,6 +307,7 @@
 		api<NodeThinPool[]>('GET', '/api/thin-pools').then((p) => (pools = p), () => {});
 		api<ImageView[]>('GET', '/api/images').then((i) => (isos = i.filter((x) => x.format === 'iso')), () => {});
 		api<NetworkView[]>('GET', '/api/networks').then((n) => (networks = n), () => {});
+		if (can('Sys.Audit')) api<NodeCapacity[]>('GET', '/api/capacity').then((c) => (capacity = c), () => {});
 		const timer = setInterval(load, 5000);
 		metrics.start();
 		return () => {
@@ -378,7 +383,7 @@
 			<dd>{#if vm.booted_memory_mb != null && vm.booted_memory_mb !== vm.memory_mb}{formatRam(vm.booted_memory_mb)} <span class="text-amber-800">→ {formatRam(vm.memory_mb)} {t('vmd.onReboot')}</span>{:else}{formatRam(vm.memory_mb)}{/if}</dd>
 			<dt class="text-slate-600">{t('col.disk')}</dt><dd>{vm.disk_gb} GB · {vm.store === 'local' ? t('new.localDisk') : vm.store}{vm.ha ? ' · HA' : ''}{#if vm.linked_to} · <a class="underline" href="/vms/{vm.linked_to}">{t('vmd.linkedClone')}</a>{/if}</dd>
 			{#if vm.container}
-				<dt class="text-slate-600">{t('ct.swapName')}</dt><dd>{formatRam(vm.container.swap_mb ?? 0)}</dd>
+				<dt class="text-slate-600">{t('ct.swapName')}</dt><dd>{formatRam(vm.container.swap_mb ?? 0)}{#if noSwap && vm.container.swap_mb}{' '}<span class="text-amber-800">· {t('ct.noSwap')}</span>{/if}</dd>
 			{:else}
 			<dt class="text-slate-600">Firmware</dt><dd>{vm.firmware.toUpperCase()}{vm.secure_boot ? ' + Secure Boot' : ''}{vm.tpm ? ' · TPM' : ''} · CPU {vm.cpu}</dd>
 			<dt class="text-slate-600">{t('vmd.diskNet')}</dt><dd>{vm.disk_bus === 'sata' ? 'SATA' : 'virtio'} · {NIC_MODELS[vm.nic_model]}</dd>
@@ -472,7 +477,7 @@
 
 	{/if}
 	{#if tab === 'hardware'}
-		{#if vm.container}<ContainerHardware {vm} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{:else}<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{/if}
+		{#if vm.container}<ContainerHardware {vm} {networks} {moveTargets} {noSwap} onchange={load} onerror={(m) => (error = m)} />{:else}<VmHardware {vm} {isos} {networks} {moveTargets} onchange={load} onerror={(m) => (error = m)} />{/if}
 	{/if}
 	{#if tab === 'resumen'}
 	{#if vm.image_format === 'iso' && vm.ip && vm.ip_prefix != null && vm.gateway}

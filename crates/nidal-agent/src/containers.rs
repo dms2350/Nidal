@@ -189,7 +189,6 @@ lxc.include = /usr/share/lxc/config/userns.conf
 lxc.arch = x86_64
 lxc.uts.name = {name}
 lxc.rootfs.path = dir:{run}/rootfs
-lxc.rootfs.options = idmap=container
 lxc.idmap = u 0 {base} {UIDS}
 lxc.idmap = g 0 {base} {UIDS}
 lxc.apparmor.profile = generated
@@ -207,6 +206,15 @@ lxc.net.0.hwaddr = {mac}
 lxc.net.0.script.up = /bin/sh {run}/{NET_UP}
 ",
         tap = tap_name(c.id),
+    )
+}
+
+/// Monta su raíz con los usuarios ya traducidos. No se le deja a LXC (`idmap=container`): al reiniciarse desde dentro la
+/// vuelve a montar sin traducir, y su root deja de ser el dueño de sus ficheros.
+fn mount_root(device: &str, run_dir: &str, slot: u32) -> String {
+    let base = FIRST_UID + slot * UIDS;
+    format!(
+        "mount -t ext4 -o nodev,noatime,discard,X-mount.idmap=b:0:{base}:{UIDS} {device} {run_dir}/rootfs"
     )
 }
 
@@ -615,7 +623,8 @@ impl Agent {
             check_fs(dev).await?;
         }
         let mut mounts = vec![];
-        let mut mount = format!("mount -t ext4 -o nodev,noatime,discard {dev} {run_dir}/rootfs");
+        let slot = self.take_slot(id).await?;
+        let mut mount = mount_root(&dev, run_dir, slot);
         for ((slot, _), dev) in files.iter().zip(&devices).skip(1) {
             let o = disk_options_at(&spec.disk_options, *slot);
             let to = o
@@ -640,7 +649,6 @@ impl Agent {
         inside.new_identity = copied.exists();
         let found = self.setup(id, &dev, &Job::Configure(inside)).await?;
         storage::ignore_missing(tokio::fs::remove_file(copied).await)?;
-        let slot = self.take_slot(id).await?;
         self.write_net(spec).await?;
         for d in ["rootfs", "lxc"] {
             tokio::fs::create_dir_all(format!("{run_dir}/{d}")).await?;
@@ -804,12 +812,13 @@ impl Agent {
         metrics::counters(id, (rd, wr)).await
     }
 
-    /// Una sesión en su primera consola; al cerrarla, el contenedor no se entera.
+    /// Una sesión en `/dev/console` (`-t 0`); al cerrarla, el contenedor no se entera. Con systemd es la única que pide
+    /// usuario: en `tty1` no hay nadie, porque un contenedor no tiene `/dev/tty0`.
     pub(crate) fn container_console(&self, id: Uuid) -> anyhow::Result<Box<dyn ConsoleStream>> {
         let path = self.vm_run_dir(id).join("lxc");
         // `script` le da un terminal. Ctrl+] en vez de Ctrl+A, que se usa dentro, para no perder teclas.
         let cmd = format!(
-            "stty rows 24 cols 80; exec lxc-console -P {} -n {id} -t 1 -e ^]",
+            "stty rows 24 cols 80; exec lxc-console -P {} -n {id} -t 0 -e ^]",
             path.display()
         );
         let mut child = Command::new("script")
@@ -964,6 +973,13 @@ mod tests {
         assert!(c(SLOTS - 1).contains("lxc.idmap = u 0 2147418112 65536\n"));
         assert!(c(0).contains("lxc.apparmor.profile = generated\n"));
         assert!(!c(0).contains("unconfined"));
+        // La raíz, con los mismos usuarios y sin depender de LXC, que los olvida al reiniciarse desde dentro.
+        assert!(!c(0).contains("lxc.rootfs.options"));
+        let m = mount_root("/dev/nbd3", "/run/nidal/x", 1);
+        assert!(
+            m.contains(",X-mount.idmap=b:0:1879113728:65536 /dev/nbd3 /run/nidal/x/rootfs"),
+            "{m}"
+        );
     }
 
     #[test]

@@ -253,9 +253,8 @@ pub(super) async fn set(
     }
     // Hibernada tampoco vale: su memoria tiene las carpetas de antes.
     if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "apaga la VM para cambiar sus carpetas compartidas".into(),
-        ));
+        let what = "para cambiar sus carpetas compartidas";
+        return Err(super::instances::turn_off_first(s, id, what).await);
     }
     let (sid, node) = (id.to_string(), node_id_of(s, id).await?);
     let mut tx = db::begin_write(&s.pool).await?;

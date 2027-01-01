@@ -976,9 +976,7 @@ async fn restore_backup(
     super::instances::ensure_no_clones(&s, vm).await?;
     let node = s.node_of(vm).await?;
     if node.observe(vm).await? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "apaga la VM antes de restaurar una copia".into(),
-        ));
+        return Err(super::instances::turn_off_first(&s, vm, "antes de restaurar una copia").await);
     }
     let (state, user, sid) = (s.clone(), u.user_id.clone(), vm.to_string());
     let disks = parse_disks(&b.data_disks)?;

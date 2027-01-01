@@ -262,9 +262,8 @@ async fn revert_snapshot(
     let r = async {
         not_found(&s, id, &name).await?;
         if s.node_of(id).await?.observe(id).await? != ObservedState::Stopped {
-            return Err(ApiError::Conflict(
-                "apaga la VM antes de volver a una instantánea".into(),
-            ));
+            let what = "antes de volver a una instantánea";
+            return Err(super::instances::turn_off_first(&s, id, what).await);
         }
         let node = s.node_of(id).await?;
         let ram: bool = sqlx::query_scalar(

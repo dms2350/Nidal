@@ -98,7 +98,7 @@ Se renueva solo. El nombre queda en registros públicos de certificados, aunque 
 
 ## Qué no está probado
 
-- Los contenedores en un equipo real: solo en máquinas virtuales con Debian 13.
+- Los contenedores en un equipo real: una primera prueba con la v0.67.0; sus arreglos, los de la v0.67.1, solo en máquinas virtuales con Debian 13.
 - Cambiar la red o el cortafuegos de un equipo real: solo en máquinas virtuales instaladas con la ISO.
 - Encender un equipo real por la red, y quitar un almacén de un disco físico: solo con discos de prueba.
 - Los certificados automáticos con Let's Encrypt, DuckDNS y Cloudflare de verdad: solo con unos simulados.

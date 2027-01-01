@@ -98,7 +98,7 @@ It renews by itself. The name stays in public certificate logs, even if the page
 
 ## What is not tested
 
-- Containers on a real machine: only in virtual machines with Debian 13.
+- Containers on a real machine: a first try with v0.67.0; its fixes, in v0.67.1, only in virtual machines with Debian 13.
 - Changing the network or the firewall of a real machine: only in virtual machines installed from the ISO.
 - Waking a real machine over the network, and removing a store from a physical disk: only with test disks.
 - Automatic certificates with the real Let's Encrypt, DuckDNS and Cloudflare: only with simulated ones.

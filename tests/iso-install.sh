@@ -183,6 +183,21 @@ sleep 8
 api_curl -X POST -d '{}' "$API/instances/ct1/stop" >/dev/null || fail "el contenedor no se apagó"
 "${SSH[@]}" '! ls /sys/block/nbd*/pid 2>/dev/null && ! ip link show lxcbr0 2>/dev/null' >/dev/null || fail "quedan discos conectados, o el puente de LXC"
 api_curl -X DELETE "$API/instances/ct1" >/dev/null || fail "no se borró el contenedor"
+# Con systemd: la consola web pide usuario, y al reiniciarse desde dentro vuelve entero y dueño de sus ficheros.
+TASK="$(api_curl -X POST "$API/container-templates/debian-13.ct" | grep -o '"task_id":"[^"]*"' | cut -d'"' -f4)"
+for _ in $(seq 90); do STATE="$(api_curl "$API/tasks/$TASK" | grep -o '"status":"[a-z]*"' | head -1)"; case "$STATE" in *queued* | *running*) sleep 2 ;; *) break ;; esac; done
+[ "$STATE" = '"status":"succeeded"' ] || { api_curl "$API/tasks/$TASK" >&2; fail "plantilla Debian: $STATE"; }
+CT="$(api_curl -d '{"name":"ct2","template":"debian-13.ct","vcpus":2,"memory_mb":512,"disk_gb":2,"password":"solo-de-prueba"}' "$API/containers" | sed 's/^{"id":"\([^"]*\)".*/\1/')"
+[ -n "$CT" ] || { "${SSH[@]}" 'journalctl -n 40 --no-pager' >&2; fail "no se creó el contenedor con Debian"; }
+# Sano, y distinto del proceso 1 que se le diga; escribe el de ahora.
+ct_up() { "${SSH[@]}" "D='lxc-attach -P /run/nidal/$CT/lxc -n $CT --'; for i in \$(seq 40); do P=\$(lxc-info -P /run/nidal/$CT/lxc -n $CT -pH 2>/dev/null); S=\$(\$D systemctl is-system-running 2>/dev/null); [ \"\$P\" != '$1' ] && [ \"\$S\" = running ] && [ \"\$(\$D stat -c %u /root)\" = 0 ] && { echo \$P; exit 0; }; sleep 1; done; \$D systemctl --failed --no-legend --plain >&2; exit 1"; }
+P="$(ct_up '')" || fail "el Debian del contenedor no arrancó sano"
+for ORDER in "systemctl reboot" reboot; do
+  "${SSH[@]}" "timeout 5 lxc-attach -P /run/nidal/$CT/lxc -n $CT -- $ORDER" >/dev/null 2>&1 || true
+  P="$(ct_up "$P")" || fail "el contenedor no volvió sano tras «$ORDER»"
+done
+python3 -I tests/console.py "$HTTPS_PORT" "$WORK/cookies" ct2 solo-de-prueba || fail "consola web de un contenedor"
+api_curl -X POST -d '{}' "$API/instances/ct2/stop" >/dev/null && api_curl -X DELETE "$API/instances/ct2" >/dev/null || fail "no se borró el contenedor con Debian"
 log "contenedores: ok ($(($(date +%s) - T2)) s)"
 # Actualizaciones de Debian desde la API: buscar e instalar, con el apt de verdad.
 updates() { api_curl "$@" "$API/nodes/local/updates"; }

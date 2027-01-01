@@ -371,6 +371,15 @@ pub(crate) async fn is_container(s: &AppState, id: Uuid) -> Result<bool, ApiErro
     Ok(found.unwrap_or(false))
 }
 
+/// 409 que pide apagarlo para hacer `what`, con su nombre: VM o contenedor.
+pub(crate) async fn turn_off_first(s: &AppState, id: Uuid, what: &str) -> ApiError {
+    match is_container(s, id).await {
+        Ok(true) => ApiError::Conflict(format!("apaga el contenedor {what}")),
+        Ok(false) => ApiError::Conflict(format!("apaga la VM {what}")),
+        Err(e) => e,
+    }
+}
+
 pub(crate) async fn ensure_vm(s: &AppState, id: Uuid) -> Result<(), ApiError> {
     if is_container(s, id).await? {
         return Err(ApiError::Conflict(
@@ -1029,9 +1038,7 @@ async fn set_ha(s: &AppState, id: Uuid, ha: bool) -> Result<(), ApiError> {
         }]));
     }
     if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "apaga la VM para cambiar la alta disponibilidad".into(),
-        ));
+        return Err(turn_off_first(s, id, "para cambiar la alta disponibilidad").await);
     }
     if ha && template_of(s, id).await? {
         return Err(ApiError::Conflict(
@@ -1382,9 +1389,7 @@ async fn set_template(s: &AppState, id: Uuid, template: bool) -> Result<(), ApiE
         return Ok(());
     }
     if from_db::<ObservedState>(&observed)? != ObservedState::Stopped {
-        return Err(ApiError::Conflict(
-            "apaga la VM para convertirla en plantilla o en VM".into(),
-        ));
+        return Err(turn_off_first(s, id, "para cambiar si es una plantilla").await);
     }
     if template && ha {
         return Err(ApiError::Conflict(
@@ -1478,6 +1483,8 @@ struct NodeCapacity {
     /// La que se puede dar a una VM para encenderla: sin lo reservado para el nodo ni lo prometido a las
     /// que están encendidas.
     memory_vm_mb: u64,
+    /// Intercambio (swap) del nodo, en MiB: 0 si no tiene, y entonces sus contenedores tampoco.
+    swap_mb: u64,
     /// Bytes libres en su disco local.
     disk_free: u64,
 }
@@ -1514,6 +1521,7 @@ async fn capacity(
                     memory_mb: host.mem_total >> 20,
                     memory_free_mb: host.mem_available >> 20,
                     memory_vm_mb: room,
+                    swap_mb: host.swap_total >> 20,
                     disk_free: host.disk_available,
                 })
             };

@@ -404,6 +404,15 @@ mod tests {
         assert_eq!(done(&app, &t).await["status"], "succeeded");
         let (_, list) = app.call("GET", "/api/backups", None).await;
         let id = list[0]["id"].as_str().unwrap();
+        // Encendido, lo que pide que se apague lo llama por su nombre.
+        for path in [
+            format!("/api/backups/{id}/restore"),
+            "/api/instances/web/snapshots/a/revert".into(),
+        ] {
+            let (st, e) = app.call("POST", &path, None).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{path}");
+            assert!(e.to_string().contains("apaga el contenedor"), "{path}: {e}");
+        }
         let image = json!({"name": "robada"});
         let (st, _) = app
             .call("POST", &format!("/api/backups/{id}/image"), Some(image))

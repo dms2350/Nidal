@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.67.0"
+    "version": "0.67.1"
   },
   "paths": {
     "/api/about": {
@@ -12261,6 +12261,7 @@
           "memory_mb",
           "memory_free_mb",
           "memory_vm_mb",
+          "swap_mb",
           "disk_free"
         ],
         "properties": {
@@ -12306,6 +12307,12 @@
             "type": "integer",
             "format": "int32",
             "description": "Zócalos con CPU; 0 si no se sabe.",
+            "minimum": 0
+          },
+          "swap_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Intercambio (swap) del nodo, en MiB: 0 si no tiene, y entonces sus contenedores tampoco.",
             "minimum": 0
           }
         }

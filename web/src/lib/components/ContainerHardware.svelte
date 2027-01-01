@@ -9,7 +9,7 @@
 	import ContainerFields from '#lib/components/ContainerFields.svelte';
 
 	/** Recursos, red y opciones de un contenedor. */
-	let { vm, networks, moveTargets, onchange, onerror }: { vm: Instance; networks: NetworkView[]; /** Almacenes a los que se pueden llevar los discos. */ moveTargets: string[]; onchange: () => Promise<void>; onerror: (message: string | null) => void } = $props();
+	let { vm, networks, moveTargets, noSwap, onchange, onerror }: { vm: Instance; networks: NetworkView[]; /** Su nodo no tiene intercambio. */ noSwap: boolean; /** Almacenes a los que se pueden llevar los discos. */ moveTargets: string[]; onchange: () => Promise<void>; onerror: (message: string | null) => void } = $props();
 
 	let off = $derived(vm.observed_state === 'stopped');
 	// Copia para editar: no la pisa la recarga de cada 5 s.
@@ -127,6 +127,7 @@
 			<label>{t('new.diskGib')}<input type="number" class="input mt-1" min={vm.disk_gb} max="2048" required disabled={!off} title={off ? undefined : t('ct.diskOff')} bind:value={f.diskGb} /></label>
 			<label>{t('hw.cpuLimit')} (%)<input type="number" class="input mt-1" min="10" max="6400" placeholder={t('hw.noLimit')} bind:value={f.cpuLimit} /></label>
 		</div>
+		{#if noSwap && f.config.swapGb > 0}<p class="text-sm text-amber-800" role="status">{t('ct.noSwap')}</p>{/if}
 		<p class="text-sm text-slate-600">{t('ct.liveHelp')}</p>
 		<div class="flex items-center gap-3">
 			<button class="btn btn-primary" disabled={busy}>{t('common.save')}</button>

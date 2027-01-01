@@ -879,6 +879,10 @@ mod tests {
             (&c[0]["node"], &c[0]["memory_vm_mb"]),
             (&json!("local"), &json!(1536))
         );
+        assert_eq!(
+            c[0]["swap_mb"], 0,
+            "el nodo de pruebas no tiene intercambio"
+        );
         let (_, t) = app.user_with_token("sin-permiso").await;
         let (st, _) = app.call_as(&t, "GET", url, None).await;
         assert_eq!(st, StatusCode::FORBIDDEN);

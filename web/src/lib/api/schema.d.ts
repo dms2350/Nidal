@@ -4169,6 +4169,11 @@ export interface components {
              * @description Zócalos con CPU; 0 si no se sabe.
              */
             sockets: number;
+            /**
+             * Format: int64
+             * @description Intercambio (swap) del nodo, en MiB: 0 si no tiene, y entonces sus contenedores tampoco.
+             */
+            swap_mb: number;
         };
         NodeEntry: {
             /**

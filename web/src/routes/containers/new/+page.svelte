@@ -174,7 +174,7 @@
 	{#if !loaded}
 		<p role="status">{t('layout.loading')}</p>
 	{:else if step === 0}
-		<p class="rounded border border-amber-200 bg-amber-50 p-3 text-sm">{t('ct.isolation')}</p>
+		<p class="rounded bg-amber-100 px-3 py-2 text-sm text-amber-900">{t('ct.isolation')}</p>
 		<fieldset class="flex flex-col gap-2">
 			<legend class="mb-1 text-sm font-medium">{t('ct.template')}</legend>
 			{#each mine as i (i.id)}
@@ -246,6 +246,7 @@
 				<input id="swap" type="number" class="input" bind:value={form.config.swapGb} min="0" max="256" step="any" aria-invalid={!!shown('swap_mb')} />
 			</div>
 		</div>
+		{#if place?.swap_mb === 0 && form.config.swapGb > 0}<p class="text-sm text-amber-800" role="status">{t('ct.noSwap')}</p>{/if}
 		{#if over.length}
 			<ul class="text-sm text-amber-800" role="status">
 				{#each over as x (x)}<li>{x === 'vcpus' ? t('ct.overCpu', { n: room.cpus! }) : x === 'memory' ? t('ct.overRam', { free: formatRam(room.memoryMb!) }) : t('ct.overDisk', { free: formatBytes(room.disk!) })}</li>{/each}
