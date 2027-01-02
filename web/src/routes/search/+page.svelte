@@ -114,6 +114,8 @@
 						<td>
 							{#if c === 'name'}{#if r.vm}<StateDot state={r.vm.observed_state} />{' '}{:else if r.host}<StateDot state={r.host.online ? 'running' : 'error'} text={t(r.host.online ? 'nodes.online' : 'nodes.offline')} />{' '}{/if}<a class="link" href={r.href}>{r.name}</a>
 							{:else if c === 'tags'}{#each r.vm?.tags ?? [] as tag (tag)}<span class="mr-1"><Tag {tag} /></span>{/each}
+							{:else if c === 'mem' && r.vm && !r.vm.container && typeof v === 'number'}
+								<div class="flex min-w-28 items-center gap-2" title={t('vmd.memOnNode')}><UsageBar calm pct={v} label={`${t('vmd.memOnNode')}: ${r.name}`} /><span class="w-12 shrink-0 text-right text-xs">{formatPct(v)}</span></div>
 							{:else if (c === 'cpu' || c === 'mem' || c === 'disk') && typeof v === 'number'}
 								<div class="flex min-w-28 items-center gap-2"><UsageBar pct={v} label={`${t(`search.col.${c}`)}: ${r.name}`} /><span class="w-12 shrink-0 text-right text-xs">{formatPct(v)}</span></div>
 							{:else}{text(r, c)}{/if}

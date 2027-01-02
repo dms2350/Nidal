@@ -24,7 +24,7 @@
 	import { metrics } from '#lib/stores/metrics.svelte.ts';
 	import { PERIODS, pick, type Period } from '#lib/chart.ts';
 	import { canMove } from '#lib/ha.ts';
-	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatRam, formatTime, formatUptime, isSharedStore, parseTags, vmLabel } from '#lib/format.ts';
+	import { NIC_MODELS, formatBytes, formatIp, formatPct, formatRam, formatTime, formatUptime, isSharedStore, parseTags, ramBytes, ramUsed, vmLabel } from '#lib/format.ts';
 	import Actions from '#lib/components/Actions.svelte';
 	import BootOrder from '#lib/components/BootOrder.svelte';
 	import Chart from '#lib/components/Chart.svelte';
@@ -117,7 +117,8 @@
 	let range = $derived(period === 'hour' ? undefined : PERIODS[period]);
 	/** Uso de ahora mismo; apagada, la última muestra ya no vale. */
 	let usage = $derived(vm?.observed_state === 'running' ? live.at(-1) : undefined);
-	let ramBytes = $derived((vm?.booted_memory_mb ?? vm?.memory_mb ?? 0) * 1024 * 1024);
+	let ram = $derived(vm ? ramBytes(vm) : 0);
+	let memLabel = $derived(t(vm?.container ? 'dash.memUse' : 'vmd.memOnNode'));
 
 	// El historial que guarda el servidor crece cada 5 minutos: basta con pedirlo cada uno.
 	$effect(() => {
@@ -379,8 +380,8 @@
 			<UsageBar pct={usage?.cpu_pct ?? 0} label={t('dash.cpuUse')} />
 		</div>
 		<div class="card">
-			<p class="mb-1 flex justify-between gap-2 text-sm"><span class="font-medium">{t('dash.memUse')}</span><span>{usage ? formatBytes(usage.mem_bytes) : '—'} {t('vmd.ofTotal', { total: formatBytes(ramBytes) })}</span></p>
-			<UsageBar pct={usage && ramBytes ? (usage.mem_bytes / ramBytes) * 100 : 0} label={t('dash.memUse')} />
+			<p class="mb-1 flex justify-between gap-2 text-sm"><span class="font-medium">{memLabel}</span><span>{usage ? formatBytes(ramUsed(vm, usage.mem_bytes)) : '—'} {t('vmd.ofTotal', { total: formatBytes(ram) })}</span></p>
+			<UsageBar calm={!vm.container} pct={usage && ram ? (ramUsed(vm, usage.mem_bytes) / ram) * 100 : 0} label={memLabel} />
 		</div>
 	</section>
 
@@ -533,7 +534,7 @@
 	<PeriodPicker bind:period bind:peaks empty={!history.length} />
 	<section class="mt-4 grid gap-4 lg:grid-cols-2" aria-label={t('vmd.metrics')}>
 		<div class="card"><Chart {range} title="CPU" unit="pct" series={[{ label: 'CPU', samples: pick(points, (p) => p.cpu_pct) }]} /></div>
-		<div class="card"><Chart {range} title={t('dash.memory')} unit="bytes" max={vm.memory_mb * 1024 * 1024} series={[{ label: t('dash.used'), color: 'violet', samples: pick(points, (p) => p.mem_bytes) }]} /></div>
+		<div class="card"><Chart {range} title={t('dash.memory')} unit="bytes" max={ram} series={[{ label: t(vm.container ? 'dash.used' : 'vmd.onNode'), color: 'violet', samples: pick(points, (p) => ramUsed(vm!, p.mem_bytes)) }]} /></div>
 		<div class="card">
 			<Chart {range} title={t('col.disk')} unit="rate" series={[
 				{ label: t('vmd.read'), samples: pick(points, (p) => p.disk_rd_bps) },

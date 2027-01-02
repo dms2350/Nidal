@@ -29,6 +29,7 @@ export const HELP = {
 				'Marca varias para arrancarlas, apagarlas, reiniciarlas, pausarlas, reanudarlas o migrarlas a la vez. Solo cuentan las marcadas que están a la vista.',
 				'«Apagar» se lo pide al sistema de la VM, que tiene 30 segundos (se cambian en Opciones). «Forzar apagado» corta la corriente: lo que no se haya guardado se pierde.',
 				'«Reiniciar» apaga la VM y la enciende otra vez, y así aplica los cambios de CPU y memoria que esperaban. «Forzar reinicio» es el botón de reset: ni avisa al sistema ni aplica cambios.',
+				'«Memoria ocupada en el equipo» es la RAM del equipo que tiene cogida la VM, no la que usa su sistema por dentro. Windows toca toda la suya al arrancar y se queda cerca del total: es normal. Lo que usa de verdad se ve dentro, en su Administrador de tareas.',
 				'«Hibernar» guarda la memoria de la VM junto a sus discos y la apaga; al encenderla sigue donde estaba. Mientras tanto no se pueden cambiar sus discos ni su hardware, salvo que descartes esa memoria.',
 				'Cada VM tiene un número, que va delante de su nombre: 100 (web). No cambia al renombrarla, migrarla o restaurarla, y el de una borrada no se vuelve a dar solo.',
 				'En la ficha de cada VM están su consola, su hardware, sus instantáneas, sus copias y su historial.'
@@ -42,6 +43,7 @@ export const HELP = {
 				'Select several to start, shut down, reboot, pause, resume or migrate them at once. Only the selected ones in view count.',
 				'"Shut down" asks the system inside the VM, which has 30 seconds (change it in Options). "Force stop" cuts the power: unsaved work is lost.',
 				'"Reboot" shuts the VM down and starts it again, which applies the CPU and memory changes that were waiting. "Force reset" is the reset button: it neither warns the system nor applies changes.',
+				'"Memory taken on the host" is the host RAM the VM holds, not what its system uses inside. Windows touches all of its RAM when it starts and stays close to the total: that is normal. What it really uses is shown inside, in its Task Manager.',
 				'"Hibernate" saves the memory of the VM next to its disks and powers it off; when started, it carries on where it was. Meanwhile its disks and hardware cannot be changed, unless you discard that memory.',
 				'Each VM has a number, shown before its name: 100 (web). It does not change when you rename, migrate or restore the VM, and that of a deleted one is not given again by itself.',
 				'The page of each VM has its console, hardware, snapshots, backups and history.'

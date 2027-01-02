@@ -1131,6 +1131,8 @@ export default {
 	'vmd.usage': 'Uso ahora mismo',
 	'vmd.ofVcpus': 'de {n} vCPU',
 	'vmd.ofTotal': 'de {total}',
+	'vmd.memOnNode': 'Memoria ocupada en el equipo',
+	'vmd.onNode': 'Ocupada en el equipo',
 	'vmd.noNotes': 'Sin notas.',
 	'vmd.period': 'Periodo',
 	'vmd.peaks': 'Máximos en vez de medias',

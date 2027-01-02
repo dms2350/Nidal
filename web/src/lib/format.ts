@@ -1,4 +1,4 @@
-import type { NicModel } from '#lib/api/client.ts';
+import type { Instance, NicModel } from '#lib/api/client.ts';
 import { dicts, i18n, t, type Key } from '#lib/i18n/index.svelte.ts';
 
 /** Coma decimal en español, punto en inglés. */
@@ -15,6 +15,15 @@ export const toMb = (gb: number) => Math.round(gb * 1024);
 export function formatRam(mb: number): string {
 	return dec(`${Number(toGb(mb).toFixed(2))} GB`);
 }
+
+/** RAM con la que está encendida, o con la que se encenderá, en bytes. */
+export const ramBytes = (vm: Pick<Instance, 'memory_mb' | 'booted_memory_mb'>) => (vm.booted_memory_mb ?? vm.memory_mb) * 1048576;
+
+/** Lo usado de esa RAM. En una VM es lo que ocupa en el equipo, con lo propio de QEMU, que puede pasar del total: se corta
+ * ahí. Un contenedor mide lo suyo.
+ * shortcut: si se le bajó la RAM, su gráfica corta también lo de antes; guardar el total con cada punto si eso importa. */
+export const ramUsed = (vm: Pick<Instance, 'memory_mb' | 'booted_memory_mb' | 'container'>, used: number) =>
+	vm.container ? used : Math.min(used, ramBytes(vm));
 
 /** ¿Ven todos los nodos los discos de este almacén? Los de `local` y los de un pool (`grupo/pool`), no. */
 export function isSharedStore(store: string): boolean {

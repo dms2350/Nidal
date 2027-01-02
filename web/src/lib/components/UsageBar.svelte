@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { clampPct } from '#lib/format.ts';
 
-	let { pct, label }: { pct: number; label: string } = $props();
+	/** `calm`: que esté llena no es un problema; ni ámbar ni rojo. */
+	let { pct, label, calm = false }: { pct: number; label: string; calm?: boolean } = $props();
 	let v = $derived(clampPct(pct));
-	let color = $derived(v >= 90 ? 'bg-red-500' : v >= 75 ? 'bg-amber-500' : 'bg-teal-400');
+	let color = $derived(calm ? 'bg-teal-400' : v >= 90 ? 'bg-red-500' : v >= 75 ? 'bg-amber-500' : 'bg-teal-400');
 </script>
 
 <div

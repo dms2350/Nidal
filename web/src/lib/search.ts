@@ -1,5 +1,5 @@
 import type { Instance, NetworkView, NodeEntry, Point, StoreStatus } from '#lib/api/client.ts';
-import { vmLabel } from './format.ts';
+import { ramBytes, ramUsed, vmLabel } from './format.ts';
 import { storeHref } from './storage.ts';
 
 export type SearchRow = {
@@ -55,7 +55,7 @@ export function cell(r: SearchRow, c: Column, now?: Point): string | number | un
 		case 'node': return r.node || undefined;
 		case 'state': return vm?.observed_state ?? (host && (host.online ? 'online' : 'offline'));
 		case 'cpu': return live?.cpu_pct ?? u?.cpu_pct;
-		case 'mem': return live && vm ? pct(live.mem_bytes, vm.memory_mb * 1048576) : pct(u?.mem_used_bytes, u?.mem_total_bytes);
+		case 'mem': return live && vm ? pct(ramUsed(vm, live.mem_bytes), ramBytes(vm)) : pct(u?.mem_used_bytes, u?.mem_total_bytes);
 		case 'disk': return store ? pct(store.total != null && store.free != null ? store.total - store.free : null, store.total) : pct(u?.disk_used_bytes, u?.disk_total_bytes);
 		case 'uptime': return u?.uptime_secs ?? undefined;
 		case 'tags': return vm?.tags.join(', ') || undefined;

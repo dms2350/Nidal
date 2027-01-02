@@ -33,6 +33,10 @@ describe('searchRows', () => {
 		expect(names('ip')).toEqual(['b', 'a', 'lan']);
 		expect(names('name', true)).toEqual(['lan', 'b', 'a']);
 		expect(cell(rows[0], 'mem', now('a'))).toBe(50);
+		// Una VM ocupa en el equipo algo más que su RAM (lo de QEMU): se queda en el total. Un contenedor, lo que mida.
+		const full = { mem_bytes: 1.1 * 2 ** 30 } as Point;
+		expect(cell(rows[0], 'mem', full)).toBe(100);
+		expect(cell({ ...rows[0], vm: { ...a, container: {} } as Instance }, 'mem', full)).toBeCloseTo(110);
 		// Apagada, el último punto es de antes.
 		expect(cell({ ...rows[0], vm: { ...a, observed_state: 'stopped' } }, 'cpu', now('a'))).toBeUndefined();
 	});
