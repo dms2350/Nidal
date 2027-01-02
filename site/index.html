@@ -29,6 +29,7 @@
 		<a class="brand" href="./"><img src="assets/logo.svg" alt="" width="34" height="34">Nidal</a>
 		<nav aria-label="Main">
 			<a class="hide-sm" href="#features">Features</a>
+			<a class="hide-sm" href="#tested">Tested</a>
 			<a class="hide-sm" href="#install">Install</a>
 			<a class="hide-sm" href="#roadmap">Roadmap</a>
 			<a href="https://github.com/dms2350/Nidal">GitHub</a>
@@ -60,14 +61,15 @@
 			<h2 id="features-h">What it does</h2>
 			<div class="grid">
 				<div class="card"><h3>VMs that survive restarts</h3><p>Create, start, stop, pause and delete QEMU/KVM machines. Each VM is its own systemd unit, so restarting Nidal never stops them.</p></div>
-				<div class="card"><h3>Cloud images or any ISO <span class="new">New</span></h3><p>Ubuntu and Debian with one click, from their official website and with the checksum verified. Cloud images with cloud-init (user, SSH keys, IP), or install from an ISO, Windows included with virtio-win. It also imports VMware disks (OVA and VMDK).</p></div>
-				<div class="card"><h3>Consoles and metrics in the browser</h3><p>Serial and graphical consoles that never expose the VNC port, and live CPU, memory, disk and network charts for the host and every VM.</p></div>
+				<div class="card"><h3>Cloud images or any ISO</h3><p>Ubuntu and Debian with one click, from their official website and with the checksum verified. Cloud images with cloud-init (user, SSH keys, IP), or install from an ISO. It also imports VMware disks (OVA and VMDK).</p></div>
+				<div class="card"><h3>Consoles and metrics in the browser</h3><p>Serial and graphical consoles that never expose the VNC port; the graphical one lets you paste long texts, with the keyboard layout of the VM. Plus live CPU, memory, disk and network charts for the host and every VM.</p></div>
 				<div class="card"><h3>Hot-plug hardware</h3><p>While the VM runs, add vCPUs, RAM, disks, network cards and USB devices, grow its disks, limit its speed or move a card to another network.</p></div>
 				<div class="card"><h3>Templates and clones</h3><p>Turn a VM into a template and make full or linked clones. A linked clone is ready almost at once and only takes up what it writes. You can also clone a running VM.</p></div>
 				<div class="card"><h3>Hibernate and shut down in order</h3><p>Hibernate a VM to free its memory and pick up where it was. When the server starts or shuts down, its VMs do so in the order you choose.</p></div>
 				<div class="card"><h3>Snapshots and backups</h3><p>Live backups of the whole VM, by hand or on a schedule, full or incremental, to the local disk, NFS or S3. Keep one per day, week and month, protect the ones you care about, check that they are not damaged and restore them in place or as a new VM. With a speed limit, so that they do not get in the way of the VMs.</p></div>
 				<div class="card"><h3>Linux containers <span class="new">New</span></h3><p>For what does not need a whole VM: Debian, Ubuntu or Alpine running in seconds with a few MB of RAM, unprivileged, with a console and the same firewall and permissions. With backups, replication and Docker inside. In testing.</p></div>
 				<div class="card"><h3>Shared folders</h3><p>Use a folder of the server inside several VMs at once, without going through the network, to read and write or only to read. Tested with Linux; not yet with Windows.</p></div>
+				<div class="card"><h3>Windows 11 <span class="new">New</span></h3><p>Choose the Windows ISO and the wizard sets what it needs: TPM, Secure Boot, a disk and a network card that Windows knows without extra drivers, and time to shut down properly.</p></div>
 				<div class="card"><h3>TPM and Secure Boot</h3><p>A virtual TPM 2.0 and Secure Boot per VM. The keys follow the VM in snapshots, backups, clones and migrations.</p></div>
 				<div class="card"><h3>Networks your way</h3><p>Internal networks with NAT and DHCP, isolated from each other; a bridge to your LAN, with an optional fixed IP; and VLAN networks.</p></div>
 				<div class="card"><h3>Firewall</h3><p>Inbound and outbound rules per VM, reusable rule groups and address lists, plus shared rules for the whole datacenter.</p></div>
@@ -78,6 +80,18 @@
 				<div class="card"><h3>Several nodes and replicas</h3><p>Manage several servers from one panel and move VMs between them. A VM can be copied to another server every few minutes, to start it there if its own breaks, by hand or by itself. With disks on NFS there is also live migration, with rules to keep VMs together or apart: a preview, not yet tested on several real servers.</p></div>
 				<div class="card"><h3>API, alerts and upgrades</h3><p>REST API with OpenAPI, revocable tokens and a CLI, over HTTPS only. It alerts you by mail, Gotify or webhook if a task fails or a node goes down, and upgrades with one button that checks the package first.</p></div>
 			</div>
+		</section>
+
+		<section id="tested" aria-labelledby="tested-h">
+			<h2 id="tested-h">Tested on a real PC</h2>
+			<p>Every release is tested automatically in virtual machines. On top of that, this has been done by hand on a home PC (Ryzen 5 3400G, BIOS boot), installed from the Nidal ISO:</p>
+			<div class="grid">
+				<div class="card"><h3>Windows 11 Pro</h3><p>Installed from the official ISO, with internet, TPM and Secure Boot. Snapshot with its memory and back again, with the session still open; backup of 21&nbsp;GB, checked; orderly shutdown and restart.</p></div>
+				<div class="card"><h3>Linux and containers</h3><p>Uptime Kuma running in a Linux VM, and a container with Docker inside. Backups, and one of them restored as a new VM.</p></div>
+				<div class="card"><h3>The server itself</h3><p>Nidal and Debian upgraded from the web, kernel included. After a restart the PC was back in about a minute, and its machines started by themselves. Two-factor sign-in too.</p></div>
+				<div class="card"><h3>Not tested yet on real hardware</h3><p>Several servers together, changing the network and firewall of the server, certificates with a real domain, UEFI boot, and the virtio drivers in Windows.</p></div>
+			</div>
+			<p class="note">Have you tried it on yours? <a href="https://github.com/dms2350/Nidal/discussions">Tell us how it went</a>.</p>
 		</section>
 
 		<section id="install" aria-labelledby="install-h">
@@ -115,6 +129,7 @@
 				<thead><tr><th scope="col"></th><th scope="col">Nidal today</th><th scope="col">Nidal next</th></tr></thead>
 				<tbody>
 					<tr><th scope="row">Virtual machines</th><td>KVM with web UI, API, CLI, consoles, live resources, snapshots of the whole VM (disks, UEFI variables, TPM and, if you want, memory), several disks and NICs per VM (added, removed and moved to another network live), a fixed IP you can change, a choice of CPU model, a virtual TPM and Secure Boot, node folders shared with the VMs, storage migration, templates, full (also of a running VM) and linked clones, and import from VMware (OVA/VMDK)</td><td>—</td></tr>
+					<tr><th scope="row">Containers</th><td>In testing: Debian, Ubuntu and Alpine, unprivileged, with console, firewall, permissions, backups, replicas, moving to another node and Docker inside</td><td>Out of testing</td></tr>
 					<tr><th scope="row">Storage</th><td>qcow2 disks, on the local disk, LVM-thin or NFS, and the health of the physical disks of each node</td><td>More backends</td></tr>
 					<tr><th scope="row">Networking</th><td>Internal networks with NAT and DHCP (isolated from each other), bridge to the LAN, VLAN networks, an inbound and outbound firewall per VM and datacenter-wide rules</td><td>—</td></tr>
 					<tr><th scope="row">Backups</th><td>Live (all the disks at the same instant, with the guest frozen if it has the Guest Agent, along with the UEFI variables and the TPM) and scheduled backups with retention, full or incremental, checking that a backup is not damaged (also on a schedule), restore over the VM or as a new one, backup to image, NFS or S3 stores off the host, with a speed limit</td><td>Encryption</td></tr>
