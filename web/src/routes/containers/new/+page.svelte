@@ -19,6 +19,7 @@
 	import type { Room } from '#lib/create.ts';
 	import { formatBytes, formatRam } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import ContainerFields from '#lib/components/ContainerFields.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
@@ -104,7 +105,7 @@
 				const task = await api<TaskView>('GET', `/api/tasks/${task_id}`);
 				getting = { name, pct: task.progress ?? null };
 				if (task.status === 'succeeded') break;
-				if (task.status !== 'queued' && task.status !== 'running') throw new Error(task.error ?? t('ct.getFailed'));
+				if (task.status !== 'queued' && task.status !== 'running') throw new Error(task.error ? tr(task.error) : t('ct.getFailed'));
 			}
 			await loadImages();
 			form.template = name;

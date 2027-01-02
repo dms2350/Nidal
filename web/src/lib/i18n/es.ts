@@ -15,6 +15,8 @@ export default {
 	'opt.noticeHelp': 'Se ve en la página de entrada, antes de escribir la contraseña: cualquiera que llegue a ella puede leerlo. Vacío, no sale nada.',
 	'opt.mac': 'Principio de la MAC de las tarjetas nuevas',
 	'opt.macHelp': 'Tres pares, como 52:54:00. Las tarjetas que ya hay no cambian. Con otro Nidal en la misma red, un principio distinto en cada uno evita que coincidan.',
+	'opt.noticeLang': 'Idioma de los avisos',
+	'opt.noticeLangHelp': 'El de los que salen por correo, webhook o Gotify, que son los mismos para todos. En la web, cada uno ve el suyo.',
 	'opt.colors': 'Colores de las etiquetas',
 	'opt.colorOf': 'Color de {tag}',
 	'opt.noColor': 'Sin color',

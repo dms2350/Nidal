@@ -9,6 +9,7 @@
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct, formatTime, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { storeHolds, storeKind, storeState } from '#lib/storage.ts';
 
@@ -103,7 +104,7 @@
 <ErrorBanner message={error} />
 
 {#if store}
-	{#each store.problems as p (p.node)}<p class="mb-2 text-sm text-red-800">{#if !store.node}{nodeName(p.node)}:{' '}{/if}{p.message}</p>{/each}
+	{#each store.problems as p (p.node)}<p class="mb-2 text-sm text-red-800">{#if !store.node}{nodeName(p.node)}:{' '}{/if}{tr(p.message)}</p>{/each}
 	<section class="card" aria-labelledby="st-h">
 		<h2 id="st-h">{t('tab.summary')}</h2>
 		<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

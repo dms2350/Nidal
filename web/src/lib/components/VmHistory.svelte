@@ -3,6 +3,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { ACTIONS, actionLabel, formatMs, formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 
 	let { id }: { id: string } = $props();
 
@@ -97,7 +98,7 @@
 								{#if e.task_id}<a class="link" href="/tasks/{e.task_id}" aria-label={t('hist.openTask', { action: actionLabel(e.action) })}>{actionLabel(e.action)}</a>{:else}{actionLabel(e.action)}{/if}
 							</td>
 							<td class="py-1 pr-4">{e.user ?? 'Nidal'}</td>
-							<td class="py-1">{#if e.error}<span class="text-red-800">{e.error}</span>{:else}{t('common.ok')}{/if}</td>
+							<td class="py-1">{#if e.error}<span class="text-red-800">{tr(e.error)}</span>{:else}{t('common.ok')}{/if}</td>
 						</tr>
 					{/each}
 				</tbody>

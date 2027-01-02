@@ -52,6 +52,15 @@ pub enum Copies {
     Move,
 }
 
+/// Idioma de los avisos que salen por correo, webhook o Gotify: ahí no hay nadie mirando que lo elija.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NoticeLang {
+    #[default]
+    Es,
+    En,
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(default)]
 pub struct Options {
@@ -62,6 +71,8 @@ pub struct Options {
     /// Color (`#rrggbb`) de las etiquetas que lo tienen.
     pub tag_colors: BTreeMap<String, String>,
     pub limits: Limits,
+    #[schema(required)]
+    pub notice_lang: NoticeLang,
 }
 
 impl Default for Options {
@@ -71,6 +82,7 @@ impl Default for Options {
             mac_prefix: "52:54:00".into(),
             tag_colors: BTreeMap::new(),
             limits: Limits::default(),
+            notice_lang: NoticeLang::default(),
         }
     }
 }
@@ -86,6 +98,12 @@ async fn read(c: &mut sqlx::SqliteConnection) -> anyhow::Result<Options> {
 async fn load(c: &mut sqlx::SqliteConnection) -> Result<Options, ApiError> {
     let read = read(c).await;
     read.map_err(|e| ApiError::Internal(format!("opciones guardadas: {e}")))
+}
+
+/// Sin poder leerlo, español: un aviso no se pierde por su idioma.
+pub async fn notice_lang(pool: &sqlx::SqlitePool) -> NoticeLang {
+    let lang = async { anyhow::Ok(read(&mut *pool.acquire().await?).await?.notice_lang) };
+    lang.await.unwrap_or_default()
 }
 
 /// Límite de una copia de `what`; `own` es el de su tarea, si lo tiene.
@@ -187,6 +205,7 @@ fn check(o: Options) -> Result<Options, ApiError> {
     }
     Ok(Options {
         limits: o.limits,
+        notice_lang: o.notice_lang,
         login_notice: notice,
         mac_prefix: mac[..8].to_owned(),
         tag_colors: o.tag_colors,

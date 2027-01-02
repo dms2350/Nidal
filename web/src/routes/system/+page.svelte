@@ -8,6 +8,7 @@
 	import NodePower from '#lib/components/NodePower.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let node = $derived(page.url.searchParams.get('node') ?? 'local');
@@ -102,7 +103,7 @@
 			{#each list as s (s.name)}
 				<tr>
 					<td><StateDot state={dotOf(s.state)} text={stateText(s.state)} /> <code>{s.name}</code>{#if restarting === s.name || dotOf(s.state) === 'error' || dotOf(s.state) === 'paused'}<div class={['text-xs', s.state === 'failed' ? 'text-red-800' : 'text-slate-600']}>{restarting === s.name ? t('sys.restarting') : stateText(s.state)}</div>{/if}</td>
-					<td class="whitespace-normal">{s.description}</td>
+					<td class="whitespace-normal">{tr(s.description)}</td>
 					<td>{formatTime(s.since)}</td>
 					<td>
 						{#if can('Sys.Modify')}

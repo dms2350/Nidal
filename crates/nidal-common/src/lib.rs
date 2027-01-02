@@ -1,5 +1,6 @@
 //! Tipos compartidos entre el servidor, el agente y la CLI.
 
+mod messages;
 mod model;
 mod node;
 mod pace;
@@ -7,6 +8,7 @@ mod proxy;
 mod remote;
 mod validate;
 
+pub use messages::english;
 pub use model::*;
 pub use node::{
     BackupChain, ChangesUnpublished, ConsoleStream, ContainerError, FolderError, ImageError, NoKvm,

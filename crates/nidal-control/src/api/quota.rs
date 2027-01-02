@@ -86,7 +86,13 @@ fn exceeded(q: Quota, used: Usage, add: Usage) -> Option<String> {
             add.memory_mb,
             nidal_common::gb,
         ),
-        ("disco", q.disk_gb, used.disk_gb, add.disk_gb, disk),
+        (
+            "espacio en disco",
+            q.disk_gb,
+            used.disk_gb,
+            add.disk_gb,
+            disk,
+        ),
     ]
     .into_iter()
     .find_map(

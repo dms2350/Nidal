@@ -5,6 +5,7 @@
 	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	const KIND = { influxdb: 'InfluxDB', graphite: 'Graphite' } as const;
@@ -120,7 +121,7 @@
 		<tbody>
 			{#each servers as x (x.id)}
 				<tr class={[!x.enabled && 'opacity-60']}>
-					<td class="whitespace-normal"><span class="whitespace-nowrap"><StateDot state={!x.enabled ? 'stopped' : x.error ? 'error' : 'running'} text={t(!x.enabled ? 'nt.off' : x.error ? 'ms.failing' : 'nt.on')} /> {x.name}</span>{#if x.enabled && x.error}<div class="text-xs text-red-800">{x.error}</div>{/if}</td>
+					<td class="whitespace-normal"><span class="whitespace-nowrap"><StateDot state={!x.enabled ? 'stopped' : x.error ? 'error' : 'running'} text={t(!x.enabled ? 'nt.off' : x.error ? 'ms.failing' : 'nt.on')} /> {x.name}</span>{#if x.enabled && x.error}<div class="text-xs text-red-800">{tr(x.error)}</div>{/if}</td>
 					<td>{KIND[x.kind]}</td>
 					<td><code class="text-xs">{x.address}</code></td>
 					<td>{x.kind === 'graphite' ? x.prefix : [x.org, x.bucket].filter(Boolean).join(' / ')}</td>

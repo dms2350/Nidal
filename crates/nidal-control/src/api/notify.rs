@@ -23,6 +23,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use super::options::{self, NoticeLang};
 use crate::AppState;
 use crate::auth::{AuthUser, now};
 use crate::error::ApiError;
@@ -230,6 +231,7 @@ async fn find(s: &AppState, id: Uuid) -> Result<Target, ApiError> {
 /// Envía el aviso a todos los destinos activos que quieren los de su tema; un fallo solo queda en el log. `body` lleva al menos
 /// `event` y `text`.
 pub(crate) async fn broadcast(pool: SqlitePool, webhook: Option<String>, body: Value) {
+    let body = in_its_language(&pool, body).await;
     let all = match targets(&pool, webhook.as_deref()).await {
         Ok(all) => all,
         Err(e) => {
@@ -246,6 +248,18 @@ pub(crate) async fn broadcast(pool: SqlitePool, webhook: Option<String>, body: V
         }
     });
     futures_util::future::join_all(sends).await;
+}
+
+/// `text` y `error` en el idioma de los avisos; lo demás son datos.
+async fn in_its_language(pool: &SqlitePool, mut body: Value) -> Value {
+    if options::notice_lang(pool).await == NoticeLang::En {
+        for k in ["text", "error"] {
+            if let Some(Value::String(s)) = body.get_mut(k) {
+                *s = nidal_common::english(s);
+            }
+        }
+    }
+    body
 }
 
 fn mailbox(s: &str) -> Option<Mailbox> {
@@ -609,6 +623,7 @@ async fn test_target(
     u.require(Priv::SysModify, None)?;
     let t = find(&s, id).await?;
     let body = json!({"event": "test", "text": "Nidal: aviso de prueba"});
+    let body = in_its_language(&s.pool, body).await;
     send(&t, &body)
         .await
         .map_err(|e| ApiError::Conflict(format!("no se pudo enviar a {}: {e:#}", t.name)))?;
@@ -929,6 +944,33 @@ mod tests {
         notice("disk_ok").await;
         assert_eq!(hook.recv().await.unwrap()["event"], "disk_ok");
         assert!(gotify.try_recv().is_err(), "está desactivado");
+
+        // Con los avisos en inglés, su texto y su error; lo demás no cambia.
+        let (st, v) = app
+            .call("PUT", "/api/options", Some(json!({"notice_lang": "en"})))
+            .await;
+        assert_eq!((st, &v["notice_lang"]), (StatusCode::OK, &json!("en")));
+        let body = json!({"event": "task_failed", "kind": "backup", "error": "la copia está dañada",
+            "text": "Nidal: falló la tarea backup de 100 (web): la copia está dañada"});
+        broadcast(
+            app.state.pool.clone(),
+            app.state.notify_webhook.clone(),
+            body,
+        )
+        .await;
+        assert_eq!(
+            hook.recv().await.unwrap(),
+            json!({"event": "task_failed", "kind": "backup", "error": "the backup is damaged",
+                "text": "Nidal: the task backup of 100 (web) failed: the backup is damaged"})
+        );
+        let (st, _) = app
+            .call("POST", &format!("{api}/{}/test", uuid::Uuid::nil()), None)
+            .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert_eq!(
+            hook.recv().await.unwrap()["text"],
+            "Nidal: test notification"
+        );
 
         let (id, token) = app.user_with_token("ana").await;
         let auditor = json!({"role": "Auditor", "vm": null});

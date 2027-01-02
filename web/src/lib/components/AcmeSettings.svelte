@@ -4,6 +4,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	/** `manual`: hay un certificado puesto a mano, que el nuevo sustituye. `onissued`: se ha puesto uno nuevo. */
@@ -147,7 +148,7 @@
 					<p>{t('acme.running', { domain: saved.domain })} <a class="link" href="/tasks">{t('nav.tasks')}</a></p>
 				{:else}
 					{#if saved.error}
-						<p class="text-red-800">{t('acme.failed', { date: formatTime(saved.last_at ?? 0) })} {saved.error}</p>
+						<p class="text-red-800">{t('acme.failed', { date: formatTime(saved.last_at ?? 0) })} {tr(saved.error)}</p>
 					{/if}
 					{#if saved.enabled && saved.next_at}
 						<p>{t(saved.error ? 'acme.retry' : 'acme.renews', { date: formatTime(saved.next_at) })}</p>

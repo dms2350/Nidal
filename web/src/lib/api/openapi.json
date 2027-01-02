@@ -12590,6 +12590,14 @@
           }
         }
       },
+      "NoticeLang": {
+        "type": "string",
+        "description": "Idioma de los avisos que salen por correo, webhook o Gotify: ahí no hay nadie mirando que lo elija.",
+        "enum": [
+          "es",
+          "en"
+        ]
+      },
       "NotifyTarget": {
         "type": "object",
         "required": [
@@ -12712,6 +12720,9 @@
       },
       "Options": {
         "type": "object",
+        "required": [
+          "notice_lang"
+        ],
         "properties": {
           "limits": {
             "$ref": "#/components/schemas/Limits",
@@ -12732,6 +12743,10 @@
             "type": "string",
             "description": "Primeros tres pares de la MAC de las tarjetas nuevas.",
             "default": "52:54:00"
+          },
+          "notice_lang": {
+            "$ref": "#/components/schemas/NoticeLang",
+            "default": "es"
           },
           "tag_colors": {
             "type": "object",

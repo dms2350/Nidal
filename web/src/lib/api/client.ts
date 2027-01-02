@@ -1,4 +1,5 @@
 // Cliente de la API. Los tipos salen de openapi.json (npm run gen:api); aquí no se duplica ninguno.
+import { tr } from '#lib/i18n/server.ts';
 import type { components } from './schema';
 
 type S = components['schemas'];
@@ -90,13 +91,17 @@ export interface FieldError {
 	message: string;
 }
 
+/** El mensaje y los de sus campos, en el idioma de quien mira. */
 export class ApiError extends Error {
+	fields: FieldError[];
+
 	constructor(
 		public status: number,
 		message: string,
-		public fields: FieldError[] = []
+		fields: FieldError[] = []
 	) {
-		super(message);
+		super(tr(message));
+		this.fields = fields.map((f) => ({ ...f, message: tr(f.message) }));
 		this.name = 'ApiError';
 	}
 

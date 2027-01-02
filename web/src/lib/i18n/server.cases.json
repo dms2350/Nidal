@@ -1,0 +1,14 @@
+[
+	["no autorizado", "not authorized"],
+	["el invitado no se apagó en 30 s; usa force", "the guest did not shut down in 30 s; use force"],
+	["la imagen debian-13 ya existe", "the image debian-13 already exists"],
+	["/srv/x ya existe", "/srv/x already exists"],
+	["la VM usa dispositivos USB de su nodo: quítaselos para activar la alta disponibilidad", "the VM uses USB devices of its node: remove them to enable high availability"],
+	["no se pudo arrancar la instancia: QEMU terminó al arrancar: kvm: Permission denied", "could not start the instance: QEMU ended while starting: kvm: Permission denied"],
+	["la red de la casa: no se pudo ejecutar df", "la red de la casa: could not run df"],
+	["/srv/a es un enlace a /mnt/b: usa /mnt/b", "/srv/a is a link to /mnt/b: use /mnt/b"],
+	["error: la copia está dañada", "error: the backup is damaged"],
+	["Nidal: falló la tarea backup de 100 (web): no cabe: hacen falta 3.5 GB en /x y quedan 1.0 GB libres (se deja siempre 1 GB)", "Nidal: the task backup of 100 (web) failed: it does not fit: 3.5 GB are needed in /x and 1.0 GB are free (1 GB is always left)"],
+	["un mensaje de otra versión", "un mensaje de otra versión"],
+	["", ""]
+]

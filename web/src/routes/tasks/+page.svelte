@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { page } from '$app/state';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
 	import { untrack } from 'svelte';
@@ -85,7 +86,7 @@
 				<tr>
 					<td><a class="link" href="/tasks/{task.id}">{taskLabel(task.kind)}</a></td>
 					<td>{taskTarget(task)}</td>
-					<td class={['whitespace-normal', task.status === 'failed' && 'text-red-700']}>{taskStatus(task.status)}{task.error ? ` (${task.error})` : ''}</td>
+					<td class={['whitespace-normal', task.status === 'failed' && 'text-red-700']}>{taskStatus(task.status)}{task.error ? ` (${tr(task.error)})` : ''}</td>
 					<td>{task.progress != null ? `${task.progress} %` : '–'}</td>
 					<td>{formatTime(task.started_at ?? task.created_at)}</td>
 					<td>{formatTime(task.finished_at)}</td>

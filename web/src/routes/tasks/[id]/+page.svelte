@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';
@@ -24,9 +25,9 @@
 
 	function download() {
 		if (!task) return;
-		const head = [taskLabel(task.kind), taskTarget(task), taskStatus(task.status), `${formatTime(task.started_at ?? task.created_at)} – ${formatTime(task.finished_at)}`, task.user ?? 'Nidal', task.error ?? ''];
+		const head = [taskLabel(task.kind), taskTarget(task), taskStatus(task.status), `${formatTime(task.started_at ?? task.created_at)} – ${formatTime(task.finished_at)}`, task.user ?? 'Nidal', tr(task.error ?? '')];
 		const a = document.createElement('a');
-		a.href = URL.createObjectURL(new Blob([`${head.filter(Boolean).join('\n')}\n\n${task.log || t('task.emptyLog')}\n`], { type: 'text/plain' }));
+		a.href = URL.createObjectURL(new Blob([`${head.filter(Boolean).join('\n')}\n\n${tr(task.log ?? '') || t('task.emptyLog')}\n`], { type: 'text/plain' }));
 		a.download = `${task.kind}-${task.id.slice(0, 8)}.txt`;
 		a.click();
 		URL.revokeObjectURL(a.href);
@@ -58,12 +59,12 @@
 			· {t('task.start')} {formatTime(task.started_at ?? task.created_at)} · {t('task.end')} {formatTime(task.finished_at)}
 		</p>
 		{#if active}<progress class="w-full" max="100" value={task.progress ?? undefined} aria-label={t('task.progressLabel')}></progress>{/if}
-		{#if task.error}<p role="alert" class="text-red-800">{t('common.error')}: {task.error}</p>{/if}
+		{#if task.error}<p role="alert" class="text-red-800">{t('common.error')}: {tr(task.error)}</p>{/if}
 		{#if active}<div><button type="button" class="btn btn-danger" onclick={cancel}>{t('common.cancel')}</button></div>{/if}
 		<div class="flex items-center justify-between gap-2">
 			<h2>{t('task.log')}</h2>
 			<Actions items={[{ icon: 'download', label: t('task.download'), run: download }]} />
 		</div>
-		<pre class="max-h-96 overflow-auto rounded bg-slate-100 p-3 text-xs">{task.log || t('task.emptyLog')}</pre>
+		<pre class="max-h-96 overflow-auto rounded bg-slate-100 p-3 text-xs">{tr(task.log ?? '') || t('task.emptyLog')}</pre>
 	</div>
 {/if}

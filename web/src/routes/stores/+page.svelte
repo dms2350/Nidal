@@ -8,6 +8,7 @@
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { storeHolds, storeHref, storeKind, storeState } from '#lib/storage.ts';
 
@@ -160,7 +161,7 @@
 				{#if s.problems.length}
 					<tr>
 						<td colspan="7" class="pt-0 whitespace-normal">
-							{#each s.problems as p (p.node)}<p class="mb-2 text-sm text-red-800">{#if !s.node}{nodeName(p.node)}:{' '}{/if}{p.message}</p>{/each}
+							{#each s.problems as p (p.node)}<p class="mb-2 text-sm text-red-800">{#if !s.node}{nodeName(p.node)}:{' '}{/if}{tr(p.message)}</p>{/each}
 						</td>
 					</tr>
 				{/if}

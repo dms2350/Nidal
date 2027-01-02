@@ -3,6 +3,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { urlAt } from '#lib/hostnet.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	/**
@@ -94,7 +95,7 @@
 		{/if}
 	</section>
 {:else if status?.undone}
-	<p class="card mb-4 text-sm text-amber-800" role="status">{t(status.kind === 'network' ? 'trial.undoneNet' : 'trial.undoneFw')} {status.why ? t('trial.why', { why: status.why }) : t('trial.nobody')}</p>
+	<p class="card mb-4 text-sm text-amber-800" role="status">{t(status.kind === 'network' ? 'trial.undoneNet' : 'trial.undoneFw')} {status.why ? t('trial.why', { why: tr(status.why) }) : t('trial.nobody')}</p>
 {:else if confirmed}
 	<p class="card mb-4 text-sm text-green-800" role="status">{t('trial.confirmed')}</p>
 {/if}

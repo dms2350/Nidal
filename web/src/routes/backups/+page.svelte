@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { api, ApiError, errorText, type BackupJob, type BackupStore, type BackupView, type Instance, type NodeEntry } from '#lib/api/client.ts';
@@ -212,7 +213,7 @@
 					<td class="text-sm">{b.vcpus} vCPU · {formatRam(b.memory_mb)} · {[b.disk_gb, ...b.data_disks.map((d) => d.size_gb)].join(' + ')} GB</td>
 					<td class="text-sm">{b.job ?? t('bk.manual')}</td>
 					<td class="text-sm">{b.store}</td>
-					<td class="text-sm whitespace-normal">{#if b.verify_error}<span class="text-red-800">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{b.verify_error}</span>{:else if b.verified_at}<span {@attach tip(formatTime(b.verified_at))}>{t('common.ok')}<span class="sr-only"> · {formatTime(b.verified_at)}</span></span>{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
+					<td class="text-sm whitespace-normal">{#if b.verify_error}<span class="text-red-800">{t('bk.damaged')}</span><span class="block text-xs text-slate-600">{tr(b.verify_error)}</span>{:else if b.verified_at}<span {@attach tip(formatTime(b.verified_at))}>{t('common.ok')}<span class="sr-only"> · {formatTime(b.verified_at)}</span></span>{:else}<span class="text-slate-600">{t('bk.neverVerified')}</span>{/if}</td>
 					<td>
 						<Actions
 							of={label(b)}

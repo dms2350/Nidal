@@ -8,6 +8,7 @@
 	import { formatTime, vmLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import { canProtect, haStatus } from '#lib/ha.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let nodes = $state.raw<NodeEntry[]>([]);
@@ -136,7 +137,7 @@
 			<thead><tr><th>{t('task.start')}</th><th>{t('col.machine')}</th><th>{t('col.state')}</th></tr></thead>
 			<tbody>
 				{#each recoveries as r (r.id)}
-					<tr><td><a class="link" href="/tasks/{r.id}">{formatTime(r.created_at)}</a></td><td>{r.target_name ? taskTarget(r) : r.target_id}</td><td class={['whitespace-normal', r.status === 'failed' && 'text-red-700']}>{r.error ?? taskStatus(r.status)}</td></tr>
+					<tr><td><a class="link" href="/tasks/{r.id}">{formatTime(r.created_at)}</a></td><td>{r.target_name ? taskTarget(r) : r.target_id}</td><td class={['whitespace-normal', r.status === 'failed' && 'text-red-700']}>{r.error ? tr(r.error) : taskStatus(r.status)}</td></tr>
 				{/each}
 			</tbody>
 		</table>

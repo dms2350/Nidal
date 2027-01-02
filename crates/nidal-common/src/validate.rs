@@ -878,15 +878,25 @@ pub fn firewall_errors(fw: &crate::Firewall) -> Vec<FieldError> {
         }
         // Una dirección en el campo del otro sentido se leería al revés: mejor rechazarla.
         let (name, addr, other, hint) = match r.direction {
-            crate::FwDirection::In => ("origen", &r.source, &r.dest, "de entrada no lleva destino"),
-            crate::FwDirection::Out => ("destino", &r.dest, &r.source, "de salida no lleva origen"),
+            crate::FwDirection::In => (
+                "una dirección de origen",
+                &r.source,
+                &r.dest,
+                "de entrada no lleva destino",
+            ),
+            crate::FwDirection::Out => (
+                "una dirección de destino",
+                &r.dest,
+                &r.source,
+                "de salida no lleva origen",
+            ),
         };
         if let Some(a) = addr.as_deref().filter(|a| !a.is_empty())
             && parse_cidr4(a).is_none()
             && list_name(a).is_none_or(str::is_empty)
         {
             bad(format!(
-                "regla {n}: {name} IPv4 como 192.168.1.0/24, o una lista como @oficina"
+                "regla {n}: {name} como 192.168.1.0/24, o una lista como @oficina"
             ));
         }
         if other.as_deref().is_some_and(|a| !a.is_empty()) {

@@ -4286,6 +4286,11 @@ export interface components {
         Notes: {
             notes: string;
         };
+        /**
+         * @description Idioma de los avisos que salen por correo, webhook o Gotify: ahí no hay nadie mirando que lo elija.
+         * @enum {string}
+         */
+        NoticeLang: "es" | "en";
         NotifyTarget: {
             /** @description De un webhook, solo el servidor: el resto de la URL suele llevar su clave. De un correo, a quién va. */
             address: string;
@@ -4340,6 +4345,8 @@ export interface components {
              * @default 52:54:00
              */
             mac_prefix: string;
+            /** @default es */
+            notice_lang: components["schemas"]["NoticeLang"];
             /**
              * @description Color (`#rrggbb`) de las etiquetas que lo tienen.
              * @default {}

@@ -16,6 +16,8 @@ export default {
 	'opt.noticeHelp': 'It is shown on the login page, before typing the password: anyone who reaches it can read it. Empty, nothing is shown.',
 	'opt.mac': 'Start of the MAC of new network cards',
 	'opt.macHelp': 'Three pairs, such as 52:54:00. Existing cards do not change. With another Nidal on the same network, a different start in each one keeps them from matching.',
+	'opt.noticeLang': 'Language of the notifications',
+	'opt.noticeLangHelp': 'The one of those sent by email, webhook or Gotify, which are the same for everyone. On the web, each person sees their own.',
 	'opt.colors': 'Tag colours',
 	'opt.colorOf': 'Colour of {tag}',
 	'opt.noColor': 'No colour',

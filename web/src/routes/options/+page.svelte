@@ -21,6 +21,7 @@
 	let mac = $state('');
 	let colors = $state<Record<string, string>>({});
 	let tags = $state.raw<string[]>([]);
+	let lang = $state<Options['notice_lang']>('es');
 	let limits = $state<Partial<Options["limits"] & {}>>({});
 
 	let editable = $derived(can('Sys.Modify'));
@@ -30,6 +31,7 @@
 		notice = o.login_notice ?? '';
 		mac = o.mac_prefix ?? '';
 		colors = { ...o.tag_colors };
+		lang = o.notice_lang;
 		limits = { ...o.limits };
 	}
 
@@ -51,7 +53,7 @@
 		done = false;
 		fieldErr = {};
 		try {
-			show(await api<Options>('PUT', '/api/options', { login_notice: notice, mac_prefix: mac, tag_colors: colors, limits }));
+			show(await api<Options>('PUT', '/api/options', { login_notice: notice, mac_prefix: mac, tag_colors: colors, notice_lang: lang, limits }));
 			done = true;
 		} catch (e) {
 			if (e instanceof ApiError && e.fields.length) fieldErr = Object.fromEntries(e.fields.map((f) => [f.field, f.message]));
@@ -84,6 +86,14 @@
 			<input id="o-mac" class="input w-40 font-mono" required readonly={!editable} bind:value={mac} aria-describedby="o-mac-help" aria-invalid={!!fieldErr.mac_prefix} />
 			<p id="o-mac-help" class="mt-1 text-xs text-slate-600">{t('opt.macHelp')}</p>
 			{@render problem('mac_prefix')}
+		</div>
+		<div>
+			<label for="o-lang" class="mb-1 block text-sm font-medium">{t('opt.noticeLang')}</label>
+			<select id="o-lang" class="input w-40" disabled={!editable} bind:value={lang} aria-describedby="o-lang-help">
+				<option value="es">Español</option>
+				<option value="en">English</option>
+			</select>
+			<p id="o-lang-help" class="mt-1 text-xs text-slate-600">{t('opt.noticeLangHelp')}</p>
 		</div>
 		<fieldset>
 			<legend class="text-sm font-medium">{t('opt.colors')}</legend>

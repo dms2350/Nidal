@@ -8,6 +8,7 @@
 	import TrialPanel from '#lib/components/TrialPanel.svelte';
 	import { BOND_MODES, freeName, full, HASHES, newHosts, usesHash, without, words, type Iface, type NetKind } from '#lib/hostnet.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let node = $derived(page.url.searchParams.get('node') ?? 'local');
@@ -124,7 +125,7 @@
 <p class="mb-4 text-sm text-slate-600">{t('hn.intro')}</p>
 {#key node}<TrialPanel {node} {started} {token} {hosts} onend={() => ((trying = false), (hosts = token = null), load(true))} />{/key}
 <ErrorBanner message={error} />
-{#if now?.read_only}<p class="card mt-3 text-sm text-amber-800">{t('hn.readOnly')} {now.read_only}.</p>{/if}
+{#if now?.read_only}<p class="card mt-3 text-sm text-amber-800">{t('hn.readOnly')} {tr(now.read_only)}.</p>{/if}
 
 <section class="card table-wrap mt-3" aria-label={t('nav.hostNet')}>
 	{#if edit}

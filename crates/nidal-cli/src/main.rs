@@ -2,12 +2,14 @@
 
 mod config;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Context, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use config::Config;
-use nidal_common::{CreateInstanceRequest, Firmware, ImageFormat, Instance};
+use nidal_common::{CreateInstanceRequest, Firmware, ImageFormat, Instance, english};
 use reqwest::{Client, Method, RequestBuilder, Response};
 use serde_json::{Value, json};
 
@@ -227,14 +229,53 @@ fn parse_firmware(s: &str) -> Result<Firmware, String> {
     match s {
         "bios" => Ok(Firmware::Bios),
         "uefi" => Ok(Firmware::Uefi),
-        _ => Err("debe ser bios o uefi".into()),
+        _ => Err(tr("debe ser bios o uefi")),
     }
+}
+
+/// El idioma del terminal: con `LANG=en_US.UTF-8`, inglés; si no, español.
+static ENGLISH: LazyLock<bool> = LazyLock::new(|| {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.is_empty())
+        .is_some_and(|v| v.starts_with("en"))
+});
+
+fn tr(s: &str) -> String {
+    if *ENGLISH { english(s) } else { s.to_owned() }
+}
+
+/// Como `println!`, en el idioma del terminal.
+macro_rules! say {
+    ($($arg:tt)*) => { println!("{}", tr(&format!($($arg)*))) };
+}
+
+/// La ayuda de las órdenes, español → inglés.
+static HELP: LazyLock<HashMap<String, String>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("help-en.json")).expect("help-en.json"));
+
+fn in_my_language(cmd: clap::Command) -> clap::Command {
+    if *ENGLISH { help_in_english(cmd) } else { cmd }
+}
+
+fn help_in_english(mut cmd: clap::Command) -> clap::Command {
+    let en = |s: &clap::builder::StyledStr| HELP.get(&s.to_string()).cloned();
+    if let Some(about) = cmd.get_about().and_then(en) {
+        cmd = cmd.about(about);
+    }
+    cmd = cmd.mut_args(|a| match a.get_help().and_then(en) {
+        Some(help) => a.help(help),
+        None => a,
+    });
+    cmd.mut_subcommands(help_in_english)
 }
 
 #[tokio::main]
 async fn main() {
-    if let Err(e) = run(Cli::parse()).await {
-        eprintln!("error: {e:#}");
+    let cli = Cli::from_arg_matches(&in_my_language(Cli::command()).get_matches());
+    if let Err(e) = run(cli.unwrap_or_else(|e| e.exit())).await {
+        eprintln!("error: {}", tr(&format!("{e:#}")));
         std::process::exit(1);
     }
 }
@@ -331,7 +372,7 @@ async fn node_join(
         bail!("respuesta del control sin cert o ca");
     };
     write_node_tls(&data_dir, &k, cert, ca)?;
-    println!(
+    say!(
         "Nodo {name} unido. Arranca el agente:\n  nidal-server --agent-only --client-ca {}",
         data_dir.join("tls/control-ca.pem").display()
     );
@@ -353,15 +394,12 @@ async fn check(res: Response) -> anyhow::Result<Response> {
     }
     let status = res.status();
     let body: Value = res.json().await.unwrap_or(Value::Null);
-    let mut msg = body["error"]
-        .as_str()
-        .unwrap_or("error desconocido")
-        .to_owned();
+    let mut msg = tr(body["error"].as_str().unwrap_or("error desconocido"));
     for f in body["fields"].as_array().into_iter().flatten() {
         msg += &format!(
             "\n  {}: {}",
             f["field"].as_str().unwrap_or("?"),
-            f["message"].as_str().unwrap_or("")
+            tr(f["message"].as_str().unwrap_or(""))
         );
     }
     bail!("{status}: {msg}")
@@ -370,7 +408,7 @@ async fn check(res: Response) -> anyhow::Result<Response> {
 fn read_password() -> anyhow::Result<String> {
     match std::env::var("NIDAL_PASSWORD") {
         Ok(p) if !p.is_empty() => Ok(p),
-        _ => Ok(rpassword::prompt_password("Contraseña: ")?),
+        _ => Ok(rpassword::prompt_password(tr("Contraseña: "))?),
     }
 }
 
@@ -394,7 +432,8 @@ async fn login(server: String, ca_cert: PathBuf, user: String) -> anyhow::Result
     // La contraseña vale y falta el segundo factor.
     if res.status() == reqwest::StatusCode::BAD_REQUEST {
         body["code"] =
-            rpassword::prompt_password("Código de la aplicación o clave de recuperación: ")?.into();
+            rpassword::prompt_password(tr("Código de la aplicación o clave de recuperación: "))?
+                .into();
         res = send(&body).await?;
     }
     let res = check(res).await?;
@@ -427,7 +466,7 @@ async fn login(server: String, ca_cert: PathBuf, user: String) -> anyhow::Result
             token,
         },
     )?;
-    println!("Sesión guardada en {}", config::default_path()?.display());
+    say!("Sesión guardada en {}", config::default_path()?.display());
     Ok(())
 }
 
@@ -511,9 +550,9 @@ async fn ct(cmd: CtCmd) -> anyhow::Result<()> {
             let password = match std::env::var("NIDAL_CT_PASSWORD") {
                 Ok(p) if !p.is_empty() => Some(p),
                 _ if !args.ssh_keys.is_empty() => None,
-                _ => Some(rpassword::prompt_password(
+                _ => Some(rpassword::prompt_password(tr(
                     "Contraseña de root del contenedor: ",
-                )?),
+                ))?),
             };
             let body = ct_request(*args, password)?;
             let req = api.req(Method::POST, "/api/containers").json(&body);
@@ -529,9 +568,9 @@ async fn ct(cmd: CtCmd) -> anyhow::Result<()> {
             let all: Vec<Value> = check(req.send().await?).await?.json().await?;
             for t in all {
                 let have = if t["present"] == true {
-                    "descargada"
+                    tr("descargada")
                 } else {
-                    "-"
+                    "-".into()
                 };
                 let text = |k: &str| t[k].as_str().unwrap_or("?").to_owned();
                 println!("{:<18} {:<20} {have}", text("name"), text("title"));
@@ -546,7 +585,7 @@ async fn ct(cmd: CtCmd) -> anyhow::Result<()> {
                 .await?
                 .json()
                 .await?;
-            println!(
+            say!(
                 "{template}: descargando (tarea {})",
                 task["task_id"].as_str().unwrap_or("?")
             );
@@ -655,26 +694,26 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                     .await?,
             )
             .await?;
-            println!("{vm}: iniciada");
+            say!("{vm}: iniciada");
         }
         VmCmd::Stop { vm, force } => {
             let req = api
                 .req(Method::POST, &format!("{}/stop", vm_path(&vm)?))
                 .json(&json!({"force": force}));
             check(req.send().await?).await?;
-            println!("{vm}: detenida");
+            say!("{vm}: detenida");
         }
         VmCmd::Reboot { vm, force } => {
             let req = api
                 .req(Method::POST, &format!("{}/reboot", vm_path(&vm)?))
                 .json(&json!({"force": force}));
             check(req.send().await?).await?;
-            println!("{vm}: reiniciada");
+            say!("{vm}: reiniciada");
         }
         VmCmd::Hibernate { vm } => {
             let req = api.req(Method::POST, &format!("{}/hibernate", vm_path(&vm)?));
             let task: Value = check(req.send().await?).await?.json().await?;
-            println!(
+            say!(
                 "{vm}: hibernando (tarea {})",
                 task["task_id"].as_str().unwrap_or("?")
             );
@@ -684,14 +723,14 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .req(Method::POST, &format!("{}/snapshots", vm_path(&vm)?))
                 .json(&json!({"name": name}));
             check(req.send().await?).await?;
-            println!("{vm}: instantánea {name} hecha");
+            say!("{vm}: instantánea {name} hecha");
         }
         VmCmd::Backup { vm, store } => {
             let req = api
                 .req(Method::POST, &format!("{}/backup", vm_path(&vm)?))
                 .json(&json!({"store": store}));
             let task: Value = check(req.send().await?).await?.json().await?;
-            println!(
+            say!(
                 "{vm}: copiando (tarea {})",
                 task["task_id"].as_str().unwrap_or("?")
             );
@@ -701,7 +740,7 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .req(Method::POST, &format!("{}/clone", vm_path(&vm)?))
                 .json(&json!({"name": name}));
             let task: Value = check(req.send().await?).await?.json().await?;
-            println!(
+            say!(
                 "{vm}: clonando en {name} (tarea {})",
                 task["task_id"].as_str().unwrap_or("?")
             );
@@ -711,14 +750,14 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
                 .req(Method::POST, &format!("{}/migrate", vm_path(&vm)?))
                 .json(&json!({"node": node, "online": online}));
             let task: Value = check(req.send().await?).await?.json().await?;
-            println!(
+            say!(
                 "{vm}: migrando a {node} (tarea {})",
                 task["task_id"].as_str().unwrap_or("?")
             );
         }
         VmCmd::Delete { vm } => {
             check(api.req(Method::DELETE, &vm_path(&vm)?).send().await?).await?;
-            println!("{vm}: borrada");
+            say!("{vm}: borrada");
         }
     }
     Ok(())
@@ -727,6 +766,27 @@ async fn vm(cmd: VmCmd) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Toda la ayuda de `nidal --help` tiene su inglés, y no sobra ninguna.
+    #[test]
+    fn the_help_is_in_english_too() {
+        fn texts(cmd: &clap::Command, out: &mut Vec<String>) {
+            out.extend(cmd.get_about().map(ToString::to_string));
+            out.extend(
+                cmd.get_arguments()
+                    .filter_map(|a| Some(a.get_help()?.to_string())),
+            );
+            cmd.get_subcommands().for_each(|c| texts(c, out));
+        }
+        let mut all = vec![];
+        texts(&Cli::command(), &mut all);
+        let missing: Vec<_> = all.iter().filter(|t| !HELP.contains_key(*t)).collect();
+        assert!(missing.is_empty(), "{missing:#?}");
+        assert!(HELP.keys().all(|k| all.contains(k)));
+        let mut en = vec![];
+        texts(&help_in_english(Cli::command()), &mut en);
+        assert!(en.iter().zip(&all).all(|(en, es)| *en == HELP[es]));
+    }
 
     #[test]
     fn parses_the_deliverable_command() {

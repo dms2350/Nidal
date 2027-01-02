@@ -5,6 +5,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { formatBytes, formatMs, formatTime, vmLabel } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { tr } from '#lib/i18n/server.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { named } from '#lib/stores/vms.svelte.ts';
 	import { page } from '$app/state';
@@ -121,7 +122,7 @@
 					<td>{t('rep.minutes', { n: x.every_min })}</td>
 					<td>{x.last_ok_at ? formatTime(x.last_ok_at) : t('rep.never')}</td>
 					<td>{x.bytes == null ? '–' : x.bytes === 0 ? t('rep.same') : `${formatBytes(x.bytes)} · ${formatMs(x.took_ms)}`}</td>
-					<td class={['whitespace-normal', x.error && !x.running && 'text-red-700']}>{x.running ? t('rep.running') : x.can_start ? t('rep.down') : (x.error ?? t(!x.enabled ? 'ha.rule.off' : x.last_ok_at ? 'common.ok' : 'rep.waiting'))}</td>
+					<td class={['whitespace-normal', x.error && !x.running && 'text-red-700']}>{x.running ? t('rep.running') : x.can_start ? t('rep.down') : x.error ? tr(x.error) : t(!x.enabled ? 'ha.rule.off' : x.last_ok_at ? 'common.ok' : 'rep.waiting')}</td>
 					{#if can('Sys.Modify')}
 						<td>
 							<Actions
