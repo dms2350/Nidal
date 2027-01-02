@@ -64,7 +64,7 @@ jobs:
     needs: [check, web]
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common lvm2 thin-provisioning-tools rclone virtiofsd
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso nftables dnsmasq-base build-essential bc openssh-client netcat-openbsd jq nfs-kernel-server nfs-common lvm2 thin-provisioning-tools rclone virtiofsd grub-pc-bin grub-efi-amd64-bin grub-common mtools
       - name: Servidor S3 de pruebas
         run: |
           mkdir -p /tmp/s3/copias

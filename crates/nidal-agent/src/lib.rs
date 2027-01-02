@@ -3,6 +3,7 @@
 //! El agente no tiene estado propio: recibe la especificación completa en cada llamada y observa
 //! el host (systemd, QMP, sistema de archivos).
 
+mod anykey;
 pub mod arp;
 pub mod backup;
 pub mod cloudinit;
@@ -765,6 +766,10 @@ impl NodeApi for Agent {
             if iso {
                 // Sin imagen base ni seed: el sistema se instala desde el CD.
                 storage::create_blank_disk(&dir.join("disk0.qcow2"), spec.disk_gb).await?;
+                // La hora local es cosa de Windows: la pone el asistente al elegirlo.
+                if spec.rtc_local {
+                    anykey::mark(&dir).await?;
+                }
             } else {
                 storage::create_disk(&base, &dir.join("disk0.qcow2"), spec.disk_gb).await?;
                 if spec.uses_cloud_init() {
@@ -808,6 +813,11 @@ impl NodeApi for Agent {
         if let Err(e) = self.do_start(spec, false, None).await {
             let _ = systemd::stop_unit(spec.id).await;
             return Err(e.context("no se pudo arrancar la instancia"));
+        }
+        let (id, dir) = (spec.id, storage::instance_dir(&self.data_dir, spec.id));
+        let sock = self.vm_run_dir(id).join("qmp.sock");
+        if let Err(e) = anykey::after_start(id, &dir, sock).await {
+            tracing::warn!(%id, "primer encendido desde el CD: {e:#}");
         }
         Ok(())
     }
@@ -1929,6 +1939,97 @@ mod tests {
                 self.0
             ));
         }
+    }
+
+    /// Un CD que se porta como el de Windows: cinco segundos para pulsar una tecla y, si se pulsa, lee
+    /// 64 MB y se queda esperando una línea.
+    fn press_any_key_iso(tmp: &Path, iso: &Path) {
+        let boot = tmp.join("cd/boot/grub");
+        std::fs::create_dir_all(&boot).unwrap();
+        let menu = "serial --unit=0 --speed=115200\nterminal_input console\nterminal_output console serial\n\
+             set timeout=5\nset r=TECLA\n\
+             menuentry caduca { echo SIN-$r; sleep 600; }\n\
+             menuentry instala --hotkey=a { echo CON-$r; sha256sum /grande; echo LISTO-$r; read x; }\n";
+        std::fs::write(boot.join("grub.cfg"), menu).unwrap();
+        let (cd, iso) = (tmp.join("cd"), iso.display());
+        let made = sh(&format!(
+            "head -c 64M /dev/urandom > {0}/grande && grub-mkrescue -o {iso} {0} >&2 && echo sí",
+            cd.display()
+        ));
+        assert_eq!(made, "sí");
+    }
+
+    /// Lo que sale por el puerto serie hasta que aparece `mark`, y durante `extra` más.
+    async fn serial_until(s: &mut UnixStream, mark: &str, extra: Duration) -> String {
+        use tokio::io::AsyncReadExt;
+        let (mut text, mut buf) = (String::new(), [0; 4096]);
+        let mut until = tokio::time::Instant::now() + Duration::from_secs(50);
+        let mut seen = false;
+        while let Ok(n) = tokio::time::timeout_at(until, s.read(&mut buf)).await {
+            let n = n.unwrap();
+            assert!(n > 0, "puerto serie cerrado: {text}");
+            text += &String::from_utf8_lossy(&buf[..n]);
+            if !seen && text.contains(mark) {
+                seen = true;
+                until = tokio::time::Instant::now() + extra;
+            }
+        }
+        assert!(seen, "no llegó {mark}: {text}");
+        text
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere root, KVM y grub-mkrescue"]
+    async fn windows_boots_from_its_cd_only_the_first_time() {
+        use tokio::io::AsyncReadExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, run) = (tmp.path().join("data"), tmp.path().join("run"));
+        std::fs::create_dir_all(data.join("images")).unwrap();
+        if sh("command -v grub-mkrescue").is_empty() {
+            eprintln!("sin grub-mkrescue: test omitido");
+            return;
+        }
+        press_any_key_iso(tmp.path(), &data.join("images/win.iso"));
+        let agent = Agent::new(data, run);
+        let net = serde_json::json!({ "bridge": "nidalbr0", "gateway_cidr": "10.77.0.1/24", "cidr": "10.77.0.0/24", "dns": [] });
+        let net: NetworkSpec = serde_json::from_value(net).unwrap();
+        agent.ensure_network(&net).await.unwrap();
+        let try_it = async |n: u8, firmware: &str, windows: bool| {
+            let id = Uuid::new_v4();
+            let _guard = StopOnDrop(id);
+            let spec = serde_json::json!({
+                "id": id, "name": format!("agent-tecla{n}"), "vcpus": 1, "memory_mb": 512,
+                "firmware": firmware, "image": "win.iso", "image_format": "iso", "disk_gb": 1,
+                "nic": { "mac": format!("52:54:00:aa:cc:0{n}"), "ip_cidr": null, "gateway": null, "dns": [], "bridge": "nidalbr0" },
+                "user": "", "ssh_keys": [], "cdroms": ["win.iso", null], "disk_bus": "sata",
+                "nic_model": "e1000", "rtc_local": windows,
+            });
+            let spec: InstanceSpec = serde_json::from_value(spec).unwrap();
+            agent.create_instance(&spec).await.unwrap();
+            agent.start(&spec).await.unwrap();
+            let sock = agent.vm_run_dir(id).join("serial.sock");
+            let mut serial = UnixStream::connect(&sock).await.unwrap();
+            if windows {
+                // Las pulsadas mientras empezaba a cargar las guarda el firmware y salen de golpe; después, ninguna.
+                serial_until(&mut serial, "LISTO-TECLA", Duration::from_secs(1)).await;
+                let mut late = [0; 64];
+                let late = tokio::time::timeout(Duration::from_secs(3), serial.read(&mut late));
+                assert!(late.await.is_err(), "{firmware}: se siguen pulsando teclas");
+                // El reinicio de la instalación, y un segundo encendido.
+                agent.reset(id).await.unwrap();
+                serial_until(&mut serial, "SIN-TECLA", Duration::ZERO).await;
+                agent.destroy(id).await.unwrap();
+                agent.start(&spec).await.unwrap();
+                serial = UnixStream::connect(&sock).await.unwrap();
+            }
+            serial_until(&mut serial, "SIN-TECLA", Duration::ZERO).await;
+            agent.destroy(id).await.unwrap();
+        };
+        tokio::join!(
+            try_it(1, "bios", true),
+            try_it(2, "uefi", true),
+            try_it(3, "bios", false)
+        );
     }
 
     /// Una VM con los discos en volúmenes finos hace lo mismo que con ficheros, sin dejar volúmenes

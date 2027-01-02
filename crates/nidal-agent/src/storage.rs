@@ -296,6 +296,18 @@ pub async fn create_blank_disk(dst: &Path, size_gb: u32) -> Result<(), StorageEr
     Ok(())
 }
 
+/// ¿No se ha escrito nada en él? Vale también con la VM en marcha.
+pub(crate) async fn is_blank(disk: &Path) -> Result<bool, StorageError> {
+    #[derive(Deserialize)]
+    struct Extent {
+        data: bool,
+    }
+    let args = ["map", "-U", "--output=json"].map(OsStr::new);
+    let out = qemu_img(&[&args[..], &[disk.as_os_str()]].concat()).await?;
+    let extents: Vec<Extent> = serde_json::from_slice(&out)?;
+    Ok(extents.iter().all(|e| !e.data))
+}
+
 /// Agranda un disco; sin `--shrink`, `qemu-img` rechaza reducirlo.
 pub async fn resize_disk(disk: &Path, size_gb: u32) -> Result<(), StorageError> {
     lvm::grow(disk, u64::from(size_gb) * GIB).await?;
