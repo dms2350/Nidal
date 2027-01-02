@@ -745,7 +745,7 @@
 			{#if alive && console_ === 'serial'}
 				{#key vm.id}<SerialConsole id={vm.id} />{/key}
 			{:else if alive && console_ === 'vnc'}
-				{#key vm.id}<VncConsole id={vm.id} />{/key}
+				{#key vm.id}<VncConsole id={vm.id} windows={vm.rtc_local} />{/key}
 			{/if}
 		</div>
 	</section>

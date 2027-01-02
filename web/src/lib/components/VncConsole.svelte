@@ -3,9 +3,11 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onMount } from 'svelte';
 	import { wsUrl } from '#lib/api/ws.ts';
-	import { COMBOS, press, stroke, typeKeys } from '#lib/keys.ts';
+	import { COMBOS, LAYOUTS, loadLayout, press, saveLayout, stroke, typeKeys } from '#lib/keys.ts';
 
-	let { id, tall = false }: { id: string; tall?: boolean } = $props();
+	/** `windows`: la VM lleva Windows, donde la «~» del teclado de España espera a la tecla siguiente. */
+	let { id, tall = false, windows = false }: { id: string; tall?: boolean; windows?: boolean } = $props();
+	let layout = $state(loadLayout());
 	let screen = $state<HTMLDivElement>();
 	let status = $state<'connecting' | 'open' | 'closed'>('connecting');
 	let clean = $state(true);
@@ -13,7 +15,7 @@
 	let viewOnly = $state(false);
 	let text = $state('');
 	let typing = $state(false);
-	let missing = $derived(typeKeys(text).missing);
+	let typed = $derived(typeKeys(text, layout, windows));
 	/** Tras un reinicio la pantalla vuelve sola: se reintenta durante un minuto. */
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let retries = 0;
@@ -23,7 +25,7 @@
 	async function write(e: SubmitEvent) {
 		e.preventDefault();
 		typing = true;
-		for (const k of typeKeys(text).keys) {
+		for (const k of typed.keys) {
 			if (status !== 'open') break;
 			stroke(send, k);
 			// El teclado virtual tiene una cola corta: de golpe se perderían teclas.
@@ -107,9 +109,15 @@
 	<details class="text-sm">
 		<summary class="cursor-pointer">{t('con.typeText')}</summary>
 		<form class="mt-2 grid gap-2" onsubmit={write}>
+			<label class="flex flex-wrap items-center gap-2">
+				{t('con.layout')}
+				<select class="input w-auto" disabled={typing} bind:value={layout} onchange={() => saveLayout(layout)}>
+					{#each LAYOUTS as l (l)}<option value={l}>{t(`con.layout.${l}`)}</option>{/each}
+				</select>
+			</label>
 			<textarea class="input h-20 w-full font-mono" aria-label={t('con.typeText')} aria-describedby="type-help" autocomplete="off" spellcheck="false" bind:value={text}></textarea>
 			<p id="type-help" class="text-xs text-slate-600">{t('con.typeHelp')}</p>
-			{#if missing.length}<p class="text-xs text-amber-900" role="status">{t('con.typeMissing', { chars: missing.join(' ') })}</p>{/if}
+			{#if typed.missing.length}<p class="text-xs text-amber-900" role="status">{t('con.typeMissing', { chars: typed.missing.join(' ') })}</p>{/if}
 			<div><button class="btn btn-sm btn-primary" disabled={!text || typing || viewOnly || status !== 'open'}>{t('con.type')}</button></div>
 		</form>
 	</details>

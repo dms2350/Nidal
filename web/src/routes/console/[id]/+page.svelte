@@ -46,6 +46,6 @@
 	{:else if serial}
 		<SerialConsole id={vm.id} />
 	{:else}
-		<VncConsole id={vm.id} tall />
+		<VncConsole id={vm.id} tall windows={vm.rtc_local} />
 	{/if}
 {/if}
