@@ -1425,6 +1425,8 @@ export default {
 	'df.path': 'Dónde está',
 	'up.changes': 'Cambios',
 	'up.noChanges': 'Esta versión no explica sus cambios.',
+	'up.unpublished': 'Debian aún no ha publicado los cambios de esta versión. Se puede instalar igual; prueba a verlos más tarde.',
+	'up.unpublishedSecurity': 'Al ser de seguridad, lo que corrige suele estar ya en',
 	'up.loadingChanges': 'Descargando los cambios de la web de Debian…',
 	'psi.title': 'Presión',
 	'psi.help': 'Qué parte de los últimos 10 segundos hubo algo esperando por falta de cada recurso. Si se mantiene alta, el equipo va justo de eso.',

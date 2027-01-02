@@ -101,6 +101,11 @@ pub struct StaleRam;
 )]
 pub struct NoKvm;
 
+/// Debian aún no ha publicado los cambios de esa versión de un paquete; el control lo cuenta como aviso.
+#[derive(Debug, thiserror::Error)]
+#[error("Debian aún no ha publicado los cambios de esta versión")]
+pub struct ChangesUnpublished;
+
 /// La VM no puede arrancar por una carpeta compartida (se borró, falta `virtiofsd`); el control lo
 /// traduce a 409.
 #[derive(Debug, thiserror::Error)]

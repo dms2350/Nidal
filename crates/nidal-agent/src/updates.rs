@@ -138,7 +138,15 @@ fn news(text: &str, installed: Option<&str>) -> String {
     new.join("\n").trim().chars().take(MAX_CHANGELOG).collect()
 }
 
-/// Los cambios de un paquete desde la versión instalada, de la web de Debian.
+/// ¿Dice apt que Debian no tiene esos cambios? Sin red también empieza por «Changelog unavailable»: entre
+/// paréntesis va el motivo.
+fn unpublished(stderr: &str) -> bool {
+    let reason = stderr.split_once("Changelog unavailable for ");
+    reason.is_some_and(|(_, r)| r.contains(" (404 "))
+}
+
+/// Los cambios de un paquete desde la versión instalada, de la web de Debian. `ChangesUnpublished` si aún
+/// no están en ella.
 pub async fn changelog(data_dir: &Path, package: &str) -> anyhow::Result<String> {
     let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-:".contains(&b);
     let start = package.bytes().next();
@@ -159,6 +167,9 @@ pub async fn changelog(data_dir: &Path, package: &str) -> anyhow::Result<String>
         .context("el servidor de Debian tarda demasiado")??;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
+        if unpublished(&stderr) {
+            return Err(nidal_common::ChangesUnpublished.into());
+        }
         bail!("no se pudieron descargar los cambios: {}", stderr.trim());
     }
     // Sin instalar, todos son nuevos.
@@ -210,6 +221,22 @@ mod tests {
         assert!(news(text, Some("2-1+b1")).ends_with("* Nuevo (2-1)\n\n -- Ana"));
         assert!(news(text, None).contains("Viejo"));
         assert_eq!(news(text, Some("3-1")), "");
+    }
+
+    /// Salidas reales de apt 3.0.4, en Debian 13.
+    #[test]
+    fn changes_not_published_yet_are_not_a_failure() {
+        assert!(unpublished(
+            "E: Failed to fetch https://metadata.ftp-master.debian.org/changelogs/main/l/linux-signed-amd64/linux-signed-amd64_6.12.124%2b1_changelog  Changelog unavailable for linux-signed-amd64=6.12.124+1 (404  Not Found [IP: 151.101.2.132 443])"
+        ));
+        for reason in [
+            "Temporary failure resolving 'metadata.ftp-master.debian.org'",
+            "Unable to connect to 127.0.0.1:9:",
+        ] {
+            assert!(!unpublished(&format!(
+                "E: Failed to fetch https://metadata.ftp-master.debian.org/changelogs/main/b/bash/bash_5.2.37-2_changelog  Changelog unavailable for bash=5.2.37-2 ({reason})"
+            )));
+        }
     }
 
     #[tokio::test]

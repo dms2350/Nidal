@@ -2951,6 +2951,8 @@ export interface components {
         Changelog: {
             /** @description Vacío si su versión no trae ninguno. */
             text: string;
+            /** @description Debian aún no ha publicado los de esta versión. */
+            unpublished: boolean;
         };
         CloneRequest: {
             /**

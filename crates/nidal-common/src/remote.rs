@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    BackupChain, ConsoleKind, ContainerError, DhcpHost, DownloadSpec, ExtraNic, FolderError,
-    HostFirewall, ImageError, InstanceSpec, Limit, LiveResize, LogQuery, NetIface, NetworkSpec,
-    NoKvm, PowerAction, Progress, Proxy, S3Store, SetHostSettings, ShutdownTimeout, SnapshotOp,
-    SshChange, StaleRam, StopPlan, TrialOp, UpdateAction, VmFirewall,
+    BackupChain, ChangesUnpublished, ConsoleKind, ContainerError, DhcpHost, DownloadSpec, ExtraNic,
+    FolderError, HostFirewall, ImageError, InstanceSpec, Limit, LiveResize, LogQuery, NetIface,
+    NetworkSpec, NoKvm, PowerAction, Progress, Proxy, S3Store, SetHostSettings, ShutdownTimeout,
+    SnapshotOp, SshChange, StaleRam, StopPlan, TrialOp, UpdateAction, VmFirewall,
 };
 
 pub const CALL_PATH: &str = "/node/v1/call";
@@ -406,6 +406,8 @@ pub enum RemoteError {
     StaleRam,
     /// Nuevo en la v0.57.2.
     NoKvm,
+    /// Nuevo en la v0.68.1.
+    ChangesUnpublished,
     /// Nuevo en la v0.59.
     Folder {
         message: String,
@@ -430,6 +432,8 @@ impl From<&anyhow::Error> for RemoteError {
             RemoteError::StaleRam
         } else if e.downcast_ref::<NoKvm>().is_some() {
             RemoteError::NoKvm
+        } else if e.downcast_ref::<ChangesUnpublished>().is_some() {
+            RemoteError::ChangesUnpublished
         } else if let Some(FolderError(message)) = e.downcast_ref() {
             RemoteError::Folder {
                 message: message.clone(),
@@ -456,6 +460,7 @@ impl From<RemoteError> for anyhow::Error {
             RemoteError::ShutdownTimeout => ShutdownTimeout.into(),
             RemoteError::StaleRam => StaleRam.into(),
             RemoteError::NoKvm => NoKvm.into(),
+            RemoteError::ChangesUnpublished => ChangesUnpublished.into(),
             RemoteError::Folder { message } => FolderError(message).into(),
             RemoteError::Container { message } => ContainerError(message).into(),
             RemoteError::Image { error } => error.into(),
@@ -493,6 +498,7 @@ mod tests {
         // Aunque el agente le ponga contexto.
         let e = anyhow::Error::from(NoKvm).context("no se pudo arrancar");
         assert!(back(e).is::<NoKvm>());
+        assert!(back(ChangesUnpublished.into()).is::<ChangesUnpublished>());
         let e = back(anyhow::Error::from(FolderError("fotos: no está".into())).context("x"));
         assert_eq!(e.to_string(), "carpeta compartida fotos: no está");
         assert!(e.is::<FolderError>());

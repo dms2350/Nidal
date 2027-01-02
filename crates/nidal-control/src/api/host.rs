@@ -315,6 +315,8 @@ async fn stop_service(
 struct Changelog {
     /// Vacío si su versión no trae ninguno.
     text: String,
+    /// Debian aún no ha publicado los de esta versión.
+    unpublished: bool,
 }
 
 /// Qué cambia en un paquete desde la versión instalada. El nodo lo descarga de Debian.
@@ -332,10 +334,11 @@ async fn get_changelog(
     Path((id, package)): Path<(String, String)>,
 ) -> Result<Json<Changelog>, ApiError> {
     u.require(Priv::SysAudit, None)?;
-    let text = find_node(&s, &id)?.changelog(&package).await;
-    Ok(Json(Changelog {
-        text: text.map_err(conflict)?,
-    }))
+    let (text, unpublished) = match find_node(&s, &id)?.changelog(&package).await {
+        Err(e) if e.is::<nidal_common::ChangesUnpublished>() => (String::new(), true),
+        r => (r.map_err(conflict)?, false),
+    };
+    Ok(Json(Changelog { text, unpublished }))
 }
 
 /// Quita un pool de LVM-thin creado por Nidal, vacío, y deja su disco listo para usarlo en otra cosa.
@@ -512,6 +515,15 @@ mod tests {
             .call("GET", "/api/nodes/local/updates/libssl3t64/changelog", None)
             .await;
         assert_eq!(v["text"], "cambios de libssl3t64");
+        assert_eq!(v["unpublished"], false);
+        let (st, v) = app
+            .call(
+                "GET",
+                "/api/nodes/local/updates/linux-nuevo/changelog",
+                None,
+            )
+            .await;
+        assert_eq!((st, &v["unpublished"]), (StatusCode::OK, &true.into()));
 
         // Quien solo mira no cambia nada, y quien no puede mirar no ve nada.
         let (_, other) = app.user_with_token("ana").await;

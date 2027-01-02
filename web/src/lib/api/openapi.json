@@ -8998,12 +8998,17 @@
       "Changelog": {
         "type": "object",
         "required": [
-          "text"
+          "text",
+          "unpublished"
         ],
         "properties": {
           "text": {
             "type": "string",
             "description": "Vacío si su versión no trae ninguno."
+          },
+          "unpublished": {
+            "type": "boolean",
+            "description": "Debian aún no ha publicado los de esta versión."
           }
         }
       },

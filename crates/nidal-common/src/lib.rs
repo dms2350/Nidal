@@ -9,9 +9,10 @@ mod validate;
 
 pub use model::*;
 pub use node::{
-    BackupChain, ConsoleStream, ContainerError, FolderError, ImageError, NoKvm, NodeApi,
-    REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, S3Store, S3Target, SECURE_VARS, ShutdownTimeout,
-    StaleRam, TPM_STATE, VM_STATE_FILES, backup_disk_file, backup_state_file, is_vm_file,
+    BackupChain, ChangesUnpublished, ConsoleStream, ContainerError, FolderError, ImageError, NoKvm,
+    NodeApi, REPLICA_PREFIX, ReplicaDisk, ReplicaManifest, S3Store, S3Target, SECURE_VARS,
+    ShutdownTimeout, StaleRam, TPM_STATE, VM_STATE_FILES, backup_disk_file, backup_state_file,
+    is_vm_file,
 };
 pub use pace::{Limit, Pace};
 pub use proxy::{Proxy, proxy, proxy_for, set_proxy};

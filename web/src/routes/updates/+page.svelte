@@ -16,17 +16,17 @@
 	let round = $state(0);
 
 	/** Paquete cuyos cambios se ven; sin texto, se están descargando. */
-	let shown = $state.raw<{ name: string; text?: string; error?: string } | null>(null);
+	let shown = $state.raw<{ name: string; security: boolean; text?: string; unpublished?: boolean; error?: string } | null>(null);
 	let dialog = $state<HTMLDialogElement>();
 
-	async function changes(name: string) {
-		shown = { name };
+	async function changes({ name, security }: { name: string; security: boolean }) {
+		shown = { name, security };
 		dialog?.showModal();
 		let got: typeof shown;
 		try {
-			got = { name, text: (await api<{ text: string }>('GET', `${path}/${encodeURIComponent(name)}/changelog`)).text };
+			got = { name, security, ...(await api<{ text: string; unpublished: boolean }>('GET', `${path}/${encodeURIComponent(name)}/changelog`)) };
 		} catch (e) {
-			got = { name, error: errorText(e) };
+			got = { name, security, error: errorText(e) };
 		}
 		// Pudo abrir otro mientras tanto.
 		if (shown?.name === name) shown = got;
@@ -112,7 +112,7 @@
 					<td>{p.current ?? t('up.isNew')}</td>
 					<td>{p.new}</td>
 					<td class="whitespace-normal">{p.summary}</td>
-					<td><Actions of={p.name} items={[{ icon: 'eye', label: t('up.changes'), name: `${t('up.changes')}: ${p.name}`, run: () => changes(p.name) }]} /></td>
+					<td><Actions of={p.name} items={[{ icon: 'eye', label: t('up.changes'), name: `${t('up.changes')}: ${p.name}`, run: () => changes(p) }]} /></td>
 				</tr>
 			{:else}
 				<tr><td colspan="5" class="text-center text-slate-600">{updates ? t('up.none') : error ? '–' : t('layout.loading')}</td></tr>
@@ -125,7 +125,12 @@
 <dialog bind:this={dialog} class="m-auto w-full max-w-3xl rounded-lg bg-white p-4 text-inherit backdrop:bg-black/40" aria-labelledby="ch-h" onclose={() => (shown = null)}>
 	<h2 id="ch-h">{t('up.changes')}: <code>{shown?.name}</code></h2>
 	<ErrorBanner message={shown?.error ?? null} />
-	{#if shown?.text !== undefined}
+	{#if shown?.unpublished}
+		<p class="mt-3 text-sm" role="status">
+			{t('up.unpublished')}
+			{#if shown.security}{t('up.unpublishedSecurity')} <a class="link" href="https://www.debian.org/security/" target="_blank" rel="noreferrer">debian.org/security</a>.{/if}
+		</p>
+	{:else if shown?.text !== undefined}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex (para desplazarlo con el teclado) -->
 		<pre class="mt-3 max-h-[60vh] overflow-auto text-xs whitespace-pre-wrap" tabindex="0">{shown.text || t('up.noChanges')}</pre>
 	{:else if !shown?.error}

@@ -657,6 +657,9 @@ impl NodeApi for FakeNode {
     }
 
     async fn changelog(&self, package: &str) -> anyhow::Result<String> {
+        if package == "linux-nuevo" {
+            return Err(nidal_common::ChangesUnpublished.into());
+        }
         Ok(format!("cambios de {package}"))
     }
 
