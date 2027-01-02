@@ -3,7 +3,7 @@
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { urlAt } from '#lib/hostnet.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	/**

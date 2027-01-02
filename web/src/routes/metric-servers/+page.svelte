@@ -5,7 +5,7 @@
 	import StateDot from '#lib/components/StateDot.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	const KIND = { influxdb: 'InfluxDB', graphite: 'Graphite' } as const;

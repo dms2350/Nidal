@@ -8,7 +8,7 @@
 	import NodePower from '#lib/components/NodePower.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let node = $derived(page.url.searchParams.get('node') ?? 'local');

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { api, errorText, type TaskView } from '#lib/api/client.ts';

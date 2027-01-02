@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 import { setLang } from './index.svelte.ts';
-import cases from './server.cases.json';
-import catalog from './server.json';
-import { english, tr } from './server.ts';
+import cases from './messages.cases.json';
+import catalog from './messages.json';
+import { english, tr } from './messages.ts';
 
 // Los mismos casos que `messages.rs`.
 test.each(cases)('%s', (es, en) => expect(english(es)).toBe(en));

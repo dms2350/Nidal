@@ -1,8 +1,8 @@
 // Los mensajes que escribe el servidor, en el idioma de quien mira (docs/fase69-plan.md). Llegan y se
-// guardan en español; `server.json` es su inglés, con los mismos huecos que en el código de Rust, y
+// guardan en español; `messages.json` es su inglés, con los mismos huecos que en el código de Rust, y
 // `nidal_common::english` hace lo mismo en la terminal y en los avisos.
 import { i18n } from './index.svelte.ts';
-import catalog from './server.json';
+import catalog from './messages.json';
 
 interface Template {
 	size: number;

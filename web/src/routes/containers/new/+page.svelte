@@ -19,7 +19,7 @@
 	import type { Room } from '#lib/create.ts';
 	import { formatBytes, formatRam } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import ContainerFields from '#lib/components/ContainerFields.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';

@@ -1,5 +1,5 @@
 // Cliente de la API. Los tipos salen de openapi.json (npm run gen:api); aquí no se duplica ninguno.
-import { tr } from '#lib/i18n/server.ts';
+import { tr } from '#lib/i18n/messages.ts';
 import type { components } from './schema';
 
 type S = components['schemas'];

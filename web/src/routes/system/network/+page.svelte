@@ -8,7 +8,7 @@
 	import TrialPanel from '#lib/components/TrialPanel.svelte';
 	import { BOND_MODES, freeName, full, HASHES, newHosts, usesHash, without, words, type Iface, type NetKind } from '#lib/hostnet.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let node = $derived(page.url.searchParams.get('node') ?? 'local');

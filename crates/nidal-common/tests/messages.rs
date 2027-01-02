@@ -1,4 +1,4 @@
-//! Todo lo que Nidal le dice al usuario tiene su inglés en `web/src/lib/i18n/server.json`
+//! Todo lo que Nidal le dice al usuario tiene su inglés en `web/src/lib/i18n/messages.json`
 //! (docs/fase69-plan.md): aquí se buscan los mensajes en el código.
 
 use std::collections::BTreeMap;
@@ -205,7 +205,7 @@ fn messages() -> BTreeMap<String, String> {
 }
 
 fn catalog() -> BTreeMap<String, String> {
-    serde_json::from_str(include_str!("../../../web/src/lib/i18n/server.json")).unwrap()
+    serde_json::from_str(include_str!("../../../web/src/lib/i18n/messages.json")).unwrap()
 }
 
 #[test]
@@ -218,13 +218,13 @@ fn every_message_is_in_english_too() {
         .collect();
     assert!(
         missing.is_empty(),
-        "falta su inglés en server.json:\n{}",
+        "falta su inglés en messages.json:\n{}",
         missing.join("\n")
     );
     let old: Vec<_> = catalog.keys().filter(|m| !all.contains_key(*m)).collect();
     assert!(
         old.is_empty(),
-        "ya no están en el código, quítalos de server.json: {old:#?}"
+        "ya no están en el código, quítalos de messages.json: {old:#?}"
     );
 }
 

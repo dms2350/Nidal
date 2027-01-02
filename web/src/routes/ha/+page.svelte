@@ -8,7 +8,7 @@
 	import { formatTime, vmLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import { canProtect, haStatus } from '#lib/ha.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let nodes = $state.raw<NodeEntry[]>([]);

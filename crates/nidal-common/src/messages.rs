@@ -1,11 +1,11 @@
 //! Los mensajes de Nidal en inglés (docs/fase69-plan.md). Se escriben y se guardan en español; quien
-//! los enseña los traduce con el catálogo que comparte con la web, `server.json`.
+//! los enseña los traduce con el catálogo que comparte con la web, `messages.json`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 
 /// Español → inglés, con los mismos huecos que en el código: `{name}`, `{}`, `{e:#}`…
-const CATALOG: &str = include_str!("../../../web/src/lib/i18n/server.json");
+const CATALOG: &str = include_str!("../../../web/src/lib/i18n/messages.json");
 
 /// Trozos fijos y huecos, alternos: siempre hay un trozo más que huecos.
 struct Template {
@@ -65,7 +65,7 @@ impl Template {
 
 /// De la que más texto fijo tiene a la que menos: «la imagen {} ya existe» va antes que «{} ya existe».
 static TEMPLATES: LazyLock<Vec<(Template, Template)>> = LazyLock::new(|| {
-    let all: HashMap<String, String> = serde_json::from_str(CATALOG).expect("server.json");
+    let all: HashMap<String, String> = serde_json::from_str(CATALOG).expect("messages.json");
     let mut all: Vec<_> = all
         .iter()
         .map(|(es, en)| (Template::new(es), Template::new(en)))
@@ -105,12 +105,13 @@ pub fn english(s: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Los mismos casos que `server.test.ts`.
+    /// Los mismos casos que `messages.test.ts`.
     #[test]
     fn to_english() {
-        let cases: Vec<[String; 2]> =
-            serde_json::from_str(include_str!("../../../web/src/lib/i18n/server.cases.json"))
-                .unwrap();
+        let cases: Vec<[String; 2]> = serde_json::from_str(include_str!(
+            "../../../web/src/lib/i18n/messages.cases.json"
+        ))
+        .unwrap();
         for [es, en] in cases {
             assert_eq!(english(&es), en);
         }

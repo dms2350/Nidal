@@ -3,7 +3,7 @@
 	import { actionLabel, formatTime, taskLabel, taskStatus, taskTarget } from '#lib/format.ts';
 	import { clampHeight, MAX, MIN, panel, savePanel } from '#lib/stores/panel.svelte.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { named } from '#lib/stores/vms.svelte.ts';
 
 	let tasks = $state<TaskView[]>([]);

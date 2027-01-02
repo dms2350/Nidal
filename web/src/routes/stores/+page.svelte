@@ -8,7 +8,7 @@
 	import UsageBar from '#lib/components/UsageBar.svelte';
 	import { formatBytes, formatPct } from '#lib/format.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { tr } from '#lib/i18n/server.ts';
+	import { tr } from '#lib/i18n/messages.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { storeHolds, storeHref, storeKind, storeState } from '#lib/storage.ts';
 
