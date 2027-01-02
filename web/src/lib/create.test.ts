@@ -28,6 +28,7 @@ const base: CreateForm = {
 	tags: 'Prod, db',
 	autostart: true,
 	startOrder: 0,
+	stopTimeout: 30,
 	ha: false,
 	start: true,
 	dataDisks: [],
@@ -138,6 +139,13 @@ describe('validateForm', () => {
 	const fields = (f: CreateForm) => validateForm(f).map((e) => e.field);
 	it('acepta un formulario correcto', () => {
 		expect(fields(base)).toEqual([]);
+	});
+	it('Windows tiene más margen para apagarse, y se puede cambiar', () => {
+		expect(osDefaults('windows11', []).stopTimeout).toBe(180);
+		expect(osDefaults('windows', []).stopTimeout).toBe(180);
+		expect(osDefaults('linux', []).stopTimeout).toBe(30);
+		expect(buildRequest({ ...base, stopTimeout: 120 }).shutdown_timeout).toBe(120);
+		for (const stopTimeout of [9, 301, 30.5, null as never]) expect(fields({ ...base, stopTimeout })).toEqual(['shutdown_timeout']);
 	});
 	it('IP fija: con prefijo y siempre con puerta de enlace', () => {
 		expect(fields({ ...base, ip: '192.168.1.50/24', gateway: '192.168.1.1' })).toEqual([]);

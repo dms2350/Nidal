@@ -3140,6 +3140,11 @@ export interface components {
             rtc_local?: boolean;
             /** @description Secure Boot con las claves de Microsoft; exige `firmware: uefi`. Por defecto no. */
             secure_boot?: boolean;
+            /**
+             * Format: int32
+             * @description Segundos que tiene el sistema de la VM para apagarse cuando se le pide; de 10 a 300, por defecto 30.
+             */
+            shutdown_timeout?: number | null;
             /** @description Con una imagen cloud deben venir claves; con una ISO se ignoran. */
             ssh_keys?: string[];
             /** @description Encenderla al terminar de crearla; por defecto sí. */

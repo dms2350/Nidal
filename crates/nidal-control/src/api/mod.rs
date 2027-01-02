@@ -627,6 +627,26 @@ mod tests {
         assert!(app.state.stopping.lock().unwrap().is_empty());
     }
 
+    /// El plazo se puede elegir al crear la VM, y el nodo lo sabe desde su primer encendido.
+    #[tokio::test]
+    async fn create_with_a_shutdown_timeout() {
+        let app = TestApp::new().await;
+        let mut body = create_body(Some("win"));
+        body["shutdown_timeout"] = json!(180);
+        let (_, v) = app.call("POST", "/api/instances", Some(body.clone())).await;
+        assert_eq!(v["shutdown_timeout"], 180, "{v}");
+        let calls = app.node.calls();
+        assert!(
+            calls.contains(&"set_stop_plan 0 180".to_owned()),
+            "{calls:?}"
+        );
+        body["name"] = json!("otra");
+        body["shutdown_timeout"] = json!(301);
+        let (st, v) = app.call("POST", "/api/instances", Some(body)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(v.to_string().contains("shutdown_timeout"), "{v}");
+    }
+
     #[tokio::test]
     async fn stop_timeout_is_409_until_forced() {
         let app = TestApp::new().await;

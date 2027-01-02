@@ -1922,7 +1922,7 @@ pub(crate) async fn create(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ?, tags = ?, start_order = ?, ha = ?, rtc_local = ? WHERE id = ?")
+        sqlx::query("UPDATE instances SET node_id = ?, store = ?, cpu = ?, tpm = ?, secure_boot = ?, guest_agent = ?, tags = ?, start_order = ?, ha = ?, rtc_local = ?, shutdown_timeout = COALESCE(?, shutdown_timeout) WHERE id = ?")
             .bind(&node_id)
             .bind(&store)
             .bind(req.cpu.as_deref().unwrap_or("host"))
@@ -1933,6 +1933,7 @@ pub(crate) async fn create(
             .bind(req.start_order.unwrap_or(0))
             .bind(req.ha)
             .bind(req.rtc_local)
+            .bind(req.shutdown_timeout)
             .bind(&sid)
             .execute(&mut *tx)
             .await?;

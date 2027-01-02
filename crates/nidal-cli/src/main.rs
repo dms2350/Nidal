@@ -586,6 +586,7 @@ fn create_request(args: CreateArgs, home: &Path) -> anyhow::Result<CreateInstanc
         guest_agent: Some(!args.no_guest_agent),
         number: args.number,
         rtc_local: false,
+        shutdown_timeout: None,
         start: None,
         start_order: None,
         tags: vec![],

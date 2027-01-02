@@ -11,6 +11,8 @@ export interface CreateForm {
 	tags: string;
 	autostart: boolean;
 	startOrder: number;
+	/** Segundos que tiene su sistema para apagarse. */
+	stopTimeout: number;
 	/** Solo cuenta con los discos en un almacén compartido. */
 	ha: boolean;
 	/** Encenderla al terminar de crearla. */
@@ -54,6 +56,7 @@ export interface CreateForm {
 }
 
 export const DEFAULT_ISO_DISK_GB = 20;
+export const DEFAULT_STOP_TIMEOUT = 30;
 /** Los topes del servidor. */
 export const MAX_DATA_DISKS = 3;
 export const MAX_EXTRA_NICS = 7;
@@ -73,7 +76,9 @@ export function osDefaults(os: Os, images: Pick<ImageView, 'name' | 'format'>[])
 		extraIso: windows ? suggestExtraIso(images) : '',
 		vcpus: windows ? 2 : 1,
 		memoryGb: windows ? 4 : 1,
-		diskGb: windows ? 64 : DEFAULT_ISO_DISK_GB
+		diskGb: windows ? 64 : DEFAULT_ISO_DISK_GB,
+		// Un Windows 11 recién instalado tarda unos 40 s; con actualizaciones por poner, mucho más.
+		stopTimeout: windows ? 180 : DEFAULT_STOP_TIMEOUT
 	};
 	if (os === 'windows11') return { ...base, firmware: 'uefi', secureBoot: true, tpm: true };
 	// Otros sistemas (BSD, uno antiguo…): lo que más compatible es.
@@ -114,6 +119,7 @@ export function buildRequest(f: CreateForm): CreateInstanceRequest {
 		tags: parseTags(f.tags),
 		autostart: f.autostart,
 		start_order: f.startOrder,
+		shutdown_timeout: f.stopTimeout,
 		ha: f.ha && !!f.store && isSharedStore(f.store),
 		start: f.start,
 		data_disks: f.dataDisks.map((size_gb) => ({ size_gb: size_gb ?? 0 })),
@@ -199,6 +205,7 @@ export function validateForm(f: CreateForm): FieldError[] {
 	if (f.dataDisks.some((d) => d === null || !Number.isInteger(d) || d < 1 || d > 2048)) bad('data_disks', t('val.disk'));
 	if (!parseTags(f.tags).every((x) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(x))) bad('tags', t('val.tags'));
 	if (!Number.isInteger(f.startOrder) || f.startOrder < 0 || f.startOrder > 9999) bad('start_order', t('val.startOrder'));
+	if (!Number.isInteger(f.stopTimeout) || f.stopTimeout < 10 || f.stopTimeout > 300) bad('shutdown_timeout', t('val.stopTimeout'));
 	const [ip, gw] = [f.ip.trim(), f.gateway.trim()];
 	if (ip && !(/^[^/]+\/([89]|[12]\d|30)$/.test(ip) && IPV4.test(ip.split('/')[0])))
 		bad('ip', t('val.ip'));

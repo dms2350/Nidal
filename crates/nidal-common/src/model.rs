@@ -211,6 +211,9 @@ pub struct CreateInstanceRequest {
     /// Dar a la VM la hora local del nodo en vez de UTC, como espera Windows. Por defecto no.
     #[serde(default)]
     pub rtc_local: bool,
+    /// Segundos que tiene el sistema de la VM para apagarse cuando se le pide; de 10 a 300, por defecto 30.
+    #[serde(default)]
+    pub shutdown_timeout: Option<u32>,
     /// Número corto, uno libre desde 100; sin él, el siguiente al más alto que se ha usado.
     #[serde(default)]
     pub number: Option<u32>,

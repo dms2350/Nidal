@@ -511,6 +511,7 @@ pub fn validate(req: &CreateInstanceRequest) -> Result<(), Vec<FieldError>> {
     ));
     errs.extend(cpu_error(req.cpu.as_deref()));
     errs.extend(settings_errors(Some(&req.tags), req.start_order));
+    errs.extend(stop_error(req.shutdown_timeout));
     if req.data_disks.len() > MAX_DATA_DISKS.into()
         || !req
             .data_disks
@@ -776,6 +777,21 @@ fn settings_errors(tags: Option<&Vec<String>>, start_order: Option<u32>) -> Vec<
     errs
 }
 
+fn seconds_error(
+    field: &'static str,
+    value: Option<u32>,
+    range: std::ops::RangeInclusive<u32>,
+) -> Option<FieldError> {
+    value.filter(|v| !range.contains(v)).map(|_| FieldError {
+        field,
+        message: format!("entre {} y {} segundos", range.start(), range.end()),
+    })
+}
+
+fn stop_error(secs: Option<u32>) -> Option<FieldError> {
+    seconds_error("shutdown_timeout", secs, 10..=300)
+}
+
 pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError>> {
     // El mínimo de una VM lo mira el control, que sabe si lo es.
     let mut errs = resource_errors(CONTAINER_MIN_MB, req.vcpus, req.memory_mb, req.disk_gb);
@@ -802,17 +818,8 @@ pub fn validate_update(req: &UpdateInstanceRequest) -> Result<(), Vec<FieldError
         });
     }
     errs.extend(settings_errors(req.tags.as_ref(), req.start_order));
-    for (field, value, range) in [
-        ("start_delay", req.start_delay, 0..=3600),
-        ("shutdown_timeout", req.shutdown_timeout, 10..=300),
-    ] {
-        if value.is_some_and(|v| !range.contains(&v)) {
-            errs.push(FieldError {
-                field,
-                message: format!("entre {} y {} segundos", range.start(), range.end()),
-            });
-        }
-    }
+    errs.extend(seconds_error("start_delay", req.start_delay, 0..=3600));
+    errs.extend(stop_error(req.shutdown_timeout));
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
@@ -1117,6 +1124,7 @@ mod tests {
             cpu: None,
             tpm: false,
             rtc_local: false,
+            shutdown_timeout: None,
             secure_boot: false,
             guest_agent: None,
             number: None,

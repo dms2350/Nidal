@@ -114,6 +114,7 @@ async fn create_container(
         data_disks: vec![],
         extra_nics: vec![],
         rtc_local: false,
+        shutdown_timeout: None,
     };
     let new = NewContainer {
         config: req.config,

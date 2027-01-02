@@ -17,7 +17,7 @@
 	} from '#lib/api/client.ts';
 	import { CPU_MODELS, formatBytes, formatRam, isSharedStore, NIC_MODELS, parseTags } from '#lib/format.ts';
 	import { can } from '#lib/session.svelte.ts';
-	import { buildRequest, DEFAULT_ISO_DISK_GB, DEFAULT_USER, excess, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, MAX_VCPUS, osDefaults, sizesFor, suggestSize, validateForm, type CreateForm, type Os, type Room } from '#lib/create.ts';
+	import { buildRequest, DEFAULT_ISO_DISK_GB, DEFAULT_STOP_TIMEOUT, DEFAULT_USER, excess, guessOs, MAX_DATA_DISKS, MAX_EXTRA_NICS, MAX_VCPUS, osDefaults, sizesFor, suggestSize, validateForm, type CreateForm, type Os, type Room } from '#lib/create.ts';
 	import Actions from '#lib/components/Actions.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 
@@ -76,6 +76,7 @@
 		tags: '',
 		autostart: true,
 		startOrder: 0,
+		stopTimeout: DEFAULT_STOP_TIMEOUT,
 		ha: false,
 		start: true,
 		dataDisks: [],
@@ -101,7 +102,7 @@
 	let over = $derived(excess(form, room));
 	const problem = (f: string) => serverFields[f] ?? problems.find((p) => p.field === f)?.message;
 	let stepOk = $derived(
-		step === 0 ? !!form.image : step === 1 ? !['name', 'number', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway', 'data_disks', 'tags', 'start_order'].some((f) => problem(f)) : true
+		step === 0 ? !!form.image : step === 1 ? !['name', 'number', 'vcpus', 'memory_mb', 'disk_gb', 'ip', 'gateway', 'data_disks', 'tags', 'start_order', 'shutdown_timeout'].some((f) => problem(f)) : true
 	);
 
 	onMount(async () => {
@@ -398,7 +399,7 @@
 			</div>
 		{/if}
 		<label class="flex items-center gap-2 border-t border-slate-200 pt-3 text-sm font-medium"><input type="checkbox" bind:checked={advanced} /> {t('new.advanced')}</label>
-		{#if advanced || problem('start_order')}
+		{#if advanced || problem('start_order') || problem('shutdown_timeout')}
 			<div>
 				<label for="fw" class="mb-1 block text-sm font-medium">Firmware</label>
 				<select id="fw" class="input" bind:value={form.firmware}>
@@ -449,6 +450,11 @@
 				<label for="order" class="mb-1 block text-sm font-medium">{t('new.startOrder')}</label>
 				<input id="order" type="number" class="input" bind:value={form.startOrder} min="0" max="9999" aria-invalid={!!problem('start_order')} aria-describedby="order-help" />
 				<p id="order-help" class="mt-1 text-sm {problem('start_order') ? 'text-red-800' : 'text-slate-600'}">{problem('start_order') ?? t('new.startOrderHelp')}</p>
+			</div>
+			<div>
+				<label for="stop-timeout" class="mb-1 block text-sm font-medium">{t('vmd.stopTimeout')}</label>
+				<input id="stop-timeout" type="number" class="input" bind:value={form.stopTimeout} min="10" max="300" aria-invalid={!!problem('shutdown_timeout')} aria-describedby="stop-help" />
+				<p id="stop-help" class="mt-1 text-sm {problem('shutdown_timeout') ? 'text-red-800' : 'text-slate-600'}">{problem('shutdown_timeout') ?? t('vmd.stopHelp')}</p>
 			</div>
 		{/if}
 	{:else if step === 2}
